@@ -134,6 +134,66 @@ class TestPendingApproval:
         assert "toplanti" in summary[0]["desc"]
 
 
+class TestModelRouting:
+    """_route_model (auto_route) + _escalation_target davranışı."""
+
+    GB = 1024 ** 3
+
+    def _add(self, name, profile, size_mb=0, enabled=True, backend="gguf"):
+        rec = srv.models.add(name, rf"C:\models\{name}.gguf",
+                             size_bytes=size_mb * 1024 * 1024,
+                             backend=backend)
+        recs = srv.models._load()
+        for r in recs:
+            if r["id"] == rec.id:
+                r["profile"] = profile
+                r["enabled"] = enabled
+        srv.models._save(recs)
+        return rec
+
+    def test_code_message_prefers_coder(self, env):
+        coder = self._add("Qwen3-Coder-30B", "dengeli", 19000)
+        self._add("Ornith-1.5-122B", "derin", 50000)
+        m = srv._route_model("python'da bu fonksiyonu debug et")
+        assert m is not None and m.id == coder.id
+
+    def test_deep_message_prefers_derin_profile(self, env):
+        self._add("Qwen3-Coder-30B", "dengeli", 19000)
+        deep = self._add("Ornith-1.5-122B", "derin", 50000)
+        m = srv._route_model("bunu derinlemesine analiz et")
+        assert m is not None and m.id == deep.id
+
+    def test_casual_message_picks_light_not_derin(self, env):
+        hizli = self._add("Kucuk-4B", "hizli", 3000)
+        self._add("Ornith-1.5-122B", "derin", 50000)
+        self._add("Orta-14B", "dengeli", 10000)
+        m = srv._route_model("merhaba nasilsin")
+        assert m is not None and m.id == hizli.id
+
+    def test_no_models_returns_none(self, env):
+        assert srv._route_model("merhaba") is None
+
+    def test_disabled_models_excluded(self, env):
+        self._add("Kapali-Model", "hizli", 3000, enabled=False)
+        assert srv._route_model("merhaba") is None
+
+    def test_escalation_prefers_derin_profile(self, env):
+        fast = self._add("Hizli-4B", "hizli", 3000)
+        deep = self._add("Ornith-1.5-122B", "derin", 50000)
+        target = srv._escalation_target(fast)
+        assert target is not None and target.id == deep.id
+
+    def test_escalation_falls_back_to_other_gguf(self, env):
+        fast = self._add("Hizli-4B", "hizli", 3000)
+        other = self._add("Baska-14B", "dengeli", 12000)
+        target = srv._escalation_target(fast)
+        assert target is not None and target.id == other.id
+
+    def test_escalation_none_when_alone(self, env):
+        fast = self._add("Tek-Model", "hizli", 3000)
+        assert srv._escalation_target(fast) is None
+
+
 class TestTemporalRecall:
     def _seed(self, path, entries):
         with open(path, "a", encoding="utf-8") as f:

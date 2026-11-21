@@ -2040,6 +2040,10 @@ def _route_model(message: str):
         if deep_hit and (m.profile == "derin"
                          or re.search(r"122b|30b|14b|glm|ornith|air", blob)):
             s += 4
+        # Derin işte profil tercihi tie-break: 'derin' işaretli model
+        # aynı skorda öne geçsin (isim/ebat çakışmalarında)
+        if deep_hit and m.profile == "derin":
+            s += 1
         # Genel bonus: derin işler büyük model sever
         if deep_hit and m.size_bytes > 10 * 1024**3:
             s += 1
