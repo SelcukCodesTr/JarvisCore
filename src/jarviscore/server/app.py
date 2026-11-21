@@ -752,6 +752,24 @@ def reject_actions():
     return {"reply": _reject_pending()}
 
 
+def _voice_brief(text: str) -> None:
+    """Brifingi Piper TTS ile seslendirip arka planda oynatır."""
+    try:
+        short = re.sub(r"[#*`\[\]]", "", text)[:600]
+        out = str(Path(r"E:\JarvisCoreModels\out")
+                  / f"brief_{int(time.time())}.wav")
+        res = media.synthesize(short, out_path=out, voice=_tts_voice())
+        if res.get("ok") and Path(out).exists():
+            subprocess.Popen(
+                ["powershell", "-NoProfile", "-Command",
+                 f"(New-Object Media.SoundPlayer '{out}').PlaySync()"],
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            journal.append("media", "Sesli brifing oynatıldı",
+                           data={"path": out})
+    except Exception:
+        pass
+
+
 def _fire_reminder(rem: dict) -> None:
     """Vadesi gelen hatırlatıcıyı ateşler: bildirim + toast + journal."""
     sched = rem.get("schedule") or {}
@@ -761,6 +779,9 @@ def _fire_reminder(rem: dict) -> None:
             title = "☀️ Günlük Brifing"
         except Exception:
             body, title = rem["text"], "⏰ Hatırlatma"
+        # sesli brifing — arka planda TTS + oynatma
+        threading.Thread(target=_voice_brief, args=(body,),
+                         daemon=True).start()
     else:
         label = sched.get("label") or rem["text"][:60]
         title = f"⏰ {label}"
@@ -1886,6 +1907,22 @@ def _chat_impl(body: ChatIn, on_delta=None):
             return res["reply"]
         finally:
             _activity_done("tool")
+
+    # Öğrenilen kullanıcı bilgileri/tercihleri sisteme enjekte edilir —
+    # persona'da biriken 'user' kayıtları yanıt tarzını şekillendirir.
+    try:
+        prefs = [e for e in persona.entries("user", limit=40)
+                 if e.get("kind") in ("tercih", "fact", "ad", "iş",
+                                      "bilgi")]
+        if prefs:
+            lines = [f"- {e['text']}" for e in prefs[:12]]
+            mem_ctx = (mem_ctx
+                       + "\n\nKullanıcı hakkında bilinenler "
+                         "(öğrenilmiş bilgiler — tercihler olarak "
+                         "uygula, mutlak gerçek sayma):\n"
+                       + "\n".join(lines)).strip()
+    except Exception:
+        pass
 
     messages = model_messages(body.message, history=history,
                               project_name=proj_name,
