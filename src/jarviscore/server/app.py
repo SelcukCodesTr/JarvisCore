@@ -258,7 +258,7 @@ class ModelAddIn(BaseModel):
 class ModelStartIn(BaseModel):
     model_id: str
     n_gpu_layers: int | None = None
-    ctx_size: int = 8192
+    ctx_size: int = 0          # 0 = ayarlardaki varsayılanı kullan
 
 
 class ToolCallIn(BaseModel):
@@ -462,6 +462,39 @@ def _offload_args(model_path: str) -> list[str]:
     if free is not None and size / 1e6 > free * 0.8:
         return ["--cpu-moe"]
     return []
+
+
+def _load_args(model_path: str) -> dict:
+    """Modeli yüklemek için (ngl, extra_args) demeti — Model Yöneticisi.
+
+    models.auto_offload açıksa plan_model'in kararını kullanır:
+    sığarsa -ngl -1, MoE ise --cpu-moe, dense ise hesaplanan katman
+    sayısı. Kapalıysa kullanıcının n_gpu_layers ayarı + eski
+    gpu_offload modu geçerli olur.
+    """
+    from jarviscore.core.model_manager import plan_model
+    ctx = int(settings.get("models", "ctx_size", 8192))
+    vision = _vision_args(model_path)
+    kv = _kv_args()
+    if not settings.get("models", "auto_offload", True):
+        return {"n_gpu_layers": int(settings.get("models",
+                                                 "n_gpu_layers", -1)),
+                "ctx_size": ctx,
+                "extra_args": kv + _offload_args(model_path) + vision}
+    mode = str(settings.get("models", "gpu_offload", "auto"))
+    if mode == "all":
+        return {"n_gpu_layers": -1, "ctx_size": ctx,
+                "extra_args": kv + vision}
+    if mode == "cpu_moe":
+        moe = LlamaCppServer._gguf_is_moe(str(model_path))
+        return {"n_gpu_layers": -1, "ctx_size": ctx,
+                "extra_args": kv + (["--cpu-moe"] if moe else []) + vision}
+    plan = plan_model(model_path, ctx_size=ctx)
+    ngl = plan.get("ngl")
+    off = ["--cpu-moe"] if plan.get("cpu_moe") else []
+    return {"n_gpu_layers": (-1 if ngl is None else int(ngl)),
+            "ctx_size": ctx,
+            "extra_args": kv + off + vision, "plan": plan}
 
 
 def _ctx_fit_warning(rec, ctx_size: int) -> str | None:
@@ -2273,17 +2306,21 @@ def _format_tool_result(result) -> str:
     return "Tamam."
 
 
-def _route_model(message: str):
+def _route_model(message: str, has_image: bool = False):
     """Mesaj niyetine göre en uygun GGUF modeli seçer (auto_route).
 
     Kod ağırlıklı istek → coder/kod profili; araştırma/analiz → derin
     profil veya büyük model; diğer → None (seçili model kalsın).
+    Routing tablosunda (data/routing.json) kategori için açık model
+    atanmışsa sezgisel skoru ezer.
     """
     low = message.lower()
     cands = [m for m in models.all(enabled_only=True)
              if m.backend == "gguf"]
     if not cands:
         return None
+
+    # Kategori belirle — önce kural tablosuna bak
     code_hit = bool(re.search(
         r"\b(kod|code|python|javascript|typescript|hata|debug|bug|sql|"
         r"regex|fonksiyon|class|api|script|program|yazilim|yazılım|"
@@ -2292,6 +2329,34 @@ def _route_model(message: str):
         r"(ara[sş]t[ıi]r|analiz|karsilastir|karşılaştır|derin|rapor|"
         r"neden|detayl[ıi]|karsilastirma|özetle|incele|karma[sş][ıi]k|"
         r"çok\s+zor|mümkünse\s+en\s+iyi|kapsamlı|strateji|mimari)", low))
+
+    if has_image:
+        category = "vision"
+    elif code_hit:
+        category = "code"
+    elif deep_hit:
+        category = "deep"
+    else:
+        category = "light"
+
+    try:
+        from jarviscore.core.routing import routing
+        pinned = routing.get().get(category) or \
+            routing.get().get("default")
+        if pinned:
+            hit = next((m for m in cands if m.id == pinned), None)
+            if hit is not None:
+                return hit
+    except Exception:
+        pass
+
+    if has_image:
+        blob_m = lambda m: (f"{m.id} {m.name} "
+                            f"{' '.join(m.tasks or [])}").lower()
+        vis = [m for m in cands
+               if re.search(r"vl|vision|görsel|gorunt", blob_m(m))]
+        return (max(vis, key=lambda m: m.size_bytes or 0)
+                if vis else None)
 
     def score(m) -> int:
         blob = f"{m.id} {m.name} {m.profile} {' '.join(m.tasks or [])}".lower()
@@ -2502,7 +2567,8 @@ def _chat_impl(body: ChatIn, on_delta=None):
     if (not body.model and active is not None
             and not _get_active_id()
             and settings.get("models", "auto_route", False)):
-        routed = _route_model(body.message)
+        routed = _route_model(body.message,
+                              has_image=bool(body.image_path))
         if routed is not None and routed.id != active.id:
             routed_from = active.name
             active = routed
@@ -2770,14 +2836,13 @@ def _chat_impl(body: ChatIn, on_delta=None):
             _activity("model", f"Model yükleniyor: {model_rec.name} "
                                "(~birkaç dakika sürebilir)")
             t_ens = time.perf_counter()
+            _la = _load_args(model_rec.path)
             try:
                 ens = llm.ensure_model(
                     model_rec.path,
-                    n_gpu_layers=int(settings.get("models",
-                                                 "n_gpu_layers", -1)),
-                    ctx_size=int(settings.get("models", "ctx_size", 8192)),
-                    extra_args=(_kv_args() + _offload_args(model_rec.path)
-                                + _vision_args(model_rec.path)))
+                    n_gpu_layers=_la["n_gpu_layers"],
+                    ctx_size=_la["ctx_size"],
+                    extra_args=_la["extra_args"])
             finally:
                 _activity_done("model")
             load_ms = int((time.perf_counter() - t_ens) * 1000)
@@ -3770,12 +3835,14 @@ def start_model(body: ModelStartIn):
     fit_warn = _model_fit_warning(rec)
     if fit_warn:
         raise HTTPException(400, fit_warn)
-    result = llm.ensure_model(rec.path, n_gpu_layers=body.n_gpu_layers,
-                              ctx_size=body.ctx_size,
-                              extra_args=(_kv_args()
-                                          + _offload_args(rec.path)
-                                          + _vision_args(rec.path)))
-    ctx_warn = _ctx_fit_warning(rec, body.ctx_size)
+    _la = _load_args(rec.path)
+    _ngl = (body.n_gpu_layers if body.n_gpu_layers is not None
+            else _la["n_gpu_layers"])
+    _ctx = body.ctx_size or _la["ctx_size"]
+    result = llm.ensure_model(rec.path, n_gpu_layers=_ngl,
+                              ctx_size=_ctx,
+                              extra_args=_la["extra_args"])
+    ctx_warn = _ctx_fit_warning(rec, _ctx)
     journal.append("model", f"Model başlatma: {rec.name}",
                    data={"ok": result.get("ok"), "error": result.get("error")})
     if not result.get("ok"):
@@ -3790,6 +3857,44 @@ def start_model(body: ModelStartIn):
 @app.post("/api/models/stop")
 def stop_model():
     return llm.stop()
+
+
+@app.get("/api/models/manager")
+def models_manager():
+    """Model Yöneticisi — her model için VRAM/RAM yerleşim planı.
+
+    'tam_gpu' her şey GPU'da, 'cpu_moe' MoE uzmanları CPU'da,
+    'kismi_gpu' hesaplanan katman sayısı GPU'da, 'cpu' tamamen RAM.
+    """
+    from jarviscore.core.model_manager import manager_report
+    active = _active_model(prefer_chat=True)
+    return manager_report(
+        models.all(),
+        ctx_size=int(settings.get("models", "ctx_size", 8192)),
+        active_id=active.id if active else None,
+        loaded_path=llm.loaded_model())
+
+
+@app.get("/api/routing")
+def get_routing():
+    """Rol-bazlı model yönlendirme tablosu (kategori -> model id)."""
+    from jarviscore.core.routing import routing, CATEGORIES
+    return {"routes": routing.get(), "categories": list(CATEGORIES)}
+
+
+class RoutingIn(BaseModel):
+    category: str
+    model_id: str = ""
+
+
+@app.post("/api/routing")
+def set_routing(body: RoutingIn):
+    from jarviscore.core.routing import routing
+    if not routing.set(body.category, body.model_id):
+        raise HTTPException(400, f"Geçersiz kategori: {body.category}")
+    journal.append("model", f"Yönlendirme: {body.category} -> "
+                   f"{body.model_id or '(otomatik)'}")
+    return {"ok": True, "routes": routing.get()}
 
 
 # ---------- medya (ses / video) ----------

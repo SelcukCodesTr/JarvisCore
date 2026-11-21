@@ -84,6 +84,14 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       "yoksa özellik devre dışı kalır; sohbet "
                       "modelini etkilemez.",
             restart=True),
+        "auto_offload": SettingSpec(
+            "auto_offload", type_="bool", default=True,
+            label="Akıllı katman dağıtımı",
+            help_text="Model VRAM'e sığmıyorsa katman sayısını "
+                      "(n-gpu-layers) veya MoE CPU offload'u otomatik "
+                      "hesaplar. Kapalıyken Ayarlar'daki sabit "
+                      "n_gpu_layers değeri kullanılır.",
+            restart=True),
         "auto_route": SettingSpec(
             "auto_route", type_="bool", default=False,
             label="Niyete göre model yönlendir",
