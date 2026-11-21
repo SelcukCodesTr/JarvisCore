@@ -4155,14 +4155,21 @@ async function send() {
             for (const line of evt.split("\n")) {
               if (!line.startsWith("data:")) continue;
               let d; try { d = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
-              if (d.pass) {
-                if (cur.trim()) { disp += cur + `\n\n— ${d.role} —\n\n`; }
-                else { disp += `\n\n— ${d.role} —\n\n`; }
+              if (d.type === "pass" || d.pass) {
+                const role = d.role || (d.pass && d.pass.role) || "";
+                if (cur.trim()) { disp += cur + `\n\n— ${role} —\n\n`; }
+                else { disp += `\n\n— ${role} —\n\n`; }
                 cur = "";
                 render();
-              } else if (d.delta) {
-                cur += d.delta; render();
-              } else if (d.done) { final = d.payload; }
+              } else if (d.type === "delta" || d.delta !== undefined) {
+                cur += d.text ?? d.delta ?? ""; render();
+              } else if (d.type === "tools" || d.tools) {
+                const tl = d.tools || [];
+                if (tl.length) {
+                  cur += `\n🔧 ${tl.join(", ")}\n`;
+                  render();
+                }
+              } else if (d.done || d.type === "done") { final = d.payload || d; }
             }
           }
         }

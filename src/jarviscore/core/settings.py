@@ -243,6 +243,14 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             "journal_keep_days", type_="int", default=30,
             label="Günlük saklama", options=[7, 30, 90, 365]),
     },
+    "ekip": {
+        "roles": SettingSpec(
+            "roles", type_="list", default=[],
+            label="Özel ekip rolleri",
+            help_text='JSON liste: [{"ad":"Analist","yonerge":"..."}, ...] '
+                      '— boşsa varsayılan Mimar/Uygulayıcı/Eleştirmen '
+                      'kullanılır. /ekip ve /tartisma bu rolleri kullanır.'),
+    },
     "takvim": {
         "custom_days": SettingSpec(
             "custom_days", type_="list", default=[],

@@ -734,6 +734,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
     rounds = 0
     raw = ""
     fake_retry = False
+    tool_names: list[str] = []
     while True:
         if on_event:
             on_event({"type": "llm", "round": rounds + 1,
@@ -753,14 +754,21 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "delete_path, list_dir, run_command); sadece "
                     "bilgi sorusuna metinle cevap ver."})
                 continue
-            return {"reply": raw, "tool_calls": rounds, "final": True}
+            return {"reply": raw, "tool_calls": rounds, "final": True,
+                    "tools": tool_names}
         if rounds >= max_rounds:
             # limit doldu: son çağrıyı yine de çalıştırıp özetle
+            name = str(tc.get("tool") or "")
+            if name and name not in tool_names:
+                tool_names.append(name)
             out = dispatch(tc)
             pre = raw.split("```tool")[0].strip()
             return {"reply": (pre + "\n\n" if pre else "") + out,
                     "tool_calls": rounds + 1, "final": False,
-                    "limit_reached": True}
+                    "limit_reached": True, "tools": tool_names}
+        name = str(tc.get("tool") or "")
+        if name and name not in tool_names:
+            tool_names.append(name)
         out = dispatch(tc)
         rounds += 1
         if on_event:

@@ -3807,7 +3807,8 @@ def _chat_impl(body: ChatIn, on_delta=None):
             "ctx_used": ctx_used, "ctx_limit": ctx_limit,
             "sources": collected_sources[:12],
             "thinking": thinking[:4000] if thinking else "",
-            "load_ms": t_load_ms}
+            "load_ms": t_load_ms,
+            "tools": agent.get("tools") if "agent" in locals() else None}
 
 
 def _req_mode_token(body: ChatIn):
@@ -3938,8 +3939,17 @@ def _run_team(body: TeamIn, on_event=None) -> dict:
     task = (body.task or "").strip()
     if not task:
         raise HTTPException(400, "task gerekli")
+    custom = []
+    if (body.preset or "").lower() != "debate":
+        for r in settings.get("ekip", "roles", []) or []:
+            if isinstance(r, dict) and r.get("ad") and r.get("yonerge"):
+                custom.append((str(r["ad"]), str(r["yonerge"])))
+            elif isinstance(r, str) and "|" in r:
+                ad, _, yd = r.partition("|")
+                if ad.strip() and yd.strip():
+                    custom.append((ad.strip(), yd.strip()))
     roles = list(DEBATE_ROLES if (body.preset or "").lower() == "debate"
-                 else TEAM_ROLES)
+                 else (custom or TEAM_ROLES))
     if body.roles:
         allowed = {n.lower(): (n, d) for n, d in roles}
         picked = [allowed[x.strip().lower()] for x in body.roles
@@ -3970,8 +3980,13 @@ def _run_team(body: TeamIn, on_event=None) -> dict:
             res = _chat_impl(sub, on_delta=_delta)
             _persist_chat(sub, res)
             reply = res.get("reply") or "(boş yanıt)"
+            tools_used = res.get("tools") or []
+            if tools_used and on_event:
+                on_event({"type": "tools", "role": name,
+                          "tools": tools_used})
             passes.append({"role": name, "reply": reply[:4000],
-                           "used": res.get("used", "")})
+                           "used": res.get("used", ""),
+                           "tools": tools_used})
             ctx += f"\n### {name}\n{reply[:1500]}\n"
         journal.append(
             "agent", f"Ekip görevi: {task[:80]}",
@@ -3985,8 +4000,16 @@ def _run_team(body: TeamIn, on_event=None) -> dict:
     summary = (f"{tag} tamamladı — {len(passes)} rol "
                f"({', '.join(p['role'] for p in passes)}). "
                "Tüm turlar sohbete işlendi; son rolün özeti:\n\n")
+    card = {"title": f"{tag} Özeti", "badge": f"{len(passes)} rol",
+            "rows": [{"k": p["role"],
+                      "v": (p.get("used") or "") +
+                           (f" · araçlar: {', '.join(p['tools'])}"
+                            if p.get("tools") else "")}
+                     for p in passes]}
+    card_json = json.dumps(card, ensure_ascii=False)
     return {"ok": True, "conversation_id": conv_id, "passes": passes,
-            "reply": summary + (passes[-1]["reply"] if passes else ""),
+            "reply": summary + (passes[-1]["reply"] if passes else "")
+            + f"\n\n```uicard\n{card_json}\n```",
             "used": "ekip:" + "+".join(p["role"] for p in passes)}
 
 
