@@ -264,6 +264,11 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             help_text='JSON liste: [{"ad":"Yıldönümü","tarih":"MM-DD"} '
                       'yıllık tekrar eder; "YYYY-MM-DD" tek seferlik. '
                       'Hatırlatmada "ozel:<ad>" olarak kullanılır.'),
+        "weather_city": SettingSpec(
+            "weather_city", type_="str", default="",
+            label="Hava durumu şehri",
+            help_text="Özel gün / hava durumu hatırlatmalarında "
+                      "kullanılır (örn. Istanbul)."),
     },
     "kosullar": {
         "rules": SettingSpec(

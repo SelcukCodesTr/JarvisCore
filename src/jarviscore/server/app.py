@@ -979,6 +979,7 @@ class ReminderIn(BaseModel):
     special: str | None = None
     action: str | None = None      # "video" → medya üretimi tetikler
     prompt: str | None = None      # video promptu (varsayılan: text)
+    weather: bool = False          # günlük hava durumu raporu ekler
     enabled: bool = True
 
 
@@ -1000,6 +1001,9 @@ def add_reminder(body: ReminderIn):
         sched["action"] = body.action
     if body.prompt:
         sched["prompt"] = body.prompt
+    if body.weather or body.type == "weather":
+        sched["type"] = "daily"
+        sched["weather"] = True
     try:
         r = reminders.add(body.text, sched, enabled=body.enabled)
     except ValueError as e:
@@ -1574,6 +1578,47 @@ def _fire_agent_action(rem: dict, sched: dict) -> None:
     threading.Thread(target=_go, daemon=True, name="agent-task").start()
 
 
+_WMO_TR = {0: "açık", 1: "çoğunlukla açık", 2: "parçalı bulutlu",
+           3: "kapalı", 45: "sisli", 48: "kırağılı sis",
+           51: "hafif çisenti", 53: "çisenti", 55: "yoğun çisenti",
+           61: "hafif yağmurlu", 63: "yağmurlu", 65: "şiddetli yağmur",
+           71: "hafif karlı", 73: "karlı", 75: "yoğun karlı",
+           80: "hafif sağanak", 81: "sağanak", 82: "şiddetli sağanak",
+           95: "gök gürültülü", 96: "dolu sağanaklı",
+           99: "şiddetli dolu sağanaklı"}
+
+
+def _weather_now() -> str:
+    """Open-Meteo (anahtarsız) ile takvim.weather_city şehrinin
+    güncel havasını Türkçe özetler."""
+    import urllib.parse
+    import urllib.request
+    city = str(settings.get("takvim", "weather_city", "") or "").strip()
+    if not city:
+        return "(hava durumu için Ayarlar → Takvim → Şehir girin)"
+    geo = "https://geocoding-api.open-meteo.com/v1/search?" + \
+        urllib.parse.urlencode({"name": city, "count": 1,
+                                "language": "tr", "format": "json"})
+    with urllib.request.urlopen(geo, timeout=10) as r:
+        g = json.loads(r.read())
+    res = (g.get("results") or [])
+    if not res:
+        return f"(şehir bulunamadı: {city})"
+    lat, lon = res[0]["latitude"], res[0]["longitude"]
+    fc = "https://api.open-meteo.com/v1/forecast?" + \
+        urllib.parse.urlencode({"latitude": lat, "longitude": lon,
+                                "current": "temperature_2m,"
+                                "apparent_temperature,weather_code,"
+                                "wind_speed_10m",
+                                "timezone": "auto"})
+    with urllib.request.urlopen(fc, timeout=10) as r:
+        cur = json.loads(r.read()).get("current", {})
+    desc = _WMO_TR.get(int(cur.get("weather_code", -1)), "bilinmiyor")
+    return (f"🌡 {cur.get('temperature_2m')}°C (hissedilen "
+            f"{cur.get('apparent_temperature')}°C), {desc}, "
+            f"rüzgar {cur.get('wind_speed_10m')} km/sa — {city}")
+
+
 def _fire_reminder(rem: dict) -> None:
     """Vadesi gelen hatırlatıcıyı ateşler: bildirim + toast + journal."""
     sched = rem.get("schedule") or {}
@@ -1589,7 +1634,14 @@ def _fire_reminder(rem: dict) -> None:
         _fire_chain_action(rem, sched)
         reminders.mark_fired(rem["id"])
         return
-    if sched.get("briefing"):
+    if sched.get("weather"):
+        try:
+            w = _weather_now()
+            body = (rem["text"] + "\n\n" + w) if w else rem["text"]
+        except Exception:
+            body = rem["text"]
+        title = "🌦 " + (sched.get("label") or rem["text"][:60])
+    elif sched.get("briefing"):
         try:
             body = _brief_reply().get("reply", rem["text"])[:800]
             title = "☀️ Günlük Brifing"
