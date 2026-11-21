@@ -1423,6 +1423,28 @@ def reject_actions():
     return {"reply": _reject_pending()}
 
 
+@app.post("/api/pending/{idx}/approve")
+def pending_approve_one(idx: int):
+    """Tek bir bekleyen işlemi onaylayıp çalıştırır."""
+    kw = _pending_pop(idx)
+    if kw is None:
+        raise HTTPException(404, "Bekleyen işlem yok veya süresi doldu")
+    try:
+        line = _exec_pending_kw(kw)
+    except Exception as e:  # noqa: BLE001
+        line = f"⚠ İşlem hatası: {e}"
+    return {"reply": line, "count": len(_pending_tools)}
+
+
+@app.post("/api/pending/{idx}/reject")
+def pending_reject_one(idx: int):
+    """Tek bir bekleyen işlemi reddeder."""
+    kw = _pending_pop(idx)
+    if kw is None:
+        raise HTTPException(404, "Bekleyen işlem yok veya süresi doldu")
+    return {"reply": "İşlem reddedildi.", "count": len(_pending_tools)}
+
+
 def _voice_brief(text: str) -> None:
     """Brifingi Piper TTS ile seslendirip arka planda oynatır."""
     try:
@@ -2097,6 +2119,24 @@ def _split_first_arg(s: str) -> tuple[str, str]:
     return parts[0], parts[1]
 
 
+def _exec_pending_kw(kw: dict) -> str:
+    """Tek bir bekleyen işlemi onaylayıp çalıştırır; özet satırı döner."""
+    if kw.get("kind") == "reminder":
+        try:
+            r = reminders.add(kw["spec"]["text"], kw["spec"]["schedule"])
+            nf = reminders.next_fire(r)
+            when = nf.strftime("%d.%m %H:%M") if nf else "?"
+            return (f"⏰ Hatırlatma kuruldu: \"{r['text'][:80]}\" "
+                    f"— sonraki: {when}")
+        except Exception as e:
+            return f"⚠ Hatırlatma kurulamadı: {e}"
+    body = ToolCallIn(**{**{k: v for k, v in kw.items()
+                            if k not in ("kind", "spec")},
+                         "approved": True})
+    result = _TOOL_MAP[body.tool](tools, body)
+    return _format_tool_result(result)
+
+
 def _approve_pending() -> str:
     """Kuyruktaki tüm bekleyen işlemleri onaylar; özet metin döner."""
     global _pending_tools
@@ -2106,23 +2146,7 @@ def _approve_pending() -> str:
     pending = list(_pending_tools)
     _pending_tools = []
     _pending_save()
-    lines = []
-    for kw in pending:
-        if kw.get("kind") == "reminder":
-            try:
-                r = reminders.add(kw["spec"]["text"], kw["spec"]["schedule"])
-                nf = reminders.next_fire(r)
-                when = nf.strftime("%d.%m %H:%M") if nf else "?"
-                lines.append(f"⏰ Hatırlatma kuruldu: \"{r['text'][:80]}\" "
-                             f"— sonraki: {when}")
-            except Exception as e:
-                lines.append(f"⚠ Hatırlatma kurulamadı: {e}")
-            continue
-        body = ToolCallIn(**{**{k: v for k, v in kw.items()
-                                if k not in ("kind", "spec")},
-                             "approved": True})
-        result = _TOOL_MAP[body.tool](tools, body)
-        lines.append(_format_tool_result(result))
+    lines = [_exec_pending_kw(kw) for kw in pending]
     head = (f"✅ {len(pending)} onaylı işlem:" if len(pending) > 1 else "")
     return head + "\n".join(lines)
 
@@ -2139,17 +2163,29 @@ def _reject_pending() -> str:
             else "İşlem reddedildi.")
 
 
+def _pending_pop(idx: int) -> dict | None:
+    """idx. bekleyen işlemi kuyruktan çıkarır (onay/red için)."""
+    global _pending_tools
+    _pending_prune()
+    if not (0 <= idx < len(_pending_tools)):
+        return None
+    kw = _pending_tools.pop(idx)
+    _pending_save()
+    return kw
+
+
 def _pending_summary() -> list[dict]:
     """UI onay butonları için bekleyen işlemlerin özeti."""
     _pending_prune()
     out = []
-    for kw in _pending_tools:
+    for i, kw in enumerate(_pending_tools):
         if kw.get("kind") == "reminder":
             spec = kw.get("spec") or {}
-            out.append({"kind": "reminder",
+            out.append({"kind": "reminder", "idx": i,
                         "desc": f"⏰ {spec.get('text', '')[:100]}"})
         else:
-            out.append({"kind": "tool", "tool": kw.get("tool"),
+            out.append({"kind": "tool", "idx": i,
+                        "tool": kw.get("tool"),
                         "desc": (kw.get("path") or kw.get("command")
                                  or kw.get("url") or "")[:120]})
     return out

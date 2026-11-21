@@ -4108,7 +4108,34 @@ async function maybePendingBar(bot) {
     for (const it of (p.pending || []).slice(0, 4)) {
       const s = document.createElement("div");
       s.className = "pending-item";
-      s.textContent = it.desc || it.tool || "işlem";
+      s.style.display = "flex"; s.style.alignItems = "center";
+      s.style.gap = "6px";
+      const t = document.createElement("span");
+      t.style.flex = "1"; t.textContent = it.desc || it.tool || "işlem";
+      s.appendChild(t);
+      if (p.count > 1 && it.idx !== undefined) {
+        const mk = (label, fn, title) => {
+          const b = document.createElement("button");
+          b.textContent = label; b.title = title;
+          b.style.cssText = "padding:0 7px;font-size:11px;cursor:pointer" +
+            (label === "✓" ? "border-color:var(--accent);color:var(--accent)" : "");
+          b.onclick = fn; s.appendChild(b);
+        };
+        mk("✓", async () => {
+          const r = await api(`/api/pending/${it.idx}/approve`,
+                              {method: "POST"});
+          bar.remove();
+          if (r.count > 0) maybePendingBar(bot);
+          else addMsg("✅ " + (r.reply || "Onaylandı."), "bot");
+        }, "Bu işlemi onayla");
+        mk("✕", async () => {
+          const r = await api(`/api/pending/${it.idx}/reject`,
+                              {method: "POST"});
+          bar.remove();
+          if (r.count > 0) maybePendingBar(bot);
+          else addMsg("❌ " + (r.reply || "Reddedildi."), "bot");
+        }, "Bu işlemi reddet");
+      }
       bar.appendChild(s);
     }
     const row = document.createElement("div");
