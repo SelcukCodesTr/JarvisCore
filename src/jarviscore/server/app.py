@@ -116,6 +116,7 @@ reminders = ReminderStore(DATA / "reminders.json")
 from jarviscore.core import watchfolders as _watchfolders
 from jarviscore.core import loadwatch as _loadwatch
 from jarviscore.core import clipboard as _clipboard
+from jarviscore.core import botbridge as _bots
 _BOOT_TS = time.time()          # bu oturumun başlangıcı (uptime)
 _LOC_CACHE: dict[str, Any] = {"ts": 0.0, "count": 0}
 _TESTS_CACHE: dict[str, Any] = {"ts": 0.0, "stats": {}}
@@ -1044,6 +1045,104 @@ def clipboard_history(limit: int = 20):
 @app.post("/api/clipboard/clear")
 def clipboard_clear():
     return {"ok": True, "cleared": _clipboard.clear()}
+
+
+# ---------- bot köprüsü (Telegram webhook) ----------
+
+class BotIn(BaseModel):
+    name: str = "bot"
+    token: str
+    chat_id: str
+
+
+def _tg_send(token: str, chat_id: str, text: str) -> bool:
+    """Telegram Bot API sendMessage — token path'te, secret loglanmaz."""
+    import urllib.request
+    try:
+        body = json.dumps({"chat_id": chat_id, "text": text[:4000],
+                           "disable_web_page_preview": True}).encode()
+        req = urllib.request.Request(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            data=body, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+@app.get("/api/bots")
+def bots_list():
+    return {"bots": _bots.list_bots()}
+
+
+@app.post("/api/bots")
+def bots_add(body: BotIn):
+    res = _bots.add(body.name, body.token, body.chat_id)
+    if not res.get("ok"):
+        raise HTTPException(400, res.get("error"))
+    journal.append("system", f"Bot kaydedildi: {res['bot']['name']}",
+                   data={"bot_id": res["bot"]["id"]})
+    return res
+
+
+@app.delete("/api/bots/{bot_id}")
+def bots_remove(bot_id: str):
+    if not _bots.remove(bot_id):
+        raise HTTPException(404, "Bot kaydı yok")
+    return {"ok": True}
+
+
+@app.post("/api/bots/{bot_id}/toggle")
+def bots_toggle(bot_id: str, enabled: bool = True):
+    if not _bots.set_enabled(bot_id, enabled):
+        raise HTTPException(404, "Bot kaydı yok")
+    return {"ok": True}
+
+
+@app.post("/api/bots/{bot_id}/test")
+def bots_test(bot_id: str):
+    """Kayıtlı chat_id'ye test mesajı gönderir."""
+    for b in _bots._load():
+        if b["id"] == bot_id:
+            ok = _tg_send(b["token"], b["chat_id"],
+                          "✅ Jarvis bot köprüsü çalışıyor.")
+            return {"ok": ok}
+    raise HTTPException(404, "Bot kaydı yok")
+
+
+@app.post("/api/bot/{token}/update")
+def bot_update(token: str, body: dict):
+    """Telegram webhook ucu — token URL'de sır gibi davranılır.
+
+    Hemen 200 döner; sohbet işçi thread'de koşar, cevap Bot API ile
+    chat_id'ye geri gönderilir. Yalnızca kayıtlı+enabled bot ve
+    eşleşen chat_id kabul edilir.
+    """
+    bot = _bots.by_token(token)
+    upd = _bots.parse_update(body)
+    if not bot or not bot.get("enabled") or not upd:
+        return {"ok": True}
+    if upd["chat_id"] != bot.get("chat_id"):
+        return {"ok": True}   # yabancı chat — sessizce yut
+
+    def worker():
+        try:
+            body_in = ChatIn(message=upd["text"],
+                             conversation_id=bot.get("conversation_id"))
+            res = _persist_chat(body_in, _chat_impl(body_in))
+            cid = res.get("conversation_id")
+            if cid:
+                _bots.set_conversation(bot["id"], cid)
+            reply = res.get("reply") or "(yanıt yok)"
+            _tg_send(token, upd["chat_id"], reply)
+            journal.append("bot", f"Bot mesajı: {upd['text'][:80]}",
+                           data={"bot": bot["name"]})
+        except Exception as e:  # noqa: BLE001
+            journal.append("bot", f"Bot işçisi hatası: {e}",
+                           data={"bot": bot.get("name")})
+
+    threading.Thread(target=worker, daemon=True).start()
+    return {"ok": True}
 
 
 @app.get("/api/watch")

@@ -1,0 +1,113 @@
+"""Bot köprüsü — Telegram webhook mesajlarını sohbet hattına bağlar.
+
+Kayıtlar `data/bots.json`'da tutulur: {id, name, token, chat_id,
+enabled, created}. Token path'te taşınır (`/api/bot/<token>/update`)
+— Telegram webhook URL'si bu şekilde kurulur. Mesaj yalnızca
+kayıtlı chat_id'den kabul edilir (başkası yazarsa yok sayılır).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+DATA_PATH = Path(__file__).resolve().parents[3] / "data" / "bots.json"
+
+_store: list[dict[str, Any]] | None = None
+
+
+def _load() -> list[dict[str, Any]]:
+    global _store
+    if _store is None:
+        try:
+            _store = json.loads(DATA_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            _store = []
+    return _store
+
+
+def _save() -> None:
+    try:
+        DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
+        DATA_PATH.write_text(json.dumps(_store, ensure_ascii=False,
+                                        indent=1), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def add(name: str, token: str, chat_id: str | int) -> dict[str, Any]:
+    """Yeni bot kaydı — token: `123456:ABC...` (Telegram BotFather)."""
+    token = (token or "").strip()
+    if not token or ":" not in token:
+        return {"ok": False, "error": "Geçersiz token biçimi "
+                "(örn. 123456:ABC-DEF...)"}
+    if any(b["token"] == token for b in _load()):
+        return {"ok": False, "error": "Bu token zaten kayıtlı"}
+    rec = {"id": uuid.uuid4().hex[:10], "name": name.strip() or "bot",
+           "token": token, "chat_id": str(chat_id).strip(),
+           "enabled": True, "created": time.time()}
+    _load().append(rec)
+    _save()
+    return {"ok": True, "bot": public(rec)}
+
+
+def remove(bot_id: str) -> bool:
+    global _store
+    bots = _load()
+    n = len(bots)
+    _store = [b for b in bots if b["id"] != bot_id]
+    if len(_store) != n:
+        _save()
+        return True
+    return False
+
+
+def set_enabled(bot_id: str, enabled: bool) -> bool:
+    for b in _load():
+        if b["id"] == bot_id:
+            b["enabled"] = bool(enabled)
+            _save()
+            return True
+    return False
+
+
+def set_conversation(bot_id: str, conv_id: str | None) -> None:
+    for b in _load():
+        if b["id"] == bot_id:
+            b["conversation_id"] = conv_id
+            _save()
+            return
+
+
+def public(b: dict[str, Any]) -> dict[str, Any]:
+    """Token'ı listelemede maskele — sadece son 6 karakter."""
+    t = b.get("token", "")
+    return {**b, "token": ("…" + t[-6:]) if len(t) > 6 else "…"}
+
+
+def list_bots() -> list[dict[str, Any]]:
+    return [public(b) for b in _load()]
+
+
+def by_token(token: str) -> dict[str, Any] | None:
+    for b in _load():
+        if b.get("token") == token:
+            return b
+    return None
+
+
+def parse_update(body: dict[str, Any]) -> dict[str, Any] | None:
+    """Telegram Update JSON → {bot_token, chat_id, text} veya None.
+
+    Yalnızca metin mesajları; /start, fotoğraf vb. elenir.
+    """
+    msg = (body or {}).get("message") or {}
+    text = (msg.get("text") or "").strip()
+    chat = msg.get("chat") or {}
+    chat_id = chat.get("id")
+    if not text or chat_id is None:
+        return None
+    return {"chat_id": str(chat_id), "text": text[:4000]}
