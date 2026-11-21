@@ -60,12 +60,25 @@ def main() -> None:
             print("Sunucu başlatılamadı.", file=sys.stderr)
             sys.exit(1)
 
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import QApplication
     from jarviscore.qtapp.main_window import MainWindow
 
     app = QApplication(sys.argv)
     app.setApplicationName("JarvisCore")
     app.setOrganizationName("JarvisCore")
+
+    # Tek örnek kilidi — ikinci başlatma ilk pencereyi öne getirir
+    sock = QLocalSocket()
+    sock.connectToServer("JarvisCore-singleton")
+    if sock.waitForConnected(300):
+        sock.disconnectFromServer()
+        print("JarvisCore zaten çalışıyor.", file=sys.stderr)
+        sys.exit(0)
+    server = QLocalServer()
+    QLocalServer.removeServer("JarvisCore-singleton")  # bayat soket kalırsa
+    server.listen("JarvisCore-singleton")
+
     win = MainWindow()
     win.show()
     sys.exit(app.exec())
