@@ -905,6 +905,9 @@ def status():
                               else []),
             "embed": embedder.status(),
             "embedded_msgs": archive.embedded_count(),
+            "gpu": {"busy": _loadwatch.is_busy(),
+                    "util": _loadwatch.status().get("util"),
+                    "temp_c": _loadwatch.status().get("temp_c")},
         },
         "finance_block": "aktif — istisnasız",
     }
@@ -1018,6 +1021,17 @@ class WatchIn(BaseModel):
     path: str
     pattern: str = "*"
     recursive: bool = True
+
+
+@app.get("/api/gpu")
+def gpu_status():
+    """GPU yük/gözlem durumu — auto-pause kararı + sıcaklık/geçmiş."""
+    st = _loadwatch.status()
+    return {"busy": st.get("busy"), "util": st.get("util"),
+            "mem_used": st.get("mem_used"), "mem_total": st.get("mem_total"),
+            "temp_c": st.get("temp_c"), "power_w": st.get("power_w"),
+            "ts": st.get("ts"), "error": st.get("error"),
+            "history": _loadwatch.history(60)}
 
 
 @app.get("/api/clipboard")

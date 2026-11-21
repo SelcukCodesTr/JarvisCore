@@ -36,3 +36,22 @@ def test_sample_failure_not_busy(monkeypatch):
     monkeypatch.setattr(lw, "sample", lambda: None)
     st = lw.update()
     assert st["busy"] is False and st["error"]
+
+
+def test_history_records(monkeypatch):
+    monkeypatch.setattr(lw, "sample",
+                        lambda: {"util": 10, "mem_used": 1,
+                                 "mem_total": 12000, "temp_c": 40,
+                                 "power_w": 25.0})
+    lw.update()
+    h = lw.history(10)
+    assert h and h[-1]["util"] == 10 and h[-1]["temp_c"] == 40
+
+
+def test_sample_parses_temp_power(monkeypatch):
+    class P:
+        returncode = 0
+        stdout = "63, 872, 12288, 55, 30.5\n"
+    monkeypatch.setattr(lw.subprocess, "run", lambda *a, **k: P())
+    s = lw.sample()
+    assert s["util"] == 63 and s["temp_c"] == 55 and s["power_w"] == 30.5
