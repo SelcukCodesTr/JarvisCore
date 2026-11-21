@@ -6,6 +6,7 @@ yazılır. Çalıştırma: `uvicorn jarviscore.server.app:app --port 8765`
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import queue
@@ -2508,6 +2509,17 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
                 .endswith((".html", ".htm"))):
             reply["artifacts"] = [{"type": "preview",
                                    "path": result.data["path"]}]
+        # Doğrulama kancası: .py yazımı sonrası AST sözdizimi kontrolü
+        if (result.ok and tool in ("write_file", "edit_file",
+                                   "multi_edit", "apply_patch")
+                and str(result.data.get("path", "")).lower()
+                .endswith(".py")):
+            verr = _verify_python(result.data.get("path", ""))
+            if verr:
+                reply_txt += (f"\n\n⚠ **Sözdizimi hatası:** {verr}\n"
+                              "Dosya yazıldı ama Python parse edilemiyor — "
+                              "düzeltmeyi öneririm.")
+                reply["reply"] = reply_txt
         return reply
 
     return {"reply": f"Anlaşılan eylem desteklenmiyor: {tool}",
@@ -2602,6 +2614,22 @@ def _format_tool_result_raw(result) -> str:
                 + (f"\n\nEtkin elementler ({len(els)}):\n{el_txt}"
                    if els else ""))
     return "Tamam."
+
+
+def _verify_python(path: str) -> str | None:
+    """Doğrulama kancası — .py dosyasını AST ile parse eder.
+
+    Sözdizimi hatası varsa kısa açıklama döner, yoksa None.
+    Çalıştırma yok — salt statik kontrol.
+    """
+    try:
+        src = Path(path).read_text(encoding="utf-8", errors="replace")
+        ast.parse(src)
+        return None
+    except SyntaxError as e:
+        return f"satır {e.lineno}: {e.msg}"
+    except OSError:
+        return None
 
 
 def _format_tool_result(result) -> str:
