@@ -2453,7 +2453,7 @@ def _sources_from_result(result) -> list[dict]:
     return []
 
 
-def _format_tool_result(result) -> str:
+def _format_tool_result_raw(result) -> str:
     d = result.data
     if d.get("pending_approval"):
         return (f"⚠ Onay gerekiyor ({d.get('risk', '?')} risk"
@@ -2524,6 +2524,12 @@ def _format_tool_result(result) -> str:
                 + (f"\n\nEtkin elementler ({len(els)}):\n{el_txt}"
                    if els else ""))
     return "Tamam."
+
+
+def _format_tool_result(result) -> str:
+    """Araç sonucunu metne çevirir + secret kalıplarını maskeler."""
+    from jarviscore.core.redact import mask
+    return mask(_format_tool_result_raw(result))
 
 
 def _route_model(message: str, has_image: bool = False):

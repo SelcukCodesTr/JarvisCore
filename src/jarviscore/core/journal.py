@@ -40,8 +40,10 @@ class Journal:
 
     def append(self, kind: str, summary: str = "", *,
                actor: str = "jarviscore", data: dict[str, Any] | None = None) -> JournalEntry:
+        from jarviscore.core.redact import mask, mask_obj
         entry = JournalEntry(ts=time.time(), kind=kind, actor=actor,
-                             summary=summary, data=data or {})
+                             summary=mask(summary),
+                             data=mask_obj(data or {}))
         line = json.dumps(entry.to_dict(), ensure_ascii=False)
         with self._lock:
             with self.path.open("a", encoding="utf-8") as f:
