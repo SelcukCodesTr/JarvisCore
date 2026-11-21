@@ -3874,6 +3874,31 @@ async function send() {
   pendingImage = null;
   $("#pending-img").classList.remove("show");
   $("#attach").textContent = "📎";
+  const teamM = text.match(/^\/ekip\s+([\s\S]+)/i);
+  if (teamM) {
+    const bot = addMsg("", "bot");
+    const node = bot.firstChild;
+    node.textContent = "👥 Ekip çalışıyor — Mimar → Uygulayıcı → Eleştirmen…";
+    try {
+      const r = await api("/api/team", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({task: teamM[1],
+          project_id: $("#project-select").value || null,
+          conversation_id: activeConvId || null})});
+      const txt = r.reply || "(boş yanıt)";
+      bot.dataset.full = txt;
+      node.textContent = txt;
+      if (r.conversation_id && !activeConvId) {
+        activeConvId = r.conversation_id;
+        renderSohbetler?.();
+      }
+      if (stickBottom) messages.scrollTop = messages.scrollHeight;
+    } catch (e) {
+      node.textContent = "Ekip hatası: " + e;
+    }
+    refreshStatus();
+    return;
+  }
   const mode = $("#mode-select").value;
   startActivityWatch();
   const payload = {message: text || "Bu görselde ne var?",

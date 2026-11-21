@@ -150,3 +150,26 @@ class TestBench:
         assert r.status_code == 200
         res = r.json()["results"][0]
         assert res["ok"] is False and "error" in res
+
+
+class TestTeam:
+    def test_team_runs_roles_sequentially(self, client):
+        r = client.post("/api/team", json={"task": "merhaba nasilsin"})
+        assert r.status_code == 200
+        res = r.json()
+        assert res["ok"] is True
+        assert res["conversation_id"]
+        assert [p["role"] for p in res["passes"]] == [
+            "Mimar", "Uygulayıcı", "Eleştirmen"]
+        assert all(p["reply"] for p in res["passes"])
+
+    def test_team_rejects_empty_task(self, client):
+        r = client.post("/api/team", json={"task": "   "})
+        assert r.status_code == 400
+
+    def test_team_role_filter(self, client):
+        r = client.post("/api/team", json={
+            "task": "selam", "roles": ["mimar", "eleştirmen"]})
+        assert r.status_code == 200
+        assert [p["role"] for p in r.json()["passes"]] == [
+            "Mimar", "Eleştirmen"]

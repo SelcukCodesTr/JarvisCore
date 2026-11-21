@@ -3800,6 +3800,73 @@ def chat_stream(body: ChatIn):
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 
+class TeamIn(BaseModel):
+    task: str
+    project_id: str | None = None
+    conversation_id: str | None = None
+    roles: list[str] | None = None      # opsiyonel rol filtresi
+
+
+TEAM_ROLES = [
+    ("Mimar", "Görevi analiz et; dosya/dizin ve adım planını net çıkar. "
+     "Bu turda yalnızca plan üret, uygulama yapma."),
+    ("Uygulayıcı", "Mimarın planını uygula: dosya yaz/düzenle, araçları "
+     "kullan, gerekiyorsa komut çalıştır. Sonucu kısa özetle."),
+    ("Eleştirmen", "Uygulayıcının çıktısını eleştir: hata, eksik, risk ve "
+     "iyileştirme önerilerini belirt; kritik düzeltmeleri uygula ve "
+     "kullanıcıya net final özet ver."),
+]
+
+
+@app.post("/api/team")
+def team(body: TeamIn):
+    """Çok-ajanlı sıralı işbirliği (swarm-lite): her rol aynı sohbet
+    içinde sırayla bir tam ajan turu çalıştırır; çıktılar birikimli
+    bağlam olur. Tek model, sıralı — RAM dostu."""
+    task = (body.task or "").strip()
+    if not task:
+        raise HTTPException(400, "task gerekli")
+    roles = list(TEAM_ROLES)
+    if body.roles:
+        allowed = {n.lower(): (n, d) for n, d in TEAM_ROLES}
+        picked = [allowed[x.strip().lower()] for x in body.roles
+                  if x.strip().lower() in allowed]
+        if picked:
+            roles = picked[:4]
+    conv_id = body.conversation_id or _resolve_conv_id(
+        ChatIn(message=task, project_id=body.project_id))
+    passes: list[dict] = []
+    ctx = ""
+    tok = _req_mode_token(ChatIn(message=task, project_id=body.project_id))
+    try:
+        for i, (name, directive) in enumerate(roles):
+            prev = (f"\n\nÖnceki rollerin çıktıları:\n{ctx[-4000:]}"
+                    if ctx else "")
+            msg = (f"[EKİP TURU {i + 1}/{len(roles)} — {name}]\n"
+                   f"{directive}\n\nOrtak görev:\n{task}{prev}")
+            sub = ChatIn(message=msg, project_id=body.project_id,
+                         conversation_id=conv_id)
+            res = _chat_impl(sub)
+            _persist_chat(sub, res)
+            reply = res.get("reply") or "(boş yanıt)"
+            passes.append({"role": name, "reply": reply[:4000],
+                           "used": res.get("used", "")})
+            ctx += f"\n### {name}\n{reply[:1500]}\n"
+        journal.append(
+            "agent", f"Ekip görevi: {task[:80]}",
+            data={"roles": [p["role"] for p in passes],
+                  "conversation_id": conv_id})
+    finally:
+        if tok is not None:
+            _tools_mod.REQUEST_MODE.reset(tok)
+    summary = (f"✅ Ekip tamamladı — {len(passes)} rol "
+               f"({', '.join(p['role'] for p in passes)}). "
+               "Tüm turlar sohbete işlendi; son rolün özeti:\n\n")
+    return {"ok": True, "conversation_id": conv_id, "passes": passes,
+            "reply": summary + (passes[-1]["reply"] if passes else ""),
+            "used": "ekip:" + "+".join(p["role"] for p in passes)}
+
+
 def _rule_reply(message: str, ctx: str) -> str:
     """Model yokken çalışan kural tabanlı asistan — politika farkında."""
     low = message.lower()
