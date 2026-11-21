@@ -1593,8 +1593,14 @@ async function renderDurum() {
         <canvas id="dur-24h" width="300" height="64" style="width:100%"
           title="Saatlik günlük kayıt sayısı"></canvas>
         <small id="dur-24h-n" style="color:var(--text-dim)"></small>
+      </div>
+      <div class="panel-section"><h3>GPU yükü — son örnekler</h3>
+        <canvas id="dur-gpu" width="300" height="72" style="width:100%"
+          title="nvidia-smi util% geçmişi (30sn örnek)"></canvas>
+        <small id="dur-gpu-n" style="color:var(--text-dim)"></small>
       </div>`;
     draw24h();
+    drawGpuHist();
   } catch (e) { p.innerHTML = "Durum alınamadı: " + e; }
 }
 
@@ -1640,6 +1646,42 @@ async function draw24h() {
       ` ${total} kayıt` + (secs ? ` · <span style="color:#e06c75">${secs} güvenlik</span>` : "") +
       ` · <span style="color:#e0a050">■</span>politika <span style="color:#6ea8fe">■</span>diğer` +
       ` · sol=24s önce`;
+  } catch (e) {}
+}
+
+async function drawGpuHist() {
+  const cv = $("#dur-gpu");
+  if (!cv) return;
+  try {
+    const g = await api("/api/gpu");
+    const hist = (g.history || []).filter(p => p.util != null);
+    const ctx = cv.getContext("2d");
+    const w = cv.width, h = cv.height;
+    ctx.clearRect(0, 0, w, h);
+    if (!hist.length) {
+      $("#dur-gpu-n").textContent = "örnek yok — izleyici 30sn'de bir dolar";
+      return;
+    }
+    const util = hist.map(p => p.util);
+    const busyN = util.filter(u => u >= 85).length;
+    ctx.strokeStyle = "#6ea8fe"; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    util.forEach((u, i) => {
+      const x = (i / Math.max(util.length - 1, 1)) * (w - 4) + 2;
+      const y = h - 4 - (u / 100) * (h - 10);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.stroke();
+    // %85 auto-pause eşiği
+    const ty = h - 4 - 0.85 * (h - 10);
+    ctx.strokeStyle = "rgba(224,96,117,.5)"; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(0, ty); ctx.lineTo(w, ty); ctx.stroke();
+    ctx.setLineDash([]);
+    const last = hist[hist.length - 1];
+    $("#dur-gpu-n").innerHTML =
+      ` son: %${last.util} · ${last.temp_c ?? "?"}°C · ` +
+      `${g.busy ? '<span style="color:#e06c75">⏸ meşgul</span>' : "boşta"}` +
+      (busyN ? ` · <span style="color:#e0a050">${busyN} örnek eşik üstü</span>` : "");
   } catch (e) {}
 }
 
