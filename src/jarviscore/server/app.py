@@ -2404,9 +2404,60 @@ def _rule_reply(message: str, ctx: str) -> str:
 
 # ---------- projeler ----------
 
+def _projects_health() -> dict[str, dict]:
+    """Proje sağlık skoru — journal aktivitesi + görev tamamlama +
+    hata oranından 0-100 puan. Tek taramada tüm projeler için."""
+    week_ago = time.time() - 7 * 86400
+    stats: dict[str, dict] = {}
+    for e in journal.tail(30000):
+        pid = (e.get("data") or {}).get("project_id")
+        if not pid:
+            continue
+        s = stats.setdefault(pid, {"events": 0, "recent": 0,
+                                   "errors": 0, "files": 0})
+        s["events"] += 1
+        if e.get("ts", 0) > week_ago:
+            s["recent"] += 1
+        summary = str(e.get("summary", "")).lower()
+        if "hata" in summary or "başarısız" in summary \
+                or "reddedildi" in summary:
+            s["errors"] += 1
+        if e.get("kind") == "file_change":
+            s["files"] += 1
+
+    out = {}
+    for p in workspaces.list_projects():
+        pid = p["id"]
+        s = stats.get(pid, {"events": 0, "recent": 0, "errors": 0,
+                            "files": 0})
+        tasks = workspaces.list_tasks(pid)
+        done = sum(1 for t in tasks
+                   if t.get("status") in ("done", "completed", "tamam"))
+        total = len(tasks)
+
+        score = 50
+        score += min(30, s["recent"] // 2)          # haftalık aktivite
+        score += min(10, s["files"] // 10)          # dosya üretimi
+        if total:
+            score += round(10 * done / total)        # görev tamamlama
+        score -= min(30, s["errors"] * 5)            # hata cezası
+        score = max(0, min(100, score))
+        level = ("iyi" if score >= 70 else
+                 "orta" if score >= 40 else "dikkat")
+        out[pid] = {"score": score, "level": level,
+                    "activity_7d": s["recent"], "files": s["files"],
+                    "errors": s["errors"],
+                    "tasks_done": done, "tasks_total": total}
+    return out
+
+
 @app.get("/api/projects")
 def list_projects():
-    return {"projects": workspaces.list_projects()}
+    health = _projects_health()
+    projs = workspaces.list_projects()
+    for p in projs:
+        p["health"] = health.get(p["id"])
+    return {"projects": projs}
 
 
 def _create_project(name: str, root_path: str, description: str = "") -> dict:

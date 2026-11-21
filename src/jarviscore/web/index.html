@@ -1321,11 +1321,15 @@ async function renderProjeler() {
                     (a.updated_at || a.created_at || 0));
   const list = vis.length ? vis.map(pr => {
     const ntask = (pr.tasks || []).length;
+    const h = pr.health;
+    const hcol = h ? (h.score >= 70 ? "var(--ok,#4caf50)" : h.score >= 40 ? "var(--accent-warm,#ff9800)" : "var(--danger,#f44336)") : "";
     const dot = pr.color
       ? `<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${escapeHtml(pr.color)};margin-right:6px"></span>` : "";
+    const hbadge = h ? ` <span title="Sağlık: ${h.score}/100 — ${h.level} · 7g aktivite:${h.activity_7d} · dosya:${h.files} · hata:${h.errors} · görev:${h.tasks_done}/${h.tasks_total}"
+      style="font-size:10px;color:${hcol};border:1px solid ${hcol};border-radius:8px;padding:0 5px;margin-left:4px">${h.score}</span>` : "";
     return `<div class="proj-item" data-id="${pr.id}">
        <span style="flex:1;display:flex;align-items:center;gap:2px;min-width:0">
-         ${dot}${pr.archived ? "🗄 " : ""}${pr.name}</span>
+         ${dot}${pr.archived ? "🗄 " : ""}${pr.name}${hbadge}</span>
        <small>${escapeHtml(pr.root_path || "")}${ntask ? ` · ${ntask} görev` : ""}</small>
        <span style="display:flex;gap:2px">
          <button class="pj-arch" data-id="${pr.id}" title="${pr.archived ? "Arşivden çıkar" : "Arşivle"}"
