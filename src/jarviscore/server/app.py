@@ -2801,10 +2801,10 @@ def _route_model(message: str, has_image: bool = False):
                                      -(m.size_bytes or 0)))
 
 
-def _escalation_target(active):
-    """Başarısız hızlı model için derin profil yedeği seçer.
+def _escalation_candidates(active):
+    """Başarısız hızlı model için derin profil yedekleri — büyükten küçüğe.
 
-    'derin' profilli, aktif olmayan en büyük GGUF model; yoksa None.
+    'derin' profilliler önce; profil yoksa tüm GGUF'lar boyuta göre.
     """
     cands = [m for m in models.all(enabled_only=True)
              if m.backend == "gguf" and m.id != active.id
@@ -2813,10 +2813,29 @@ def _escalation_target(active):
         # derin profil yoksa en azından farklı/büyük bir model dene
         cands = [m for m in models.all(enabled_only=True)
                  if m.backend == "gguf" and m.id != active.id]
-    if not cands:
-        return None
-    return max(cands, key=lambda m: (m.profile == "derin",
-                                     m.size_bytes or 0))
+    return sorted(cands, key=lambda m: (m.profile == "derin",
+                                        m.size_bytes or 0),
+                  reverse=True)
+
+
+def _escalation_target(active):
+    """Preflight'tan geçen ilk eskalasyon adayı; yoksa None."""
+    for cand in _escalation_candidates(active):
+        try:
+            _la = _load_args(cand.path)
+            pre = llm._preflight(cand.path, _la["ctx_size"],
+                                 _la["n_gpu_layers"])
+        except Exception:
+            continue
+        if pre.get("ok"):
+            return cand
+        journal.append(
+            "model",
+            f"Eskalosyon adayı belleğe sığmadı: {cand.name}",
+            data={"need_mb": pre.get("need_mb"),
+                  "avail_mb": ((pre.get("ram_free_mb") or 0)
+                               + (pre.get("vram_free_mb") or 0))})
+    return None
 
 
 def _est_tokens(messages: list[dict]) -> int:
