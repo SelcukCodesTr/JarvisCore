@@ -14,6 +14,7 @@ vermez, yalnızca niyeti çevirir.
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -652,6 +653,18 @@ def model_messages(user_text: str, history: list[dict[str, str]] | None = None,
         sys += ("\n\nÇALIŞMA ZAMANI BAĞLAMI (gerçek durum — 'model kim', "
                 "'yetkilerin', 'sistem durumu' sorularını BUNA göre "
                 "cevapla, uydurma):\n" + runtime_context)
+    home = Path.home()
+    aliases = {
+        "masaüstü/desktop": home / "Desktop",
+        "belgelerim/documents": home / "Documents",
+        "downloads/indirilenler": home / "Downloads",
+        "resimler/pictures": home / "Pictures",
+    }
+    alias_txt = ", ".join(f"'{k}' → `{v}`" for k, v in aliases.items())
+    sys += ("\n\nYOL REHBERİ: Kullanıcı 'masaüstü', 'belgelerim' gibi "
+            "konum söylerse MUTLAKA tam yolu kullan — göreli isim "
+            "verme. Bilinen konumlar: " + alias_txt +
+            ". Proje dışı yere yazarken path'e tam adresi yaz.")
     msgs = [{"role": "system", "content": sys}]
     for h in (history or [])[-10:]:
         msgs.append({"role": h["role"], "content": h["content"]})
