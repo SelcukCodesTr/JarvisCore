@@ -294,6 +294,49 @@ class LlamaCppServer:
             "idle_unload_seconds": self.idle_unload_seconds,
         }
 
+    def foreign_llama_servers(self) -> list[dict[str, Any]]:
+        """Bizim başlatmadığımız llama-server süreçlerini listeler.
+
+        Port 8085 dışındaki (veya port'suz) llama süreçleri RAM/VRAM
+        yiyebilir — bugünkü 64K ctx'li orphan faciası gibi. Yalnızca
+        tespit; öldürme kararı kullanıcıya/a policy'ye bırakılır.
+        """
+        out: list[dict[str, Any]] = []
+        # PowerShell sorgusu ~yüzlerce ms — 60sn cache'le
+        now = time.time()
+        cached = getattr(self, "_foreign_cache", None)
+        if cached and now - cached[0] < 60:
+            return list(cached[1])
+        try:
+            ps = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 "Get-CimInstance Win32_Process -Filter \"Name like 'llama%'\" | "
+                 "ForEach-Object { $p = Get-Process -Id $_.ProcessId "
+                 "-ErrorAction SilentlyContinue; [pscustomobject]@{"
+                 "ProcessId=$_.ProcessId; CommandLine=$_.CommandLine; "
+                 "MemMB=[math]::Round(($p.WorkingSet64)/1MB)} } | "
+                 "ConvertTo-Json -Compress"],
+                capture_output=True, text=True, timeout=15,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            data = json.loads(ps.stdout or "[]")
+            if isinstance(data, dict):
+                data = [data]
+            my_pid = self._proc.pid if self._proc else None
+            for p in data or []:
+                pid = p.get("ProcessId")
+                if pid == my_pid:
+                    continue
+                cl = p.get("CommandLine") or ""
+                m = re.search(r"(?:--port|-p)\s+(\d+)", cl)
+                out.append({"pid": pid,
+                            "port": int(m.group(1)) if m else None,
+                            "mem_mb": p.get("MemMB"),
+                            "cmd": cl[:220]})
+        except Exception:
+            pass
+        self._foreign_cache = (now, list(out))
+        return out
+
     def _ensure_idle_watcher(self) -> None:
         if self._idle_thread is not None:
             return

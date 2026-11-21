@@ -825,6 +825,11 @@ def status():
             "ram_free_mb": getattr(llm, "_free_ram_mb", lambda: None)(),
             "vram_free_mb": getattr(llm, "_free_vram_mb", lambda: None)(),
             "llama_managed": llm.status().get("managed"),
+            # Bizim başlatmadığımız llama-server'lar — RAM/VRAM yiyen
+            # orphan süreçleri görünür kılar (tespit, otomatik öldürme yok)
+            "foreign_llama": (llm.foreign_llama_servers()
+                              if hasattr(llm, "foreign_llama_servers")
+                              else []),
         },
         "finance_block": "aktif — istisnasız",
     }
