@@ -3639,6 +3639,27 @@ def _chat_impl(body: ChatIn, on_delta=None):
         if p and p not in img_paths:
             img_paths.append(p)
     img_paths = img_paths[:4]
+    # Doğal dil video analizi: "...video.mp4 analiz et" → kareleri otomatik
+    # çıkarıp son kullanıcı mesajına vision girdisi olarak ekle.
+    if len(img_paths) < 4:
+        vp = _video_intent_path(body.message)
+        if vp is not None:
+            frames = _extract_video_frames(vp, count=4)
+            if frames:
+                img_paths = (img_paths + [str(f) for f in frames])[:4]
+                note = (f"[Otomatik video analizi] '{vp.name}' "
+                        f"videosundan {len(frames)} kare çıkarıldı — "
+                        "kareleri analiz edip videoyu özetle.")
+                for m in reversed(messages):
+                    if m.get("role") == "user":
+                        m["content"] = note + "\n\n" + str(
+                            m.get("content") or "")
+                        break
+                else:
+                    messages.append({"role": "user", "content": note})
+                journal.append("media",
+                               f"Video intent: {vp.name} → {len(frames)} kare",
+                               data={"path": str(vp)})
     if img_paths:
         import base64
         parts = []
@@ -5258,6 +5279,58 @@ class VideoFramesIn(BaseModel):
     count: int = 4
 
 
+def _extract_video_frames(src: Path, count: int = 4) -> list[Path]:
+    """Video'dan eşit aralıklı kareler çıkarır (ffmpeg). Boş liste = hata."""
+    ff = _ffmpeg_exe()
+    if not ff:
+        return []
+    dur = _probe_duration(ff, src)
+    fps = (count / dur) if dur and dur > 0 else 0.5
+    fps = max(0.01, min(2.0, fps))
+    tag = hashlib.sha1(str(src).encode()).hexdigest()[:10]
+    out_dir = DATA / "video_frames" / tag
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("f*.jpg"):
+        old.unlink(missing_ok=True)
+    import subprocess as _sp
+    cmd = [ff, "-y", "-i", str(src), "-vf",
+           f"fps={fps:.4f},scale=768:-2", "-frames:v", str(count),
+           str(out_dir / "f%02d.jpg")]
+    try:
+        r = _sp.run(cmd, capture_output=True, timeout=180)
+    except _sp.TimeoutExpired:
+        return []
+    frames = sorted(out_dir.glob("f*.jpg"))
+    if not frames:
+        return []
+    journal.append("media", f"Video kareleri: {src.name} → {len(frames)}",
+                   data={"path": str(src), "frames": len(frames)})
+    return frames
+
+
+_VIDEO_EXTS = (".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".wmv")
+_VIDEO_INTENT_KEYS = ("analiz", "incele", "izle", "çözümle", "cozümle",
+                      "özetle", "ozetle", "ne anlat", "neyi göster",
+                      "video", "kare")
+
+
+def _video_intent_path(message: str) -> Path | None:
+    """'X.mp4 analiz et' gibi mesajlardan var olan video yolunu bulur."""
+    low = message.lower()
+    if not any(k in low for k in _VIDEO_INTENT_KEYS):
+        return None
+    pats = [r'"([^"]+\.(?:' + "|".join(e[1:] for e in _VIDEO_EXTS) + r'))"',
+            r"'([^']+\.(?:" + "|".join(e[1:] for e in _VIDEO_EXTS) + r"))'",
+            r"([A-Za-z]:[\\/][^\s\"']+\.(?:"
+            + "|".join(e[1:] for e in _VIDEO_EXTS) + r"))"]
+    for pat in pats:
+        for m in re.finditer(pat, message, re.IGNORECASE):
+            p = Path(m.group(1).rstrip(".,;:)"))
+            if p.is_file():
+                return p
+    return None
+
+
 @app.post("/api/media/video_frames")
 def media_video_frames(body: VideoFramesIn):
     """Video dosyasından eşit aralıklı kareler çıkarır — kareler
@@ -5277,29 +5350,10 @@ def media_video_frames(body: VideoFramesIn):
     if not ff:
         raise HTTPException(503, "ffmpeg bulunamadı")
     count = max(1, min(8, int(body.count or 4)))
-    dur = _probe_duration(ff, src)
-    fps = (count / dur) if dur and dur > 0 else 0.5
-    fps = max(0.01, min(2.0, fps))
-    tag = hashlib.sha1(str(src).encode()).hexdigest()[:10]
-    out_dir = DATA / "video_frames" / tag
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob("f*.jpg"):
-        old.unlink(missing_ok=True)
-    import subprocess as _sp
-    cmd = [ff, "-y", "-i", str(src), "-vf",
-           f"fps={fps:.4f},scale=768:-2", "-frames:v", str(count),
-           str(out_dir / "f%02d.jpg")]
-    try:
-        r = _sp.run(cmd, capture_output=True, timeout=180)
-    except _sp.TimeoutExpired:
-        raise HTTPException(504, "Kare çıkarma zaman aşımına uğradı")
-    frames = sorted(out_dir.glob("f*.jpg"))
+    frames = _extract_video_frames(src, count)
     if not frames:
-        raise HTTPException(500, "Kare üretilemedi: "
-                            + (r.stderr or b"").decode(
-                                "utf-8", "replace")[-300:])
-    journal.append("media", f"Video kareleri: {src.name} → {len(frames)}",
-                   data={"path": str(src), "frames": len(frames)})
+        raise HTTPException(500, "Kare üretilemedi")
+    dur = _probe_duration(ff, src)
     return {"ok": True, "frames": [str(f) for f in frames],
             "duration_s": dur}
 

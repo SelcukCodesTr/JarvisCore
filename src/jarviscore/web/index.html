@@ -2108,10 +2108,11 @@ async function renderMedya() {
     p.innerHTML = `
       <div class="panel-section"><h3>Medya Hazırlığı</h3>
         <div class="kv"><span>STT (whisper)</span><b>${m.stt?.ready ? "✓ hazır" : "—"}</b></div>
-        ${(m.stt?.models || []).length > 1 ? `<div class="kv"><span>STT modeli</span>
+        <div class="kv"><span>STT modeli</span>
           <b><select id="stt-model" style="font-size:12px">
-            ${m.stt.models.map(x => `<option value="${x}" ${x === localStorage.getItem("jc_stt_model") ? "selected" : ""}>${x}</option>`).join("")}
-          </select></b></div>` : ""}
+            ${(m.stt?.models || []).map(x => `<option value="${x}" ${x === localStorage.getItem("jc_stt_model") ? "selected" : ""}>${x}</option>`).join("")}
+            <option value="large-v3" ${localStorage.getItem("jc_stt_model") === "large-v3" ? "selected" : ""}>large-v3 ★ kalite (ilk kullanımda iner)</option>
+          </select></b></div>
         <div class="kv"><span>TTS (piper)</span><b>${m.tts?.ready ? "✓ hazır" : "—"}</b></div>
         <div class="kv"><span>Video (wan)</span><b>${m.video?.ready ? "✓ hazır" : "iniyor"}</b></div>
       </div>

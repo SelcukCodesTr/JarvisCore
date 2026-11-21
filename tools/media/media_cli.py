@@ -62,9 +62,15 @@ def cmd_stt(args) -> int:
     audio = Path(args.audio)
     if not audio.exists():
         return _emit(ok=False, error=f"Ses dosyası yok: {audio}")
-    model_dir = Path(args.model) if args.model else WHISPER_DIR
-    if not model_dir.exists():
-        return _emit(ok=False, error=f"Whisper modeli yok: {model_dir}")
+    # --model: yerel dizin yolu VEYA faster-whisper HF adı ("large-v3"
+    # gibi — yoksa ilk kullanımda HF'den iner). Boş = varsayılan dizin.
+    if args.model:
+        mp = Path(args.model)
+        model_ref = str(mp) if mp.exists() else args.model
+    else:
+        model_ref = str(WHISPER_DIR)
+        if not Path(model_ref).exists():
+            return _emit(ok=False, error=f"Whisper modeli yok: {model_ref}")
     os.environ.setdefault("HF_HOME", str(HF_CACHE_AUDIO))
     _register_cuda_dlls()
     from faster_whisper import WhisperModel
@@ -75,12 +81,12 @@ def cmd_stt(args) -> int:
 
     device = "cpu"
     try:
-        model = WhisperModel(str(model_dir), device="cuda",
+        model = WhisperModel(model_ref, device="cuda",
                              compute_type="float16")
         text, info = _transcribe(model)
         device = "cuda"
     except Exception:
-        model = WhisperModel(str(model_dir), device="cpu",
+        model = WhisperModel(model_ref, device="cpu",
                              compute_type="int8")
         text, info = _transcribe(model)
     return _emit(ok=True, text=text, language=info.language,

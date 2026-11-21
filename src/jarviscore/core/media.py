@@ -129,9 +129,12 @@ class MediaService:
         if language:
             args += ["--lang", language]
         if model:
-            args += ["--model",
-                     str(Path(r"E:\JarvisCoreModels") / "audio" /
-                         "whisper" / model)]
+            # Yerel dizin adıysa yolu ver; değilse faster-whisper'a
+            # HF model adı olarak geçir ("large-v3" gibi — ilk
+            # kullanımda otomatik indirilir).
+            local = (Path(r"E:\JarvisCoreModels") / "audio" /
+                     "whisper" / model)
+            args += ["--model", str(local) if local.exists() else model]
         return self._run(args)
 
     def synthesize(self, text: str, out_path: str | None = None,
