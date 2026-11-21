@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import date
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, UploadFile
@@ -966,11 +967,88 @@ def _fire_video_action(rem: dict, sched: dict) -> None:
     threading.Thread(target=_go, daemon=True).start()
 
 
+def _chain_body() -> str:
+    """Zincir brifingi gövdesi — 7 günlük aktivite + proje sağlığı +
+    bekleyen hatırlatmalar + bugün özel gün mü."""
+    week_ago = time.time() - 7 * 86400
+    entries = [e for e in journal.tail(30000) if e.get("ts", 0) > week_ago]
+    kinds: dict[str, int] = {}
+    for e in entries:
+        k = e.get("kind", "?")
+        kinds[k] = kinds.get(k, 0) + 1
+
+    lines = ["## 📊 Haftalık zincir brifingi", ""]
+    lines.append("**Aktivite (7 gün):** " +
+                 " · ".join(f"{k}: {v}" for k, v in
+                           sorted(kinds.items(), key=lambda x: -x[1])[:8]))
+
+    # Proje sağlığı
+    try:
+        health = _projects_health()
+        names = {p["id"]: p["name"] for p in workspaces.list_projects()}
+        scored = sorted(health.items(),
+                        key=lambda kv: kv[1]["score"])
+        if scored:
+            lines += ["", "**Proje sağlığı:**"]
+            for pid, h in scored[:3]:   # en düşük 3
+                lines.append(f"- ⚠ {names.get(pid, pid)}: "
+                             f"{h['score']}/100 ({h['level']})")
+            best = scored[-1]
+            lines.append(f"- 🏆 En iyi: {names.get(best[0], best[0])} "
+                         f"{best[1]['score']}/100")
+    except Exception:
+        pass
+
+    # Bekleyen hatırlatmalar
+    try:
+        pending = [r for r in reminders.list()
+                   if r.get("enabled", True)]
+        if pending:
+            lines += ["", f"**Hatırlatmalar:** {len(pending)} aktif"]
+            for r in pending[:5]:
+                nf = reminders.next_fire(r)
+                when = (nf.strftime("%d.%m %H:%M") if nf else "—")
+                lines.append(f"- {r.get('text','')[:60]} → {when}")
+    except Exception:
+        pass
+
+    # Bugün özel gün mü
+    try:
+        today = date.today()
+        for d in special_days(today.year):
+            if d["date"] == today:
+                lines += ["", f"🌙 **{d['name']}** — hayırlı olsunlar."]
+                break
+    except Exception:
+        pass
+
+    journal.append("system", "Zincir brifingi ateşlendi")
+    return "\n".join(lines)
+
+
+def _fire_chain_action(rem: dict, sched: dict) -> None:
+    """Çok adımlı brifing — tek bildirimde birleşik rapor."""
+    try:
+        body = _chain_body()
+    except Exception:
+        body = rem["text"]
+    reminders.notify("📊 Haftalık zincir brifingi", body[:1500],
+                     kind="reminder")
+    _notify.toast("JarvisCore", "Haftalık brifing hazır")
+    journal.append("reminder",
+                   f"Zincir brifingi ateşlendi: {rem['text'][:80]}",
+                   data={"reminder_id": rem["id"]})
+
+
 def _fire_reminder(rem: dict) -> None:
     """Vadesi gelen hatırlatıcıyı ateşler: bildirim + toast + journal."""
     sched = rem.get("schedule") or {}
     if sched.get("action") == "video":
         _fire_video_action(rem, sched)
+        reminders.mark_fired(rem["id"])
+        return
+    if sched.get("action") == "chain":
+        _fire_chain_action(rem, sched)
         reminders.mark_fired(rem["id"])
         return
     if sched.get("briefing"):
@@ -1174,9 +1252,13 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
 • `/derin <mesaj>` — isteği derin profile sahip modele zorla (Ornith).
   Tipler: `gunluk`, `haftalik` (ek: gun listesi "0-4" veya "pzt,car"),
   `yillik` (ek: "AA-GG"), `birkez` (ek: "YYYY-MM-DD"),
-  `ozel:<gun-adi>` (örn. `ozel:ramazan_bayrami`), `brifing` (günlük özet).
+  `ozel:<gun-adi>` (örn. `ozel:ramazan_bayrami`), `brifing` (günlük özet),
+  `video` (ek: prompt — zamanlanmış video üretimi),
+  `zincir` (ek: isteğe bağlı gün listesi — haftalık çok bölümlü brifing:
+  aktivite + proje sağlığı + hatırlatmalar + özel gün).
   Ör: `/hatirlat Sabah ozeti gonder | brifing 08:00`
       `/hatirlat Toplanti | haftalik 09:00 0,2,4`
+      `/hatirlat Haftalik brifing | zincir 09:00`
 
 Yetki: her komut önce politika motorundan geçer. Riskli eylemler
 (sistem klasörü, korumalı proje, silme, kurulum vb.) önce onay ister;
@@ -1436,7 +1518,8 @@ def _hatirlat_command(arg: str):
     (onay gerekmez; kullanıcı zaten açıkça komut verdi)."""
     if "|" not in arg:
         return {"reply": "Kullanım: `/hatirlat <metin> | <tip> <saat> [ek]`\n"
-                "Tipler: gunluk, haftalik, yillik, birkez, ozel:<ad>, brifing",
+                "Tipler: gunluk, haftalik, yillik, birkez, ozel:<ad>, "
+                "brifing, video, zincir",
                 "backend": "arac"}
     text, spec_str = arg.split("|", 1)
     text = text.strip()
@@ -1487,6 +1570,16 @@ def _hatirlat_command(arg: str):
     elif typ == "video":
         # zamanlanmış medya üretimi: ek = prompt (yoksa metin)
         intent.update(type="video", prompt=ek or text)
+    elif typ in ("zincir", "chain", "haftalik-ozet"):
+        # çok adımlı haftalık brifing — ek isteğe bağlı gün listesi
+        days = []
+        for tok in re.split(r"[,\s]+", ek):
+            tok = tok.strip().lower()
+            if tok in _WEEKDAY_TR:
+                days.append(_WEEKDAY_TR[tok])
+            elif tok.isdigit() and 0 <= int(tok) <= 6:
+                days.append(int(tok))
+        intent.update(type="chain", days=sorted(set(days)) or [0])
     elif typ in ("gunluk", "daily"):
         intent["type"] = "daily"
 
@@ -1511,6 +1604,10 @@ def _hatirlat_command(arg: str):
         elif sched_type == "video":
             sched = {"type": "daily", "time": hm, "action": "video",
                      "prompt": intent.get("prompt") or text}
+        elif sched_type == "chain":
+            sched = {"type": "weekly", "time": hm,
+                     "days": intent.get("days") or [0],
+                     "action": "chain"}
         elif sched_type == "special":
             key = _norm_special(intent.get("special", ""))
             if not key:
@@ -1601,12 +1698,24 @@ def _schedule_reminder_intent(intent: dict):
     elif typ == "daily":
         pass
     elif typ == "video":
+        sched["type"] = "daily"
         sched["action"] = "video"
         sched["prompt"] = str(intent.get("prompt") or text)[:400]
+    elif typ in ("chain", "zincir", "haftalik-ozet"):
+        # çok adımlı haftalık brifing; days verilmediyse Pazartesi
+        sched["type"] = "weekly"
+        sched["action"] = "chain"
+        days = intent.get("days") or []
+        if isinstance(days, str):
+            days = [d.strip() for d in days.split(",") if d.strip()]
+        try:
+            sched["days"] = sorted({int(d) for d in days}) or [0]
+        except (TypeError, ValueError):
+            sched["days"] = [0]
     else:
         return {"reply": f"Bilinmeyen zamanlama türü: {typ}. "
                 "Geçerli: once, daily, weekly, yearly, special, briefing, "
-                "video.",
+                "video, chain.",
                 "backend": "orchestrator"}
 
     spec = {"text": text[:300], "schedule": sched}
