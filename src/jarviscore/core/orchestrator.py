@@ -40,6 +40,9 @@ YÜKSEK RİSKLİ, politika onayı ister — kullanıcı açıkça sil dediyse ku
 tahminle KULLANMA). SİLME İÇİN MUTLAKA delete_path KULLAN;
 run_command ile rmdir/del/rm/Remove-Item ÇALIŞTIRMA — o araçlar
 onay kapısından separately geçer ve hatalı yol riski taşır.
+memory_search (query=arama metni — geçmiş sohbet arşivinde arama;
+"daha önce", "geçen sefer", "hatırladığın" gibi ifadelerde kullan;
+semantic=true verilirse anlam bazlı benzerlik araması yapar).
 apply_patch (patch=unified diff metni — birden çok dosyada çoklu değişiklik;
 yeni dosya oluşturmaz, mevcut dosyalarda @@ hunks uygular).
 schedule_reminder (ZAMANLANMIŞ OTOMASYON — kullanıcı "her gün/saatinde/

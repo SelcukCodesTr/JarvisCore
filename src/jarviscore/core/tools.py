@@ -897,3 +897,42 @@ class ToolLayer:
             })
         except OSError as e:
             return ToolResult(False, "search_files", d.to_dict(), {"error": str(e)})
+
+    def memory_search(self, query: str, *, limit: int = 8,
+                      semantic: bool = False,
+                      approved: bool = False) -> ToolResult:
+        """Sohbet arşivinde arama — FTS5 tam metin; semantic=True ise
+        bge-m3 vektör benzerliği (anlam bazlı). Salt-okunur."""
+        action = Action(type=ActionType.READ_LOCAL, approved=True)
+        d = self.engine.evaluate(action)
+        if not d.allowed:
+            return ToolResult(False, "memory_search", d.to_dict(),
+                              {"error": d.reason})
+        try:
+            from .archive import archive as _arch
+            if semantic:
+                from .embeddings import embedder
+                if not embedder.available():
+                    return ToolResult(True, "memory_search", d.to_dict(), {
+                        "query": query, "items": [],
+                        "note": "semantic unavailable — embedding yok"})
+                vecs = embedder.embed([query])
+                if not vecs:
+                    return ToolResult(True, "memory_search", d.to_dict(), {
+                        "query": query, "items": [],
+                        "note": "embedding servisi yanıt vermedi"})
+                items = _arch.semantic_search(vecs[0], limit=limit)
+            else:
+                items = _arch.search(query, limit=limit)
+            slim = [{"role": i.get("role"), "ts": i.get("ts"),
+                     "conversation_id": i.get("conversation_id"),
+                     "content": (i.get("content") or "")[:300]}
+                    for i in items]
+            self.journal.append("tool", f"Arşiv araması: {query[:60]}",
+                                data={"query": query, "semantic": semantic,
+                                      "count": len(slim)})
+            return ToolResult(True, "memory_search", d.to_dict(), {
+                "query": query, "items": slim})
+        except Exception as e:
+            return ToolResult(False, "memory_search", d.to_dict(),
+                              {"error": str(e)})

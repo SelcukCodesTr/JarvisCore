@@ -166,3 +166,35 @@ class TestJournal:
         assert kinds.count("policy_decision") >= 3
         assert "file_change" in kinds
         assert "tool" in kinds
+
+
+class TestMemorySearch:
+    def test_fts_returns_items(self, tools, monkeypatch):
+        tl, _, _ = tools
+        import jarviscore.core.archive as arcmod
+        class _Fake:
+            def search(self, q, *, limit=20, conversation_id=None):
+                return [{"role": "user", "ts": 1.0,
+                         "conversation_id": "c1",
+                         "content": "eski mesaj: " + q}]
+            def semantic_search(self, vec, *, limit=10, conversation_id=None):
+                return [{"role": "assistant", "ts": 2.0,
+                         "conversation_id": "c1",
+                         "content": "benzer mesaj"}]
+        monkeypatch.setattr(arcmod, "archive", _Fake())
+        r = tl.memory_search("test", approved=True)
+        assert r.ok and r.data["items"][0]["content"].startswith("eski")
+
+    def test_semantic_fallback_when_no_embedder(self, tools, monkeypatch):
+        tl, _, _ = tools
+        import jarviscore.core.archive as arcmod
+        import jarviscore.core.embeddings as emb
+        class _Fake:
+            def search(self, *a, **k): return []
+            def semantic_search(self, *a, **k): return []
+        class _NoEmb:
+            def available(self): return False
+        monkeypatch.setattr(arcmod, "archive", _Fake())
+        monkeypatch.setattr(emb, "embedder", _NoEmb())
+        r = tl.memory_search("x", semantic=True, approved=True)
+        assert r.ok and "note" in r.data

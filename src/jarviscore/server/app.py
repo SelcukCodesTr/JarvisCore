@@ -287,6 +287,7 @@ class ToolCallIn(BaseModel):
     code: str | None = None
     file_glob: str | None = None
     patch: str | None = None
+    semantic: bool = False               # memory_search: anlamsal mod
     arguments: dict | None = None     # MCP araç argümanları (JSON nesnesi)
     approved: bool = False
     timeout: int = 60
@@ -1682,6 +1683,9 @@ _TOOL_MAP = {
                                             approved=b.approved),
     "delete_path": lambda t, b: t.delete_path(b.path or "",
                                               approved=b.approved),
+    "memory_search": lambda t, b: t.memory_search(
+        b.query or b.pattern or "", semantic=b.semantic,
+        approved=b.approved),
 }
 
 
