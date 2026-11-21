@@ -81,7 +81,42 @@ def main() -> None:
 
     win = MainWindow()
     win.show()
+
+    _install_global_hotkey(win)
     sys.exit(app.exec())
+
+
+def _install_global_hotkey(win) -> None:
+    """Ctrl+Alt+J — her yerden pencereyi öne getirir (Windows).
+    RegisterHotKey + native event filter; başarısızsa sessizce atlanır."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        from PySide6.QtCore import QAbstractNativeEventFilter
+
+        user32 = ctypes.windll.user32
+        HOTKEY_ID = 0xA017
+        WM_HOTKEY = 0x0312
+        if not user32.RegisterHotKey(None, HOTKEY_ID, 0x0003, 0x4A):
+            return  # başka uygulama kullanıyor
+
+        class _Filter(QAbstractNativeEventFilter):
+            def nativeEventFilter(self, eventType, message):  # noqa: N802
+                try:
+                    msg = wintypes.MSG.from_address(int(message))
+                    if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+                        win._tray_show()
+                except Exception:
+                    pass
+                return False, 0
+
+        filt = _Filter(win)
+        app_instance = win.qApp
+        app_instance.installNativeEventFilter(filt)
+        win._hotkey_filter = filt  # çöp toplayıcıya karşı referans
+        win._hotkey_registered = True
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":
