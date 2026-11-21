@@ -2630,6 +2630,34 @@ def _est_tokens(messages: list[dict]) -> int:
     return sum(len(str(m.get("content", ""))) for m in messages) // 3
 
 
+_RULES_CACHE: dict[str, tuple[float, str]] = {}
+
+
+def _project_rules(root: str | None, max_chars: int = 3000) -> str:
+    """Proje kökündeki AGENTS.md'yi okur (mtime önbellekli).
+
+    Modelin proje bazlı kuralları (isimlendirme, yasaklar, yapı)
+    her turda görmesi için sistem bağlamına enjekte edilir.
+    """
+    if not root:
+        return ""
+    f = Path(root) / "AGENTS.md"
+    try:
+        mt = f.stat().st_mtime
+    except OSError:
+        return ""
+    hit = _RULES_CACHE.get(str(f))
+    if hit and hit[0] == mt:
+        return hit[1]
+    try:
+        text = f.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+    text = text[:max_chars]
+    _RULES_CACHE[str(f)] = (mt, text)
+    return text
+
+
 def _compress_history(history: list[dict[str, str]],
                       keep_last: int = 8,
                       summary_len: int = 800
@@ -2805,6 +2833,11 @@ def _chat_impl(body: ChatIn, on_delta=None):
         if p:
             proj_name = p["name"]
             proj_root = p.get("root_path")
+        # Proje kuralları (AGENTS.md) — model her turda görür
+        rules = _project_rules(proj_root)
+        if rules:
+            mem_ctx = ("[Proje kuralları — AGENTS.md]\n" + rules
+                       + ("\n" + mem_ctx if mem_ctx else ""))
         # Proje hafızasından son konuşma notlarını geçmişe çevir
         for e in reversed(memory.recall(body.project_id, limit=8)):
             c = e.get("content", "")
