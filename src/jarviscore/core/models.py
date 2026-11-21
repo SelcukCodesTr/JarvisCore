@@ -537,9 +537,11 @@ class LlamaCppServer:
         if loaded and os.path.normcase(loaded) == os.path.normcase(path) \
                 and self.status()["reachable"] and not args_changed:
             if self._proc is None:
-                # Yönetilmeyen sunucu: kayıtlı imza istenenle aynı mı?
+                # Yönetilmeyen sunucu: imza kaydı YOKSA bile argümanları
+                # doğrulayamıyoruz — sahiplenmek yerine bizim argüman-
+                # larımızla yeniden başlat (64k ctx'li orphan vakası).
                 recorded = self._read_sig()
-                if recorded and not self._sig_eq(recorded, sig):
+                if not self._sig_eq(recorded, sig):
                     # Farklı argümanlarla açılmış — sahiplenme, yeniden başlat
                     killed = self.stop_external()
                     if not killed.get("stopped") \
@@ -547,6 +549,7 @@ class LlamaCppServer:
                         return {"ok": False, "error":
                                 "Farklı argümanlarla çalışan sunucu "
                                 "kapatılamadı."}
+                    loaded = None   # artık dinleyen yok — tekrar kapatma
                 else:
                     self._model_path = loaded
                     self._last_used = time.time()

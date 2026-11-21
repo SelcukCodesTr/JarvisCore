@@ -192,6 +192,45 @@ class TestLlamaCppServer:
         c = server._sig("C:/diger.gguf", 8192, -1, [])
         assert not server._sig_eq(a, c)
 
+    def test_unmanaged_without_sig_is_restarted_not_adopted(
+            self, server, tmp_path, monkeypatch):
+        """İmza kaydı olmayan yabancı sunucu sahiplenilmez — argümanlar
+        doğrulanamadığı için bizim argümanlarla yeniden başlatılır."""
+        f = tmp_path / "m.gguf"
+        f.write_bytes(b"GGUF" + b"\x00" * 100)
+        calls = {"stop_ext": 0, "start": 0}
+        monkeypatch.setattr(server, "loaded_model", lambda: str(f))
+        monkeypatch.setattr(server, "status",
+                            lambda: {"reachable": True})
+        monkeypatch.setattr(server, "_read_sig", lambda: None)
+        monkeypatch.setattr(server, "stop_external",
+                            lambda: calls.__setitem__(
+                                "stop_ext", calls["stop_ext"] + 1)
+                            or {"stopped": True})
+        monkeypatch.setattr(server, "start",
+                            lambda *a, **k: calls.__setitem__(
+                                "start", calls["start"] + 1)
+                            or {"ok": True})
+        out = server.ensure_model(str(f), ctx_size=8192)
+        assert calls["stop_ext"] == 1
+        assert calls["start"] == 1
+        assert out["ok"] is True
+        assert "already" not in out
+
+    def test_unmanaged_with_matching_sig_is_adopted(
+            self, server, tmp_path, monkeypatch):
+        f = tmp_path / "m.gguf"
+        f.write_bytes(b"GGUF" + b"\x00" * 100)
+        sig = server._sig(str(f), 8192, -1, [])
+        monkeypatch.setattr(server, "loaded_model", lambda: str(f))
+        monkeypatch.setattr(server, "status",
+                            lambda: {"reachable": True})
+        monkeypatch.setattr(server, "_read_sig", lambda: sig)
+        out = server.ensure_model(str(f), ctx_size=8192, n_gpu_layers=-1)
+        assert out["ok"] is True
+        assert out.get("already") is True
+        assert out.get("managed") is False
+
     def test_stop_kills_unmanaged_listener(self, server, monkeypatch):
         server._model_path = "C:/x.gguf"
         monkeypatch.setattr(server, "status",
