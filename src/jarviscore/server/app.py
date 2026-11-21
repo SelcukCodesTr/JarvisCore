@@ -114,6 +114,7 @@ if _embed_path:
 embedder.start()  # arşiv backfill işçisini başlat
 reminders = ReminderStore(DATA / "reminders.json")
 from jarviscore.core import watchfolders as _watchfolders
+from jarviscore.core import loadwatch as _loadwatch
 _BOOT_TS = time.time()          # bu oturumun başlangıcı (uptime)
 _LOC_CACHE: dict[str, Any] = {"ts": 0.0, "count": 0}
 _TESTS_CACHE: dict[str, Any] = {"ts": 0.0, "stats": {}}
@@ -1123,9 +1124,28 @@ def _voice_brief(text: str) -> None:
         pass
 
 
+def _gpu_busy_reply(force: bool = False) -> dict | None:
+    """Auto-pause: GPU eşik üstündeyse ağır işi erteleme yanıtı.
+
+    force=True (kullanıcı açıkça zorlarsa) kapıyı atlar.
+    """
+    if force or not _loadwatch.is_busy():
+        return None
+    st = _loadwatch.status()
+    return {"reply": (f"⏸ GPU meşgul ({st.get('util',0)}% kullanım) — "
+                      "ağır iş ertelendi. Oyun/yük bitince tekrar dene "
+                      "veya 'zorla' de."),
+            "backend": "medya", "gpu_busy": True}
+
+
 def _fire_video_action(rem: dict, sched: dict) -> None:
     """Zamanlanmış video üretimi — arka planda başlatır."""
     prompt = sched.get("prompt") or rem["text"]
+    gate = _gpu_busy_reply()
+    if gate:
+        reminders.notify("🎬 Zamanlanmış video",
+                         gate["reply"], kind="media")
+        return
     def _go():
         try:
             res = media.generate_video(prompt)
@@ -1325,6 +1345,10 @@ def _reminder_loop() -> None:
                                f"{ev['path']}",
                                data={"watch_id": ev["watch_id"],
                                      "count": ev["count"]})
+        except Exception:
+            pass
+        try:
+            _loadwatch.update()
         except Exception:
             pass
         time.sleep(30)
@@ -1815,6 +1839,9 @@ def _tool_reply(msg: str, project_id: str | None = None):
             return {"reply": "Video modeli henüz hazır değil "
                              "(Wan2.2 iniyor). `/api/media/status` ile bakın.",
                     "backend": "medya"}
+        gate = _gpu_busy_reply(force="zorla" in arg.lower())
+        if gate:
+            return gate
         res = media.generate_video(arg)
         if not res.get("ok"):
             return {"reply": f"Video başlatılamadı: {res.get('error')}",
@@ -2425,6 +2452,9 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
         if not (media.status().get("video") or {}).get("ready"):
             return {"reply": "Video modeli henüz hazır değil "
                              "(Wan2.2 iniyor).", "backend": "medya"}
+        gate = _gpu_busy_reply(force=bool(intent.get("force")))
+        if gate:
+            return gate
         res = media.generate_video(prompt)
         if not res.get("ok"):
             return {"reply": f"Video başlatılamadı: {res.get('error')}",
@@ -4505,6 +4535,9 @@ def media_video(body: VideoIn):
     if not decision.allowed:
         _journal_decision(action, decision)
         raise HTTPException(403, decision.reason)
+    gate = _gpu_busy_reply(force=bool(getattr(body, "force", False)))
+    if gate:
+        raise HTTPException(409, gate["reply"])
     result = media.generate_video(
         body.prompt, out_path=body.out_path, frames=body.frames,
         steps=body.steps, height=body.height, width=body.width,
