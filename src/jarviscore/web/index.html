@@ -1532,6 +1532,29 @@ async function fpList() {
       if (it.dataset.type === "dir") {
         fpPath = full; fpList(); return;
       }
+      // video → kareleri çıkarıp görsel ek olarak kuyruğa al
+      if (/\.(mp4|mkv|avi|mov|webm|m4v|wmv)$/i.test(name)) {
+        try {
+          const rr = await api("/api/media/video_frames", {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({path: full, count: 4})});
+          const fr = rr.frames || [];
+          if (!fr.length) { toast("Kare üretilemedi"); return; }
+          fr.forEach(p => pendingImages.push({path: p, name: name + " karesi"}));
+          renderPendingImages();
+          $("#fp-ov").classList.remove("open");
+          toast(`🎬 ${fr.length} kare eklendi — gönderince vision model analiz eder`);
+        } catch (e) { toast("Video karesi alınamadı: " + e); }
+        return;
+      }
+      // görsel → doğrudan görsel eki olarak ekle
+      if (/\.(png|jpe?g|webp|gif)$/i.test(name)) {
+        pendingImages.push({path: full, name});
+        renderPendingImages();
+        $("#fp-ov").classList.remove("open");
+        toast("🖼 " + name + " eklendi");
+        return;
+      }
       try {
         const rr = await api("/api/fs/read?path=" + encodeURIComponent(full));
         const rd = rr.data || rr;

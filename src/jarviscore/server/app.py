@@ -7,6 +7,7 @@ yazılır. Çalıştırma: `uvicorn jarviscore.server.app:app --port 8765`
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import queue
@@ -5035,6 +5036,93 @@ async def media_upload_image(file: UploadFile):
     journal.append("media", f"Görsel yüklendi: {file.filename}",
                    data={"path": str(dest), "bytes": len(data)})
     return {"ok": True, "path": str(dest)}
+
+
+def _ffmpeg_exe() -> str | None:
+    """ffmpeg binary'sini çözer — PATH, sonra imageio_ffmpeg paketinin
+    kendi binary'si (medya venv'i)."""
+    import shutil
+    exe = shutil.which("ffmpeg")
+    if exe:
+        return exe
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        pass
+    import glob
+    hits = glob.glob(
+        r"E:\JarvisCoreModels\runtime\*\Lib\site-packages"
+        r"\imageio_ffmpeg\binaries\ffmpeg*.exe")
+    return hits[0] if hits else None
+
+
+def _probe_duration(ff: str, src: Path) -> float | None:
+    """ffmpeg -i stderr'inden Duration alanını saniyeye çevirir."""
+    import re as _re
+    import subprocess as _sp
+    try:
+        r = _sp.run([ff, "-i", str(src)], capture_output=True, text=True,
+                    timeout=30)
+        m = _re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)",
+                       r.stderr or "")
+        if m:
+            return int(m.group(1)) * 3600 + int(m.group(2)) * 60 \
+                + float(m.group(3))
+    except Exception:
+        pass
+    return None
+
+
+class VideoFramesIn(BaseModel):
+    path: str
+    count: int = 4
+
+
+@app.post("/api/media/video_frames")
+def media_video_frames(body: VideoFramesIn):
+    """Video dosyasından eşit aralıklı kareler çıkarır — kareler
+    /api/chat image_paths olarak vision modeline gönderilebilir."""
+    src = Path(body.path)
+    action = Action(type=ActionType.READ_LOCAL,
+                    path=str(src.expanduser().resolve()), approved=True)
+    d = engine.evaluate(action)
+    if not d.allowed:
+        raise HTTPException(403, d.reason)
+    if not src.exists() or not src.is_file():
+        raise HTTPException(404, f"Video bulunamadı: {body.path}")
+    if src.suffix.lower() not in (".mp4", ".mkv", ".avi", ".mov",
+                                  ".webm", ".m4v", ".wmv"):
+        raise HTTPException(400, "Desteklenmeyen video biçimi")
+    ff = _ffmpeg_exe()
+    if not ff:
+        raise HTTPException(503, "ffmpeg bulunamadı")
+    count = max(1, min(8, int(body.count or 4)))
+    dur = _probe_duration(ff, src)
+    fps = (count / dur) if dur and dur > 0 else 0.5
+    fps = max(0.01, min(2.0, fps))
+    tag = hashlib.sha1(str(src).encode()).hexdigest()[:10]
+    out_dir = DATA / "video_frames" / tag
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("f*.jpg"):
+        old.unlink(missing_ok=True)
+    import subprocess as _sp
+    cmd = [ff, "-y", "-i", str(src), "-vf",
+           f"fps={fps:.4f},scale=768:-2", "-frames:v", str(count),
+           str(out_dir / "f%02d.jpg")]
+    try:
+        r = _sp.run(cmd, capture_output=True, timeout=180)
+    except _sp.TimeoutExpired:
+        raise HTTPException(504, "Kare çıkarma zaman aşımına uğradı")
+    frames = sorted(out_dir.glob("f*.jpg"))
+    if not frames:
+        raise HTTPException(500, "Kare üretilemedi: "
+                            + (r.stderr or b"").decode(
+                                "utf-8", "replace")[-300:])
+    journal.append("media", f"Video kareleri: {src.name} → {len(frames)}",
+                   data={"path": str(src), "frames": len(frames)})
+    return {"ok": True, "frames": [str(f) for f in frames],
+            "duration_s": dur}
 
 
 @app.post("/api/media/transcribe_upload")
