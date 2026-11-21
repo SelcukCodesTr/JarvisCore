@@ -1346,6 +1346,21 @@ def tool_call(body: ToolCallIn):
     return result.to_dict()
 
 
+class CheckpointIn(BaseModel):
+    repo: str = "."
+    project_id: str | None = None
+
+
+@app.post("/api/git/checkpoint")
+def git_checkpoint(body: CheckpointIn):
+    """Git checkpoint — `/checkpoint` komutunun REST karşılığı.
+
+    Değişiklik yoksa commit atmaz; varsa add+commit RUN_COMMAND
+    politika kapısından geçer (kısıtlı modda onay kuyruğuna düşer).
+    """
+    return _checkpoint_reply(body.repo, body.project_id)
+
+
 # ---------- sohbet ----------
 
 _pending_tools: list[dict] = []   # onay bekleyen araç çağrıları (kuyruk)
@@ -1507,6 +1522,48 @@ def _pending_summary() -> list[dict]:
     return out
 
 
+def _checkpoint_reply(arg: str, project_id: str | None = None):
+    """`/checkpoint [repo]` — git reposunda otomatik commit noktası.
+
+    Önce salt-okunur git status ile değişiklik var mı bakar; temizse
+    komut çalıştırmaz. Değişiklik varsa `git add -A && git commit`
+    run_command üzerinden → RUN_COMMAND politika kapısından geçer,
+    kısıtlı modda onay ister.
+    """
+    repo = (arg or "").strip() or "."
+    if project_id:
+        p = workspaces.get(project_id)
+        if p and not re.match(r"^([A-Za-z]:[\\/]|\\\\)", repo):
+            repo = str(Path(p["root_path"]) / repo)
+    st = tools.git(repo, "status", extra="--porcelain")
+    if not st.ok:
+        return {"reply": f"Git deposu değil veya erişilemedi: {repo}\n"
+                         f"{(st.data.get('output') or st.data.get('error') or '')[:300]}",
+                "backend": "arac"}
+    if not (st.data.get("output") or "").strip():
+        return {"reply": f"✅ `{repo}` temiz — commit'lenecek değişiklik yok.",
+                "backend": "arac"}
+    ts = time.strftime("%Y-%m-%d %H:%M")
+    from jarviscore.core.tools import _git_exe
+    git = _git_exe() or "git"
+    g = f'"{git}"' if " " in git else git
+    cmd = (f'{g} -C "{repo}" add -A && '
+           f'{g} -C "{repo}" commit -m "JarvisCore checkpoint {ts}"')
+    body = ToolCallIn(tool="run_command", command=cmd)
+    result = _TOOL_MAP["run_command"](tools, body)
+    out = _format_tool_result(result)
+    if result.data.get("pending_approval"):
+        _pending_tools.append({"tool": "run_command", "command": cmd,
+                               "_ts": time.time()})
+        _pending_save()
+        out += (f"\n_(bekleyen onay: {len(_pending_tools)} — "
+                "`/onay` onaylar)_")
+    journal.append("system", f"Git checkpoint: {repo}",
+                   data={"repo": repo, "ok": result.ok})
+    return {"reply": f"💾 Checkpoint → `{repo}`\n{out}",
+            "backend": "arac", "tool": result.to_dict()}
+
+
 def _tool_reply(msg: str):
     """'/komut' önekli mesajları araç katmanına yönlendirir."""
     global _pending_tools
@@ -1566,6 +1623,8 @@ def _tool_reply(msg: str):
                              "çözülemedi — tek tek yazmayı dene.",
                     "backend": "arac"}
         return out
+    if cmd == "/checkpoint":
+        return _checkpoint_reply(arg)
     if cmd == "/modeller":
         return _list_models_reply()
     if cmd == "/oku":
@@ -3442,6 +3501,7 @@ def capabilities():
                           "enabled": t.get("enabled", True)}
                          for t in ct],
         "slash_commands": ["/yardim", "/konus", "/dinle", "/video",
+                           "/checkpoint",
                            "/oku", "/yaz", "/ls", "/calistir", "/site",
                            "/ara", "/modeller", "/model"],
         "media": media.status(),

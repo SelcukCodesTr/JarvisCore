@@ -28,6 +28,25 @@ MAX_READ_BYTES = 512 * 1024        # 512 KB üzeri dosya okunmaz
 MAX_WRITE_BYTES = 2 * 1024 * 1024  # 2 MB üzeri yazma reddedilir
 MAX_OUTPUT = 20_000                # terminal çıktısı sınırı
 
+_GIT_EXE_CACHE: str | None = None
+
+
+def _git_exe() -> str | None:
+    """git binary yolunu çözer — PATH'te yoksa bilinen kurulum
+    yollarına bakar (Git for Windows varsayılanı)."""
+    global _GIT_EXE_CACHE
+    if _GIT_EXE_CACHE is not None:
+        return _GIT_EXE_CACHE or None
+    exe = shutil.which("git")
+    if not exe:
+        for c in (r"C:\Program Files\Git\cmd\git.exe",
+                  r"C:\Program Files (x86)\Git\cmd\git.exe"):
+            if Path(c).exists():
+                exe = c
+                break
+    _GIT_EXE_CACHE = exe or ""
+    return exe or None
+
 
 @dataclass
 class ToolResult:
@@ -514,7 +533,11 @@ class ToolLayer:
             return ToolResult(False, "git", d.to_dict(), {
                 "error": f"İzin verilmeyen git komutu: {sub}. "
                          f"Seçenekler: {sorted(self._GIT_ALLOWED)}"})
-        cmd = ["git", "-C", str(p)] + ([sub] if sub != "rev-parse"
+        git_exe = _git_exe()
+        if not git_exe:
+            return ToolResult(False, "git", d.to_dict(), {
+                "error": "git bulunamadı (PATH'te yok)"})
+        cmd = [git_exe, "-C", str(p)] + ([sub] if sub != "rev-parse"
                                      else ["rev-parse", "--abbrev-ref", "HEAD"])
         if extra:
             cmd += extra.split()
