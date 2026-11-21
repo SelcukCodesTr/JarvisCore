@@ -256,6 +256,24 @@ class TestPlanner:
         assert out["plan"]["steps"] >= 2
         assert "Plan" in out["reply"]
 
+    def test_run_plan_model_step_fallback(self, env, tmp_path, monkeypatch):
+        # Kuralın tanımadığı adım → _chat_impl (model ajanı) çağrılır
+        calls = []
+
+        def fake_chat(body, on_delta=None):
+            calls.append(body.message)
+            return {"reply": "model yanıtı: " + body.message[:30]}
+
+        monkeypatch.setattr(srv, "_chat_impl", fake_chat)
+        f = tmp_path / "a.txt"
+        f.write_text("x", encoding="utf-8")
+        out = srv._run_plan(f"{f} oku sonra bana hayatın anlamını anlat",
+                            force=True)
+        assert out is not None
+        assert out["plan"]["model_steps"] == 1
+        assert any("hayatın anlamını" in c for c in calls)
+        assert "🤖" in out["reply"]
+
 
 class TestTemporalRecall:
     def _seed(self, path, entries):

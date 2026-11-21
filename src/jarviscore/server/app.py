@@ -195,6 +195,7 @@ class ChatIn(BaseModel):
     model: str | None = None          # envanter model id veya ollama adı
     image_path: str | None = None     # görsel anlama için resim dosyası
     conversation_id: str | None = None  # sohbet oturumu
+    no_plan: bool = False             # plan modu içinde çağrıldı (özyineleme koruması)
 
 
 class ProjectIn(BaseModel):
@@ -1390,7 +1391,7 @@ def _tool_reply(msg: str):
             return usage("`/plan <çok adımlı istek>` — örn: "
                          "`/plan C:\\proje\\a.txt oku, sonra b.txt yaz ve "
                          "son olarak klasörü listele`")
-        out = _run_plan(arg, None)
+        out = _run_plan(arg, None, force=True)
         if out is None:
             return {"reply": "Bu istek planlanabilir adımlara "
                              "çözülemedi — tek tek yazmayı dene.",
@@ -1786,12 +1787,15 @@ def _schedule_reminder_intent(intent: dict):
             "pending_count": len(_pending_tools)}
 
 
-def _run_plan(text: str, project_id: str | None = None):
+def _run_plan(text: str, project_id: str | None = None,
+              force: bool = False):
     """Çok adımlı isteği planlayıp adım adım çalıştırır (orkestra şefi).
 
-    Her adım rule_intent → _dispatch_intent hattından geçer; politika,
-    onay ve journal akışı korunur. En az bir adım araç niyetine
-    çevrilemiyorsa None döner (normal akışa bırakılır).
+    Deterministik adımlar rule_intent → _dispatch_intent hattından;
+    niyete çevrilemeyen adımlar _chat_impl'e geri çağrılır (tam model
+    ajanı — araçlarıyla birlikte). force=True → /plan komutu: tüm
+    adımlar modele bile gidebilir. En az bir deterministik adım
+    yoksa ve force değilse None döner (normal akışa bırakılır).
     """
     steps = planner.split_steps(text)
     if len(steps) < 2:
@@ -1799,27 +1803,39 @@ def _run_plan(text: str, project_id: str | None = None):
     # Ön tarama: hiçbiri niyete çevrilemiyorsa bu plan değil,
     # normal sohbete bırak ("önce kahvaltı sonra işe git" gibi)
     parsed = [(st, rule_intent(st)) for st in steps]
-    if not any(intent for _, intent in parsed):
+    if not force and not any(intent for _, intent in parsed):
         return None
 
     lines = [f"🧭 **Plan: {len(steps)} adım**", ""]
-    done = skipped = 0
+    done = skipped = model_steps = 0
     for i, (st, intent) in enumerate(parsed, 1):
         lines.append(f"**{planner.step_label(i, st)}**")
-        if intent is None:
-            lines.append("   ⏭ Araç niyetine çevrilemedi — atlandı.")
-            skipped += 1
-            continue
+        if intent is not None:
+            try:
+                out = _dispatch_intent(intent, project_id)
+                reply = str(out.get("reply", ""))
+                snippet = "\n".join("   " + l for l in reply.splitlines()[:6])
+                lines.append(snippet or "   _(boş sonuç)_")
+                done += 1
+                continue
+            except Exception as e:  # noqa: BLE001 — adım hatası planı durdurmaz
+                lines.append(f"   ⚠ Adım hatası: {e}")
+                skipped += 1
+                continue
+        # Model adımı — kuralın tanımadığı istek tam ajan döngüsüne
         try:
-            out = _dispatch_intent(intent, project_id)
-            reply = str(out.get("reply", ""))
-            snippet = "\n".join("   " + l for l in reply.splitlines()[:6])
-            lines.append(snippet or "   _(boş sonuç)_")
+            sub = ChatIn(message=st, project_id=project_id, no_plan=True)
+            res = _chat_impl(sub)
+            reply = str(res.get("reply", ""))
+            snippet = "\n".join("   🤖 " + l for l in reply.splitlines()[:6])
+            lines.append(snippet or "   _(boş yanıt)_")
             done += 1
-        except Exception as e:  # noqa: BLE001 — adım hatası planı durdurmaz
-            lines.append(f"   ⚠ Adım hatası: {e}")
+            model_steps += 1
+        except Exception as e:  # noqa: BLE001
+            lines.append(f"   ⚠ Model adımı hatası: {e}")
             skipped += 1
-    lines += ["", f"_{done} adım tamamlandı"
+    extra = f", {model_steps} model adımı" if model_steps else ""
+    lines += ["", f"_{done} adım tamamlandı{extra}"
               + (f", {skipped} atlandı" if skipped else "") + "_"]
     journal.append("system",
                    f"Plan çalıştırıldı: {len(steps)} adım "
@@ -1827,7 +1843,7 @@ def _run_plan(text: str, project_id: str | None = None):
                    data={"project_id": project_id, "kind": "plan"})
     return {"reply": "\n".join(lines), "backend": "orkestrator",
             "plan": {"steps": len(steps), "done": done,
-                     "skipped": skipped}}
+                     "skipped": skipped, "model_steps": model_steps}}
 
 
 def _dispatch_intent(intent: dict, project_id: str | None = None):
@@ -2261,7 +2277,8 @@ def _chat_impl(body: ChatIn, on_delta=None):
 
     # Çok adımlı istek → orkestra şefi: planla + adım adım çalıştır.
     # (Tek niyetlilerde None döner, akış devam eder.)
-    plan_out = _run_plan(body.message, body.project_id)
+    plan_out = (None if body.no_plan
+                else _run_plan(body.message, body.project_id))
     if plan_out is not None:
         journal.append("chat", body.message[:200],
                        data={"project_id": body.project_id,
