@@ -185,6 +185,23 @@ class PersonaStore:
             pass
         return total
 
+    def note_code_delta(self, added: int, removed: int) -> dict:
+        """Kod churn istatistiği — yazılan/silinen satır toplamları.
+
+        ToolLayer.on_code_delta geri çağrısından beslenir; persona.json
+        içinde code_stats olarak saklanır (mevcut LOC ayrıca _loc_count
+        ile hesaplanır)."""
+        added, removed = int(added or 0), int(removed or 0)
+        if not (added or removed):
+            return self._load().get("code_stats", {})
+        data = self._load()
+        st = data.setdefault("code_stats",
+                             {"added": 0, "removed": 0})
+        st["added"] = int(st.get("added", 0)) + added
+        st["removed"] = int(st.get("removed", 0)) + removed
+        self._save(data)
+        return st
+
     def note_loc(self, loc: int) -> int:
         """Kod tabanı zirvesini günceller — sayaç hiç düşmez."""
         data = self._load()
@@ -207,6 +224,7 @@ class PersonaStore:
             "first_activity_ts": journal_first_ts or data.get("born_ts"),
             "learned_count": len(entries),
             "loc_peak": int(data.get("loc_peak") or 0),
+            "code_stats": data.get("code_stats") or {},
             "jarvis_entries": len(j_entries),
             "tools_used": len({e["text"] for e in j_entries
                                if e["kind"] == "tool_used"}),

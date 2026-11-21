@@ -102,6 +102,7 @@ from jarviscore.core import planner                  # noqa: E402
 from jarviscore.core.reminders import (            # noqa: E402
     ReminderStore, special_days, special_label, special_names)
 persona = PersonaStore(DATA / "persona.json")
+tools.on_code_delta = persona.note_code_delta
 reminders = ReminderStore(DATA / "reminders.json")
 _BOOT_TS = time.time()          # bu oturumun başlangıcı (uptime)
 _LOC_CACHE: dict[str, Any] = {"ts": 0.0, "count": 0}

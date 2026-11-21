@@ -133,6 +133,20 @@ class ToolLayer:
     def __init__(self, engine: PolicyEngine, journal: Journal) -> None:
         self.engine = engine
         self.journal = journal
+        # Kod satırı istatistiği için geri çağrı: (yazılan, silinen)
+        self.on_code_delta = None
+
+    @staticmethod
+    def _nlines(text: str | None) -> int:
+        return len(text.splitlines()) if text else 0
+
+    def _emit_code_delta(self, added: int, removed: int) -> None:
+        cb = self.on_code_delta
+        if cb and (added or removed):
+            try:
+                cb(added, removed)
+            except Exception:
+                pass
 
     # -- iç yardımcılar --------------------------------------------------------
 
@@ -287,6 +301,8 @@ class ToolLayer:
             diff = self._make_diff(str(p), old, content)
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content, encoding="utf-8")
+            self._emit_code_delta(self._nlines(content),
+                                  self._nlines(old))
             self.journal.append("file_change", f"Dosya yazıldı: {p}",
                                 data={"path": str(p), "existed": existed,
                                       "bytes": len(data),
@@ -336,6 +352,9 @@ class ToolLayer:
                 return ToolResult(False, "edit_file", d.to_dict(), {
                     "error": f"Sonuç çok büyük ({len(data)} bayt)."})
             p.write_text(updated, encoding="utf-8")
+            reps = count if replace_all else 1
+            self._emit_code_delta(self._nlines(new) * reps,
+                                  self._nlines(old) * reps)
             self.journal.append("file_change",
                                 f"Dosya düzenlendi: {p}",
                                 data={"path": str(p), "occurrences": count,
@@ -636,6 +655,15 @@ class ToolLayer:
                                   {"error": "edit listesi boş"})
             diff = self._make_diff(str(p), text, new_text)
             p.write_text(new_text, encoding="utf-8")
+            add_n = sum(self._nlines(str(e.get("new", "")))
+                        * (text.count(str(e.get("old", "")))
+                           if e.get("replace_all") else 1)
+                        for e in (edits or []) if e.get("old"))
+            rem_n = sum(self._nlines(str(e.get("old", "")))
+                        * (text.count(str(e.get("old", "")))
+                           if e.get("replace_all") else 1)
+                        for e in (edits or []) if e.get("old"))
+            self._emit_code_delta(add_n, rem_n)
             self.journal.append("file_change",
                                 f"Çoklu düzenleme: {p} ({applied} edit)",
                                 data={"path": str(p), "edits": applied,
@@ -695,6 +723,8 @@ class ToolLayer:
         # 2) hepsi uygunsa yaz
         for p, _old, new_text, diff in staged:
             p.write_text(new_text, encoding="utf-8")
+            self._emit_code_delta(self._nlines(new_text),
+                                  self._nlines(_old))
             self.journal.append("file_change",
                                 f"Yama uygulandı: {p}",
                                 data={"path": str(p), "tool": "apply_patch",
