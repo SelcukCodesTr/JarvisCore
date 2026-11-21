@@ -538,6 +538,13 @@
   .codeblock .cl.dl-add { color: #6fdc8c; background: rgba(80,200,120,.07); }
   .codeblock .cl.dl-del { color: #ff8a8a; background: rgba(220,80,80,.07); }
   .codeblock .cl.dl-hunk { color: var(--accent, #7ab); }
+  .md-table { border-collapse: collapse; margin: 8px 0; font-size: 13px;
+    max-width: 100%; }
+  .md-table th, .md-table td { border: 1px solid var(--border);
+    padding: 5px 10px; text-align: left; }
+  .md-table th { background: var(--bg-elev); color: var(--accent); }
+  .md-table tr:nth-child(even) td { background: rgba(255,255,255,.02); }
+  .md-table td { overflow-wrap: anywhere; }
   .date-sep { text-align: center; margin: 14px 0 8px; }
   .date-sep span { font-size: 11px; color: var(--text-dim);
     background: var(--bg-elev); border: 1px solid var(--border);
@@ -3242,8 +3249,37 @@ function richHtml(text) {
   const parts = esc(text).split(/(```[\s\S]*?```)/g);
   const linkify = t => t.replace(/(https?:\/\/[^\s<>"')\]]+)/g,
     '<a href="$1" target="_blank" rel="noopener">$1</a>');
+  // markdown pipe tabloları → sıralanabilir HTML tablo
+  const tableify = t => {
+    const lines = t.split("\n");
+    const out = [];
+    let i = 0;
+    while (i < lines.length) {
+      const isRow = l => /^\s*\|.*\|\s*$/.test(l);
+      const isSep = l => /^\s*\|[\s\-:|]+\|\s*$/.test(l) && l.includes("-");
+      if (isRow(lines[i]) && i + 1 < lines.length && isSep(lines[i + 1])) {
+        const cells = r => r.trim().replace(/^\||\|$/g, "")
+          .split("|").map(c => c.trim());
+        const head = cells(lines[i]);
+        out.push('<table class="md-table"><thead><tr>' +
+          head.map(c => "<th>" + linkify(c) + "</th>").join("") +
+          "</tr></thead><tbody>");
+        i += 2;
+        while (i < lines.length && isRow(lines[i])) {
+          out.push("<tr>" + cells(lines[i])
+            .map(c => "<td>" + linkify(c) + "</td>").join("") + "</tr>");
+          i++;
+        }
+        out.push("</tbody></table>");
+      } else {
+        out.push(lines[i]);
+        i++;
+      }
+    }
+    return out.join("\n");
+  };
   return parts.map((part, i) => {
-    if (i % 2 === 0) return linkify(part);
+    if (i % 2 === 0) return tableify(linkify(part));
     const m = part.match(/```(\w*)\n?([\s\S]*?)```/);
     if (!m) return part;
     const raw = m[2].replace(/\n$/, "");
