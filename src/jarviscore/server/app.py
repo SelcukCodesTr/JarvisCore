@@ -1705,14 +1705,22 @@ _WMO_TR = {0: "açık", 1: "çoğunlukla açık", 2: "parçalı bulutlu",
            99: "şiddetli dolu sağanaklı"}
 
 
+_WEATHER_CACHE: dict = {"ts": 0.0, "text": ""}
+_WEATHER_TTL = 1800  # 30 dk
+
+
 def _weather_now() -> str:
     """Open-Meteo (anahtarsız) ile takvim.weather_city şehrinin
-    güncel havasını Türkçe özetler."""
+    güncel havasını Türkçe özetler. Sonuç 30 dk önbelleklenir —
+    proaktif bağlam her sohbet turunda çağrılabilir."""
     import urllib.parse
     import urllib.request
     city = str(settings.get("takvim", "weather_city", "") or "").strip()
     if not city:
         return "(hava durumu için Ayarlar → Takvim → Şehir girin)"
+    if time.time() - _WEATHER_CACHE["ts"] < _WEATHER_TTL \
+            and _WEATHER_CACHE.get("city") == city:
+        return _WEATHER_CACHE["text"]
     geo = "https://geocoding-api.open-meteo.com/v1/search?" + \
         urllib.parse.urlencode({"name": city, "count": 1,
                                 "language": "tr", "format": "json"})
@@ -1720,7 +1728,9 @@ def _weather_now() -> str:
         g = json.loads(r.read())
     res = (g.get("results") or [])
     if not res:
-        return f"(şehir bulunamadı: {city})"
+        out = f"(şehir bulunamadı: {city})"
+        _WEATHER_CACHE.update(ts=time.time(), text=out, city=city)
+        return out
     lat, lon = res[0]["latitude"], res[0]["longitude"]
     fc = "https://api.open-meteo.com/v1/forecast?" + \
         urllib.parse.urlencode({"latitude": lat, "longitude": lon,
@@ -1731,9 +1741,11 @@ def _weather_now() -> str:
     with urllib.request.urlopen(fc, timeout=10) as r:
         cur = json.loads(r.read()).get("current", {})
     desc = _WMO_TR.get(int(cur.get("weather_code", -1)), "bilinmiyor")
-    return (f"🌡 {cur.get('temperature_2m')}°C (hissedilen "
-            f"{cur.get('apparent_temperature')}°C), {desc}, "
-            f"rüzgar {cur.get('wind_speed_10m')} km/sa — {city}")
+    out = (f"🌡 {cur.get('temperature_2m')}°C (hissedilen "
+           f"{cur.get('apparent_temperature')}°C), {desc}, "
+           f"rüzgar {cur.get('wind_speed_10m')} km/sa — {city}")
+    _WEATHER_CACHE.update(ts=time.time(), text=out, city=city)
+    return out
 
 
 def _fire_reminder(rem: dict) -> None:
@@ -3878,6 +3890,16 @@ def _chat_impl(body: ChatIn, on_delta=None):
     else:
         rt_lines.append("- Aktif model yok — sohbet için model "
                         "seçilmeli.")
+    # Proaktif bağlam: model günün programını/onayları/yarım görevleri
+    # her turda bilir — "toplantım var mı?" gibi soruları uydurmadan
+    # cevaplar. Hava 30 dk önbellekli; toplam ~400 karakterle sınırlı.
+    try:
+        _pro = _proactive_context()
+        if _pro:
+            rt_lines.append("- Güncel durum (canlı):\n  "
+                            + "\n  ".join(_pro)[:400])
+    except Exception:
+        pass
     runtime_ctx = "\n".join(rt_lines)
 
     try:
