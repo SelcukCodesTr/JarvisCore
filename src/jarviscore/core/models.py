@@ -1,0 +1,655 @@
+"""Yerel model envanteri ve çalıştırıcı yönetimi.
+
+docs/06 ilkesi: JarvisCore model seçimini kullanıcıya bırakır. Sistem
+cihazdaki modelleri envantere alır, teknik ölçüm raporu çıkarır; hiçbir
+modeli indirmez, silmez, varsayılan yapmaz veya değiştirmez. Model
+ekleme/etkinleştirme her zaman PolicyEngine onayından geçer.
+
+Bu modül çıkarımın kendisini yapmaz; llama.cpp tabanlı opsiyonel bir
+sunucuya köprü kurar. RTX 3060 (12 GB VRAM) için büyük modellerde
+kısmi GPU offload ölçümü ayrı bir rapor olarak tutulur.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import shutil
+import subprocess
+import time
+import urllib.request
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+
+@dataclass
+class ModelRecord:
+    id: str
+    name: str
+    path: str
+    size_bytes: int = 0
+    format: str = "gguf"
+    license: str = "unknown"
+    tasks: list[str] = field(default_factory=lambda: ["chat"])
+    enabled: bool = False
+    source: str = "manual"          # manual | scanned | user-approved
+    backend: str = "gguf"           # gguf (dosya) | ollama (ollama servisi)
+    runtime_ref: str = ""           # ollama://model:tag gibi çalışma zamanı kimliği
+    profile: str = "dengeli"        # hizli | dengeli | derin | izole
+    notes: str = ""
+    added_at: float = field(default_factory=time.time)
+    last_benchmark: dict[str, Any] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class ModelInventory:
+    """Kullanıcı onaylı model kayıtlarının kalıcı deposu."""
+
+    def __init__(self, path: Path | str) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.path.exists():
+            self._save([])
+
+    def _load(self) -> list[dict[str, Any]]:
+        try:
+            return json.loads(self.path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return []
+
+    def _save(self, records: list[dict[str, Any]]) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(records, ensure_ascii=False, indent=2),
+                       encoding="utf-8")
+        tmp.replace(self.path)
+
+    def all(self, *, enabled_only: bool = False) -> list[ModelRecord]:
+        out = []
+        for r in self._load():
+            rec = ModelRecord(**{k: v for k, v in r.items()
+                                 if k in ModelRecord.__dataclass_fields__})
+            if enabled_only and not rec.enabled:
+                continue
+            out.append(rec)
+        return out
+
+    def get(self, model_id: str) -> ModelRecord | None:
+        for rec in self.all():
+            if rec.id == model_id:
+                return rec
+        return None
+
+    def add(self, name: str, path: str, *, license: str = "unknown",
+            tasks: list[str] | None = None, source: str = "manual",
+            notes: str = "", size_bytes: int | None = None,
+            backend: str = "gguf", runtime_ref: str = "") -> ModelRecord:
+        p = Path(path)
+        size = (p.stat().st_size if p.exists() and p.is_file()
+                else (size_bytes or 0))
+        rec = ModelRecord(
+            id=Path(name).stem.lower().replace(" ", "-")[:40] or "model",
+            name=name, path=str(p) if backend == "gguf" else path,
+            size_bytes=size,
+            format=p.suffix.lstrip(".").lower() or "gguf",
+            license=license, tasks=tasks or ["chat"],
+            source=source, notes=notes, backend=backend,
+            runtime_ref=runtime_ref,
+        )
+        records = [r for r in self._load() if r.get("id") != rec.id]
+        records.append(rec.to_dict())
+        self._save(records)
+        return rec
+
+    def set_enabled(self, model_id: str, enabled: bool) -> bool:
+        records = self._load()
+        found = False
+        for r in records:
+            if r.get("id") == model_id:
+                r["enabled"] = enabled
+                found = True
+        if found:
+            self._save(records)
+        return found
+
+    def remove(self, model_id: str) -> bool:
+        records = self._load()
+        new = [r for r in records if r.get("id") != model_id]
+        if len(new) == len(records):
+            return False
+        self._save(new)
+        return True
+
+    def scan_directory(self, directory: Path | str, *,
+                       license: str = "unknown") -> list[ModelRecord]:
+        """GGUF dosyalarını tarar; kayıt EKLEMEZ, sadece öneri listesi döner.
+
+        docs/06: tarama rapor üretir; ekleme kullanıcı onayı gerektirir.
+        """
+        root = Path(directory)
+        if not root.is_dir():
+            return []
+        import re
+        shard_re = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
+        found = []
+        for p in sorted(root.rglob("*.gguf")):
+            if p.name.lower().startswith(("mmproj", "mmproj-")):
+                continue          # vision projector — model değil
+            m = shard_re.search(p.name)
+            if m and m.group(1) != "00001":
+                continue          # shard'lar tek kayıt: 00001 temsil eder
+            size = p.stat().st_size
+            if m:
+                # Toplam boyut = aynı öneke sahip tüm shard'lar
+                prefix = p.name[:m.start()]
+                total = sum(f.stat().st_size for f in p.parent.glob(prefix + "*.gguf"))
+                size = total or size
+            found.append(ModelRecord(
+                id=p.stem.lower().replace(" ", "-")[:40],
+                name=p.stem, path=str(p), size_bytes=size,
+                format="gguf", license=license, source="scanned",
+            ))
+        return found
+
+    def scan_roots(self, roots: list[str], *,
+                   license: str = "unknown") -> list[ModelRecord]:
+        """Birden çok model kökünü tarar (NVMe + harici disk)."""
+        out: list[ModelRecord] = []
+        for r in roots:
+            out.extend(self.scan_directory(r, license=license))
+        return out
+
+
+class HardwareProbe:
+    """Çalıştırma donanımı envanteri — model kararı kullanıcıya aittir."""
+
+    @staticmethod
+    def report() -> dict[str, Any]:
+        ram_gb = 0.0
+        try:
+            import ctypes
+            class MEMSTATUSEX(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong),
+                            ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong),
+                            ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong),
+                            ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong),
+                            ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            s = MEMSTATUSEX()
+            s.dwLength = ctypes.sizeof(MEMSTATUSEX)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s))
+            ram_gb = round(s.ullTotalPhys / (1024 ** 3), 1)
+        except Exception:
+            pass
+
+        gpu = {"name": None, "vram_gb": None, "cuda": False}
+        try:
+            out = subprocess.run(
+                ["nvidia-smi", "--query-gpu=name,memory.total",
+                 "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=10)
+            if out.returncode == 0 and out.stdout.strip():
+                name, mem = out.stdout.strip().splitlines()[0].split(",")[:2]
+                gpu = {"name": name.strip(), "vram_gb": round(int(mem.strip()) / 1024, 1),
+                       "cuda": True}
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+
+        return {
+            "os": f"{platform.system()} {platform.release()}",
+            "machine": platform.machine(),
+            "cpu": platform.processor() or platform.machine(),
+            "ram_gb": ram_gb,
+            "gpu": gpu,
+            "python": platform.python_version(),
+        }
+
+
+class LlamaCppServer:
+    """llama.cpp server yaşam döngüsü yöneticisi — birincil model backend'i.
+
+    Ollama'dan bağımsız çalışır: GGUF dosyalarını doğrudan yükler,
+    `llama-server` ikilisini ihtiyaç halinde başlatır, boşta kalınca
+    kendisi kapatır (keep_alive benzeri). Binary arama sırası:
+    PATH → C:\\JarvisCore\\runtime\\llama.cpp\\.
+    """
+
+    RUNTIME_DIR = Path(r"C:\JarvisCore\runtime\llama.cpp")
+
+    def __init__(self, binary: str | None = None,
+                 host: str = "127.0.0.1", port: int = 8085,
+                 idle_unload_seconds: int = 600) -> None:
+        self.binary = binary or self._find_binary()
+        self.host = host
+        self.port = port
+        self.idle_unload_seconds = idle_unload_seconds
+        self._proc: subprocess.Popen | None = None
+        self._model_path: str | None = None
+        self._extra_args: list[str] = []
+        self._last_used = 0.0
+        self._idle_thread: Any = None
+
+    @staticmethod
+    def _find_binary() -> str | None:
+        found = shutil.which("llama-server") or shutil.which("llama-server.exe")
+        if found:
+            return found
+        for name in ("llama-server.exe", "llama-server"):
+            cand = LlamaCppServer.RUNTIME_DIR / name
+            if cand.exists():
+                return str(cand)
+        return None
+
+    @property
+    def base_url(self) -> str:
+        return f"http://{self.host}:{self.port}"
+
+    def _remote_model(self) -> str | None:
+        """Çalışan sunucunun yüklediği model yolu (/props → model_path).
+
+        Sunucu biz başlatmadıysak bile (örn. elle açıldı veya JarvisCore
+        yeniden başladı) hangi modelin bellekte olduğunu bilir.
+        """
+        try:
+            with urllib.request.urlopen(f"{self.base_url}/props",
+                                        timeout=3) as r:
+                data = json.loads(r.read().decode())
+            return data.get("model_path") or data.get("model_alias")
+        except Exception:
+            return None
+
+    def loaded_model(self) -> str | None:
+        """Bellekteki modelin dosya yolu (sunucu ayaktaysa)."""
+        if self._proc is not None and self._proc.poll() is None:
+            return self._model_path
+        if self.status()["reachable"]:
+            return self._remote_model()
+        return None
+
+    def status(self) -> dict[str, Any]:
+        reachable = False
+        try:
+            with urllib.request.urlopen(f"{self.base_url}/health", timeout=2) as r:
+                reachable = r.status == 200
+        except Exception:
+            pass
+        running = self._proc is not None and self._proc.poll() is None
+        remote = self._remote_model() if not running else None
+        return {
+            "running": running,
+            "reachable": reachable,
+            "binary_found": bool(self.binary),
+            "binary": self.binary,
+            "base_url": self.base_url,
+            "loaded_model": (self._model_path if running
+                             else (remote if reachable else None)),
+            "managed": running,
+            "idle_unload_seconds": self.idle_unload_seconds,
+        }
+
+    def _ensure_idle_watcher(self) -> None:
+        if self._idle_thread is not None:
+            return
+        import threading
+        def _watch():
+            while True:
+                time.sleep(30)
+                try:
+                    self.maybe_unload()
+                except Exception:
+                    pass
+        self._idle_thread = threading.Thread(target=_watch, daemon=True)
+        self._idle_thread.start()
+
+    def maybe_unload(self) -> dict[str, Any]:
+        """Boşta kalma süresi dolduysa sunucuyu kapatır."""
+        if self.idle_unload_seconds <= 0:
+            return {"ok": True, "unloaded": False}
+        if not self.loaded_model():
+            return {"ok": True, "unloaded": False}
+        idle = time.time() - self._last_used
+        if idle >= self.idle_unload_seconds:
+            res = self.stop()
+            return {"ok": True, "unloaded": bool(res.get("stopped")),
+                    "idle_seconds": round(idle)}
+        return {"ok": True, "unloaded": False,
+                "idle_seconds": round(idle)}
+
+    def ensure_model(self, model_path: str, *, n_gpu_layers: int | None = None,
+                     ctx_size: int = 8192, extra_args: list[str] | None = None
+                     ) -> dict[str, Any]:
+        """İstenen model bellekte değilse sunucuyu (yeniden) başlatır.
+
+        Aynı model zaten çalışıyorsa hiçbir şey yapmaz. Farklı model
+        isteniyorsa eski sunucu kapatılıp yenisi açılır — aynı anda tek
+        model bellekte tutulur.
+        """
+        self._ensure_idle_watcher()
+        path = str(Path(model_path))
+        if not Path(model_path).exists():
+            return {"ok": False, "error": f"Model dosyası yok: {model_path}"}
+        desired_args = list(extra_args or [])
+        loaded = self.loaded_model()
+        args_changed = self._extra_args != desired_args
+        if loaded and os.path.normcase(loaded) == os.path.normcase(path) \
+                and self.status()["reachable"] and not args_changed:
+            # Yönetilmeyen (harici) sunucuysa sahiplen: yolunu kaydet
+            if self._proc is None:
+                self._model_path = loaded
+            self._last_used = time.time()
+            return {"ok": True, "already": True, "model": loaded,
+                    "managed": self._proc is not None}
+        if loaded:
+            if self._proc is not None and self._proc.poll() is None:
+                self.stop()
+            else:
+                # Port bizim özel runtime portumuz — dinleyen süreç
+                # (orphan/eski örnek) bizim sayılır, kapatıp devam ederiz.
+                killed = self.stop_external()
+                if not killed.get("stopped") and self.status()["reachable"]:
+                    return {"ok": False, "error":
+                            f"Port {self.port}'te farklı model yüklü "
+                            f"({loaded}) ve kapatılamadı."}
+        return self.start(path, n_gpu_layers=n_gpu_layers,
+                          ctx_size=ctx_size, extra_args=extra_args)
+
+    def _listener_pid(self) -> int | None:
+        """self.port'u dinleyen süreç PID'i (netstat üzerinden)."""
+        try:
+            out = subprocess.run(["netstat", "-ano"], capture_output=True,
+                                 text=True, timeout=15,
+                                 creationflags=getattr(
+                                     subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            for line in out.splitlines():
+                if "LISTENING" not in line:
+                    continue
+                parts = line.split()
+                if len(parts) >= 5 and parts[1].endswith(f":{self.port}") \
+                        and parts[-1].isdigit():
+                    return int(parts[-1])
+        except Exception:
+            pass
+        return None
+
+    def stop_external(self) -> dict[str, Any]:
+        """Portu dinleyen yönetilmeyen llama-server'ı kapatır.
+
+        8085 yalnızca JarvisCore runtime'ına ayrılmıştır; orada dinleyen
+        her süreç bizim eski/orphan örneğimiz sayılır.
+        """
+        pid = self._listener_pid()
+        if not pid:
+            return {"ok": True, "stopped": False}
+        try:
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"],
+                           capture_output=True, timeout=15,
+                           creationflags=getattr(
+                               subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+        for _ in range(40):
+            time.sleep(0.25)
+            if self._listener_pid() is None:
+                self._model_path = None
+                return {"ok": True, "stopped": True, "pid": pid}
+        return {"ok": False, "error": "Süreç kapanmadı", "pid": pid}
+
+    def start(self, model_path: str, *, n_gpu_layers: int | None = None,
+              ctx_size: int = 8192,
+              extra_args: list[str] | None = None) -> dict[str, Any]:
+        if not self.binary:
+            return {"ok": False, "error": "llama-server ikilisi bulunamadı "
+                    "(PATH ve C:\\JarvisCore\\runtime\\llama.cpp yok)."}
+        if self.status()["running"]:
+            return {"ok": False, "error": "Sunucu zaten çalışıyor; "
+                    "ensure_model() kullanın."}
+        if not Path(model_path).exists():
+            return {"ok": False, "error": f"Model dosyası yok: {model_path}"}
+        cmd = [self.binary, "-m", model_path, "--host", self.host,
+               "--port", str(self.port), "-c", str(ctx_size), "--jinja"]
+        if n_gpu_layers is not None:
+            cmd += ["-ngl", str(n_gpu_layers)]
+        if extra_args:
+            cmd += extra_args
+        self._extra_args = list(extra_args or [])
+        try:
+            self._proc = subprocess.Popen(
+                cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError as e:
+            return {"ok": False, "error": f"Başlatılamadı: {e}"}
+        self._model_path = str(model_path)
+        proc = self._proc   # idle-watcher stop() _proc'i None yapabilir —
+                            # yerel referansla yokla (NoneType.poll çökmesi)
+        # Sağlık yoklaması (büyük modellerde yükleme uzun sürebilir —
+        # 120GB MoE + HDD kaynaklı soğuk yükleme 5+ dk sürebilir)
+        for _ in range(600):
+            time.sleep(0.5)
+            if self.status()["reachable"]:
+                self._last_used = time.time()
+                return {"ok": True, "status": self.status()}
+            if proc.poll() is not None or self._proc is None:
+                self._model_path = None
+                return {"ok": False, "error": "llama-server erken kapandı."}
+        return {"ok": False, "error": "Sunucu zamanında ayağa kalkmadı."}
+
+    def stop(self) -> dict[str, Any]:
+        if self._proc and self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+            self._proc = None
+            self._model_path = None
+            self._extra_args = []
+            return {"ok": True, "stopped": True}
+        # Yönetilmeyen harici sunucu: süreç elimizde değil, kapatamayız
+        if self._model_path and self.status()["reachable"]:
+            return {"ok": True, "stopped": False,
+                    "note": "Sunucu harici başlatılmış; kapatılamıyor. "
+                            "Elle durdurun veya farklı port kullanın."}
+        self._model_path = None
+        return {"ok": True, "stopped": False}
+
+    def chat(self, messages: list[dict[str, str]], *,
+             temperature: float = 0.7, max_tokens: int = 1024) -> dict[str, Any]:
+        self._last_used = time.time()
+        payload = json.dumps({
+            "messages": messages, "temperature": temperature,
+            "max_tokens": max_tokens, "stream": False,
+        }).encode()
+        req = urllib.request.Request(
+            f"{self.base_url}/v1/chat/completions", data=payload,
+            headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=900) as r:
+                data = json.loads(r.read().decode())
+            msg = data["choices"][0]["message"]
+            return {"ok": True, "reply": msg.get("content") or "",
+                    "reasoning": msg.get("reasoning_content") or "",
+                    "usage": data.get("usage", {})}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def chat_stream(self, messages: list[dict[str, str]], *,
+                    temperature: float = 0.7,
+                    max_tokens: int = 1024):
+        """SSE akışı: içerik deltalarını yield eder (server /v1/chat/completions)."""
+        self._last_used = time.time()
+        payload = json.dumps({
+            "messages": messages, "temperature": temperature,
+            "max_tokens": max_tokens, "stream": True,
+        }).encode()
+        req = urllib.request.Request(
+            f"{self.base_url}/v1/chat/completions", data=payload,
+            headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=900) as r:
+                for raw in r:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        obj = json.loads(data)
+                        delta = obj["choices"][0].get("delta", {})
+                        chunk = delta.get("content") or ""
+                        if chunk:
+                            yield chunk
+                    except (json.JSONDecodeError, KeyError, IndexError):
+                        continue
+        except Exception as e:
+            yield f"\n\n[akış hatası: {e}]"
+
+
+class OllamaServer:
+    """Ollama çalışma zamanı köprüsü.
+
+    docs/06: JarvisCore model çalıştırmayı kendi içinde sunar; kullanıcı
+    ayrı pencere açmaz. Ollama bu makinede kurulu olduğundan mevcut GGUF
+    çekirdeklerini doğrudan kullanırız. `ollama serve` gerekirse arka
+    planda başlatılır.
+    """
+
+    def __init__(self, exe: str | None = None, host: str = "127.0.0.1",
+                 port: int = 11434) -> None:
+        self.exe = exe or self._find_exe()
+        self.host = host
+        self.port = port
+        self._proc: subprocess.Popen | None = None
+
+    @staticmethod
+    def _find_exe() -> str | None:
+        found = shutil.which("ollama")
+        if found:
+            return found
+        candidate = (Path.home() / "AppData" / "Local" / "Programs"
+                     / "Ollama" / "ollama.exe")
+        return str(candidate) if candidate.exists() else None
+
+    @property
+    def base_url(self) -> str:
+        return f"http://{self.host}:{self.port}"
+
+    # -- HTTP yardımcıları ----------------------------------------------------
+
+    def _get(self, path: str, timeout: float = 3.0):
+        try:
+            with urllib.request.urlopen(self.base_url + path,
+                                        timeout=timeout) as r:
+                return json.loads(r.read().decode())
+        except Exception:
+            return None
+
+    def _post(self, path: str, payload: dict, timeout: float = 600.0):
+        data = json.dumps(payload).encode()
+        req = urllib.request.Request(
+            self.base_url + path, data=data,
+            headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode())
+        except Exception as e:
+            return {"error": str(e)}
+
+    # -- durum -----------------------------------------------------------------
+
+    def status(self) -> dict[str, Any]:
+        tags = self._get("/api/tags")
+        ps = self._get("/api/ps")
+        return {
+            "installed": bool(self.exe),
+            "reachable": tags is not None,
+            "running_managed": (self._proc is not None
+                                and self._proc.poll() is None),
+            "models": [m.get("name") for m in (tags or {}).get("models", [])],
+            "loaded": [m.get("name") for m in (ps or {}).get("models", [])],
+        }
+
+    def ensure_running(self, wait: float = 15.0) -> dict[str, Any]:
+        """Sunucu kapalıysa `ollama serve` arka planda başlatır."""
+        if self.status()["reachable"]:
+            return {"ok": True, "already": True}
+        if not self.exe:
+            return {"ok": False, "error": "ollama.exe bulunamadı."}
+        try:
+            self._proc = subprocess.Popen(
+                [self.exe, "serve"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError as e:
+            return {"ok": False, "error": f"ollama serve başlatılamadı: {e}"}
+        import time as _t
+        deadline = _t.time() + wait
+        while _t.time() < deadline:
+            if self.status()["reachable"]:
+                return {"ok": True, "already": False}
+            _t.sleep(0.5)
+        return {"ok": False, "error": "ollama serve zamanında açılmadı."}
+
+    # -- envanter ---------------------------------------------------------------
+
+    def list_models(self) -> list[dict[str, Any]]:
+        tags = self._get("/api/tags") or {}
+        return tags.get("models", [])
+
+    def sync_inventory(self, inventory: "ModelInventory") -> list[dict[str, Any]]:
+        """Ollama'daki modelleri envantere 'öneri' olarak işler.
+
+        docs/06: sistem modeli tek taraflı eklemez; buradaki kayıtlar
+        source='ollama-scan' ile gelir ve etkinleştirme onay ister.
+        Yalnızca henüz envanterde runtime_ref'i olmayanları ekler.
+        """
+        existing = {r.runtime_ref for r in inventory.all()}
+        added = []
+        for m in self.list_models():
+            ref = f"ollama://{m.get('name')}"
+            if ref in existing:
+                continue
+            name = (m.get("name") or "").split(":")[0]
+            rec = inventory.add(
+                name=name or m.get("name"), path=ref,
+                size_bytes=int(m.get("size", 0)),
+                license=(m.get("details") or {}).get("license") or "unknown",
+                source="ollama-scan", backend="ollama", runtime_ref=ref,
+                notes=f"Ollama modeli: {m.get('name')} · "
+                      f"{(m.get('details') or {}).get('family', '?')} · "
+                      f"{(m.get('details') or {}).get('parameter_size', '?')}",
+            )
+            added.append(rec.to_dict())
+        return added
+
+    # -- çıkarım ------------------------------------------------------------------
+
+    def chat(self, model: str, messages: list[dict[str, str]], *,
+             temperature: float = 0.7, max_tokens: int = 1024,
+             timeout: float = 900.0) -> dict[str, Any]:
+        """Ollama-native /api/chat — OpenAI uyumluluğu için /v1 de var ama
+        native uç 'think' ve num_ctx gibi opsiyonları daha iyi taşır."""
+        return self._post("/api/chat", {
+            "model": model, "messages": messages, "stream": False,
+            "options": {"temperature": temperature,
+                        "num_predict": max_tokens},
+        }, timeout=timeout)
+
+    def warmup(self, model: str) -> dict[str, Any]:
+        """Modeli belleğe al (yükleme uzun sürebilir)."""
+        return self._post("/api/generate", {
+            "model": model, "prompt": "", "stream": False,
+            "keep_alive": "10m",
+        }, timeout=900.0)
+
+    def unload(self, model: str) -> dict[str, Any]:
+        return self._post("/api/generate", {
+            "model": model, "prompt": "", "stream": False,
+            "keep_alive": 0,
+        }, timeout=60.0)

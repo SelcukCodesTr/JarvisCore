@@ -1,0 +1,140 @@
+"""API düzeyi testler — politika kararlarının uçtan uca akışı."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from jarviscore.server.app import app
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    """İzole veri diziniyle test istemcisi."""
+    monkeypatch.setattr("jarviscore.server.app.DATA", tmp_path)
+    # DATA sabitleri import anında bağlandı; nesneleri yeniden kur
+    import jarviscore.server.app as srv
+    from jarviscore.core.journal import Journal
+    from jarviscore.core.memory import MemoryStore
+    from jarviscore.core.models import ModelInventory
+    from jarviscore.core.workspace import WorkspaceRegistry
+    srv.journal = Journal(tmp_path / "journal.jsonl")
+    srv.memory = MemoryStore(tmp_path / "memory.json")
+    srv.workspaces = WorkspaceRegistry(tmp_path / "workspaces.json")
+    srv.models = ModelInventory(tmp_path / "models.json")
+
+    # Gerçek llama-server/Ollama portlarına bağlanma — testler izole olsun
+    class _Dead:
+        def status(self):
+            return {"reachable": False, "running": False}
+
+        def chat(self, *a, **k):
+            return {"ok": False, "error": "test-stub"}
+
+        def ensure_model(self, *a, **k):
+            return {"ok": False, "error": "test-stub"}
+
+        def ensure_running(self, *a, **k):
+            return {"ok": False, "error": "test-stub"}
+
+        def unload(self, *a, **k):
+            return {"ok": False}
+
+        def warmup(self, *a, **k):
+            return {"ok": False}
+
+        def list_models(self):
+            return []
+
+        def stop(self):
+            return {"ok": True, "stopped": False}
+
+    srv.llm = _Dead()
+    srv.ollama = _Dead()
+    return TestClient(app)
+
+
+class TestStatus:
+    def test_status_shape(self, client):
+        r = client.get("/api/status")
+        assert r.status_code == 200
+        data = r.json()
+        assert data["name"] == "JarvisCore"
+        assert data["finance_block"] == "aktif — istisnasız"
+        assert "hardware" in data and "gpu" in data["hardware"]
+
+
+class TestPolicyEndpoint:
+    def test_finance_url_denied_and_journaled(self, client):
+        r = client.post("/api/policy/evaluate", json={
+            "type": "network_read", "url": "https://isbank.com.tr",
+        })
+        assert r.status_code == 200
+        d = r.json()
+        assert d["allowed"] is False
+        assert d["risk"] == "kritik"
+        j = client.get("/api/journal").json()["entries"]
+        assert any(e["kind"] == "policy_decision" for e in j)
+
+    def test_approval_flow(self, client):
+        body = {"type": "external_send", "detail": "mail gönder"}
+        d1 = client.post("/api/policy/evaluate", json=body).json()
+        assert d1["requires_approval"] and not d1["allowed"]
+        body["approved"] = True
+        d2 = client.post("/api/policy/evaluate", json=body).json()
+        assert d2["allowed"]
+
+
+class TestProjects:
+    def test_create_normal_project(self, client):
+        r = client.post("/api/projects", json={
+            "name": "Test SaaS", "root_path": r"C:\Users\kullanici\projects\test-saas",
+        })
+        assert r.status_code == 200
+        assert r.json()["location_class"] == "normal"
+
+    def test_finance_project_rejected(self, client):
+        r = client.post("/api/projects", json={
+            "name": "Kötü", "root_path": r"C:\finans\vergi",
+        })
+        assert r.status_code == 403
+
+    def test_system_project_rejected(self, client):
+        r = client.post("/api/projects", json={
+            "name": "Kötü", "root_path": r"C:\Windows\System32",
+        })
+        assert r.status_code == 403
+
+
+class TestChat:
+    def test_finance_chat_refused_by_rule(self, client):
+        r = client.post("/api/chat", json={
+            "message": "isbank.com.tr sitesine gir ve bakiyemi göster",
+        })
+        assert r.status_code == 200
+        assert "yasak" in r.json()["reply"].lower() or "finans" in r.json()["reply"].lower()
+
+    def test_normal_chat_works(self, client):
+        r = client.post("/api/chat", json={"message": "merhaba"})
+        assert r.status_code == 200
+        assert "JarvisCore" in r.json()["reply"]
+
+    def test_mode_switch(self, client):
+        r = client.post("/api/chat", json={"message": "selam", "mode": "yasak"})
+        assert r.json()["mode"] == "yasak"
+        r2 = client.post("/api/chat", json={"message": "mod nedir?", "mode": "serbest"})
+        assert r2.json()["mode"] == "serbest"
+
+
+class TestModels:
+    def test_inventory_and_scan(self, client):
+        r = client.get("/api/models")
+        assert r.status_code == 200
+        data = r.json()
+        assert "inventory" in data and "scanned" in data
+        assert "hardware" in data
+
+    def test_add_requires_existing_policy_pass(self, client):
+        r = client.post("/api/models/add", json={
+            "name": "test-model", "path": r"C:\models\test.gguf",
+        })
+        # politika onaylı=True ile geçer; dosya olmasa bile kayıt eklenir
+        assert r.status_code == 200

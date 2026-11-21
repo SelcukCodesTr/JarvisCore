@@ -1,0 +1,3204 @@
+"""FastAPI uygulaması — JarvisCore v0.1 çekirdek API'si.
+
+Tüm dış etki üreten istekler PolicyEngine'den geçer; kararlar günlük'e
+yazılır. Çalıştırma: `uvicorn jarviscore.server.app:app --port 8765`
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "src"))
+
+from jarviscore.core.conversations import ConversationStore          # noqa: E402
+from jarviscore.core.journal import Journal                      # noqa: E402
+from jarviscore.core.memory import MemoryStore                   # noqa: E402
+from jarviscore.core.models import (                             # noqa: E402
+    HardwareProbe, LlamaCppServer, ModelInventory, OllamaServer,
+)
+from jarviscore.core.media import MediaService                     # noqa: E402
+from jarviscore.core.orchestrator import (                          # noqa: E402
+    model_messages, normalize_path, parse_model_tool_call, rule_intent,
+    run_agent,
+)
+from jarviscore.core.quarantine import quarantine                   # noqa: E402
+from jarviscore.core.taskqueue import queue as task_queue           # noqa: E402
+from jarviscore.core.archive import archive                         # noqa: E402
+from jarviscore.core import customtools                             # noqa: E402
+from jarviscore.core import tooldiscovery                            # noqa: E402
+from jarviscore.core.scaffold import scaffold_project, starter_tasks  # noqa: E402
+from jarviscore.core.settings import SCHEMA, SettingsStore         # noqa: E402
+from jarviscore.core.tools import ToolLayer                        # noqa: E402
+from jarviscore.core.workspace import WorkspaceRegistry          # noqa: E402
+from jarviscore.policy.engine import PolicyEngine                # noqa: E402
+from jarviscore.policy.model import (                            # noqa: E402
+    Action, ActionType, PermissionMode)
+
+DATA = ROOT / "data"
+DATA.mkdir(exist_ok=True)
+SESSION_FILE = DATA / "chat_session.json"
+
+
+def _load_session_history() -> list[dict[str, str]]:
+    """Proje seçilmeden yürütülen sohbetin son turları (bağlam sürekliliği)."""
+    try:
+        return json.loads(SESSION_FILE.read_text(encoding="utf-8"))[-20:]
+    except Exception:
+        return []
+
+
+def _save_session_history(history: list[dict[str, str]]) -> None:
+    SESSION_FILE.write_text(
+        json.dumps(history[-20:], ensure_ascii=False, indent=1),
+        encoding="utf-8")
+
+app = FastAPI(title="JarvisCore", version="0.1.0")
+
+engine = PolicyEngine()
+journal = Journal(DATA / "journal.jsonl")
+memory = MemoryStore(DATA / "memory.json")
+conversations = ConversationStore(DATA / "conversations.json")
+workspaces = WorkspaceRegistry(DATA / "workspaces.json")
+models = ModelInventory(DATA / "models.json")
+llm = LlamaCppServer()
+ollama = OllamaServer()
+media = MediaService()
+_interrupted = task_queue.recover()
+if _interrupted:
+    journal.append("system",
+                   f"Kuyrukta {_interrupted} kesintiye uğramış iş 'interrupted' yapıldı")
+    # Video işleri aynı argümanlarla otomatik yeniden başlat
+    for t in task_queue.list(status="interrupted"):
+        if t.get("kind") == "video":
+            p = t.get("payload") or {}
+            if p.get("job_id") and p.get("args"):
+                r = media.resume_video(p["job_id"], p["args"], t["id"])
+                if r.get("ok"):
+                    task_queue.mark_running(t["id"])
+                    journal.append("media",
+                                   f"Video işi yeniden başlatıldı: {p['job_id']}",
+                                   data={"task_id": t["id"]})
+tools = ToolLayer(engine, journal)
+settings = SettingsStore(DATA / "settings.json")
+from jarviscore.core.persona import PersonaStore  # noqa: E402
+from jarviscore.core import notify as _notify      # noqa: E402
+from jarviscore.core.reminders import (            # noqa: E402
+    ReminderStore, special_days, special_label, special_names)
+persona = PersonaStore(DATA / "persona.json")
+reminders = ReminderStore(DATA / "reminders.json")
+_BOOT_TS = time.time()          # bu oturumun başlangıcı (uptime)
+_LOC_CACHE: dict[str, Any] = {"ts": 0.0, "count": 0}
+_TESTS_CACHE: dict[str, Any] = {"ts": 0.0, "stats": {}}
+
+
+def _loc_count() -> int:
+    """Kaynak kodu satır sayısı — 5 dk'da bir yeniden sayılır."""
+    if time.time() - _LOC_CACHE["ts"] < 300 and _LOC_CACHE["count"]:
+        return _LOC_CACHE["count"]
+    try:
+        total = 0
+        for p in (Path(__file__).resolve().parents[2]).rglob("*"):
+            if p.suffix in (".py",) and "__pycache__" not in str(p) \
+                    and p.is_file():
+                try:
+                    total += sum(1 for _ in
+                                 p.open(encoding="utf-8", errors="replace"))
+                except OSError:
+                    pass
+        html = Path(__file__).resolve().parents[1] / "web" / "index.html"
+        if html.exists():
+            total += sum(1 for _ in
+                         html.open(encoding="utf-8", errors="replace"))
+        _LOC_CACHE.update(ts=time.time(), count=total)
+        return total
+    except OSError:
+        return _LOC_CACHE["count"]
+
+
+def _test_stats() -> dict:
+    """pytest geçmişi — tests/conftest.py her koşuda JSONL'e yazar."""
+    if time.time() - _TESTS_CACHE["ts"] < 60:
+        return _TESTS_CACHE["stats"]
+    path = DATA / "test_history.jsonl"
+    total = passed = failed = runs = 0
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines()[-200:]:
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            runs += 1
+            total += r.get("total", 0)
+            passed += r.get("passed", 0)
+            failed += r.get("failed", 0) + r.get("errors", 0)
+    except OSError:
+        pass
+    _TESTS_CACHE.update(ts=time.time(),
+                        stats={"runs": runs, "total": total,
+                               "passed": passed, "failed": failed})
+    return _TESTS_CACHE["stats"]
+SCHEMA_GROUPS = list(SCHEMA.keys())
+
+# Kayıtlı yetki modu açılışta da geçerli olsun
+try:
+    engine.set_mode(PermissionMode(
+        str(settings.get("policy", "mode", "kisitli"))))
+except Exception:
+    pass
+
+# Canlı işlem durumları — arayüz /api/activity ile yoklar.
+_ACTIVITIES: dict[str, dict] = {}
+_ACTIVITY_LOCK = threading.Lock()
+
+
+def _activity(key: str, text: str) -> None:
+    with _ACTIVITY_LOCK:
+        _ACTIVITIES[key] = {"text": text, "ts": time.time()}
+
+
+def _activity_done(key: str) -> None:
+    with _ACTIVITY_LOCK:
+        _ACTIVITIES.pop(key, None)
+
+MODELS_DIR = Path.home() / ".jarviscore" / "models"
+MODELS_DIR.mkdir(parents=True, exist_ok=True)
+# Model dosyalarının yaşadığı kökler: NVMe (büyük/derin) + harici disk
+MODEL_ROOTS = [
+    r"C:\JarvisCore\models",
+    r"E:\JarvisCoreModels\gguf",
+]
+
+
+# ---------- şemalar ----------
+
+class ChatIn(BaseModel):
+    message: str
+    project_id: str | None = None
+    mode: str | None = None
+    model: str | None = None          # envanter model id veya ollama adı
+    image_path: str | None = None     # görsel anlama için resim dosyası
+    conversation_id: str | None = None  # sohbet oturumu
+
+
+class ProjectIn(BaseModel):
+    name: str
+    root_path: str
+    description: str = ""
+
+
+class TaskIn(BaseModel):
+    title: str
+    description: str = ""
+    priority: str = "normal"
+
+
+class TaskStatusIn(BaseModel):
+    status: str
+
+
+class ModeIn(BaseModel):
+    mode: str
+    project_id: str | None = None
+
+
+class ActionIn(BaseModel):
+    type: str
+    path: str | None = None
+    url: str | None = None
+    command: str | None = None
+    detail: str = ""
+    approved: bool = False
+
+
+class ModelAddIn(BaseModel):
+    name: str
+    path: str
+    license: str = "unknown"
+    tasks: list[str] = ["chat"]
+    notes: str = ""
+    size_bytes: int | None = None
+    backend: str = "gguf"
+    runtime_ref: str = ""
+
+
+class ModelStartIn(BaseModel):
+    model_id: str
+    n_gpu_layers: int | None = None
+    ctx_size: int = 8192
+
+
+class ToolCallIn(BaseModel):
+    tool: str                       # read_file | write_file | list_dir | run_command | search_files | fetch_url
+    path: str | None = None
+    content: str | None = None
+    command: str | None = None
+    pattern: str | None = None
+    url: str | None = None
+    cwd: str | None = None
+    old: str | None = None
+    new: str | None = None
+    replace_all: bool = False
+    sub: str | None = None
+    extra: str | None = None
+    query: str | None = None
+    edits: list | None = None
+    code: str | None = None
+    file_glob: str | None = None
+    patch: str | None = None
+    approved: bool = False
+    timeout: int = 60
+
+
+class TtsIn(BaseModel):
+    text: str
+    out_path: str | None = None
+    voice: str | None = None
+
+
+class TranscribeIn(BaseModel):
+    path: str                       # ses dosyası yolu (wav/mp3/m4a...)
+    language: str | None = None     # örn. "tr"; boş = otomatik algıla
+
+
+class VideoIn(BaseModel):
+    prompt: str
+    out_path: str | None = None
+    frames: int | None = None       # None → ayarlardaki varsayılan
+    steps: int | None = None
+    height: int | None = None
+    width: int | None = None
+    guidance: float | None = None
+
+
+# ---------- politika ----------
+
+def _journal_decision(action: Action, decision) -> None:
+    journal.append("policy_decision", action.describe(), data={
+        "action": action.type.value, "target": action.path or action.url or action.command,
+        "decision": decision.to_dict(),
+    })
+
+
+ACTIVE_MODEL_FILE = DATA / "active_model.json"
+
+
+def _get_active_id() -> str | None:
+    try:
+        return json.loads(ACTIVE_MODEL_FILE.read_text(encoding="utf-8")
+                          ).get("model_id")
+    except Exception:
+        return None
+
+
+def _set_active_id(model_id: str | None) -> None:
+    if model_id is None:
+        ACTIVE_MODEL_FILE.unlink(missing_ok=True)
+        return
+    ACTIVE_MODEL_FILE.write_text(json.dumps({"model_id": model_id}),
+                                 encoding="utf-8")
+
+
+def _find_model(query: str):
+    """Serbest metin sorgusunu envanter kaydına eşler (id/ad/dosya adı).
+
+    Karşılaştırma alfanümerik-normalize: 'qwen 3 14b' ≈ 'qwen3-14b'.
+    """
+    import re as _re
+    from jarviscore.core.orchestrator import _fold
+    q = _re.sub(r"[^a-z0-9]", "", _fold(query.strip()))
+    if not q:
+        return None
+    best = None
+    for rec in models.all():
+        cands = {_fold(rec.id), _fold(rec.name),
+                 _fold(Path(rec.path).stem if rec.path else "")}
+        for c in cands:
+            ca = _re.sub(r"[^a-z0-9]", "", c)
+            if not ca:
+                continue
+            if q == ca or q in ca or (len(ca) >= 3 and ca in q):
+                score = (2 if q == ca else 1) + (1 if rec.enabled else 0)
+                if best is None or score > best[0]:
+                    best = (score, rec)
+    return best[1] if best else None
+
+
+def _active_model(prefer_chat: bool = False, model_id: str | None = None):
+    """Etkinleştirilmiş modeli döndürür (ModelRecord|None).
+
+    Öncelik: 1) açık istek (model_id) 2) kalıcı seçili model
+    (active_model.json — kullanıcı `/model` ile belirledi) 3) profil
+    seçimli ilk uygun model. 'derin' profiller günlük sohbette atlanır.
+    """
+    mid = model_id or _get_active_id()
+    if mid:
+        rec = models.get(mid)
+        if rec is not None and rec.enabled:
+            return rec
+    enabled = models.all(enabled_only=True)
+    gguf = [r for r in enabled
+            if r.backend == "gguf" and r.path.lower().endswith(".gguf")]
+    if prefer_chat and gguf:
+        light = [r for r in gguf if r.profile != "derin"]
+        if light:
+            gguf = light
+    if gguf:
+        return gguf[0]
+    for rec in enabled:
+        if rec.backend == "ollama" and rec.runtime_ref.startswith("ollama://"):
+            return rec
+    return None
+
+
+def _vision_args(model_path: str) -> list[str]:
+    """Modelin yanında mmproj*.gguf varsa --mmproj argümanını döndürür.
+
+    Qwen3-VL / Gemma-3 gibi multimodal GGUF'lerde projector dosyası
+    ayrıdır. Aynı klasörde birden çok mmproj olabilir (örn. gemma +
+    qwen); model dosya adıyla en çok token paylaşanı seçilir.
+    """
+    import re as _re
+    d = Path(model_path).parent
+
+    def _norm(s: str) -> str:
+        return _re.sub(r"[^a-z0-9]", "", s.lower())
+
+    model_norm = _norm(Path(model_path).stem)
+    best, best_score = None, 0
+    try:
+        for p in sorted(d.glob("*.gguf")):
+            if not p.name.lower().startswith("mmproj") or not p.is_file():
+                continue
+            toks = [t for t in _re.findall(r"[a-z0-9]+", p.stem.lower())
+                    if t != "mmproj" and len(t) >= 3]
+            score = sum(1 for t in toks if t in model_norm)
+            if score > best_score:
+                best, best_score = p, score
+    except OSError:
+        pass
+    return ["--mmproj", str(best)] if best else []
+
+
+def _model_fit_warning(rec) -> str | None:
+    """Model dosyası RAM+VRAM'e sığmıyorsa uyarı metni; yoksa None."""
+    size = getattr(rec, "size_bytes", 0) or 0
+    if not size:
+        return None
+    hw = HardwareProbe.report()
+    vram = (hw.get("gpu") or {}).get("vram_gb") or 0
+    usable = ((hw.get("ram_gb") or 0) + vram) * 0.8 * 1e9
+    if size > usable:
+        return (f"Bu model ~{size / 1e9:.0f} GB — sistemin kullanılabilir "
+                f"belleği (RAM {hw.get('ram_gb')} GB + VRAM {vram} GB, "
+                f"~%80'i) yetmez. Yükleme başarısız olur veya sistemi "
+                f"boğar. Daha küçük bir quant/model seçin.")
+    return None
+
+
+def _switch_model(query: str) -> dict:
+    """Modeli aktif seçer: etkinleştirir + active_model.json'a yazar."""
+    query = (query or "").strip()
+    if not query:
+        return {"reply": "Hangi model? `/modeller` ile listeleyebilirsiniz.",
+                "backend": "orchestrator"}
+    rec = _find_model(query)
+    if rec is None:
+        return {"reply": f"'{query}' ile eşleşen model bulunamadı. "
+                "`/modeller` ile envanteri görün.", "backend": "orchestrator"}
+    action = Action(type=ActionType.MODEL_MANAGE,
+                    detail=f"activate {rec.id}", approved=True)
+    decision = engine.evaluate(action)
+    if not decision.allowed:
+        _journal_decision(action, decision)
+        return {"reply": f"Politika reddetti: {decision.reason}",
+                "backend": "orchestrator"}
+    if not rec.enabled:
+        models.set_enabled(rec.id, True)
+    _set_active_id(rec.id)
+    journal.append("model", f"Aktif model değiştirildi: {rec.name}",
+                   data={"model_id": rec.id, "profile": rec.profile,
+                         "backend": rec.backend})
+    warn = _model_fit_warning(rec)
+    warn_txt = f"\n\n⚠ {warn}" if warn else ""
+    return {"reply": (f"✅ Aktif model: **{rec.name}** "
+                      f"(profil: {rec.profile}, backend: {rec.backend})\n"
+                      "Sohbet bu modelle devam edecek; ilk mesajda "
+                      "belleğe yüklenecek (~birkaç dakika sürebilir)."
+                      + warn_txt),
+            "backend": "orchestrator", "model_id": rec.id}
+
+
+def _brief_reply() -> dict:
+    """Son 24 saatin özeti — günlük brifing (sohbet sayısı, dosya
+    değişiklikleri, politika kararları, medya işleri, hatalar)."""
+    day_ago = time.time() - 86400
+    entries = [e for e in journal.tail(3000) if e.get("ts", 0) > day_ago]
+    chats = [e for e in entries if e.get("kind") == "chat"]
+    changes = [e for e in entries if e.get("kind") == "file_change"]
+    decisions = [e for e in entries if e.get("kind") == "policy_decision"]
+    approvals = [e for e in entries if e.get("kind") == "approval"]
+    models_ev = [e for e in entries if e.get("kind") == "model"]
+    errors = [e for e in entries
+              if "hata" in str(e.get("summary", "")).lower()
+              or "başarısız" in str(e.get("summary", "")).lower()
+              or "reddedildi" in str(e.get("summary", "")).lower()]
+
+    lines = ["## 📋 Son 24 saat — durum brifingi", ""]
+    lines.append(f"- 💬 Sohbet: **{len(chats)}** mesaj")
+    lines.append(f"- 📝 Dosya değişikliği: **{len(changes)}**")
+    lines.append(f"- 🛡 Politika kararı: **{len(decisions)}**"
+                 + (f" · onay: {len(approvals)}" if approvals else ""))
+    if models_ev:
+        lines.append(f"- 🤖 Model olayları: {len(models_ev)}")
+    if errors:
+        lines.append(f"- ⚠ Dikkat çeken: {len(errors)}")
+
+    if changes:
+        lines += ["", "**Son dosya işlemleri:**"]
+        for e in changes[-8:]:
+            when = time.strftime("%H:%M", time.localtime(e["ts"]))
+            lines.append(f"- `{when}` {e.get('summary', '')[:100]}")
+    if errors:
+        lines += ["", "**Dikkat gerektirenler:**"]
+        for e in errors[-5:]:
+            when = time.strftime("%H:%M", time.localtime(e["ts"]))
+            lines.append(f"- `{when}` {e.get('summary', '')[:100]}")
+    journal.append("system", "Günlük brifing istendi (/ozet)")
+    return {"reply": "\n".join(lines), "backend": "orchestrator"}
+
+
+def _model_status_reply() -> dict:
+    """llama-server + aktif model durumunu özetler."""
+    st = llm.status()
+    active = _active_model(prefer_chat=True)
+    loaded = st.get("loaded_model")
+    active_txt = active.name if active else "(seçilmedi)"
+    if st.get("reachable") or st.get("running"):
+        name = Path(loaded).name if loaded else "bilinmiyor"
+        reply = (f"llama-server çalışıyor; bellekteki model: `{name}`\n"
+                 f"Seçili aktif model: **{active_txt}**")
+        if loaded and active and Path(loaded).name.lower() \
+                != Path(active.path).name.lower():
+            reply += ("\n_Not: bellektekiler farklı — ilk mesajda "
+                      "seçili model yüklenir._")
+    else:
+        reply = ("llama-server şu an kapalı — model bellekte yüklü değil. "
+                 f"Seçili aktif model: **{active_txt}**; ilk mesajınızda "
+                 "otomatik yüklenir (~birkaç dakika sürebilir).")
+    return {"reply": reply, "backend": "llama.cpp"}
+
+
+def _tts_voice() -> str | None:
+    return settings.get("media", "tts_voice") or None
+
+
+def _stt_lang() -> str | None:
+    v = settings.get("media", "stt_language", "auto")
+    return None if v in (None, "", "auto") else v
+
+
+_APPROVAL_KEYS = {
+    "require_approval_run_command": ActionType.RUN_COMMAND,
+    "require_approval_write": ActionType.WRITE_LOCAL,
+    "require_approval_fetch": ActionType.NETWORK_READ,
+    "require_approval_delete": ActionType.DELETE_LOCAL,
+}
+
+
+def _set_autostart(enabled: bool) -> None:
+    """Windows açılışında başlatma — HKCU Run anahtarı."""
+    try:
+        import winreg
+        key_path = (r"Software\Microsoft\Windows\CurrentVersion\Run")
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0,
+                            winreg.KEY_SET_VALUE) as k:
+            if enabled:
+                cmd = (f'"{sys.executable}" -m uvicorn '
+                       f'jarviscore.server.app:app --host 127.0.0.1 '
+                       f'--port 8765')
+                winreg.SetValueEx(k, "JarvisCore", 0, winreg.REG_SZ, cmd)
+            else:
+                try:
+                    winreg.DeleteValue(k, "JarvisCore")
+                except FileNotFoundError:
+                    pass
+    except Exception as e:
+        journal.append("system", f"Autostart ayarı başarısız: {e}")
+
+
+def _apply_settings(group: str, applied: dict) -> list[str]:
+    """Değişen ayarları canlı bileşenlere uygular; restart notları döner."""
+    notes: list[str] = []
+    if group == "models":
+        if "idle_unload_seconds" in applied:
+            llm.idle_unload_seconds = int(applied["idle_unload_seconds"])
+        for k in ("ctx_size", "n_gpu_layers", "auto_load_on_start"):
+            if k in applied:
+                notes.append(f"{k}: sonraki model yüklemesinde geçerli")
+    elif group == "media":
+        mv = settings.all().get("media", {})
+        media.defaults = {k: mv.get(k) for k in
+                          ("video_frames", "video_steps", "video_height",
+                           "video_width", "video_guidance")}
+        media.vram_min_mb = int(mv.get("vram_min_mb", 9216))
+    elif group == "policy":
+        if "mode" in applied:
+            try:
+                engine.set_mode(_mode_enum(str(applied["mode"])))
+            except ValueError:
+                notes.append("Geçersiz mod değeri yok sayıldı")
+        # Yalnızca kullanıcı gerçekten ayarladıysa override uygula —
+        # varsayılanlar mevcut politika davranışını değiştirmesin.
+        stored = settings.stored("policy")
+        ov = {t: bool(stored[k]) for k, t in _APPROVAL_KEYS.items()
+              if k in stored}
+        engine.set_approval_overrides(ov)
+        from jarviscore.policy import locations
+        locations.set_extra_protected(
+            settings.get("policy", "critical_dirs", []) or [])
+    elif group == "system":
+        if "autostart" in applied:
+            _set_autostart(bool(applied["autostart"]))
+    elif group == "paths":
+        notes.append("Yol değişiklikleri yeniden başlatmada geçerli")
+    return notes
+
+
+def _apply_all_settings() -> None:
+    """Açılışta kayıtlı ayarları bileşenlere uygular."""
+    for grp in SCHEMA_GROUPS:
+        _apply_settings(grp, settings.all().get(grp, {}))
+
+
+def _list_models_reply() -> dict:
+    rows = []
+    for r in models.all():
+        gb = f"{r.size_bytes/1e9:.1f} GB" if r.size_bytes else "?"
+        flag = "✅" if _get_active_id() == r.id else ("●" if r.enabled else "○")
+        rows.append(f"{flag} `{r.id}` — {r.name} · {r.profile} · "
+                    f"{r.backend} · {gb}")
+    scanned = models.scan_roots(MODEL_ROOTS)
+    for s in scanned:
+        if not any(r.path == s.path for r in models.all()):
+            gb = f"{s.size_bytes/1e9:.1f} GB" if s.size_bytes else "?"
+            rows.append(f"◇ `{s.id}` — {s.name} · tarandı · {gb}")
+    body = "\n".join(rows) if rows else "(envanter boş)"
+    return {"reply": f"**Model envanteri**\n\n{body}\n\n"
+            "Aktif seçmek için: `/model <ad>` veya 'aktif modeli X yap'",
+            "backend": "orchestrator"}
+
+
+def _ollama_model_name(rec) -> str:
+    return rec.runtime_ref[len("ollama://"):]
+
+
+@app.get("/api/status")
+def status():
+    active = _active_model(prefer_chat=True)
+    return {
+        "name": "JarvisCore",
+        "version": "0.1.0",
+        "mode": engine.mode.value,
+        "llm": llm.status(),
+        "ollama": ollama.status(),
+        "media": media.status(),
+        "active_model": (active.name if active else None),
+        "hardware": HardwareProbe.report(),
+        "finance_block": "aktif — istisnasız",
+    }
+
+
+@app.get("/api/persona")
+def get_persona(scope: str | None = None):
+    """Jarvis benlik + kullanıcı profili + öğrenilenler."""
+    first_ts = None
+    try:
+        first = journal.tail(5000)
+        if first:
+            first_ts = first[0].get("ts")
+    except Exception:
+        pass
+    jarvis = persona.jarvis_stats(
+        uptime_seconds=time.time() - _BOOT_TS,
+        journal_first_ts=first_ts,
+        test_stats=_test_stats())
+    jarvis["loc"] = _loc_count()
+    jarvis["name"] = "JarvisCore"
+    learned = persona.entries(scope, limit=300)
+    return {"jarvis": jarvis,
+            "user": persona.user_profile(),
+            "learned": learned,
+            "counts": {"jarvis": len(persona.entries("jarvis")),
+                       "user": len(persona.entries("user")),
+                       "world": len(persona.entries("world"))}}
+
+
+@app.delete("/api/persona/{entry_id}")
+def persona_forget(entry_id: str):
+    if not persona.forget(entry_id):
+        raise HTTPException(404, "Kayıt bulunamadı")
+    journal.append("system", f"Persona kaydı silindi: {entry_id}")
+    return {"ok": True}
+
+
+# ---------- hatırlatıcılar / bildirimler / onay ----------
+
+@app.get("/api/reminders")
+def list_reminders():
+    out = []
+    for r in reminders.list():
+        nf = reminders.next_fire(r)
+        out.append({**r, "next_fire": nf.isoformat() if nf else None})
+    return {"reminders": out,
+            "special_days": special_days(time.localtime().tm_year)}
+
+
+class ReminderIn(BaseModel):
+    text: str
+    type: str = "daily"
+    time: str = "09:00"
+    days: list[int] | None = None
+    month: int | None = None
+    day: int | None = None
+    date: str | None = None
+    special: str | None = None
+    enabled: bool = True
+
+
+@app.post("/api/reminders")
+def add_reminder(body: ReminderIn):
+    sched = {"type": body.type, "time": body.time}
+    if body.days:
+        sched["days"] = body.days
+    if body.month and body.day:
+        sched["month"], sched["day"] = body.month, body.day
+    if body.date:
+        sched["date"] = body.date
+    if body.special:
+        key = _norm_special(body.special)
+        if not key:
+            raise HTTPException(400, f"Bilinmeyen özel gün: {body.special}")
+        sched["special"] = key
+    try:
+        r = reminders.add(body.text, sched, enabled=body.enabled)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    journal.append("system", f"Hatırlatma eklendi: {body.text[:80]}",
+                   data={"reminder_id": r["id"]})
+    return {"ok": True, "reminder": r}
+
+
+@app.delete("/api/reminders/{rid}")
+def del_reminder(rid: str):
+    if not reminders.remove(rid):
+        raise HTTPException(404, "Hatırlatma yok")
+    journal.append("system", f"Hatırlatma silindi: {rid}")
+    return {"ok": True}
+
+
+@app.post("/api/reminders/{rid}/toggle")
+def toggle_reminder(rid: str, enabled: bool = True):
+    if not reminders.set_enabled(rid, enabled):
+        raise HTTPException(404, "Hatırlatma yok")
+    return {"ok": True}
+
+
+@app.get("/api/notifications")
+def list_notifications(unread: bool = False):
+    return {"notifications": reminders.notifications(unread_only=unread),
+            "unread": len(reminders.notifications(unread_only=True))}
+
+
+@app.post("/api/notifications/read")
+def read_notifications():
+    return {"ok": True, "marked": reminders.mark_all_read()}
+
+
+@app.post("/api/test-notify")
+def test_notify():
+    """Toast + uygulama bildirimi testi."""
+    n = reminders.notify("JarvisCore testi", "Bildirim sistemi çalışıyor.",
+                         kind="test")
+    ok = _notify.toast("JarvisCore", "Bildirim testi — sistem çalışıyor.")
+    return {"ok": True, "toast": ok, "notification": n}
+
+
+@app.get("/api/pending")
+def pending_actions():
+    return {"pending": _pending_summary(), "count": len(_pending_tools)}
+
+
+@app.post("/api/approve")
+def approve_actions():
+    return {"reply": _approve_pending(), "count": len(_pending_tools)}
+
+
+@app.post("/api/reject")
+def reject_actions():
+    return {"reply": _reject_pending()}
+
+
+def _fire_reminder(rem: dict) -> None:
+    """Vadesi gelen hatırlatıcıyı ateşler: bildirim + toast + journal."""
+    sched = rem.get("schedule") or {}
+    if sched.get("briefing"):
+        try:
+            body = _brief_reply().get("reply", rem["text"])[:800]
+            title = "☀️ Günlük Brifing"
+        except Exception:
+            body, title = rem["text"], "⏰ Hatırlatma"
+    else:
+        label = sched.get("label") or rem["text"][:60]
+        title = f"⏰ {label}"
+        body = rem["text"]
+    reminders.notify(title, body, kind="reminder")
+    _notify.toast("JarvisCore", f"{title} — {body[:140]}")
+    journal.append("reminder", f"Hatırlatma ateşlendi: {rem['text'][:100]}",
+                   data={"reminder_id": rem["id"]})
+    reminders.mark_fired(rem["id"])
+
+
+def _reminder_loop() -> None:
+    """30 sn'de bir vadesi gelen hatırlatıcıları ateşler."""
+    while True:
+        try:
+            for rem in reminders.due():
+                _fire_reminder(rem)
+        except Exception:
+            pass
+        time.sleep(30)
+
+
+_reminder_thread = threading.Thread(target=_reminder_loop, daemon=True,
+                                     name="reminder-scheduler")
+_reminder_thread.start()
+
+
+@app.get("/api/brief")
+def brief():
+    """Günlük brifing — açılışta proaktif banner için."""
+    try:
+        return {"reply": _brief_reply().get("reply", ""),
+                "date": time.strftime("%Y-%m-%d")}
+    except Exception as e:
+        return {"reply": "", "date": time.strftime("%Y-%m-%d"),
+                "error": str(e)}
+
+
+@app.get("/api/gpu")
+def gpu_stats():
+    """Canlı GPU istatistiği — nvidia-smi ile (varsa)."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi",
+             "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5).stdout.strip()
+        u, mu, mt, t = [x.strip() for x in out.split(",")]
+        return {"ok": True, "util_pct": int(u), "mem_used_mb": int(mu),
+                "mem_total_mb": int(mt), "temp_c": int(t)}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:200]}
+
+
+@app.get("/api/policy/mode")
+def get_mode():
+    return {"mode": engine.mode.value}
+
+
+@app.post("/api/policy/mode")
+def set_mode(body: ModeIn):
+    try:
+        m = _mode_enum(body.mode)
+    except ValueError:
+        raise HTTPException(400, f"Geçersiz mod: {body.mode}")
+    engine.set_mode(m)
+    # kalıcılaştır — aksi halde yeniden başlatmada varsayılana döner
+    settings.update("policy", {"mode": m.value})
+    if body.project_id:
+        workspaces.set_mode(body.project_id, m.value)
+    journal.append("system", f"Yetki modu değiştirildi: {m.value}",
+                   data={"mode": m.value, "project_id": body.project_id})
+    return {"mode": m.value}
+
+
+def _mode_enum(value: str):
+    from jarviscore.policy.model import PermissionMode
+    return PermissionMode(value)
+
+
+@app.post("/api/policy/evaluate")
+def evaluate(body: ActionIn):
+    try:
+        atype = ActionType(body.type)
+    except ValueError:
+        raise HTTPException(400, f"Geçersiz eylem türü: {body.type}")
+    action = Action(type=atype, path=body.path, url=body.url,
+                    command=body.command, detail=body.detail,
+                    approved=body.approved)
+    decision = engine.evaluate(action)
+    _journal_decision(action, decision)
+    return decision.to_dict()
+
+
+# ---------- araçlar ----------
+
+_TOOL_MAP = {
+    "read_file": lambda t, b: t.read_file(b.path or "", approved=b.approved),
+    "list_dir": lambda t, b: t.list_dir(b.path or ".", approved=b.approved),
+    "write_file": lambda t, b: t.write_file(b.path or "", b.content or "",
+                                           approved=b.approved),
+    "run_command": lambda t, b: t.run_command(b.command or "", cwd=b.cwd,
+                                            timeout=b.timeout,
+                                            approved=b.approved),
+    "search_files": lambda t, b: t.search_files(b.path or ".", b.pattern or "*",
+                                               approved=b.approved),
+    "fetch_url": lambda t, b: t.fetch_url(b.url or "", approved=b.approved,
+                                         timeout=b.timeout),
+    "edit_file": lambda t, b: t.edit_file(b.path or "", b.old or "",
+                                        b.new or "",
+                                        replace_all=b.replace_all,
+                                        approved=b.approved),
+    "git": lambda t, b: t.git(b.path or ".", b.sub or "status",
+                              extra=b.extra or "", approved=b.approved),
+    "web_search": lambda t, b: t.web_search(
+        b.query or b.pattern or "", approved=b.approved),
+    "multi_edit": lambda t, b: t.multi_edit(b.path or "",
+                                          b.edits or [],
+                                          approved=b.approved),
+    "grep_code": lambda t, b: t.grep_code(
+        b.path or ".", b.pattern or "", file_glob=b.file_glob or "*",
+        approved=b.approved),
+    "python_exec": lambda t, b: t.python_exec(b.code or "",
+                                            approved=b.approved),
+    "apply_patch": lambda t, b: t.apply_patch(b.patch or "",
+                                              approved=b.approved),
+    "create_dir": lambda t, b: t.create_dir(b.path or "",
+                                            approved=b.approved),
+    "delete_path": lambda t, b: t.delete_path(b.path or "",
+                                              approved=b.approved),
+}
+
+
+@app.post("/api/tools/call")
+def tool_call(body: ToolCallIn):
+    fn = _TOOL_MAP.get(body.tool)
+    if not fn:
+        raise HTTPException(400, f"Bilinmeyen araç: {body.tool}. "
+                            f"Seçenekler: {sorted(_TOOL_MAP)}")
+    result = fn(tools, body)
+    return result.to_dict()
+
+
+# ---------- sohbet ----------
+
+_pending_tools: list[dict] = []   # onay bekleyen araç çağrıları (kuyruk)
+
+
+_HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
+
+• `/ls [yol]` — klasör listele. Ör: `/ls C:\\JarvisCore`
+• `/oku <yol>` — dosya oku. Ör: `/oku src\\jarviscore\\policy\\engine.py`
+• `/yaz <yol> <içerik>` — dosya yaz/güncelle (diff gösterilir).
+  Ör: `/yaz C:\\proje\\not.txt Merhaba dunya`
+  Boşluklu yol için tırnak: `/yaz "C:\\Belgelerim\\not.txt" içerik`
+• `/calistir <komut>` — terminal komutu çalıştır. Ör: `/calistir dir C:\\proje`
+• `/ara <desen> [yol]` — dosya ara. Ör: `/ara *.py C:\\JarvisCore\\src`
+• `/konus <metin>` — metni Türkçe sesle WAV'e çevir (Piper TTS)
+• `/dinle <ses-yolu>` — ses dosyasını metne çevir (Whisper STT)
+• `/video <prompt>` — metinden kısa video üretimini başlat (Wan2.2)
+• `/model <ad>` — aktif modeli değiştir. Ör: `/model ornith`
+• `/modeller` — model envanterini listele
+• `/onay` / `/reddet` — onay bekleyen işlemi onayla veya iptal et.
+• `/ozet` — son 24 saatin brifingi (sohbet, dosyalar, kararlar).
+• `/hatirlat <metin> | <tip> <saat> [ek]` — hatırlatma/otomasyon kur.
+  Tipler: `gunluk`, `haftalik` (ek: gun listesi "0-4" veya "pzt,car"),
+  `yillik` (ek: "AA-GG"), `birkez` (ek: "YYYY-MM-DD"),
+  `ozel:<gun-adi>` (örn. `ozel:ramazan_bayrami`), `brifing` (günlük özet).
+  Ör: `/hatirlat Sabah ozeti gonder | brifing 08:00`
+      `/hatirlat Toplanti | haftalik 09:00 0,2,4`
+
+Yetki: her komut önce politika motorundan geçer. Riskli eylemler
+(sistem klasörü, korumalı proje, silme, kurulum vb.) önce onay ister;
+finansal hedefler her zaman engellenir. Mod: Yasak / Kısıtlı / Serbest."""
+
+
+def _split_first_arg(s: str) -> tuple[str, str]:
+    """İlk argümanı ayıklar; çift tırnak içindeki boşlukları korur.
+
+    `/yaz "C:\\a b\\f.txt" içerik` → ("C:\\a b\\f.txt", "içerik")
+    `/yaz C:\\a\\f.txt içerik`    → ("C:\\a\\f.txt", "içerik")
+    """
+    s = s.strip()
+    if s.startswith('"'):
+        end = s.find('"', 1)
+        if end != -1:
+            return s[1:end], s[end + 1:].strip()
+    parts = s.split(None, 1)
+    if len(parts) == 1:
+        return parts[0], ""
+    return parts[0], parts[1]
+
+
+def _approve_pending() -> str:
+    """Kuyruktaki tüm bekleyen işlemleri onaylar; özet metin döner."""
+    global _pending_tools
+    if not _pending_tools:
+        return "Onay bekleyen bir işlem yok. `/yardim` ile komutlara bakabilirsiniz."
+    pending = list(_pending_tools)
+    _pending_tools = []
+    lines = []
+    for kw in pending:
+        if kw.get("kind") == "reminder":
+            try:
+                r = reminders.add(kw["spec"]["text"], kw["spec"]["schedule"])
+                nf = reminders.next_fire(r)
+                when = nf.strftime("%d.%m %H:%M") if nf else "?"
+                lines.append(f"⏰ Hatırlatma kuruldu: \"{r['text'][:80]}\" "
+                             f"— sonraki: {when}")
+            except Exception as e:
+                lines.append(f"⚠ Hatırlatma kurulamadı: {e}")
+            continue
+        body = ToolCallIn(**{**{k: v for k, v in kw.items()
+                                if k not in ("kind", "spec")},
+                             "approved": True})
+        result = _TOOL_MAP[body.tool](tools, body)
+        lines.append(_format_tool_result(result))
+    head = (f"✅ {len(pending)} onaylı işlem:" if len(pending) > 1 else "")
+    return head + "\n".join(lines)
+
+
+def _reject_pending() -> str:
+    global _pending_tools
+    if not _pending_tools:
+        return "Reddedilecek bekleyen işlem yok."
+    n = len(_pending_tools)
+    _pending_tools = []
+    return (f"{n} bekleyen işlem reddedildi." if n > 1
+            else "İşlem reddedildi.")
+
+
+def _pending_summary() -> list[dict]:
+    """UI onay butonları için bekleyen işlemlerin özeti."""
+    out = []
+    for kw in _pending_tools:
+        if kw.get("kind") == "reminder":
+            spec = kw.get("spec") or {}
+            out.append({"kind": "reminder",
+                        "desc": f"⏰ {spec.get('text', '')[:100]}"})
+        else:
+            out.append({"kind": "tool", "tool": kw.get("tool"),
+                        "desc": (kw.get("path") or kw.get("command")
+                                 or kw.get("url") or "")[:120]})
+    return out
+
+
+def _tool_reply(msg: str):
+    """'/komut' önekli mesajları araç katmanına yönlendirir."""
+    global _pending_tools
+    low = msg.strip().lower()
+
+    if low in ("/yardim", "/help", "yardim", "help", "?"):
+        return {"reply": _HELP_TEXT, "backend": "arac"}
+
+    if low in ("/onay", "/approve", "onay"):
+        return {"reply": _approve_pending(), "backend": "arac"}
+    if low in ("/reddet", "/deny", "reddet"):
+        return {"reply": _reject_pending(), "backend": "arac"}
+
+    parts = msg.strip().split(None, 1)
+    cmd = parts[0].lower() if parts else ""
+    arg = parts[1] if len(parts) > 1 else ""
+
+    def run(**kw):
+        global _pending_tools
+        body = ToolCallIn(**kw)
+        result = _TOOL_MAP[body.tool](tools, body)
+        data = result.data
+        if data.get("pending_approval"):
+            _pending_tools.append({k: v for k, v in kw.items()
+                                   if v is not None})
+        return {"reply": _format_tool_result(result), "backend": "arac",
+                "tool": result.to_dict()}
+
+    def usage(text: str):
+        return {"reply": f"Kullanım hatası: {text}\n\n{_HELP_TEXT}",
+                "backend": "arac"}
+
+    if cmd == "/model":
+        return _switch_model(arg)
+    if cmd == "/ozet":
+        return _brief_reply()
+    if cmd == "/hatirlat":
+        return _hatirlat_command(arg)
+    if cmd == "/modeller":
+        return _list_models_reply()
+    if cmd == "/oku":
+        if not arg:
+            return usage("`/oku <yol>` — örn: `/oku C:\\proje\\not.txt`")
+        path, _ = _split_first_arg(arg)
+        return run(tool="read_file", path=path)
+    if cmd == "/yaz":
+        if not arg:
+            return usage("`/yaz <yol> <içerik>` — örn: `/yaz C:\\proje\\not.txt Merhaba`")
+        path, content = _split_first_arg(arg)
+        if not content:
+            return usage("İçerik eksik. Örnek: `/yaz C:\\proje\\not.txt Merhaba dunya`\n"
+                         "Boşluklu yol için tırnak kullanın: `/yaz \"C:\\Belgelerim\\not.txt\" içerik`")
+        return run(tool="write_file", path=path, content=content)
+    if cmd == "/ls":
+        return run(tool="list_dir", path=_split_first_arg(arg)[0] or ".")
+    if cmd == "/calistir":
+        if not arg:
+            return usage("`/calistir <komut>` — örn: `/calistir dir C:\\proje`")
+        return run(tool="run_command", command=arg)
+    if cmd in ("/site", "/web", "/link"):
+        if not arg:
+            return usage("`/site <url>` — örn: `/site https://example.com`")
+        url, _ = _split_first_arg(arg)
+        return run(tool="fetch_url", url=url)
+    if cmd == "/ara":
+        if not arg:
+            return usage("`/ara <desen> [yol]` — örn: `/ara *.py C:\\JarvisCore\\src`")
+        sub = arg.rsplit(None, 1)
+        if len(sub) == 2 and any(c in sub[1] for c in ("\\", ":", "/")):
+            return run(tool="search_files", path=sub[1], pattern=sub[0])
+        return run(tool="search_files", path=".", pattern=arg)
+    if cmd == "/konus":
+        if not arg:
+            return usage("`/konus <metin>` — örn: `/konus Merhaba dunya`")
+        out = str(Path(r"E:\JarvisCoreModels\out")
+                  / f"tts_{int(time.time())}.wav")
+        res = media.synthesize(arg, out_path=out, voice=_tts_voice())
+        journal.append("media", f"TTS komutu: {len(arg)} krk",
+                       data={"ok": res.get("ok"), "out": out})
+        if not res.get("ok"):
+            return {"reply": f"Ses sentezi başarısız: {res.get('error')}",
+                    "backend": "medya"}
+        return {"reply": f"🔊 Ses üretildi: `{res.get('path')}` "
+                         f"({res.get('bytes', 0)//1024} KB)",
+                "backend": "medya",
+                "artifacts": [{"type": "audio", "path": res.get("path")}]}
+    if cmd == "/dinle":
+        if not arg:
+            return usage("`/dinle <ses-dosyası>` — örn: `/dinle C:\\kayit.wav`")
+        path, _ = _split_first_arg(arg)
+        if not Path(path).exists():
+            return {"reply": f"Dosya bulunamadı: `{path}`", "backend": "medya"}
+        res = media.transcribe(path, language=_stt_lang())
+        journal.append("media", f"STT komutu: {Path(path).name}",
+                       data={"ok": res.get("ok")})
+        if not res.get("ok"):
+            return {"reply": f"Transkripsiyon başarısız: {res.get('error')}",
+                    "backend": "medya"}
+        return {"reply": f"🎙️ **{res.get('language','?')}** "
+                         f"({res.get('duration','?')} sn):\n\n"
+                         f"{res.get('text','')}",
+                "backend": "medya"}
+    if cmd == "/video":
+        if not arg:
+            return usage("`/video <prompt>` — örn: `/video bir kedi masada oturuyor`")
+        st = media.status()
+        if not (st.get("video") or {}).get("ready"):
+            return {"reply": "Video modeli henüz hazır değil "
+                             "(Wan2.2 iniyor). `/api/media/status` ile bakın.",
+                    "backend": "medya"}
+        res = media.generate_video(arg)
+        if not res.get("ok"):
+            return {"reply": f"Video başlatılamadı: {res.get('error')}",
+                    "backend": "medya"}
+        journal.append("media", f"Video komutu: {arg[:80]}",
+                       data={"job_id": res.get("job_id")})
+        return {"reply": f"🎬 Video üretimi başlatıldı (iş: "
+                         f"`{res.get('job_id')}`). Durum: "
+                         f"`/api/media/video/{res.get('job_id')}` — "
+                         "birkaç dakika sürebilir.",
+                "backend": "medya",
+                "artifacts": [{"type": "video_job",
+                               "job_id": res.get("job_id")}]}
+    if cmd.startswith("/"):
+        return {"reply": f"Bilinmeyen komut: {cmd}. `/yardim` yazın.", "backend": "arac"}
+    return None
+
+
+_WEEKDAY_TR = {"pazartesi": 0, "salı": 1, "sali": 1, "çarşamba": 2,
+               "carsamba": 2, "perşembe": 3, "persembe": 3,
+               "cuma": 4, "cumartesi": 5, "pazar": 6}
+
+_SPECIAL_ALIASES = {
+    "ramazan bayramı": "dini:ramazan_bayrami",
+    "ramazan bayrami": "dini:ramazan_bayrami",
+    "kurban bayramı": "dini:kurban_bayrami",
+    "kurban bayrami": "dini:kurban_bayrami",
+    "arefe": "dini:arefe_gunu",
+    "arefe günü": "dini:arefe_gunu",
+    "mevlid": "dini:mevlid_kandili",
+    "mevlid kandili": "dini:mevlid_kandili",
+    "berat": "dini:berat_kandili",
+    "kadir": "dini:kadir_gecesi",
+    "kadir gecesi": "dini:kadir_gecesi",
+    "regail": "dini:regail_kandili",
+    "regaib": "dini:regail_kandili",
+    "regail kandili": "dini:regail_kandili",
+    "regaib kandili": "dini:regail_kandili",
+    "yılbaşı": "resmi:yilbasi",
+    "yilbasi": "resmi:yilbasi",
+    "cumhuriyet": "resmi:cumhuriyet_bayrami",
+    "cumhuriyet bayramı": "resmi:cumhuriyet_bayrami",
+    "23 nisan": "resmi:ulusal_egemenlik_ve_cocuk_bayrami",
+    "ulusal egemenlik": "resmi:ulusal_egemenlik_ve_cocuk_bayrami",
+    "19 mayıs": "resmi:ataturku_anma_genclik_ve_spor_bayrami",
+    "30 ağustos": "resmi:zafer_bayrami",
+    "15 temmuz": "resmi:demokrasi_ve_milli_birlik_gunu",
+    "1 mayıs": "resmi:emek_ve_dayanisma_gunu",
+    "anneler günü": "resmi:anneler_gunu",
+    "babalar günü": "resmi:babalar_gunu",
+    "öğretmenler günü": "resmi:ogretmenler_gunu",
+    "ogretmenler gunu": "resmi:ogretmenler_gunu",
+}
+
+
+def _norm_special(key: str) -> str | None:
+    k = str(key or "").strip().lower()
+    if k in special_names():
+        return k
+    return _SPECIAL_ALIASES.get(k)
+
+
+def _hatirlat_command(arg: str):
+    """`/hatirlat metin | tip saat [ek]` — doğrudan hatırlatma kurar
+    (onay gerekmez; kullanıcı zaten açıkça komut verdi)."""
+    if "|" not in arg:
+        return {"reply": "Kullanım: `/hatirlat <metin> | <tip> <saat> [ek]`\n"
+                "Tipler: gunluk, haftalik, yillik, birkez, ozel:<ad>, brifing",
+                "backend": "arac"}
+    text, spec_str = arg.split("|", 1)
+    text = text.strip()
+    parts = spec_str.strip().split()
+    if len(parts) < 2:
+        return {"reply": "Zamanlama eksik: `<tip> <saat>` gerekli.",
+                "backend": "arac"}
+    typ, hm = parts[0].lower(), parts[1]
+    ek = parts[2] if len(parts) > 2 else ""
+    if not re.match(r"^\d{1,2}:\d{2}$", hm):
+        return {"reply": f"Geçersiz saat: {hm} (HH:MM bekleniyor).",
+                "backend": "arac"}
+
+    intent = {"text": text, "type": typ, "time": hm}
+    if typ == "haftalik":
+        days = []
+        for tok in re.split(r"[,\s]+", ek):
+            tok = tok.strip().lower()
+            if not tok:
+                continue
+            if tok in _WEEKDAY_TR:
+                days.append(_WEEKDAY_TR[tok])
+            elif tok == "ici":
+                days = list(range(5))
+            elif tok == "sonu":
+                days = [5, 6]
+            elif tok.isdigit() and 0 <= int(tok) <= 6:
+                days.append(int(tok))
+            elif "-" in tok:
+                try:
+                    a, b = tok.split("-")
+                    days.extend(range(int(a), int(b) + 1))
+                except ValueError:
+                    pass
+        if days:
+            intent["days"] = sorted(set(days))
+    elif typ == "yillik" and re.match(r"^\d{1,2}-\d{1,2}$", ek):
+        m_, d_ = ek.split("-")
+        intent.update(month=int(m_), day=int(d_))
+    elif typ == "birkez":
+        intent.update(type="once", date=ek or
+                      time.strftime("%Y-%m-%d"))
+    elif typ.startswith("ozel:"):
+        intent.update(type="special",
+                      special=typ[5:].replace("_", " "))
+    elif typ in ("brifing", "ozet", "briefing"):
+        intent.update(type="briefing")
+    elif typ in ("gunluk", "daily"):
+        intent["type"] = "daily"
+
+    # Onay kuyruğuna değil doğrudan ekle — kullanıcı komutu zaten onay.
+    try:
+        sched_type = intent.get("type", "daily")
+        if sched_type == "briefing":
+            sched = {"type": "daily", "time": hm, "briefing": True}
+        elif sched_type == "once":
+            sched = {"type": "once", "time": hm,
+                     "date": intent.get("date", "")}
+        elif sched_type == "weekly":
+            sched = {"type": "weekly", "time": hm,
+                     "days": intent.get("days") or []}
+            if not sched["days"]:
+                return {"reply": "Haftalık için gün gerekli: "
+                        "`/hatirlat metin | haftalik 09:00 pzt,car`",
+                        "backend": "arac"}
+        elif sched_type == "yearly":
+            sched = {"type": "yearly", "time": hm,
+                     "month": intent.get("month"), "day": intent.get("day")}
+        elif sched_type == "special":
+            key = _norm_special(intent.get("special", ""))
+            if not key:
+                return {"reply": f"Bilinmeyen özel gün: "
+                        f"{intent.get('special')}", "backend": "arac"}
+            sched = {"type": "special", "time": hm, "special": key,
+                     "label": special_label(key)}
+        else:
+            sched = {"type": "daily", "time": hm}
+        r = reminders.add(text, sched)
+    except Exception as e:
+        return {"reply": f"Hatırlatma kurulamadı: {e}", "backend": "arac"}
+    nf = reminders.next_fire(r)
+    when = nf.strftime("%d.%m.%Y %H:%M") if nf else "?"
+    journal.append("system", f"Hatırlatma kuruldu: {text[:80]}",
+                   data={"reminder_id": r["id"]})
+    return {"reply": f"⏰ Hatırlatma kuruldu: **{text[:100]}**\n"
+            f"Sonraki tetikleme: {when}\n"
+            f"(Panel: 🔔 Bildirimler · Bildirim gelince Windows toast + "
+            f"uygulama içi bildirim)", "backend": "arac"}
+
+
+def _schedule_reminder_intent(intent: dict):
+    """schedule_reminder araç niyetini doğrular ve onay kuyruğuna koyar.
+
+    Otomasyon kullanıcı onayı ister — onaylanınca _approve_pending
+    ReminderStore'a yazar.
+    """
+    global _pending_tools
+    text = str(intent.get("text") or intent.get("content") or "").strip()
+    if not text:
+        return {"reply": "Hatırlatma metni eksik. Örnek: "
+                "\"her sabah 08:00 günün özetini gönder\"",
+                "backend": "orchestrator"}
+    typ = str(intent.get("type") or intent.get("kind") or "daily").lower()
+    hm = str(intent.get("time") or intent.get("at") or "09:00")
+    if not re.match(r"^\d{1,2}:\d{2}$", hm):
+        hm = "09:00"
+    sched: dict = {"type": typ, "time": hm}
+
+    if typ in ("briefing", "ozet"):
+        sched = {"type": "daily", "time": hm, "briefing": True}
+    elif typ == "once":
+        sched["date"] = str(intent.get("date") or "")
+        if not re.match(r"^\d{4}-\d{2}-\d{2}", sched["date"]):
+            return {"reply": "Tek seferlik hatırlatma için YYYY-MM-DD "
+                    "tarih gerekli (date alanı).", "backend": "orchestrator"}
+    elif typ == "weekly":
+        raw = intent.get("days") or intent.get("weekday") or ""
+        days = []
+        if isinstance(raw, list):
+            for d in raw:
+                try:
+                    days.append(int(d))
+                except (TypeError, ValueError):
+                    pass
+        elif isinstance(raw, str):
+            low = raw.lower()
+            for name, idx in _WEEKDAY_TR.items():
+                if name in low:
+                    days.append(idx)
+            if "hafta içi" in low or "hafta ici" in low:
+                days = list(range(5))
+            if "hafta sonu" in low:
+                days = [5, 6]
+            if "her gün" in low:
+                days = list(range(7))
+        if not days:
+            return {"reply": "Haftalık hatırlatma için gün gerekli "
+                    "(days: [0-6] veya 'pazartesi' gibi).",
+                    "backend": "orchestrator"}
+        sched["days"] = sorted(set(days))
+    elif typ == "yearly":
+        try:
+            sched["month"] = int(intent.get("month"))
+            sched["day"] = int(intent.get("day"))
+        except (TypeError, ValueError):
+            return {"reply": "Yıllık hatırlatma için month ve day "
+                    "sayıları gerekli.", "backend": "orchestrator"}
+    elif typ == "special":
+        key = _norm_special(str(intent.get("special") or ""))
+        if not key:
+            avail = ", ".join(sorted(special_names())[:8])
+            return {"reply": f"Bilinmeyen özel gün. Örnekler: {avail} …",
+                    "backend": "orchestrator"}
+        sched["special"] = key
+        sched["label"] = special_label(key)
+    elif typ == "daily":
+        pass
+    else:
+        return {"reply": f"Bilinmeyen zamanlama türü: {typ}. "
+                "Geçerli: once, daily, weekly, yearly, special, briefing.",
+                "backend": "orchestrator"}
+
+    spec = {"text": text[:300], "schedule": sched}
+    # Doğrulama: next_fire hesaplanabiliyor mu?
+    probe = reminders.add(text, sched)
+    nf = reminders.next_fire(probe)
+    reminders.remove(probe["id"])
+    when = nf.strftime("%d.%m.%Y %H:%M") if nf else "(hesaplanamadı)"
+
+    _pending_tools.append({"kind": "reminder", "spec": spec})
+    return {"reply": (f"⏰ Otomasyon önerisi — onayınızı bekliyor:\n"
+                      f"• Metin: {text[:120]}\n"
+                      f"• Tür: {typ} · Saat: {hm}\n"
+                      f"• Sonraki tetikleme: {when}\n\n"
+                      f"Onaylamak için **Onayla** butonuna basın veya "
+                      f"`/onay` yazın; vazgeçmek için **Vazgeç** / "
+                      f"`/reddet`."),
+            "backend": "orchestrator",
+            "pending_count": len(_pending_tools)}
+
+
+def _dispatch_intent(intent: dict, project_id: str | None = None):
+    """Orkestratör/kural niyetini çalıştırılabilir sonuca çevirir."""
+    tool = intent.get("tool")
+
+    if tool == "schedule_reminder":
+        return _schedule_reminder_intent(intent)
+
+    # "buraya/buna/klasöre" gibi belirsiz veya göreli yollar → seçili
+    # proje köküne bağla ("bu klasöre not.txt yaz" → kök\not.txt)
+    if project_id and tool in ("list_dir", "read_file", "write_file",
+                               "edit_file", "multi_edit", "grep_code",
+                               "search_files", "create_dir", "delete_path"):
+        p = workspaces.get(project_id)
+        if p:
+            path = normalize_path(intent.get("path") or "")
+            if not path:
+                intent = {**intent, "path": p["root_path"]}
+            elif not re.match(r"^([A-Za-z]:[\\/]|\\\\)", path):
+                intent = {**intent,
+                          "path": str(Path(p["root_path"]) / path)}
+
+    if tool == "create_dir":
+        targets = intent.get("paths") or (
+            [intent["path"]] if intent.get("path") else [])
+        if not targets:
+            return {"reply": "Hangi klasör(ler) oluşturulsun? Örnek: "
+                    "`C:\\projeler\\yeni-klasor` veya `assets ve src klasörleri`",
+                    "backend": "orchestrator"}
+        p = workspaces.get(project_id) if project_id else None
+        lines = []
+        for tp in targets:
+            tp = normalize_path(str(tp))
+            if p and not re.match(r"^([A-Za-z]:[\\/]|\\\\)", tp):
+                tp = str(Path(p["root_path"]) / tp)
+            body = ToolCallIn(tool="create_dir", path=tp,
+                              approved=bool(intent.get("approved")))
+            r = _TOOL_MAP["create_dir"](tools, body)
+            lines.append(_format_tool_result(r))
+        return {"reply": "\n".join(lines), "backend": "orchestrator"}
+
+    if tool == "create_project":
+        root = intent.get("root_path") or ""
+        if not root:
+            return {"reply": "Proje kök klasörü belirtilmedi. Örnek: "
+                    "`C:\\projeler\\yeni-proje`", "backend": "orchestrator"}
+        try:
+            proj = _create_project(intent.get("name") or "Yeni Proje",
+                                   root, intent.get("description", ""))
+        except HTTPException as e:
+            return {"reply": f"Proje oluşturulamadı: {e.detail}",
+                    "backend": "orchestrator"}
+        return {"reply": (f"✅ Proje oluşturuldu: **{proj['name']}**\n"
+                          f"Kök: `{proj['root_path']}`\n"
+                          f"İskelet: README, .gitignore, src/tests/docs\n"
+                          f"{proj.get('starter_tasks', 0)} başlangıç görevi açıldı."
+                          + ("" if proj["scaffold"]["git_init"]
+                             else "\n⚠ git-init atlandı (git kurulu değil).")),
+                "backend": "orchestrator", "project": proj["id"]}
+
+    if tool == "add_task":
+        if not project_id:
+            return {"reply": "Görev eklemek için önce bir proje seçin "
+                    "(sağdaki proje listesinden veya composer'daki seçiciden).",
+                    "backend": "orchestrator"}
+        if not workspaces.get(project_id):
+            return {"reply": "Seçili proje bulunamadı.", "backend": "orchestrator"}
+        t = workspaces.add_task(project_id, intent["title"])
+        journal.append("system", f"Görev eklendi (orkestratör): {t['title']}",
+                       data={"project_id": project_id, "task_id": t["id"]})
+        return {"reply": f"✅ Görev eklendi: {t['title']}",
+                "backend": "orchestrator"}
+
+    if tool == "model_status":
+        return _model_status_reply()
+
+    if tool == "settings_info":
+        m = settings.all().get("models", {})
+        u = settings.all().get("ui", {})
+        return {"reply":
+                "**Bağlam (context) limitin:** "
+                f"`{m.get('ctx_size', 8192)}` token — Ayarlar → Modeller → "
+                "Bağlam boyutu'ndan değiştirilir (değişiklik sonraki model "
+                "yüklemesinde geçerli).\n\n"
+                "**Yanıt süresi:** her yanıtın altında `mod · backend · "
+                "süre · ctx %` olarak görünür (örn. `30sn · ctx %1`).\n\n"
+                f"**Yetki modu:** {settings.get('policy','mode','kisitli')} "
+                f"· **Tema:** {u.get('theme','dark')}",
+                "backend": "orchestrator"}
+
+    if tool == "model_suggest":
+        recs = [m for m in models.all() if m.enabled]
+        sug = []
+        for m in recs:
+            tag = []
+            if getattr(m, "mmproj", None):
+                tag.append("görsel")
+            if "coder" in (m.id or "") or "code" in (m.id or ""):
+                tag.append("kod")
+            if "vl" in (m.id or ""):
+                tag.append("görsel")
+            if not tag:
+                tag = ["genel"]
+            sug.append(f"- **{m.name or m.id}** (`{m.id}`) — {', '.join(tag)}")
+        return {"reply": "**Model önerisi** (işe göre seçim senin onayında):\n\n"
+                + "\n".join(sug or ["- Kayıtlı model yok"])
+                + "\n\nDeğiştirmek için: `modeli X yap` ya da Ayarlar → Modeller.",
+                "backend": "orchestrator"}
+
+    if tool == "switch_model":
+        return _switch_model(intent.get("model", ""))
+
+    if tool == "list_models":
+        return _list_models_reply()
+
+    if tool == "tts":
+        text = (intent.get("text") or "").strip()
+        if not text:
+            return {"reply": "Söylenecek metin boş.", "backend": "medya"}
+        out = str(Path(r"E:\JarvisCoreModels\out")
+                  / f"tts_{int(time.time())}.wav")
+        res = media.synthesize(text, out_path=out, voice=_tts_voice())
+        journal.append("media", f"TTS (doğal dil): {len(text)} krk",
+                       data={"ok": res.get("ok")})
+        if not res.get("ok"):
+            return {"reply": f"Ses sentezi başarısız: {res.get('error')}",
+                    "backend": "medya"}
+        return {"reply": f"🔊 `{res.get('path')}`", "backend": "medya",
+                "artifacts": [{"type": "audio", "path": res.get("path")}]}
+
+    if tool == "stt":
+        path = intent.get("path") or ""
+        if not Path(path).exists():
+            return {"reply": f"Dosya bulunamadı: `{path}`", "backend": "medya"}
+        res = media.transcribe(path, language=_stt_lang())
+        journal.append("media", f"STT (doğal dil): {Path(path).name}",
+                       data={"ok": res.get("ok")})
+        if not res.get("ok"):
+            return {"reply": f"Transkripsiyon başarısız: {res.get('error')}",
+                    "backend": "medya"}
+        return {"reply": f"🎙️ {res.get('text','')}", "backend": "medya"}
+
+    if tool == "video":
+        prompt = (intent.get("prompt") or "").strip()
+        if not prompt:
+            return {"reply": "Video prompt'u boş.", "backend": "medya"}
+        if not (media.status().get("video") or {}).get("ready"):
+            return {"reply": "Video modeli henüz hazır değil "
+                             "(Wan2.2 iniyor).", "backend": "medya"}
+        res = media.generate_video(prompt)
+        if not res.get("ok"):
+            return {"reply": f"Video başlatılamadı: {res.get('error')}",
+                    "backend": "medya"}
+        journal.append("media", f"Video (doğal dil): {prompt[:80]}",
+                       data={"job_id": res.get("job_id")})
+        return {"reply": f"🎬 Video işi `{res.get('job_id')}` — durum: "
+                         f"`/api/media/video/{res.get('job_id')}`",
+                "backend": "medya",
+                "artifacts": [{"type": "video_job",
+                               "job_id": res.get("job_id")}]}
+
+    if tool in _TOOL_MAP:
+        kw = {k: v for k, v in intent.items() if k in
+              ("path", "content", "command", "pattern", "cwd", "url",
+               "approved", "old", "new", "replace_all", "sub", "extra",
+               "query", "edits", "code", "file_glob", "patch")}
+        body = ToolCallIn(tool=tool, **kw)
+        result = _TOOL_MAP[tool](tools, body)
+        global _pending_tools
+        reply_txt = _format_tool_result(result)
+        if result.data.get("pending_approval"):
+            _pending_tools.append({k: v for k, v in kw.items()
+                                   if v is not None})
+            _pending_tools[-1]["tool"] = tool
+            reply_txt += (f"\n_(bekleyen onay sayısı: {len(_pending_tools)} — "
+                          "`/onay` hepsini onaylar)_")
+        reply = {"reply": reply_txt,
+                 "backend": "orchestrator", "tool": result.to_dict()}
+        srcs = _sources_from_result(result)
+        if srcs:
+            reply["sources"] = srcs
+        return reply
+
+    return {"reply": f"Anlaşılan eylem desteklenmiyor: {tool}",
+            "backend": "orchestrator"}
+
+
+def _sources_from_result(result) -> list[dict]:
+    """Araç sonucundan kaynak kartları üretir (web_search/fetch_url)."""
+    d = result.data
+    if not result.ok:
+        return []
+    if result.tool == "web_search":
+        return [{"title": r.get("title", ""), "url": r.get("url", ""),
+                 "snippet": r.get("snippet", "")}
+                for r in d.get("results", [])[:8] if r.get("url")]
+    if result.tool == "fetch_url":
+        content = (d.get("content") or "").strip()
+        snippet = content[:400]
+        return [{"title": d.get("title") or d.get("url", ""),
+                 "url": d.get("url", ""), "snippet": snippet}]
+    return []
+
+
+def _format_tool_result(result) -> str:
+    d = result.data
+    if d.get("pending_approval"):
+        return (f"⚠ Onay gerekiyor ({d.get('risk', '?')} risk"
+                f"{', ' + d['location_class'] if d.get('location_class') else ''}): "
+                f"{d.get('reason', '')}\nOnaylamak için `/onay`, vazgeçmek için `/reddet` yazın.")
+    if not result.ok:
+        return f"İşlem başarısız: {d.get('error', 'bilinmeyen hata')}"
+    if result.tool == "read_file":
+        return f"📄 {d['path']} ({d['size']} bayt):\n\n{d['content'][:6000]}"
+    if result.tool == "list_dir":
+        lines = [f"{'📁' if e['type']=='dir' else '📄'} {e['name']}"
+                 + (f" ({e['size']} B)" if e['size'] is not None else "")
+                 for e in d["entries"]]
+        return f"📂 {d['path']}\n" + "\n".join(lines[:200])
+    if result.tool == "edit_file":
+        diff = d.get("diff", "")
+        return (f"✏️ Düzenlendi: {d['path']} ({d.get('replaced',1)} değişiklik)\n"
+                + (f"```diff\n{diff[:3000]}\n```" if diff else ""))
+    if result.tool == "create_dir":
+        return (f"📁 Klasör hazır: `{d['path']}`"
+                + (" (zaten vardı)" if d.get("existed") else ""))
+    if result.tool == "delete_path":
+        return (f"🗑 Silindi: `{d['path']}` ({d.get('kind','?')})")
+    if result.tool == "write_file":
+        diff = d.get("diff", "")
+        return (f"✅ Yazıldı: {d['path']} ({d['bytes']} bayt, "
+                f"{'güncelleme' if d['existed'] else 'yeni dosya'})\n"
+                + (f"```diff\n{diff[:3000]}\n```" if diff else ""))
+    if result.tool == "run_command":
+        return (f"$ {d['command']}\n[çıkış kodu: {d['returncode']}]\n"
+                f"```\n{d['output'][:4000]}\n```")
+    if result.tool == "search_files":
+        return (f"🔍 {d['root']} içinde '{d['pattern']}' → {len(d['matches'])} eşleşme:\n"
+                + "\n".join(d["matches"][:100]))
+    if result.tool == "multi_edit":
+        diff = d.get("diff", "")
+        return (f"✏️ {d.get('applied',0)} değişiklik uygulandı: {d['path']}\n"
+                + (f"```diff\n{diff[:3000]}\n```" if diff else ""))
+    if result.tool == "grep_code":
+        rows = "\n".join(f"- `{m['file']}:{m['line']}` {m['text']}"
+                        for m in d.get("matches", [])[:60])
+        return (f"🔎 /{d.get('pattern','')}/ → {len(d.get('matches',[]))} eşleşme\n\n{rows}")
+    if result.tool == "apply_patch":
+        diffs = d.get("diffs") or {}
+        body = "".join(f"```diff\n{v}\n```\n" for v in diffs.values())
+        return (f"🩹 Yama uygulandı: {len(d.get('files', []))} dosya\n"
+                + body[:3500])
+    if result.tool == "python_exec":
+        return (f"🐍 python (çıkış {d.get('returncode')}):\n"
+                f"```\n{d.get('output','')[:4000]}\n```")
+    if result.tool == "git":
+        return (f"🌿 git {d.get('sub','?')} @ {d.get('repo','?')}\n"
+                f"```\n{d.get('output','')[:4000]}\n```")
+    if result.tool == "web_search":
+        rows = "\n".join(f"- [{r['title']}]({r['url']})"
+                        for r in d.get("results", []))
+        return f"🔎 \"{d.get('query','')}\" → {len(d.get('results',[]))} sonuç:\n\n{rows}"
+    if result.tool == "fetch_url":
+        head = f"🌐 {d.get('title') or d['url']}\n{d['url']}\n\n"
+        return head + d["content"][:6000] + (
+            "\n\n…(kısaltıldı)" if d.get("truncated") else "")
+    return "Tamam."
+
+
+def _route_model(message: str):
+    """Mesaj niyetine göre en uygun GGUF modeli seçer (auto_route).
+
+    Kod ağırlıklı istek → coder/kod profili; araştırma/analiz → derin
+    profil veya büyük model; diğer → None (seçili model kalsın).
+    """
+    low = message.lower()
+    cands = [m for m in models.all(enabled_only=True)
+             if m.backend == "gguf"]
+    if not cands:
+        return None
+    code_hit = bool(re.search(
+        r"\b(kod|code|python|javascript|typescript|hata|debug|bug|sql|"
+        r"regex|fonksiyon|class|api|script|program|yazilim|yazılım|"
+        r"refactor|mimari|architecture|optimize|performans)\b", low))
+    deep_hit = bool(re.search(
+        r"(ara[sş]t[ıi]r|analiz|karsilastir|karşılaştır|derin|rapor|"
+        r"neden|detayl[ıi]|karsilastirma|özetle|incele|karma[sş][ıi]k|"
+        r"çok\s+zor|mümkünse\s+en\s+iyi|kapsamlı|strateji|mimari)", low))
+
+    def score(m) -> int:
+        blob = f"{m.id} {m.name} {m.profile} {' '.join(m.tasks or [])}".lower()
+        s = 0
+        if code_hit and re.search(r"coder|code|kod", blob):
+            s += 4
+        if deep_hit and (m.profile == "derin"
+                         or re.search(r"122b|30b|14b|glm|ornith|air", blob)):
+            s += 4
+        # Genel bonus: derin işler büyük model sever
+        if deep_hit and m.size_bytes > 10 * 1024**3:
+            s += 1
+        return s
+
+    if code_hit or deep_hit:
+        best = max(cands, key=score)
+        return best if score(best) > 0 else None
+
+    # Sinyal yoksa: günlük sohbeti yavaş 'derin' modele yollama —
+    # en uygun hafif modeli seç (hızlı > dengeli > derin sırası).
+    _prof_order = {"hizli": 0, "dengeli": 1, "derin": 3, "izole": 4}
+    light = [m for m in cands if m.profile != "derin"] or cands
+    return min(light, key=lambda m: (_prof_order.get(m.profile, 2),
+                                     -(m.size_bytes or 0)))
+
+
+def _escalation_target(active):
+    """Başarısız hızlı model için derin profil yedeği seçer.
+
+    'derin' profilli, aktif olmayan en büyük GGUF model; yoksa None.
+    """
+    cands = [m for m in models.all(enabled_only=True)
+             if m.backend == "gguf" and m.id != active.id
+             and m.profile == "derin"]
+    if not cands:
+        # derin profil yoksa en azından farklı/büyük bir model dene
+        cands = [m for m in models.all(enabled_only=True)
+                 if m.backend == "gguf" and m.id != active.id]
+    if not cands:
+        return None
+    return max(cands, key=lambda m: (m.profile == "derin",
+                                     m.size_bytes or 0))
+
+
+def _est_tokens(messages: list[dict]) -> int:
+    """Kaba token tahmini (~3 karakter/token — Türkçe için güvenli)."""
+    return sum(len(str(m.get("content", ""))) for m in messages) // 3
+
+
+def _compress_history(history: list[dict[str, str]],
+                      keep_last: int = 8,
+                      summary_len: int = 800
+                      ) -> tuple[list[dict[str, str]], str]:
+    """Bağlam dolmak üzereyse eski turları düşürüp özet metni üretir.
+
+    Kademeli: hafif geçişte keep_last=8 / 800kr özet; agresif geçişte
+    keep_last=2 / 300kr — context rebuild'in JarvisCore uyarlaması.
+    """
+    if len(history) <= keep_last * 2:
+        return history, ""
+    old, recent = history[:-keep_last * 2], history[-keep_last * 2:]
+    parts = []
+    for m in old:
+        c = str(m.get("content", "")).strip().replace("\n", " ")
+        if c:
+            parts.append(f"{m['role']}: {c[:120]}")
+    # Agresif modda daha az tur özete girer
+    take = 6 if keep_last >= 8 else 3
+    summary = "Önceki konuşma özeti: " + " | ".join(parts[-take:])
+    return recent, summary[:summary_len]
+
+
+def _chat_impl(body: ChatIn, on_delta=None):
+    """Sohbet akışı: model sunucusu çalışıyorsa ona iletir, değilse
+    politika-farkında kural tabanlı yanıt verir.
+
+    on_delta verilirse model içerik deltaları çağrı anında iletilir
+    (SSE akışı için)."""
+    t0 = time.perf_counter()
+    if body.mode:
+        try:
+            engine.set_mode(_mode_enum(body.mode))
+        except ValueError:
+            raise HTTPException(400, f"Geçersiz mod: {body.mode}")
+
+    project_ctx = ""
+    if body.project_id:
+        p = workspaces.get(body.project_id)
+        if p:
+            project_ctx = f" [proje: {p['name']}]"
+
+    # Slash-komutları araç katmanına gider (model çağrılmaz)
+    tool_out = _tool_reply(body.message)
+    if tool_out is not None:
+        journal.append("chat", body.message[:200],
+                       data={"project_id": body.project_id, "backend": "arac"})
+        return {**tool_out, "llm": False, "mode": engine.mode.value}
+
+    # Kural niyet eşleştirici — belirgin eylemleri model beklemeden yakalar
+    intent = rule_intent(body.message)
+    prep_note = ""
+    if intent is not None and intent.get("tool") == "prepare_project":
+        # "hazırla/oluştur" isteği: önce projeyi kur, sonra modele brief'i
+        # verip devam ettir (açıklama yerine icra bekleniyor).
+        path = intent.get("path") or ""
+        if not path:
+            intent = None
+        else:
+            name = path.replace("/", "\\").rstrip("\\").split("\\")[-1] or "Proje"
+            try:
+                proj = _create_project(name.title(), path,
+                                       intent.get("brief", ""))
+                prep_note = (f"[Sistem: '{name}' projesi '{path}' altında "
+                             f"oluşturuldu (id={proj['id']}). Kullanıcının "
+                             f"brief'i: {intent.get('brief','')[:400]}. "
+                             f"Şimdi brief'i araç çağrılarıyla UYGULA — "
+                             f"dosyaları write_file ile yaz, bitince özetle.]")
+                body = body.model_copy(update={"project_id": proj["id"]})
+                journal.append("chat", body.message[:200],
+                               data={"project_id": proj["id"],
+                                     "backend": "orkestrator-hazirla"})
+            except HTTPException as e:
+                return {"reply": f"Proje oluşturulamadı: {e.detail}",
+                        "llm": False, "mode": engine.mode.value,
+                        "backend": "orchestrator"}
+    if intent is not None and intent.get("tool") != "prepare_project":
+        out = _dispatch_intent(intent, body.project_id)
+        journal.append("chat", body.message[:200],
+                       data={"project_id": body.project_id,
+                             "backend": "orkestrator-kural",
+                             "intent": intent.get("tool")})
+        return {**out, "llm": False, "mode": engine.mode.value}
+
+    st = llm.status()
+    ost = ollama.status()
+    active = _active_model(prefer_chat=True, model_id=body.model)
+
+    # Niyet yönlendirme: auto_route açıksa ve kullanıcı model seçmediyse
+    # mesaj içeriğine göre daha uygun GGUF modelini tercih et.
+    routed_from = None
+    if (not body.model and active is not None
+            and settings.get("models", "auto_route", False)):
+        routed = _route_model(body.message)
+        if routed is not None and routed.id != active.id:
+            routed_from = active.name
+            active = routed
+            journal.append("model",
+                           f"Oto-yönlendirme: {routed_from} → {active.name}",
+                           data={"message": body.message[:120]})
+
+    proj_name = None
+    proj_root = None
+    history: list[dict[str, str]] = []
+    mem_ctx = ""
+    if body.project_id:
+        p = workspaces.get(body.project_id)
+        if p:
+            proj_name = p["name"]
+            proj_root = p.get("root_path")
+        # Proje hafızasından son konuşma notlarını geçmişe çevir
+        for e in reversed(memory.recall(body.project_id, limit=8)):
+            c = e.get("content", "")
+            if c.startswith("Kullanıcı:") and "\nJarvisCore:" in c:
+                u, a = c.split("\nJarvisCore:", 1)
+                history.append({"role": "user",
+                                "content": u.replace("Kullanıcı:", "", 1).strip()})
+                history.append({"role": "assistant", "content": a.strip()})
+        # Karar/tercih kayıtları sistem bağlamına eklenir
+        notes = [e["content"][:200] for e in memory.recall(
+            body.project_id, kind="decision", limit=5)]
+        if notes:
+            mem_ctx = "\n".join(f"- {n}" for n in notes)
+    else:
+        # Sohbet oturumu varsa onun geçmişi, yoksa genel oturum dosyası
+        if body.conversation_id and conversations.get(body.conversation_id):
+            history = conversations.history(body.conversation_id)
+        else:
+            history = _load_session_history()
+        # Kademeli bağlam yönetimi: %80 → hafif özet, %95 → agresif rebuild
+        ctx_limit = int(settings.get("models", "ctx_size", 8192))
+        probe = model_messages(body.message, history=history,
+                               project_name=proj_name, memory_context=mem_ctx)
+        usage = _est_tokens(probe) / max(ctx_limit, 1)
+        if usage > 0.95:
+            tier = "agresif"
+            history, old_sum = _compress_history(history, keep_last=2,
+                                                 summary_len=300)
+        elif usage > 0.8:
+            tier = "hafif"
+            history, old_sum = _compress_history(history)
+        else:
+            tier, old_sum = "", ""
+        if old_sum:
+            mem_ctx = (mem_ctx + "\n" + old_sum).strip()
+            journal.append("system",
+                           f"Bağlam sıkıştırma ({tier}): %{int(usage*100)} doluluk",
+                           data={"conversation_id": body.conversation_id})
+            if body.project_id:
+                memory.remember(body.project_id, "summary",
+                                f"Bağlam özeti ({tier}): {old_sum[:400]}",
+                                source="auto-compress")
+
+    collected_sources: list[dict] = []
+    used_tools: list[str] = []
+
+    # Son gerçek dosya/araç işlemleri — modelin "neyi yaptım" sorularını
+    # günlükten cevaplayabilmesi için (uydurma yerine gerçek kayıt).
+    recent_actions = ""
+    try:
+        acts = [e for e in journal.tail(400)
+                if e.get("kind") in ("file_change", "tool", "approval")
+                and e.get("summary")]
+        if acts:
+            recent_actions = "\n".join(
+                f"- {time.strftime('%d.%m %H:%M', time.localtime(e['ts']))} "
+                f"{e['summary'][:110]}"
+                for e in acts[-12:])
+    except Exception:
+        pass
+
+    def _dispatch_text(tc: dict) -> str:
+        t = tc.get("tool", "araç")
+        used_tools.append(t)
+        _activity("tool", f"Araç çalışıyor: {t}")
+        try:
+            res = _dispatch_intent(tc, body.project_id)
+            for s in res.get("sources") or []:
+                if s.get("url") and all(
+                        x.get("url") != s["url"] for x in collected_sources):
+                    collected_sources.append(s)
+            return res["reply"]
+        finally:
+            _activity_done("tool")
+
+    messages = model_messages(body.message, history=history,
+                              project_name=proj_name,
+                              project_root=proj_root,
+                              memory_context=mem_ctx,
+                              recent_actions=recent_actions)
+    if prep_note:
+        messages.append({"role": "user", "content": prep_note})
+
+    # Görsel eklendiyse son kullanıcı mesajını çok parçalı içeriğe çevir
+    if body.image_path:
+        import base64
+        img = Path(body.image_path)
+        if not img.exists():
+            raise HTTPException(404, f"Görsel bulunamadı: {body.image_path}")
+        mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                ".webp": "image/webp", ".gif": "image/gif"}.get(
+            img.suffix.lower(), "image/png")
+        b64 = base64.b64encode(img.read_bytes()).decode()
+        for m in reversed(messages):
+            if m.get("role") == "user":
+                m["content"] = [
+                    {"type": "text", "text": m["content"]},
+                    {"type": "image_url",
+                     "image_url": {"url": f"data:{mime};base64,{b64}"}},
+                ]
+                break
+
+    # Ajan tur ilerlemesini durum satırına yansıt (tüm backend'lerde ortak)
+    _llm_label = {"name": "model"}
+    _llm_meta = {"reasoning": ""}
+
+    def _agent_event(ev):
+        if ev["type"] == "llm":
+            _activity("llm", f"Model düşünüyor: {_llm_label['name']} "
+                             f"(tur {ev['round']}/{ev['max_rounds']})")
+
+    # 1) Etkin gguf modeli → llama.cpp (gerekirse ihtiyaç halinde yükle)
+    t_load_ms = 0
+    vision_note = ""
+    if active is not None and active.backend == "gguf":
+        extra = _vision_args(active.path)
+        if body.image_path and not extra:
+            # Görsel eklendi ama aktif model mmproj'suz — envanterde
+            # vision destekli başka model varsa otomatik ona geç.
+            alt = next((r for r in models.all(enabled_only=True)
+                        if r.backend == "gguf" and r.id != active.id
+                        and _vision_args(r.path)), None)
+            if alt is not None:
+                vision_note = (f"_Not: '{active.name}' görsel desteklemediği "
+                               f"için bu yanıt **{alt.name}** ile üretildi._\n\n")
+                active = alt
+                extra = _vision_args(active.path)
+            else:
+                return {"reply": f"'{active.name}' görsel desteklemiyor "
+                                 "(mmproj dosyası yok) ve envanterde "
+                                 "vision destekli başka model yok. "
+                                 "Qwen3-VL veya Gemma-3 indirin/seçin.",
+                        "backend": "llama.cpp",
+                        "llm": False, "mode": engine.mode.value}
+        fit_warn = _model_fit_warning(active)
+        if fit_warn:
+            return {"reply": f"Model yüklenemedi: {fit_warn}",
+                    "llm": False, "mode": engine.mode.value,
+                    "backend": "llama.cpp-hata"}
+        _llm_label["name"] = active.name
+
+        def _llm_call(msgs):
+            _activity("llm", f"Model düşünüyor: {active.name}")
+            try:
+                if on_delta is not None:
+                    parts = []
+                    for ch in llm.chat_stream(msgs):
+                        parts.append(ch)
+                        on_delta(ch)
+                    return "".join(parts)
+                r = llm.chat(msgs)
+                _llm_meta["reasoning"] = r.get("reasoning", "")
+                return r["reply"] if r["ok"] else f"Model hatası: {r['error']}"
+            finally:
+                _activity_done("llm")
+
+        def _run_gguf(model_rec):
+            """Bir GGUF modelini yükle + ajan döngüsünü çalıştır."""
+            nonlocal active
+            active = model_rec
+            _llm_label["name"] = model_rec.name
+            _activity("model", f"Model yükleniyor: {model_rec.name} "
+                               "(~birkaç dakika sürebilir)")
+            t_ens = time.perf_counter()
+            try:
+                ens = llm.ensure_model(
+                    model_rec.path,
+                    n_gpu_layers=int(settings.get("models",
+                                                 "n_gpu_layers", -1)),
+                    ctx_size=int(settings.get("models", "ctx_size", 8192)),
+                    extra_args=_vision_args(model_rec.path))
+            finally:
+                _activity_done("model")
+            load_ms = int((time.perf_counter() - t_ens) * 1000)
+            if not ens.get("ok"):
+                return {"reply": f"Model yüklenemedi: {ens.get('error')}",
+                        "final": False, "tool_calls": 0,
+                        "load_ms": load_ms, "load_failed": True}
+            journal.append("model",
+                           f"Model yüklendi (on-demand): {model_rec.name}",
+                           data={"model_id": model_rec.id, "ensure": ens})
+            ag = run_agent(messages, _llm_call, _dispatch_text,
+                           on_event=_agent_event)
+            ag["load_ms"] = load_ms
+            return ag
+
+        agent = _run_gguf(active)
+        t_load_ms = agent.get("load_ms", 0)
+        escalated = None
+
+        # Otomatik eskalasyon: hızlı model tur limitini doldurduysa,
+        # hata verdiyse veya boş kaldıysa derin profile bir kez düş.
+        if (settings.get("models", "auto_escalate", True)
+                and not agent.get("load_failed")
+                and (not agent.get("final", True)
+                     or str(agent.get("reply", "")).startswith(
+                         "Model hatası")
+                     or len(str(agent.get("reply", "")).strip()) < 3)):
+            esc_to = _escalation_target(active)
+            if esc_to is not None:
+                journal.append(
+                    "model",
+                    f"Oto-eskalasyon: {active.name} → {esc_to.name}",
+                    data={"reason": "hizli model basarisiz"})
+                agent2 = _run_gguf(esc_to)
+                t_load_ms += agent2.get("load_ms", 0)
+                ok2 = (agent2.get("final", True)
+                       and not str(agent2.get("reply", "")).startswith(
+                           "Model hatası")
+                       and len(str(agent2.get("reply", "")).strip()) >= 3)
+                if ok2 or not agent.get("final", True):
+                    agent, active, escalated = agent2, esc_to, esc_to.name
+                    agent["reply"] = (f"_⤴ {esc_to.name} ile yeniden "
+                                      f"denendi._\n\n"
+                                      + agent["reply"])
+        reply, used = agent["reply"], f"llama.cpp:{active.name}"
+        if agent.get("tool_calls"):
+            used += f"+{agent['tool_calls']}arac"
+        if escalated:
+            used += f" ⤴esk:{escalated}"
+    # 2) Etkin ollama modeli (eski backend — geriye dönük uyumluluk)
+    elif active is not None and active.backend == "ollama":
+        if not ost["reachable"]:
+            started = ollama.ensure_running()
+            if not started.get("ok"):
+                return {"reply": f"Ollama başlatılamadı: {started.get('error')}",
+                        "llm": False, "mode": engine.mode.value}
+        model_name = body.model or _ollama_model_name(active)
+        _llm_label["name"] = model_name
+
+        def _ollama_call(msgs):
+            r = ollama.chat(model_name, msgs)
+            if "error" in r:
+                return f"Model hatası: {r['error']}"
+            return r.get("message", {}).get("content", "(boş yanıt)")
+
+        agent = run_agent(messages, _ollama_call, _dispatch_text,
+                          on_event=_agent_event)
+        reply, used = agent["reply"], f"ollama:{model_name}"
+        if agent.get("tool_calls"):
+            used += f"+{agent['tool_calls']}arac"
+    # 3) Zaten çalışan harici llama-server varsa onu kullan
+    elif st["reachable"]:
+        def _llm_call(msgs):
+            r = llm.chat(msgs)
+            return r["reply"] if r["ok"] else f"Model hatası: {r['error']}"
+        agent = run_agent(messages, _llm_call, _dispatch_text,
+                          on_event=_agent_event)
+        reply, used = agent["reply"], "llama.cpp"
+        if agent.get("tool_calls"):
+            used += f"+{agent['tool_calls']}arac"
+    else:
+        reply = _rule_reply(body.message, project_ctx)
+        used = "kural"
+
+    if vision_note:
+        reply = vision_note + reply
+
+    # Düşünme metni: reasoning_content veya <think> blokları
+    thinking = _llm_meta.get("reasoning", "")
+    think_m = re.search(r"<think>(.*?)</think>", reply, re.DOTALL)
+    if think_m:
+        thinking = thinking or think_m.group(1).strip()
+        reply = re.sub(r"<think>.*?</think>", "", reply,
+                       flags=re.DOTALL).strip()
+
+    journal.append("chat", body.message[:200],
+                   data={"project_id": body.project_id, "reply_len": len(reply),
+                         "backend": used})
+    if body.project_id:
+        memory.remember(body.project_id, "note",
+                        f"Kullanıcı: {body.message}\nJarvisCore: {reply[:500]}",
+                        source="chat")
+    else:
+        sources = collected_sources[:12]
+        if body.conversation_id and conversations.get(body.conversation_id):
+            conversations.append(body.conversation_id, "user", body.message)
+            conversations.append(body.conversation_id, "assistant",
+                                  reply[:2000],
+                                  meta={"sources": sources} if sources else None)
+        else:
+            hist = _load_session_history()
+            hist.append({"role": "user", "content": body.message})
+            hist.append({"role": "assistant", "content": reply[:2000]})
+            _save_session_history(hist)
+    # Öğrenme: bu turdan persona'ya kaydet (deterministik, model çağrısız)
+    try:
+        persona.learn_from_exchange(
+            body.message, reply, collected_sources, used_tools,
+            project_id=body.project_id)
+    except Exception:
+        pass
+
+    elapsed_ms = int((time.perf_counter() - t0) * 1000)
+    ctx_used = _est_tokens(messages)
+    ctx_limit = int(settings.get("models", "ctx_size", 8192))
+    return {"reply": reply, "llm": llm.status()["reachable"]
+            or used.startswith(("llama.cpp", "ollama")),
+            "mode": engine.mode.value, "backend": used,
+            "model": active.name if active else None,
+            "routed_from": routed_from,
+            "elapsed_ms": elapsed_ms,
+            "ctx_used": ctx_used, "ctx_limit": ctx_limit,
+            "sources": collected_sources[:12],
+            "thinking": thinking[:4000] if thinking else "",
+            "load_ms": t_load_ms}
+
+
+@app.post("/api/chat")
+def chat(body: ChatIn):
+    return _chat_impl(body)
+
+
+@app.post("/api/chat/stream")
+def chat_stream(body: ChatIn):
+    """Aynı sohbet akışı; model çıktısı SSE `data:` JSON satırlarıyla akar.
+
+    Her satır {"delta": "..."} veya {"done": true, "payload": {...}}
+    içerir. Ajan turu/araç çağrıları şeffaf çalışır; istemci delta'ları
+    canlı gösterir, done geldiğinde tam yanıtı yeniden işler.
+    """
+    q: queue.Queue = queue.Queue()
+
+    def emit(obj):
+        q.put(json.dumps(obj, ensure_ascii=False))
+
+    emit({"start": True})
+
+    def worker():
+        try:
+            res = _chat_impl(body, on_delta=lambda c: emit({"delta": c}))
+            emit({"done": True, "payload": res})
+        except Exception as e:  # noqa: BLE001 — akış sınırı: hatayı yanıta çevir
+            emit({"done": True, "payload": {
+                "reply": f"Sunucu hatası: {e}", "llm": False,
+                "mode": engine.mode.value, "backend": "hata"}})
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def gen():
+        while True:
+            payload = q.get()
+            yield f"data: {payload}\n\n"
+            try:
+                if json.loads(payload).get("done"):
+                    break
+            except json.JSONDecodeError:
+                continue
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+def _rule_reply(message: str, ctx: str) -> str:
+    """Model yokken çalışan kural tabanlı asistan — politika farkında."""
+    low = message.lower()
+    if any(k in low for k in ("banka", "isbank", "paypal", "kripto", "borsa",
+                              "iban", "fatura", "vergi", "muhasebe")):
+        return ("Bu istek finansal bir alana işaret ediyor. JarvisCore'un "
+                "değiştirilemez kuralı gereği finansal sistemlere erişim, "
+                "okuma veya otomasyon kesin olarak yasaktır — hiçbir mod "
+                "bunu aşamaz. Başka bir konuda yardımcı olabilirim.")
+    if any(k in low for k in ("merhaba", "selam", "hey", "günaydın", "iyi akşam")):
+        return (f"Merhaba! Ben JarvisCore.{ctx} Şu an yerel model sunucusu "
+                "kapalı; sohbet için llama.cpp tabanlı yerel model "
+                "çalıştırmanız gerekir. Model envanterini 'modeller' "
+                "bölümünden yönetebilirsiniz.")
+    return (f"Anladım.{ctx} Henüz yerel model bağlı değil; bu mesajı "
+            "kayıt altına aldım. llama-server çalıştırıldığında tam "
+            "yapay zekâ yanıtı alacaksınız. Mode: " + engine.mode.value)
+
+
+# ---------- projeler ----------
+
+@app.get("/api/projects")
+def list_projects():
+    return {"projects": workspaces.list_projects()}
+
+
+def _create_project(name: str, root_path: str, description: str = "") -> dict:
+    """Kayıt + iskelet + başlangıç görevleri. Politika ihlali → HTTPException."""
+    root = Path(root_path)
+    from jarviscore.policy.locations import classify_location
+    from jarviscore.policy.model import LocationClass
+    cls, rule = classify_location(str(root))
+    if cls == LocationClass.FINANCE:
+        raise HTTPException(403, "Finansal konumda proje oluşturulamaz.")
+    if cls in (LocationClass.SYSTEM, LocationClass.PLATFORM_CORE):
+        raise HTTPException(403, f"Kritik sistem konumunda proje "
+                            f"oluşturulamaz ({rule}).")
+    project = workspaces.create_project(name, root_path, description=description)
+    project["location_class"] = cls.value
+
+    scaffold = scaffold_project(tools, root_path, name, description)
+    for title, prio in starter_tasks():
+        workspaces.add_task(project["id"], title, priority=prio)
+
+    journal.append("system", f"Proje oluşturuldu: {name}",
+                   data={"project_id": project["id"], "root": root_path,
+                         "location_class": cls.value, "scaffold": scaffold})
+    memory.remember(project["id"], "decision",
+                    f"Proje kökü: {root_path} (sınıf: {cls.value})",
+                    source="system")
+    return {**project, "scaffold": scaffold,
+            "starter_tasks": len(starter_tasks())}
+
+
+@app.post("/api/projects")
+def create_project(body: ProjectIn):
+    return _create_project(body.name, body.root_path, body.description)
+
+
+class ProjectPatchIn(BaseModel):
+    archived: bool | None = None
+    color: str | None = None
+    name: str | None = None
+    description: str | None = None
+
+
+@app.patch("/api/projects/{pid}")
+def project_patch(pid: str, body: ProjectPatchIn):
+    """Proje alanlarını günceller: arşivleme, renk, ad."""
+    if not workspaces.get(pid):
+        raise HTTPException(404, "Proje bulunamadı")
+    fields = {k: v for k, v in body.model_dump().items() if v is not None}
+    p = workspaces.update_project(pid, **fields)
+    journal.append("system", f"Proje güncellendi: {p['name']}",
+                   data={"project_id": pid, "fields": list(fields)})
+    return {"ok": True, "project": p}
+
+
+@app.delete("/api/projects/{pid}")
+def project_delete(pid: str):
+    """Proje kaydını siler — klasör ve dosyalar korunur."""
+    p = workspaces.get(pid)
+    if not p:
+        raise HTTPException(404, "Proje bulunamadı")
+    if not workspaces.delete_project(pid):
+        raise HTTPException(500, "Silinemedi")
+    journal.append("system", f"Proje kaydı silindi: {p['name']} "
+                   f"(klasör korundu: {p['root_path']})",
+                   data={"project_id": pid})
+    return {"ok": True}
+
+
+@app.get("/api/projects/{pid}/memory")
+def project_memory(pid: str):
+    if not workspaces.get(pid):
+        raise HTTPException(404, "Proje bulunamadı")
+    return {"entries": memory.recall(pid)}
+
+
+@app.delete("/api/projects/{pid}/memory/{entry_id}")
+def project_memory_delete(pid: str, entry_id: str):
+    if not workspaces.get(pid):
+        raise HTTPException(404, "Proje bulunamadı")
+    if not memory.forget(entry_id):
+        raise HTTPException(404, "Kayıt bulunamadı")
+    journal.append("system", f"Hafıza kaydı silindi: {entry_id}",
+                   data={"project_id": pid})
+    return {"ok": True}
+
+
+# ---------- karantina (üçüncü taraf kod onayı) ----------
+
+class QuarantineIn(BaseModel):
+    path: str
+    name: str | None = None
+    origin: str = ""
+
+
+@app.get("/api/quarantine")
+def quarantine_list():
+    return {"items": quarantine.list()}
+
+
+@app.post("/api/quarantine")
+def quarantine_submit(body: QuarantineIn):
+    res = quarantine.submit(body.path, name=body.name, origin=body.origin)
+    if not res.get("ok"):
+        raise HTTPException(400, res.get("error"))
+    return res
+
+
+@app.post("/api/quarantine/{qid}/decision")
+def quarantine_decide(qid: str, body: dict):
+    approve = bool(body.get("approve"))
+    res = quarantine.decide(qid, approve)
+    if not res.get("ok"):
+        raise HTTPException(404, res.get("error"))
+    return res
+
+
+@app.post("/api/quarantine/upload")
+async def quarantine_upload(file: UploadFile):
+    """Sürükle-bırak ile gelen dosyayı karantinaya alır (tarama + pending)."""
+    import os
+    import tempfile
+    suffix = Path(file.filename or "blob").suffix
+    fd, tmp = tempfile.mkstemp(suffix=suffix)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(await file.read())
+        res = quarantine.submit(tmp, name=file.filename or "upload",
+                                origin="ui-sürükle-bırak")
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    if not res.get("ok"):
+        raise HTTPException(400, res.get("error"))
+    return res
+
+
+# ---------- görev kuyruğu ----------
+
+@app.get("/api/archive/search")
+def archive_search(q: str, limit: int = 20,
+                   conversation_id: str | None = None):
+    """Tüm sohbet geçmişinde tam metin araması (SQLite FTS5)."""
+    return {"items": archive.search(q, limit=limit,
+                                    conversation_id=conversation_id),
+            "total": archive.count()}
+
+
+@app.get("/api/capabilities")
+def capabilities():
+    """Tek listede yetenek envanteri: araçlar, medya, modeller, kuyruk,
+    karantina — JARVIS Capabilities sayfasının JarvisCore uyarlaması."""
+    tasks = task_queue.list()
+    quar = quarantine.list()
+    ct = customtools.list_tools()
+    return {
+        "tools": sorted(_TOOL_MAP.keys()),
+        "custom_tools": [{"id": t["id"], "name": t["name"],
+                          "enabled": t.get("enabled", True)}
+                         for t in ct],
+        "slash_commands": ["/yardim", "/konus", "/dinle", "/video",
+                           "/oku", "/yaz", "/ls", "/calistir", "/site",
+                           "/ara", "/modeller", "/model"],
+        "media": media.status(),
+        "models": {"total": len(models.all()),
+                   "enabled": len(models.all(enabled_only=True)),
+                   "active": (_active_model(prefer_chat=True).name
+                              if _active_model(prefer_chat=True) else None)},
+        "tasks": {"total": len(tasks),
+                  "queued": sum(1 for t in tasks if t["status"] == "queued"),
+                  "running": sum(1 for t in tasks if t["status"] == "running"),
+                  "interrupted": sum(1 for t in tasks
+                                     if t["status"] == "interrupted")},
+        "quarantine": {"total": len(quar),
+                       "pending": sum(1 for r in quar
+                                      if r.get("verdict") == "pending")},
+        "policy": {"mode": engine.mode.value,
+                   "finance_block": "aktif — istisnasız"},
+    }
+
+
+# ---------- özel araçlar (kullanıcı onaylı komut şablonları) ----------
+
+@app.get("/api/custom-tools")
+def custom_tools_list():
+    return {"items": customtools.list_tools()}
+
+
+@app.post("/api/custom-tools")
+def custom_tools_add(body: dict):
+    res = customtools.add(body.get("name", ""), body.get("command", ""),
+                          description=body.get("description", ""))
+    if not res.get("ok"):
+        raise HTTPException(400, res.get("error"))
+    journal.append("system", f"Özel araç eklendi: {res['tool']['name']}",
+                   data={"tool_id": res["tool"]["id"]})
+    return res
+
+
+@app.post("/api/custom-tools/{tid}/toggle")
+def custom_tools_toggle(tid: str, body: dict):
+    t = customtools.set_enabled(tid, bool(body.get("enabled", True)))
+    if not t:
+        raise HTTPException(404, "Araç yok")
+    return {"ok": True, "tool": t}
+
+
+@app.delete("/api/custom-tools/{tid}")
+def custom_tools_delete(tid: str):
+    if not customtools.remove(tid):
+        raise HTTPException(404, "Araç yok")
+    journal.append("system", f"Özel araç silindi: {tid}")
+    return {"ok": True}
+
+
+@app.post("/api/custom-tools/{tid}/run")
+def custom_tools_run(tid: str, body: dict):
+    """Özel aracı çalıştırır — her zaman policy kapısından geçer."""
+    t = customtools.get(tid)
+    if not t:
+        raise HTTPException(404, "Araç yok")
+    if not t.get("enabled"):
+        raise HTTPException(400, "Araç devre dışı")
+    cmd = customtools.render(t["command"], str(body.get("args", "")))
+    res = tools.run_command(cmd, cwd=body.get("cwd"),
+                            timeout=int(body.get("timeout", 60)),
+                            approved=bool(body.get("approved", False)))
+    return res.to_dict()
+
+
+# ---------- araç keşfi (internetten aday bul → onay → entegre) ----------
+
+@app.post("/api/tools/discover")
+def tools_discover(body: dict):
+    q = (body.get("query") or "").strip()
+    if not q:
+        raise HTTPException(400, "query gerekli")
+    cands = tooldiscovery.discover(q)
+    journal.append("system", f"Araç keşfi: '{q}' → {len(cands)} aday",
+                   data={"query": q})
+    return {"items": cands, "count": len(cands)}
+
+
+@app.get("/api/tools/candidates")
+def tools_candidates(status: str | None = None):
+    return {"items": tooldiscovery.list_candidates(status)}
+
+
+@app.post("/api/tools/candidates/{cid}/decision")
+def tools_candidate_decide(cid: str, body: dict):
+    approve = bool(body.get("approve"))
+    c = tooldiscovery.decide(cid, approve)
+    if not c:
+        raise HTTPException(404, "Aday yok")
+    journal.append("system",
+                   f"Araç adayı {'onaylandı' if approve else 'reddedildi'}: {c['name']}",
+                   data={"id": cid, "source": c.get("source")})
+    # Onay → özel araç olarak kaydet (çalıştırılabilir şablon)
+    if approve:
+        hint = c.get("install_hint") or ""
+        cmd = hint if hint else f"{c['name']} {{args}}"
+        res = customtools.add(c["name"], cmd,
+                              description=c.get("description", ""))
+        # custom_tool_id'yi adaya işle
+        for it in tooldiscovery.list_candidates():
+            if it["id"] == cid:
+                it["custom_tool_id"] = res.get("tool", {}).get("id")
+        tooldiscovery._save(tooldiscovery.list_candidates())
+    return {"ok": True, "candidate": c}
+
+
+@app.get("/api/tools/candidates/{cid}/readme")
+def candidate_readme(cid: str):
+    """Adayın README önizlemesi (inceleme için)."""
+    for c in tooldiscovery.list_candidates():
+        if c["id"] == cid:
+            return tooldiscovery.fetch_readme(c)
+    raise HTTPException(404, "Aday bulunamadı")
+
+
+@app.delete("/api/tools/candidates/{cid}")
+def tools_candidate_remove(cid: str):
+    if not tooldiscovery.remove(cid):
+        raise HTTPException(404, "Aday yok")
+    return {"ok": True}
+
+
+@app.get("/api/tasks")
+def tasks_list(status: str | None = None):
+    return {"items": task_queue.list(status=status)}
+
+
+@app.post("/api/tasks")
+def tasks_enqueue(body: dict):
+    kind = body.get("kind")
+    if not kind:
+        raise HTTPException(400, "kind gerekli")
+    task = task_queue.enqueue(kind, body.get("payload") or {},
+                              priority=int(body.get("priority", 5)),
+                              depends_on=body.get("depends_on"))
+    journal.append("system", f"Görev kuyruğa alındı: {kind}",
+                   data={"task_id": task["id"]})
+    return task
+
+
+@app.post("/api/tasks/{tid}/cancel")
+def tasks_cancel(tid: str):
+    t = task_queue.cancel(tid)
+    if not t:
+        raise HTTPException(404, "Görev yok")
+    return t
+
+
+@app.get("/api/projects/{pid}/tasks")
+def project_tasks(pid: str):
+    if not workspaces.get(pid):
+        raise HTTPException(404, "Proje bulunamadı")
+    return {"tasks": workspaces.list_tasks(pid)}
+
+
+@app.post("/api/projects/{pid}/tasks")
+def add_project_task(pid: str, body: TaskIn):
+    if not workspaces.get(pid):
+        raise HTTPException(404, "Proje bulunamadı")
+    task = workspaces.add_task(pid, body.title, description=body.description,
+                               priority=body.priority)
+    journal.append("system", f"Görev eklendi: {body.title}",
+                   data={"project_id": pid, "task_id": task["id"]})
+    return task
+
+
+@app.post("/api/projects/{pid}/tasks/{tid}/status")
+def set_task_status(pid: str, tid: str, body: TaskStatusIn):
+    if not workspaces.get(pid):
+        raise HTTPException(404, "Proje bulunamadı")
+    if not workspaces.set_task_status(pid, tid, body.status):
+        raise HTTPException(400, "Geçersiz görev veya durum")
+    journal.append("system", f"Görev durumu: {body.status}",
+                   data={"project_id": pid, "task_id": tid})
+    return {"ok": True}
+
+
+@app.delete("/api/projects/{pid}/tasks/{tid}")
+def delete_task(pid: str, tid: str):
+    if not workspaces.get(pid):
+        raise HTTPException(404, "Proje bulunamadı")
+    if not workspaces.remove_task(pid, tid):
+        raise HTTPException(404, "Görev bulunamadı")
+    return {"ok": True}
+
+
+@app.get("/api/projects/{pid}/cockpit")
+def project_cockpit(pid: str):
+    """Proje kokpiti: özet, görevler, hafıza, dosyalar, ilgili günlük."""
+    p = workspaces.get(pid)
+    if not p:
+        raise HTTPException(404, "Proje bulunamadı")
+
+    tasks = workspaces.list_tasks(pid)
+    mem = memory.recall(pid, limit=20)
+    # Projeye ait günlük kayıtları (project_id geçenler + son kayıtlar)
+    recent = [e for e in journal.tail(300)
+              if pid in json.dumps(e, ensure_ascii=False)]
+
+    # Kök klasör içeriği — politika kapısından geçer (okuma sınıfı)
+    listing = tools.list_dir(p["root_path"])
+    files = listing.data.get("entries", [])[:50] if listing.ok else []
+
+    from jarviscore.policy.locations import classify_location
+    loc_cls, loc_rule = classify_location(p["root_path"])
+
+    return {
+        "project": p,
+        "location": {"class": loc_cls.value, "rule": loc_rule},
+        "tasks": {
+            "items": tasks,
+            "open": sum(1 for t in tasks if t["status"] in ("acik", "suruyor")),
+            "done": sum(1 for t in tasks if t["status"] == "tamamlandi"),
+        },
+        "memory": mem,
+        "files": files,
+        "journal": recent[-30:],
+        "stats": {
+            "total_tasks": len(tasks),
+            "memory_entries": len(memory.recall(pid, limit=500)),
+            "journal_entries": len(recent),
+        },
+    }
+
+
+# ---------- günlük ----------
+
+@app.get("/api/journal")
+def get_journal(limit: int = 100):
+    return {"entries": journal.tail(limit)}
+
+
+class FeedbackIn(BaseModel):
+    text: str
+    detail: str = ""
+
+
+@app.post("/api/feedback")
+def feedback(body: FeedbackIn):
+    """Mesaj beğen/beğenme geri bildirimi — günlüğe 'feedback' kaydı düşer."""
+    journal.append("feedback", body.text[:300],
+                   data={"detail": body.detail[:500]})
+    return {"ok": True}
+
+
+# ---------- modeller ----------
+
+@app.get("/api/models")
+def list_models():
+    return {
+        "inventory": [r.to_dict() for r in models.all()],
+        "model_roots": MODEL_ROOTS,
+        "scanned": [r.to_dict() for r in models.scan_roots(MODEL_ROOTS)],
+        "llm": llm.status(),
+        "ollama": ollama.status(),
+        "active_model": (_active_model(prefer_chat=True).name
+                         if _active_model(prefer_chat=True) else None),
+        "hardware": HardwareProbe.report(),
+    }
+
+
+@app.post("/api/models/ollama/start")
+def ollama_start():
+    result = ollama.ensure_running(wait=30.0)
+    journal.append("model", "Ollama çalışma zamanı başlatma isteği",
+                   data=result)
+    if not result.get("ok"):
+        raise HTTPException(500, result.get("error", "Başlatılamadı"))
+    return result
+
+
+@app.post("/api/models/ollama/sync")
+def ollama_sync():
+    """Ollama'daki modelleri envantere öneri olarak ekler (etkinleştirme onaylı)."""
+    st = ollama.status()
+    if not st["reachable"]:
+        started = ollama.ensure_running()
+        if not started.get("ok"):
+            raise HTTPException(500, started.get("error", "Ollama açılamadı"))
+    added = ollama.sync_inventory(models)
+    journal.append("model", f"Ollama envanter senkronu: {len(added)} yeni kayıt",
+                   data={"added": [a["id"] for a in added]})
+    return {"added": added, "total_ollama": len(ollama.list_models())}
+
+
+@app.post("/api/models/add")
+def add_model(body: ModelAddIn):
+    # docs/06: ekleme her zaman onay kapısından geçer
+    action = Action(type=ActionType.MODEL_MANAGE,
+                    detail=f"add {body.name}", approved=True)
+    decision = engine.evaluate(action)
+    if not decision.allowed:
+        _journal_decision(action, decision)
+        raise HTTPException(403, decision.reason)
+    rec = models.add(body.name, body.path, license=body.license,
+                     tasks=body.tasks, notes=body.notes,
+                     size_bytes=body.size_bytes, backend=body.backend,
+                     runtime_ref=body.runtime_ref)
+    journal.append("model", f"Model envantere eklendi: {body.name}",
+                   data={"model_id": rec.id, "path": body.path,
+                         "backend": body.backend})
+    return rec.to_dict()
+
+
+@app.post("/api/models/{mid}/enable")
+def enable_model(mid: str, enabled: bool = True):
+    action = Action(type=ActionType.MODEL_MANAGE,
+                    detail=f"{'enable' if enabled else 'disable'} {mid}",
+                    approved=True)
+    decision = engine.evaluate(action)
+    if not decision.allowed:
+        raise HTTPException(403, decision.reason)
+    if not models.set_enabled(mid, enabled):
+        raise HTTPException(404, "Model bulunamadı")
+    journal.append("model", f"Model {'etkinleştirildi' if enabled else 'devre dışı'}: {mid}")
+    return {"id": mid, "enabled": enabled}
+
+
+class ModelActiveIn(BaseModel):
+    model_id: str
+
+
+@app.post("/api/models/active")
+def set_active_model(body: ModelActiveIn):
+    """Aktif modeli değiştirir (envanter kaydı + active_model.json)."""
+    rec = models.get(body.model_id)
+    if not rec:
+        raise HTTPException(404, "Model bulunamadı")
+    action = Action(type=ActionType.MODEL_MANAGE,
+                    detail=f"activate {rec.id}", approved=True)
+    decision = engine.evaluate(action)
+    if not decision.allowed:
+        raise HTTPException(403, decision.reason)
+    if not rec.enabled:
+        models.set_enabled(rec.id, True)
+    _set_active_id(rec.id)
+    journal.append("model", f"Aktif model değiştirildi: {rec.name}",
+                   data={"model_id": rec.id})
+    return {"ok": True, "active": rec.name}
+
+
+@app.post("/api/models/{mid}/profile")
+def set_model_profile(mid: str, profile: str = "dengeli"):
+    """Modelin performans profilini ayarla (hizli|dengeli|derin|izole)."""
+    if profile not in ("hizli", "dengeli", "derin", "izole"):
+        raise HTTPException(400, "Geçersiz profil")
+    rec = models.get(mid)
+    if not rec:
+        raise HTTPException(404, "Model bulunamadı")
+    # Profil alanını güncelle (envanter JSON'unda)
+    records = models._load()
+    for r in records:
+        if r.get("id") == mid:
+            r["profile"] = profile
+    models._save(records)
+    journal.append("model", f"Profil ayarlandı: {mid} → {profile}")
+    return {"id": mid, "profile": profile}
+
+
+@app.post("/api/models/{mid}/unload")
+def unload_model(mid: str):
+    """Modeli bellekten boşalt (llama-server kapat / ollama keep_alive=0)."""
+    rec = models.get(mid)
+    if not rec:
+        raise HTTPException(404, "Model bulunamadı")
+    if rec.backend == "gguf":
+        result = llm.stop()
+        journal.append("model", f"Model boşaltıldı: {mid}", data=result)
+        return result
+    if rec.backend != "ollama":
+        raise HTTPException(400, "Desteklenmeyen backend")
+    result = ollama.unload(_ollama_model_name(rec))
+    journal.append("model", f"Model boşaltıldı: {mid}", data=result)
+    return result
+
+
+@app.post("/api/models/start")
+def start_model(body: ModelStartIn):
+    rec = models.get(body.model_id)
+    if not rec:
+        raise HTTPException(404, "Model bulunamadı")
+    if not rec.enabled:
+        raise HTTPException(400, "Model önce etkinleştirilmeli")
+    if rec.backend == "ollama":
+        st = ollama.ensure_running(wait=30.0)
+        if not st.get("ok"):
+            raise HTTPException(500, st.get("error", "Ollama açılamadı"))
+        name = _ollama_model_name(rec)
+        w = ollama.warmup(name)
+        journal.append("model", f"Ollama modeli belleğe alınıyor: {name}",
+                       data={"has_error": "error" in w})
+        return {"ok": "error" not in w, "backend": "ollama", "model": name,
+                "warmup": w if "error" in w else "yüklendi"}
+    # gguf → llama.cpp: dosyayı doğrula, belleğe sığdığını kontrol et,
+    # sunucuyu modeliyle başlat
+    if not Path(rec.path).exists():
+        raise HTTPException(400, f"Model dosyası bulunamadı: {rec.path}")
+    fit_warn = _model_fit_warning(rec)
+    if fit_warn:
+        raise HTTPException(400, fit_warn)
+    result = llm.ensure_model(rec.path, n_gpu_layers=body.n_gpu_layers,
+                              ctx_size=body.ctx_size,
+                              extra_args=_vision_args(rec.path))
+    journal.append("model", f"Model başlatma: {rec.name}",
+                   data={"ok": result.get("ok"), "error": result.get("error")})
+    if not result.get("ok"):
+        raise HTTPException(500, result.get("error", "Başlatılamadı"))
+    return {"ok": True, "backend": "llama.cpp", "model": rec.name,
+            "loaded_model": rec.path, "status": result.get("status")}
+
+
+@app.post("/api/models/stop")
+def stop_model():
+    return llm.stop()
+
+
+# ---------- medya (ses / video) ----------
+
+@app.get("/api/media/status")
+def media_status():
+    st = media.status()
+    journal.append("system", "Medya durumu sorgulandı",
+                   data={"available": st.get("available")})
+    return st
+
+
+@app.post("/api/media/transcribe")
+def media_transcribe(body: TranscribeIn):
+    """Ses dosyasını metne çevirir (faster-whisper, media-venv)."""
+    p = Path(body.path)
+    if not p.exists():
+        raise HTTPException(404, f"Ses dosyası bulunamadı: {body.path}")
+    result = media.transcribe(str(p), language=body.language or _stt_lang())
+    journal.append("media", f"Transkripsiyon: {p.name}",
+                   data={"path": str(p), "ok": result.get("ok"),
+                         "language": result.get("language")})
+    if not result.get("ok"):
+        raise HTTPException(500, result.get("error", "Transkripsiyon başarısız"))
+    return result
+
+
+@app.post("/api/media/upload_image")
+async def media_upload_image(file: UploadFile):
+    """Görsel yükler; dönen path /api/chat image_path olarak kullanılır."""
+    suffix = Path(file.filename or "gorsel.png").suffix.lower()
+    if suffix not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+        raise HTTPException(400, "Desteklenen biçimler: png/jpg/webp/gif")
+    out_dir = Path(r"E:\JarvisCoreModels\uploads")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dest = out_dir / f"img_{int(time.time()*1000)}{suffix}"
+    data = await file.read()
+    if len(data) > 20 * 1024 * 1024:
+        raise HTTPException(400, "Görsel 20 MB sınırını aşıyor")
+    dest.write_bytes(data)
+    journal.append("media", f"Görsel yüklendi: {file.filename}",
+                   data={"path": str(dest), "bytes": len(data)})
+    return {"ok": True, "path": str(dest)}
+
+
+@app.post("/api/media/transcribe_upload")
+async def media_transcribe_upload(file: UploadFile, language: str | None = None):
+    """Yüklenen ses dosyasını (webm/wav/mp3) metne çevirir."""
+    suffix = Path(file.filename or "kayit.webm").suffix or ".webm"
+    out_dir = Path(r"E:\JarvisCoreModels\audio\uploads")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dest = out_dir / f"up_{int(time.time()*1000)}{suffix}"
+    dest.write_bytes(await file.read())
+    res = media.transcribe(str(dest),
+                           language=language or _stt_lang() or "tr")
+    journal.append("media", f"STT yükleme: {file.filename}",
+                   data={"ok": res.get("ok"), "bytes": dest.stat().st_size})
+    # Ses kaydı yalnızca metne çevrilmek için kullanılır — metin sohbete
+    # kaydedildiği için dosyayı saklamak diski şişirir; hemen sil.
+    try:
+        dest.unlink(missing_ok=True)
+    except OSError:
+        pass
+    if not res.get("ok"):
+        raise HTTPException(500, res.get("error", "Transkripsiyon başarısız"))
+    return res
+
+
+@app.post("/api/media/tts")
+def media_tts(body: TtsIn):
+    """Metni Türkçe sesle WAV dosyasına sentezler (Piper)."""
+    action = Action(type=ActionType.RUN_COMMAND,
+                    command=f"tts:{len(body.text)} karakter",
+                    detail="Ses sentezi", approved=True)
+    decision = engine.evaluate(action)
+    if not decision.allowed:
+        _journal_decision(action, decision)
+        raise HTTPException(403, decision.reason)
+    out = body.out_path or str(
+        Path(r"E:\JarvisCoreModels\out") / f"tts_{int(time.time())}.wav")
+    result = media.synthesize(body.text, out_path=out,
+                              voice=body.voice or _tts_voice())
+    journal.append("media", f"Ses sentezi: {len(body.text)} karakter",
+                   data={"out": out, "ok": result.get("ok")})
+    if not result.get("ok"):
+        raise HTTPException(500, result.get("error", "Sentez başarısız"))
+    return result
+
+
+@app.post("/api/media/video")
+def media_video(body: VideoIn):
+    """Metinden video üretimini arka planda başlatır (Wan2.2 TI2V-5B)."""
+    action = Action(type=ActionType.RUN_COMMAND,
+                    command=f"video:{body.prompt[:80]}",
+                    detail="Video üretimi", approved=True)
+    decision = engine.evaluate(action)
+    if not decision.allowed:
+        _journal_decision(action, decision)
+        raise HTTPException(403, decision.reason)
+    result = media.generate_video(
+        body.prompt, out_path=body.out_path, frames=body.frames,
+        steps=body.steps, height=body.height, width=body.width,
+        guidance=body.guidance)
+    if not result.get("ok"):
+        raise HTTPException(409, result.get("error", "Video başlatılamadı"))
+    journal.append("media", f"Video üretimi başlatıldı: {body.prompt[:80]}",
+                   data={"job_id": result.get("job_id"),
+                         "frames": body.frames})
+    return result
+
+
+@app.get("/api/media/video/{job_id}")
+def media_video_status(job_id: str):
+    job = media.job_status(job_id)
+    if not job:
+        raise HTTPException(404, "İş bulunamadı")
+    return job
+
+
+@app.get("/api/media/jobs")
+def media_jobs():
+    return media.video_status()
+
+
+@app.post("/api/media/jobs/{jid}/cancel")
+def media_job_cancel(jid: str):
+    return media.cancel_video(jid)
+
+
+@app.get("/api/media/outputs")
+def media_outputs(limit: int = 30):
+    """Üretilen medya dosyalarını listeler (galeri/önizleme için)."""
+    root = Path(r"E:\JarvisCoreModels\out")
+    items = []
+    if root.exists():
+        files = [f for f in root.rglob("*") if f.is_file()]
+        files.sort(key=lambda p: -p.stat().st_mtime)
+        for f in files[:limit]:
+            st = f.stat()
+            items.append({"path": str(f), "name": f.name,
+                          "size": st.st_size, "mtime": st.st_mtime,
+                          "kind": f.suffix.lstrip(".").lower()})
+    return {"items": items}
+
+
+_MEDIA_SERVE_ROOTS = [Path(r"E:\JarvisCoreModels\out"),
+                      Path(r"E:\JarvisCoreModels\audio\out"),
+                      Path(r"E:\JarvisCoreModels\video\out"),
+                      Path(r"E:\JarvisCoreModels\uploads")]
+
+
+@app.get("/api/media/file")
+def media_file(path: str):
+    """Üretilen medya dosyalarını servis eder (yalnızca medya çıktı kökleri)."""
+    p = Path(path).resolve()
+    if not any(p.is_relative_to(r.resolve()) for r in _MEDIA_SERVE_ROOTS):
+        raise HTTPException(403, "Yalnızca medya çıktı dizinleri servis edilir")
+    if not p.exists() or not p.is_file():
+        raise HTTPException(404, "Dosya bulunamadı")
+    return FileResponse(p)
+
+
+# ---------- canlı işlem durumu ----------
+
+
+@app.get("/api/activity")
+def activity():
+    """Süren arka plan işlemlerini döner (arayüz canlı durum çubuğu)."""
+    now = time.time()
+    with _ACTIVITY_LOCK:
+        stale = [k for k, v in _ACTIVITIES.items() if now - v["ts"] > 300]
+        for k in stale:
+            _ACTIVITIES.pop(k, None)
+        return {"items": [{"key": k, "text": v["text"]}
+                          for k, v in _ACTIVITIES.items()]}
+
+
+# ---------- dosya gezgini (politika kapılı) ----------
+
+
+class FsWriteIn(BaseModel):
+    path: str
+    content: str
+    approved: bool = False
+
+
+@app.get("/api/fs/list")
+def fs_list(path: str = "."):
+    return tools.list_dir(path).to_dict()
+
+
+@app.get("/api/fs/read")
+def fs_read(path: str):
+    return tools.read_file(path).to_dict()
+
+
+class OpenPathIn(BaseModel):
+    path: str
+
+
+@app.post("/api/fs/open")
+def fs_open(body: OpenPathIn):
+    """Klasörü/dosyayı Windows Gezgini'nde açar (çıktı klasörü vb.)."""
+    p = Path(body.path).expanduser()
+    if not p.exists():
+        raise HTTPException(404, "Yol bulunamadı")
+    subprocess.Popen(["explorer", str(p)])
+    journal.append("system", f"Geçiş açıldı: {p}")
+    return {"ok": True}
+
+
+@app.get("/api/fs/file")
+def fs_file(path: str):
+    """Dosya gezginindeki ikili dosyaları (görsel/PDF) önizleme için servis eder.
+
+    Finansal hedefler reddedilir; okuma politikası INFO risklidir."""
+    from jarviscore.policy.finance import finance_hit
+    p = Path(path).expanduser().resolve()
+    hit, _ = finance_hit(path=str(p))
+    if hit:
+        raise HTTPException(403, "Finansal hedefe erişim yasak")
+    if not p.is_file():
+        raise HTTPException(404, "Dosya bulunamadı")
+    return FileResponse(p)
+
+
+@app.post("/api/fs/write")
+def fs_write(body: FsWriteIn):
+    return tools.write_file(body.path, body.content,
+                            approved=body.approved).to_dict()
+
+
+# ---------- ayarlar ----------
+
+
+@app.get("/api/settings")
+def get_settings():
+    return {"values": settings.all(), "schema": settings.schema()}
+
+
+@app.put("/api/settings/{group}")
+def put_settings(group: str, body: dict):
+    res = settings.update(group, body)
+    applied = res.get("applied", {})
+    if not applied and res["errors"]:
+        raise HTTPException(400, {"errors": res["errors"]})
+    notes = _apply_settings(group, applied) if applied else []
+    journal.append("settings", f"Ayar güncellendi: {group}",
+                   data={"applied": applied, "errors": res["errors"]})
+    return {"ok": True, "applied": applied,
+            "errors": res["errors"], "restart_notes": notes}
+
+
+# ---------- arayüz ----------
+
+WEB = ROOT / "src" / "jarviscore" / "web"
+# --- Sohbet oturumları -------------------------------------------------------
+
+class ConversationIn(BaseModel):
+    title: str = ""
+    project_id: str | None = None
+
+
+@app.get("/api/conversations")
+def conv_list():
+    return {"items": conversations.list()}
+
+
+@app.post("/api/conversations")
+def conv_create(body: ConversationIn):
+    c = conversations.create(body.title, body.project_id)
+    return {"ok": True, "conversation": c}
+
+
+@app.get("/api/conversations-export")
+def conv_export():
+    """Tüm sohbetleri JSON olarak dışa aktarır (yedek)."""
+    return {"items": conversations.all_raw(),
+            "exported_at": time.time()}
+
+
+class ConvImportIn(BaseModel):
+    items: list = []
+
+
+@app.post("/api/conversations-import")
+def conv_import(body: ConvImportIn):
+    """Dışa aktarılmış sohbetleri yeni id'lerle içe aktarır."""
+    n = conversations.import_items(body.items)
+    journal.append("system", f"Sohbet içe aktarımı: {n} konuşma")
+    return {"ok": True, "imported": n}
+
+
+@app.get("/api/conversations/{cid}")
+def conv_get(cid: str):
+    c = conversations.get(cid)
+    if not c:
+        raise HTTPException(404, "Sohbet bulunamadı")
+    return c
+
+
+@app.get("/api/conversations/{cid}/messages")
+def conv_messages(cid: str, before: float | None = None,
+                  limit: int = 50):
+    """Sayfalı mesaj geçmişi — `before` ile eskiye doğru sayfalar."""
+    c = conversations.get(cid)
+    if not c:
+        raise HTTPException(404, "Sohbet bulunamadı")
+    msgs = [m for m in c.get("messages", [])
+            if m.get("role") in ("user", "assistant")]
+    if before is not None:
+        msgs = [m for m in msgs if m.get("ts", 0) < before]
+    has_more = len(msgs) > limit
+    return {"items": msgs[-limit:], "has_more": has_more}
+
+
+@app.patch("/api/conversations/{cid}")
+def conv_rename(cid: str, body: ConversationIn):
+    if not conversations.rename(cid, body.title):
+        raise HTTPException(404, "Sohbet bulunamadı")
+    return {"ok": True}
+
+
+class BranchIn(BaseModel):
+    up_to: int = 0   # bu indeks dahil önceki mesajlar yeni sohbete kopyalanır
+
+
+@app.post("/api/conversations/{cid}/branch")
+def conv_branch(cid: str, body: BranchIn):
+    """Sohbeti bir noktadan dallandırır: ilk N mesajı yeni sohbete kopyalar."""
+    c = conversations.get(cid)
+    if not c:
+        raise HTTPException(404, "Sohbet bulunamadı")
+    msgs = c.get("messages", [])
+    n = max(0, min(body.up_to, len(msgs)))
+    nc = conversations.create(title=(c.get("title") or "Sohbet") + " (dal)",
+                              project_id=c.get("project_id"))
+    for m in msgs[:n]:
+        conversations.append(nc["id"], m["role"], m["content"])
+    return {"ok": True, "conversation": nc}
+
+
+@app.delete("/api/conversations/{cid}")
+def conv_delete(cid: str):
+    if not conversations.delete(cid):
+        raise HTTPException(404, "Sohbet bulunamadı")
+    return {"ok": True}
+
+
+class MsgEditIn(BaseModel):
+    content: str
+
+
+@app.patch("/api/conversations/{cid}/messages/{idx}")
+def conv_edit_message(cid: str, idx: int, body: MsgEditIn):
+    """Mesaj içeriğini yerinde günceller (kullanıcı mesajı düzeltmesi)."""
+    if not conversations.get(cid):
+        raise HTTPException(404, "Sohbet bulunamadı")
+    if not conversations.update_message(cid, idx, body.content[:20000]):
+        raise HTTPException(404, "Mesaj bulunamadı")
+    return {"ok": True}
+
+
+# --- Sürüm / canlı güncelleme -----------------------------------------------
+
+_BUILD_CACHE = {"ui": "", "code": "", "ts": 0.0}
+
+
+def _hash_paths(paths) -> str:
+    import hashlib
+    h = hashlib.sha1()
+    for f in sorted(paths):
+        try:
+            st = f.stat()
+            h.update(f"{f.name}:{st.st_mtime_ns}".encode())
+        except OSError:
+            pass
+    return h.hexdigest()[:12]
+
+
+def _build_id() -> dict[str, str]:
+    """Kaynak parmak izleri — ui (arayüz) ve code (backend) ayrı.
+
+    Arayüz değişince sayfa yenilemek yeter; kod değişince uygulama
+    yeniden başlatılmalı. UI bunu ayırt edebilsin diye iki hash döner.
+    """
+    now = time.time()
+    if now - _BUILD_CACHE["ts"] < 10:
+        return {"ui": _BUILD_CACHE["ui"], "code": _BUILD_CACHE["code"]}
+    src = list((ROOT / "src").rglob("*.py"))
+    _BUILD_CACHE["ui"] = _hash_paths([WEB / "index.html"])
+    _BUILD_CACHE["code"] = _hash_paths(src)
+    _BUILD_CACHE["ts"] = now
+    return {"ui": _BUILD_CACHE["ui"], "code": _BUILD_CACHE["code"]}
+
+
+@app.get("/api/version")
+def version():
+    b = _build_id()
+    return {"build": b["code"], "ui": b["ui"], "version": "0.1"}
+
+
+@app.post("/api/system/restart")
+def system_restart():
+    """Uygulamayı güncellemek için yeniden başlatır.
+
+    desktop.py içinde uvicorn bir thread olduğundan tüm süreci yeniden
+    başlatmak gerekir; yardımcı betik birkaç saniye sonra yeni süreci
+    başlatıp eskisini kapatır. Kullanıcı onayı UI'da alınır.
+    """
+    journal.append("system", "Uygulama yeniden başlatma istendi",
+                   data={"build": _build_id()["code"]})
+    helper = ROOT / "tools" / "restart_app.py"
+    # cmd /c start ile başlat: helper'ın ebeveyni cmd olur ve cmd hemen
+    # çıkar → helper sunucu ağacından kopar; aksi halde taskkill /T
+    # helper'ı da öldürüp restart hiç gerçekleşmez.
+    subprocess.Popen(
+        ["cmd", "/c", "start", "", "/min",
+         sys.executable, str(helper), str(os.getpid())],
+        cwd=str(ROOT), creationflags=getattr(
+            subprocess, "CREATE_NO_WINDOW", 0),
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return {"ok": True, "restarting": True,
+            "note": "Uygulama birkaç saniye içinde yeniden başlayacak."}
+
+
+app.mount("/static", StaticFiles(directory=WEB), name="static")
+
+_apply_all_settings()
+
+
+@app.get("/")
+def index():
+    return FileResponse(WEB / "index.html")

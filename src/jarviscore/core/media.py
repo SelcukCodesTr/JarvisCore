@@ -1,0 +1,282 @@
+"""Medya servisi — ses (STT/TTS) ve video üretimi.
+
+Ağır bağımlılıklar (faster-whisper, piper, torch, diffusers) ayrı bir
+sanal ortamda yaşar: E:\\JarvisCoreModels\\runtime\\media-venv.
+Bu servis o ortamdaki `tools/media/media_cli.py` betiğini alt süreç
+olarak çalıştırır; sonuçlar JSON olarak döner. Model dosyaları ve
+çıktılar E:\\JarvisCoreModels altında toplanır.
+
+Video üretimi uzun sürdüğü için arka plan işçisiyle yürütülür;
+`/api/media/jobs/{id}` ile durum izlenir.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[3]
+MEDIA_CLI = ROOT / "tools" / "media" / "media_cli.py"
+MEDIA_ROOT = Path(r"E:\JarvisCoreModels")
+DEFAULT_PYTHON = MEDIA_ROOT / "runtime" / "media-venv" / "Scripts" / "python.exe"
+OUT_DIR = MEDIA_ROOT / "out"
+
+
+class MediaService:
+    """Ses/video işlemlerini media-venv alt süreci üzerinden yürütür."""
+
+    def __init__(self, python: str | Path | None = None,
+                 cli: str | Path | None = None,
+                 timeout: int = 900) -> None:
+        self.python = str(python or DEFAULT_PYTHON)
+        self.cli = str(cli or MEDIA_CLI)
+        self.timeout = timeout
+        # Ayarlardan gelen varsayılanlar (app.py _apply_settings doldurur)
+        self.defaults: dict[str, Any] = {}
+        self.vram_min_mb: int = 9 * 1024
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._jobs_lock = threading.Lock()
+        self._procs: dict[str, subprocess.Popen] = {}
+
+    # -- altyapı ---------------------------------------------------------
+
+    def available(self) -> bool:
+        return Path(self.python).exists() and Path(self.cli).exists()
+
+    def _run(self, args: list[str], timeout: int | None = None) -> dict[str, Any]:
+        """media_cli.py'yi çalıştırır; __JC_RESULT__ JSON satırını ayrıştırır."""
+        if not self.available():
+            return {"ok": False,
+                    "error": "Medya çalışma ortamı yok "
+                             f"({self.python}). media-venv kurulmalı."}
+        try:
+            proc = subprocess.run(
+                [self.python, self.cli, *args],
+                capture_output=True, text=True, timeout=timeout or self.timeout,
+                encoding="utf-8", errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "İşlem zaman aşımına uğradı."}
+        except OSError as e:
+            return {"ok": False, "error": str(e)}
+        for line in reversed(proc.stdout.splitlines()):
+            if line.startswith("__JC_RESULT__"):
+                try:
+                    return json.loads(line[len("__JC_RESULT__"):])
+                except json.JSONDecodeError:
+                    break
+        return {"ok": False,
+                "error": f"Çıktı ayrıştırılamadı (kod {proc.returncode}): "
+                         f"{(proc.stderr or proc.stdout)[-400:]}"}
+
+    # -- ses --------------------------------------------------------------
+
+    def status(self) -> dict[str, Any]:
+        """Hafif durum — alt süreç başlatmadan dosya varlığını yoklar."""
+        media_root = Path(r"E:\JarvisCoreModels")
+        whisper = media_root / "audio" / "whisper" / "large-v3-turbo" / "model.bin"
+        piper = media_root / "audio" / "piper" / "tr_TR-dfki-medium.onnx"
+        wan = media_root / "video" / "Wan2.2-TI2V-5B-Diffusers"
+        wan_ready = (wan / "model_index.json").exists() and not list(
+            wan.rglob("*.aria2")) and not list(wan.rglob("*.incomplete"))
+        return {
+            "available": self.available(),
+            "python": self.python,
+            "stt": {"ready": whisper.exists(),
+                    "model": "faster-whisper-large-v3-turbo",
+                    "path": str(whisper.parent)},
+            "tts": {"ready": piper.exists(),
+                    "engine": "piper", "voice": "tr_TR-dfki-medium",
+                    "path": str(piper)},
+            "video": {"ready": wan_ready,
+                      "model": "Wan2.2-TI2V-5B-Diffusers",
+                      "path": str(wan)},
+            "vram_free_mb": self._free_vram_mb(),
+        }
+
+    def transcribe(self, audio_path: str, language: str | None = None
+                   ) -> dict[str, Any]:
+        """Ses dosyasını metne çevirir (faster-whisper)."""
+        args = ["stt", str(audio_path)]
+        if language:
+            args += ["--lang", language]
+        return self._run(args)
+
+    def synthesize(self, text: str, out_path: str | None = None,
+                   voice: str | None = None) -> dict[str, Any]:
+        """Metni Türkçe sesle WAV dosyasına çevirir (Piper)."""
+        args = ["tts", text]
+        if out_path:
+            args += ["--out", out_path]
+        if voice:
+            args += ["--voice", voice]
+        return self._run(args)
+
+    # -- video ------------------------------------------------------------
+
+    def video_status(self) -> dict[str, Any]:
+        with self._jobs_lock:
+            jobs = {k: {kk: v for kk, v in j.items() if kk != "_proc"}
+                    for k, j in self._jobs.items()}
+        return {"jobs": jobs, "out_dir": str(OUT_DIR)}
+
+    @staticmethod
+    def _free_vram_mb() -> int | None:
+        """nvidia-smi ile boş VRAM (MB); yoksa None."""
+        try:
+            out = subprocess.run(
+                ["nvidia-smi", "--query-gpu=memory.free",
+                 "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return int(out.stdout.strip().splitlines()[0])
+        except Exception:
+            return None
+
+    def generate_video(self, prompt: str, *, out_path: str | None = None,
+                       frames: int | None = None, steps: int | None = None,
+                       height: int | None = None, width: int | None = None,
+                       guidance: float | None = None) -> dict[str, Any]:
+        """Video üretimini arka planda başlatır; job_id döner."""
+        d = self.defaults
+        frames = frames or int(d.get("video_frames", 49))
+        steps = steps or int(d.get("video_steps", 30))
+        height = height or int(d.get("video_height", 480))
+        width = width or int(d.get("video_width", 832))
+        guidance = guidance if guidance is not None \
+            else float(d.get("video_guidance", 5.0))
+        free = self._free_vram_mb()
+        if free is not None and free < self.vram_min_mb:
+            return {"ok": False,
+                    "error": f"Yetersiz VRAM: {free} MB boş "
+                             f"(eşik: {self.vram_min_mb} MB). "
+                             "Bellekteki modeli /model ile değiştirin "
+                             "veya unload edin."}
+        job_id = uuid.uuid4().hex[:12]
+        out = Path(out_path) if out_path else OUT_DIR / "video" / f"{job_id}.mp4"
+        args = ["video", prompt, "--out", str(out),
+                "--frames", str(frames), "--steps", str(steps),
+                "--height", str(height), "--width", str(width),
+                "--guidance", str(guidance)]
+        # Kalıcı kuyruk: restart'ta iş kaydı 'interrupted' olur, argümanlar
+        # saklı kalır — yeniden başlatma endpoint'i işi tekrar koşturabilir.
+        task_id = None
+        try:
+            from .taskqueue import queue as _tq
+            task = _tq.enqueue("video", {"job_id": job_id, "args": args},
+                               priority=3)
+            task_id = task["id"]
+        except Exception:
+            pass
+        with self._jobs_lock:
+            self._jobs[job_id] = {
+                "id": job_id, "status": "running", "prompt": prompt,
+                "out": str(out), "started_at": time.time(),
+                "task_id": task_id,
+            }
+        threading.Thread(target=self._video_worker,
+                         args=(job_id, args), daemon=True).start()
+        return {"ok": True, "job_id": job_id, "status": "running",
+                "out": str(out)}
+
+    def resume_video(self, job_id: str, args: list[str],
+                     task_id: str | None = None) -> dict[str, Any]:
+        """Kuyruktan 'interrupted' kalan video işini aynı argümanlarla
+        yeniden başlatır (restart sonrası otomatik kurtarma)."""
+        with self._jobs_lock:
+            if job_id in self._jobs:
+                return {"ok": False, "error": "İş zaten kayıtlı"}
+            self._jobs[job_id] = {
+                "id": job_id, "status": "running", "prompt": "",
+                "out": args[args.index("--out") + 1]
+                if "--out" in args else "",
+                "started_at": time.time(), "resumed": True,
+                "task_id": task_id,
+            }
+        threading.Thread(target=self._video_worker,
+                         args=(job_id, args), daemon=True).start()
+        return {"ok": True, "job_id": job_id, "status": "running"}
+
+    def _video_worker(self, job_id: str, args: list[str]) -> None:
+        """Video işini çalıştırır; __JC_PROGRESS__ satırlarını canlı okur."""
+        result: dict[str, Any] | None = None
+        try:
+            proc = subprocess.Popen(
+                [self.python, self.cli, *args],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self._procs[job_id] = proc
+            for line in proc.stdout or []:
+                line = line.strip()
+                if line.startswith("__JC_PROGRESS__"):
+                    try:
+                        pr = json.loads(line[len("__JC_PROGRESS__"):])
+                        with self._jobs_lock:
+                            self._jobs[job_id].update(
+                                {"step": pr.get("step"),
+                                 "total": pr.get("total")})
+                    except (json.JSONDecodeError, KeyError):
+                        pass
+                elif line.startswith("__JC_RESULT__"):
+                    try:
+                        result = json.loads(line[len("__JC_RESULT__"):])
+                    except json.JSONDecodeError:
+                        pass
+            proc.wait(timeout=30)
+        except Exception as e:  # noqa: BLE001 — işçi sınırı: hatayı JSON'a çevir
+            result = {"ok": False, "error": str(e)}
+        finally:
+            self._procs.pop(job_id, None)
+        if result is None:
+            result = {"ok": False, "error": "Çıktı ayrıştırılamadı."}
+        with self._jobs_lock:
+            job = self._jobs.get(job_id, {})
+            job.update({"status": "done" if result.get("ok") else "error",
+                        "finished_at": time.time(), "result": result})
+        # Kalıcı kuyruk durumunu senkronla
+        tid = job.get("task_id")
+        if tid:
+            try:
+                from .taskqueue import queue as _tq
+                if result.get("ok"):
+                    _tq.finish(tid, {"job_id": job_id, "out": job.get("out")})
+                else:
+                    _tq.fail(tid, result.get("error", "bilinmeyen hata"))
+            except Exception:
+                pass
+
+    def cancel_video(self, job_id: str) -> dict[str, Any]:
+        """Çalışan video işini sonlandırır; kalıcı kuyruk kaydını da iptal eder."""
+        proc = self._procs.get(job_id)
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        with self._jobs_lock:
+            job = self._jobs.get(job_id)
+            if not job:
+                return {"ok": False, "error": "İş bulunamadı"}
+            if job.get("status") == "running":
+                job.update({"status": "cancelled",
+                            "finished_at": time.time()})
+            tid = job.get("task_id")
+        if tid:
+            try:
+                from .taskqueue import queue as _tq
+                _tq.cancel(tid)
+            except Exception:
+                pass
+        return {"ok": True, "job_id": job_id}
+
+    def job_status(self, job_id: str) -> dict[str, Any] | None:
+        with self._jobs_lock:
+            job = self._jobs.get(job_id)
+            return dict(job) if job else None

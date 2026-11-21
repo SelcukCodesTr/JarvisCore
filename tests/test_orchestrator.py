@@ -1,0 +1,169 @@
+"""Orkestratör testleri — kural niyetleri ve model tool-call ayrıştırma."""
+
+from jarviscore.core.orchestrator import (
+    model_messages, parse_model_tool_call, rule_intent, run_agent,
+)
+
+
+class TestRuleIntent:
+    def test_read_file(self):
+        i = rule_intent("src/app.py dosyasını oku")
+        assert i == {"tool": "read_file", "path": "src/app.py"}
+
+    def test_read_absolute(self):
+        i = rule_intent("C:\\proje\\not.txt dosyasını göster")
+        assert i["tool"] == "read_file"
+        assert "not.txt" in i["path"]
+
+    def test_list_dir(self):
+        i = rule_intent("C:\\JarvisCore klasörünü listele")
+        assert i == {"tool": "list_dir", "path": "C:\\JarvisCore"}
+
+    def test_list_default(self):
+        # "bu klasör" → yol bilinmiyor; proje kökü chat tarafında çözülür
+        i = rule_intent("bu klasörü listele")
+        assert i["tool"] == "list_dir" and i["path"] == ""
+        # yol yoksa ve "buraya" ifadesi yoksa varsayılan "."
+        i2 = rule_intent("klasörü listele")
+        assert i2["tool"] == "list_dir" and i2["path"] == "."
+
+    def test_write_with_content(self):
+        i = rule_intent('C:\\proje\\not.txt dosyasına "merhaba dünya" yaz')
+        assert i["tool"] == "write_file"
+        assert i["path"].endswith("not.txt")
+        assert "merhaba" in i["content"]
+
+    def test_run_command_backtick(self):
+        i = rule_intent("`dir C:\\proje` komutunu çalıştır")
+        assert i == {"tool": "run_command", "command": "dir C:\\proje"}
+
+    def test_search(self):
+        i = rule_intent("src içinde *.py dosyalarını ara")
+        assert i["tool"] == "search_files"
+        assert i["pattern"] == "*.py"
+
+    def test_create_project(self):
+        i = rule_intent("C:\\projeler\\deneme projesi oluştur")
+        assert i["tool"] == "create_project"
+        assert "deneme" in i["name"].lower() or i["root_path"]
+
+    def test_add_task(self):
+        i = rule_intent("görev ekle: landing sayfası tasarla")
+        assert i["tool"] == "add_task"
+        assert "landing" in i["title"]
+
+    def test_no_intent(self):
+        assert rule_intent("bugün hava nasıl olacak?") is None
+        assert rule_intent("bana python hakkında bilgi ver") is None
+
+    def test_tts_intent(self):
+        i = rule_intent("seslendir merhaba dünya")
+        assert i["tool"] == "tts" and "merhaba" in i["text"]
+        i = rule_intent("şunu konuş: test mesajı")
+        assert i["tool"] == "tts" and "test" in i["text"]
+
+    def test_tts_no_false_positive(self):
+        assert rule_intent("konuşmak istiyorum") is None
+
+    def test_stt_intent(self):
+        i = rule_intent("dinle C:\\kayitlar\\toplanti.wav")
+        assert i["tool"] == "stt" and "toplanti" in i["path"]
+
+    def test_video_intent(self):
+        i = rule_intent("video oluştur bir kedi masada")
+        assert i["tool"] == "video" and "kedi" in i["prompt"]
+
+    def test_model_status_intent(self):
+        assert rule_intent("halen yüklenmedi mi?")["tool"] == "model_status"
+        assert rule_intent("model hazır mı")["tool"] == "model_status"
+        assert rule_intent("hangi model yüklü")["tool"] == "model_status"
+        # emir kipi status'e düşmemeli
+        assert rule_intent("modeli yükle")["tool"] == "switch_model"
+
+
+class TestParseModelToolCall:
+    def test_valid_block(self):
+        text = 'Tamam, dosyayı okuyorum.\n```tool\n{"tool":"read_file","path":"a.txt"}\n```'
+        assert parse_model_tool_call(text) == {"tool": "read_file", "path": "a.txt"}
+
+    def test_no_block(self):
+        assert parse_model_tool_call("Sadece metin yanıt.") is None
+
+    def test_broken_json_returns_none(self):
+        assert parse_model_tool_call("```tool\n{bozuk json}\n```") is None
+
+    def test_tool_key_required(self):
+        assert parse_model_tool_call('```tool\n{"foo":1}\n```') is None
+
+
+class TestModelMessages:
+    def test_contract_present(self):
+        msgs = model_messages("merhaba")
+        assert msgs[0]["role"] == "system"
+        assert "tool" in msgs[0]["content"]
+        assert msgs[-1]["content"] == "merhaba"
+
+    def test_project_context(self):
+        msgs = model_messages("selam", project_name="DenemeProje")
+        assert "DenemeProje" in msgs[0]["content"]
+
+    def test_memory_context(self):
+        msgs = model_messages("selam", memory_context="- React tercih edilir")
+        assert "React tercih" in msgs[0]["content"]
+
+
+class TestRunAgent:
+    def test_plain_reply_no_tools(self):
+        calls = []
+
+        def model(msgs):
+            calls.append(msgs)
+            return "Düz metin yanıt."
+
+        out = run_agent([{"role": "user", "content": "selam"}], model, lambda t: "x")
+        assert out["reply"] == "Düz metin yanıt." and out["final"]
+        assert out["tool_calls"] == 0 and len(calls) == 1
+
+    def test_tool_then_final(self):
+        seq = iter([
+            'Bakıyorum.\n```tool\n{"tool":"list_dir","path":"."}\n```',
+            "Klasörde 3 dosya var.",
+        ])
+        dispatched = []
+
+        def model(msgs):
+            return next(seq)
+
+        def dispatch(tc):
+            dispatched.append(tc)
+            return "ARAÇ ÇIKTISI: dosyalar..."
+
+        out = run_agent([{"role": "user", "content": "listele"}], model, dispatch)
+        assert out["final"] and out["tool_calls"] == 1
+        assert dispatched[0]["tool"] == "list_dir"
+        assert out["reply"] == "Klasörde 3 dosya var."
+
+    def test_tool_result_fed_back(self):
+        seen = []
+
+        def model(msgs):
+            seen.append([m["content"] for m in msgs])
+            if len(seen) == 1:
+                return '```tool\n{"tool":"read_file","path":"a.txt"}\n```'
+            return "Dosyada şunlar yazıyor..."
+
+        run_agent([{"role": "user", "content": "oku"}], model, lambda t: "İÇERİK: merhaba")
+        # ikinci çağrıda ARAÇ SONUCU mesajı olmalı
+        assert any("ARAÇ SONUCU" in c and "merhaba" in c
+                   for c in seen[1] for c in [c] if isinstance(c, str))
+
+    def test_max_rounds(self):
+        n = {"i": 0}
+
+        def model(msgs):
+            n["i"] += 1
+            return '```tool\n{"tool":"list_dir","path":"."}\n```'
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "sonuç", max_rounds=2)
+        assert out["limit_reached"] and out["tool_calls"] == 3

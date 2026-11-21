@@ -1,0 +1,685 @@
+"""Orkestratör: doğal dil isteğini araç çağrısına veya sohbete çevirir.
+
+İki aşamalı karar:
+1. Kural niyet eşleştirici — açık kalıpları anında yakalar (model
+   çağrısı gerekmez, anlık ve deterministik).
+2. Model turu — orkestratör, modele araç şemasını öğretir; model
+   ```tool ... ``` bloğu üretirse çağrı çalıştırılır, aksi halde
+   düz metin yanıt döner.
+
+Her araç çağrısı yine PolicyEngine'den geçer; orkestratör yetki
+vermez, yalnızca niyeti çevirir.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+# Modele gönderilen araç sözleşmesi — model bunu görür ve uygular.
+TOOL_CONTRACT = """\
+Araç çağrısı gerekiyorsa yanıtını YALNIZCA şu blokla bitir:
+```tool
+{"tool": "<ad>", "path": "<yol>", "content": "<içerik>", "command": "<komut>", "pattern": "<desen>", "cwd": "<klasor>", "url": "<adres>", "old": "<eski metin>", "new": "<yeni metin>", "replace_all": false, "sub": "<git-alt-komut>", "extra": "<ek argüman>", "query": "<arama>"}
+```
+Kullanılabilir araçlar: read_file, write_file, edit_file, list_dir,
+run_command, search_files, fetch_url (web sayfası okuma — yalnızca http/https),
+git (path=repo, sub=status|diff|log|show|branch — salt-okunur),
+web_search (query=arama metni — DuckDuckGo sonuç listesi),
+multi_edit (path + edits=[{old,new,replace_all}] — çoklu değişiklik),
+grep_code (path=kök, pattern=regex, file_glob=desen — içerik araması),
+python_exec (code=python kodu — kısa snippet çalıştırma),
+create_dir (path=klasör — iç içe klasörleri de oluşturur; birden çok
+klasör için her biri için ayrı çağrı yap),
+delete_path (path=dosya veya klasör — kalıcı silme; klasör özyinelemeli;
+YÜKSEK RİSKLİ, politika onayı ister — kullanıcı açıkça sil dediyse kullan,
+tahminle KULLANMA). SİLME İÇİN MUTLAKA delete_path KULLAN;
+run_command ile rmdir/del/rm/Remove-Item ÇALIŞTIRMA — o araçlar
+onay kapısından separately geçer ve hatalı yol riski taşır.
+apply_patch (patch=unified diff metni — birden çok dosyada çoklu değişiklik;
+yeni dosya oluşturmaz, mevcut dosyalarda @@ hunks uygular).
+schedule_reminder (ZAMANLANMIŞ OTOMASYON — kullanıcı "her gün/saatinde/
+tarihinde hatırlat", "bana X'te bildir", "sabah özet gönder" derse):
+{"tool":"schedule_reminder","text":"<hatırlatma metni>",
+"type":"daily|weekly|yearly|once|special|briefing","time":"HH:MM",
+"days":[0-6],"month":M,"day":D,"date":"YYYY-MM-DD",
+"special":"<özel gün>"}
+- briefing = her gün saatinde SON 24 SAATİN ÖZETİNİ bildir.
+- special örnekleri: ramazan bayramı, kurban bayramı, arefe,
+  mevlid kandili, berat kandili, kadir gecesi, yılbaşı,
+  cumhuriyet bayramı, anneler günü, babalar günü.
+- Hafta günleri: 0=Pazartesi … 6=Pazar. "hafta içi" → [0,1,2,3,4].
+Bu araç ONAY İSTER — kullanıcı onaylayınca kurulur; sen sadece önerirsin.
+Mevcut dosyada küçük değişiklik için write_file yerine edit_file kullan:
+"old" dosyadaki metnin BİREBİR kopyası olmalı (read_file ile doğrula).
+Dosya yolu gerekiyorsa kullanıcının verdiği yolu AYNEN kullan.
+Komut gerekiyorsa kullanıcının istediği komutu AYNEN kullan.
+
+ÖNEMLİ: Kullanıcı bir şey OLUŞTURMANI/HAZIRLAMANI istiyorsa (dosya,
+proje, oyun, kod, belge) AÇIKLAMA YAPMA — ÖNCE araç çağır, işi yap,
+SONRA kısa özet ver. Birden fazla dosya gerekiyorsa her turda bir
+```tool``` bloğu üret; hepsi bitince özetle.
+"buraya", "buna", "bu klasöre", "bu dizine", "projeye" gibi ifadeler
+seçili projenin kök klasörünü kasteder — path alanına proje kökünü yaz.
+
+WEB ARAŞTIRMASI: Kullanıcı araştırma/inceleme istiyorsa önce web_search
+ile ilgili sayfaları bul, sonra fetch_url ile en iyi 2-3 kaynağı oku
+(en fazla 4 tur). Bir URL verilmişse doğrudan fetch_url kullan.
+Yanıtında kaynakların URL'lerini metne "Kaynaklar:" diye YAZMA —
+sistem web_search/fetch_url sonuçlarından kaynak kartlarını kendisi
+gösterir; metinde yalnızca bulguları ve değerlendirmeyi yaz.
+Araç gerekmiyorsa normal metin yanıtla; tool bloğu KOYMA.
+"""
+
+_FOLD = str.maketrans("çğıöşüâîû", "cgiosuaiu")
+
+
+def _fold(text: str) -> str:
+    """Türkçe karakterleri ASCII'ye indirger ("oluştur"→"olustur").
+
+    Anahtar kelime eşleşmesi her iki yazımda da çalışsın diye hem
+    ileti hem kalıplar bu normalize biçimde karşılaştırılır.
+    """
+    return text.lower().translate(_FOLD)
+
+
+_PATH_RE = re.compile(r"(?:[A-Za-z]:[\\/][^\s\"']+|\\\\[^\s\"']+|[\w.\-]+[\\/][\w.\-\\/]+|[\w.\-]+\.(?:py|txt|md|json|js|ts|html|css|bat|yml|yaml|toml|ini|cfg|log|csv|xml))", re.IGNORECASE)
+
+
+def normalize_path(p: str) -> str:
+    """Kullanıcı yol yazımındaki tipik hataları düzeltir.
+
+    "C\\Klasor" → "C:\\Klasor", "C:Klasor" → "C:\\Klasor".
+    """
+    s = (p or "").strip().strip("\"'")
+    if len(s) >= 2 and s[0].isalpha() and s[1] == "\\":
+        return s[0] + ":" + s[1:]
+    if len(s) >= 3 and s[0].isalpha() and s[1] == ":" \
+            and s[2] not in "\\/":
+        return s[:2] + "\\" + s[2:]
+    return s
+
+
+def _find_path(text: str) -> str | None:
+    m = _PATH_RE.search(text)
+    return normalize_path(m.group(0).rstrip(".,;:!?")) if m else None
+
+
+_DIR_STOP = {"klasor", "klasoru", "klasorun", "klasorunde", "klasorde",
+             "dizin", "folder", "klasorler", "klasorleri", "bir", "iki",
+             "ve", "ile", "icin", "yeni", "olan", "olarak", "tamam",
+             "yolu", "yol", "su", "bu", "o", "da", "de", "mi", "mi",
+             "musun", "misin", "lutfen", "bana", "simdi", "ste", "istiyorum",
+             "olustur", "yarat", "ekle", "yap", "ac", "altina", "icinde",
+             "icerisine", "icine", "ustune", "2", "3", "4", "5", "6"}
+
+
+def _dir_names(low: str) -> list[str]:
+    """'klasör oluştur' metninden klasör adlarını çıkarır."""
+    names: list[str] = []
+    # açık liste kalıpları: "ilki X diğeri Y", "X ve Y klasör(ler)"
+    for m in re.finditer(r"ilki\s+([^\s,;]+?)\s+di[ğg]eri\s+([^\s,;]+)", low):
+        names += [m.group(1), m.group(2)]
+    for m in re.finditer(r"([^\s,;]+?)\s+ve\s+([^\s,;]+?)\s+klas", low):
+        names += [m.group(1), m.group(2)]
+    vm = re.search(r"(olustur\w*|yarat\w*|ekle\w*|mkdir|yap\b|hazirla\w*)", low)
+    if vm:
+        # fiilden ÖNCEKİ son "X klasör" bahsi → nesne ("game klasörü oluştur")
+        window = low[max(0, vm.start() - 90):vm.start()]
+        hits = [m.group(1) for m in re.finditer(
+            r"([\wçğıöşü]+)\s+klas[öo]r\w*", window)]
+        hits = [h for h in hits if h not in _DIR_STOP and not h.isdigit()]
+        if hits:
+            names.append(hits[-1])
+        # fiilden SONRAKİ "X klasörü" ("oluştur: game klasörü")
+        tail = low[vm.end():vm.end() + 60]
+        for m in re.finditer(r"([\wçğıöşü]+)\s+klas[öo]r\w*", tail):
+            w = m.group(1)
+            if w not in _DIR_STOP and not w.isdigit():
+                names.append(w)
+    seen, out = set(), []
+    for n in names:
+        n = n.strip("\"'.").strip()
+        if n and n not in seen and n not in _DIR_STOP and not n.isdigit():
+            seen.add(n)
+            out.append(n)
+    return out
+
+
+_FILE_EXT_RE = re.compile(
+    r"\.(py|txt|md|json|js|ts|html|css|bat|yml|yaml|toml|ini|cfg|log|"
+    r"csv|xml|exe|dll|png|jpe?g|gif|mp3|mp4|wav|pdf|zip|gguf|onnx)$",
+    re.IGNORECASE)
+
+
+def _dir_chain(low: str) -> str:
+    """'A klasörünün içindeki B klasörüne C klasörü' zincirini yol yapar."""
+    hits = [(m.group(1), m.group(2) or "")
+            for m in re.finditer(
+                r"([\wçğıöşü]+)\s+klas[öo]r\w*\s*"
+                r"(iceris\w*|altin\w*|icine|icinde|altinda)?", low)]
+    hits = [(n, c) for n, c in hits
+            if n not in _DIR_STOP and not n.isdigit()]
+    if len(hits) < 2:
+        return ""
+    chain = [hits[-1][0]]
+    for n, c in reversed(hits[:-1]):
+        if not c:
+            return ""
+        chain.insert(0, n)
+    return "\\".join(chain)
+
+
+def _dir_targets(msg: str, low: str) -> list[str]:
+    """'klasör oluştur' isteklerinden hedef yol listesi çıkarır."""
+    raw = []
+    for m in _PATH_RE.finditer(msg):
+        p = normalize_path(m.group(0).rstrip(".,;:!?"))
+        # dosya gibi görünen yollar klasör hedefi olamaz ("not.txt oluştur")
+        if p not in raw and not _FILE_EXT_RE.search(p):
+            raw.append(p)
+    names = _dir_names(low)
+
+    def is_abs(p: str) -> bool:
+        return bool(re.match(r"^([A-Za-z]:[\\/]|\\\\)", p))
+
+    # taban yol: "X içerisine/altına/içinde" kalıbından önce gelen yol
+    base = ""
+    for m in _PATH_RE.finditer(msg):
+        tail = _fold(msg[m.end():m.end() + 40])
+        if re.search(r"(icerisine|icine|altina|icinde|altinda|ustune)", tail):
+            base = normalize_path(m.group(0).rstrip(".,;:!?"))
+            break
+
+    abs_paths = [p for p in raw if is_abs(p) and p != base]
+    rel_paths = [p for p in raw if not is_abs(p) and p != base]
+
+    # iç-içe klasör zinciri: "C içindeki JarvisCore klasörünün içindeki
+    # proje klasörüne game klasörü" → C:\JarvisCore\proje\game
+    chain = _dir_chain(low)
+    if chain:
+        if abs_paths:
+            return abs_paths
+        drv = re.match(r"^([a-zçğıöşü])\s+iceris", low)
+        prefix = drv.group(1).upper() + ":\\" if drv else ""
+        return [prefix + chain]
+
+    if abs_paths:
+        # mutlak hedef yollar açıkça verilmiş — iç içe yolları mkdir -p çözer
+        return abs_paths
+    if base:
+        out = [str(Path(base) / n) for n in names]
+        out += [str(Path(base) / rp) for rp in rel_paths]
+        return list(dict.fromkeys(out))
+    if rel_paths:
+        return rel_paths
+    return names
+
+
+_REM_WEEKDAYS = {"pazartesi": 0, "sali": 1, "salı": 1, "carsamba": 2,
+                 "çarşamba": 2, "persembe": 3, "perşembe": 3,
+                 "cuma": 4, "cumartesi": 5, "pazar": 6}
+
+
+def _reminder_rule(msg: str, low: str) -> dict | None:
+    """Doğal dil hatırlatma kalıplarını schedule_reminder niyetine çevirir.
+
+    Tamamen deterministik — model çağrılmaz. Çözülemezse None döner,
+    istek ajana/model'e kalır.
+    """
+    # saat: "08:00", "saat 8", "sabah", "akşam", "öğle"
+    hm = None
+    m = re.search(r"(\d{1,2})[:：](\d{2})", msg)
+    if m:
+        hm = f"{int(m.group(1)):02d}:{m.group(2)}"
+    else:
+        m = re.search(r"saat\s+(\d{1,2})\b", low)
+        if m:
+            hm = f"{int(m.group(1)):02d}:00"
+        elif "sabah" in low:
+            hm = "08:00"
+        elif "öğle" in low or "ogle" in low:
+            hm = "12:00"
+        elif "akşam" in low or "aksam" in low:
+            hm = "20:00"
+    if hm is None:
+        hm = "09:00"
+
+    intent: dict = {"tool": "schedule_reminder", "time": hm}
+
+    # tür
+    if "brifing" in low or re.search(r"(gunun|günün)\s+ozeti", low) \
+            or ("özet" in low and "gönder" in low) \
+            or ("ozet" in low and "gonder" in low):
+        intent.update(type="briefing",
+                      text=re.sub(r"(?i).*(?:gönder|gonder|ver|at|yap).*",
+                                  "Günlük brifing", msg).strip() or
+                      "Günlük brifing")
+    elif "her gün" in low or "her gun" in low or "günlük" in low \
+            or "gunluk" in low or "her sabah" in low or "her aksam" in low \
+            or "her akşam" in low:
+        intent["type"] = "daily"
+        intent["text"] = _reminder_text(msg, low)
+    else:
+        # hafta günü
+        days = [i for name, i in _REM_WEEKDAYS.items()
+                if re.search(rf"\b{name}\b", low)]
+        if "hafta içi" in low or "hafta ici" in low:
+            days = list(range(5))
+        if "hafta sonu" in low:
+            days = [5, 6]
+        if days:
+            intent.update(type="weekly", days=sorted(set(days)),
+                          text=_reminder_text(msg, low))
+        elif "bir kez" in low or "birkez" in low:
+            intent.update(type="once", text=_reminder_text(msg, low))
+            dm = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", msg)
+            if dm:
+                intent["date"] = (f"{dm.group(1)}-{int(dm.group(2)):02d}-"
+                                  f"{int(dm.group(3)):02d}")
+        else:
+            # özel gün adı
+            special_words = ("bayram", "kandil", "arefe", "mevlid",
+                             "berat", "kadir", "yılbaşı", "yilbasi",
+                             "cumhuriyet", "anneler günü", "babalar günü",
+                             "öğretmenler günü", "ogretmenler gunu")
+            hit = next((w for w in special_words if w in low), None)
+            if hit:
+                intent.update(type="special", special=hit,
+                              text=_reminder_text(msg, low))
+            elif "ayın" in low or "ayin" in low or "her ay" in low:
+                # "ayın 15'inde" → yearly month-day değil; yaklaşık weekly
+                # yerine kullanıcıya bırak: model halleder
+                return None
+            else:
+                intent.update(type="daily", text=_reminder_text(msg, low))
+
+    if not intent.get("text"):
+        intent["text"] = "Hatırlatma"
+    return intent
+
+
+def _reminder_text(msg: str, low: str) -> str:
+    """Zaman ifadelerini atıp hatırlatma metnini çıkarır."""
+    t = msg
+    t = re.sub(r"(?i)\b(hatirlat\w*|bildir\w*|bana|her\s+\w+|saat\s+\d+"
+               r"|\d{1,2}[:：]\d{2}'?(de|da|te|ta)?|pazartesi|salı|sali|"
+               r"çarşamba|carsamba|perşembe|persembe|cuma|cumartesi|"
+               r"pazar|sabah|aksam|akşam|öğle|ogle|öğlen|oglen|"
+               r"hafta\s+içi|hafta\s+ici|hafta\s+sonu|bir\s+kez|"
+               r"birkez|ayın|ayin|gününde|gununde|günlük|gunluk|"
+               r"özet|ozet|gönder|gonder|ver|at|yap|lütfen|lutfen)\b",
+               " ", t)
+    t = re.sub(r"\s+", " ", t).strip(" .,-")
+    # çok uzunsa başı kes
+    if len(t) > 140:
+        t = t[:140].rsplit(" ", 1)[0]
+    return t or "Hatırlatma"
+
+
+def rule_intent(message: str) -> dict[str, Any] | None:
+    """Belirgin komut kalıplarını araç çağrısına çevirir.
+
+    Dönen dict ToolCallIn alanlarıyla uyumludur; None → model'e bırak.
+    """
+    msg = message.strip()
+    low = _fold(msg)   # Türkçe-duyarsız eşleşme için normalize
+
+    # çıplak URL → web okuma (araştırma). Yanında özetleme/analiz gibi
+    # ek talimat varsa modele bırak (ajan döngüsü fetch_url aracıyla
+    # çekip yorumlar); yalın okuma isteklerinde doğrudan araç çalışır.
+    url_m = re.search(r"https?://[^\s\"'<>]+", msg)
+    if url_m:
+        rest = (msg[:url_m.start()] + " " + msg[url_m.end():]).strip(" \t:：,.;")
+        rest_low = _fold(rest)
+        read_only = (not rest) or all(
+            w in ("oku", "ac", "goster", "ice bak", "siteye bak", "link",
+                  "sayfa", "web", "site", "ve", "bir", "lutfen", "bana")
+            for w in rest_low.split())
+        extra_instructions = re.search(
+            r"(ozetle|incele|analiz|karsilastir|nedir|ne\s+hakkinda|acikla|"
+            r"ara[sş]t[ıi]r\w*|derin|kaynak|detayl[ıi]|bul|ara|kopyala|indir|"
+            r"yazdir|cevir|kaydet|degistir|duzenle|yaz\b|sil|guncelle|ekle|cikar)",
+            rest_low)
+        if read_only or not extra_instructions:
+            return {"tool": "fetch_url",
+                    "url": url_m.group(0).rstrip(".,;!?")}
+
+    # ayar/bilgi soruları — "context limit nerede", "bağlam kaç",
+    # "ayarlar ne", "süreyi nereden görürüm" → modele sormadan cevapla
+    if re.search(r"\b(context|baglam|token|sinir|limit|ayar\w*|ozet)\b", low) \
+            and re.search(r"\b(nerede|kac|nedir|ne\b|goster|soyle|ayar)\b", low):
+        return {"tool": "settings_info"}
+
+    # model önerisi — "hangi model", "bana hangi modeli önerirsin"
+    if re.search(r"\bhangi\s+model\w*\b", low) and re.search(
+            r"\b(öner|oner|seç|sec|kullanmal|uygun|gerekli|laz[ıi]m)\b", low):
+        return {"tool": "model_suggest"}
+
+    # model durumu soruları — "yükleniyor mu", "hazır mı", "ne yüklü"
+    # (model yönetimi kalıplarından ÖNCE: "yukle" emir kipi status'e düşmez)
+    if re.search(r"\b(yuklen\w*|yuklendi|hazir\w*|calisiyor|durum\w*)\b"
+                 r"[^?]*\b(mi|mı|mu|mü)\b"
+                 r"|\bne\s+yuklu\b|\bhangi\s+model\s+(yuklu|aktif|calisiyor)\b",
+                 low):
+        return {"tool": "model_status"}
+
+    # model yönetimi — diğer kalıplardan ÖNCE ("modelleri listele" list_dir
+    # niyetine, "modeli kullan" write niyetine düşmesin)
+    if "model" in low:
+        if any(v in low for v in ("listele", "neler", "hangileri", "hangi",
+                                  "hangisi var")):
+            return {"tool": "list_models"}
+        if re.search(r"aktif|degistir|sec\b|kullan|yukle|olsun|gec\b|switch|etkin|yap\b", low):
+            seps = ("model\\w*|olarak|yap\\w*|secenek\\w*|sec\\w*|degistir\\w*|"
+                    "kullan\\w*|yukle\\w*|aktif\\w*|etkin\\w*|gec\\w*|"
+                    "switch\\w*|enable\\w*|bir|simdi|lutfen|bana|icin|ile|ve|mi|mı|"
+                    "olsun|et\\b")
+            parts = [p.strip() for p in re.split(seps, low) if p.strip()]
+            name = parts[-1] if parts else ""
+            name = re.sub(r"[^\w.\- ]", "", name).strip()[:60]
+            return {"tool": "switch_model", "model": name}
+
+    # "model" kelimesi geçmeden: "qwen 3 14b yi aktif et" kalıbı
+    if "aktif" in low and re.search(r"\b(yi|i|u|ü|si|ı)\s+aktif|aktif\s+(et|yap|ol)\b", low):
+        cand = re.split(r"\baktif\b", low)[0]
+        cand = re.sub(r"\b(yi|i|u|ü|si|ı)\s*$", "", cand).strip()
+        cand = re.sub(r"[^\w.\- ]", "", cand).strip()[:60]
+        if cand:
+            return {"tool": "switch_model", "model": cand}
+
+    # "<model> bağla/seç/yükle" — "model" kelimesi olmadan da yakala
+    # ("qwen3 30b bağla", "glm yi sec")
+    m_sw = re.search(r"\b(bagla\w*|sec\w*|yukle\w*|gec\w*|etkinlestir\w*)\b", low)
+    if m_sw and not re.search(r"\b(dosya|klasor|klasörü|sayfa|site|video|ses)\b", low):
+        cand = (msg[:m_sw.start()] + " " + msg[m_sw.end():])
+        cand = re.sub(r"(?i)\b(lutfen|bana|simdi|bir|ve|ile|icin)\b", " ", cand)
+        cand = re.sub(r"[^\w.\- ]", "", cand).strip()[:60]
+        if len(cand) >= 3:
+            return {"tool": "switch_model", "model": cand}
+
+    # --- medya niyetleri ---------------------------------------------------
+    # "seslendir/söyle/konuş <metin>" → TTS; "dinle <yol>" → STT;
+    # "video oluştur/üret <prompt>" → video işi
+    # _fold uzunluğu korur: low üzerinde bulunan konum msg'de de geçerlidir
+    tts_triggers = (r"\bseslendir\w*", r"\bsoyle\w*", r"\bsesli\b",
+                    r"\b(?:bunu|sunu|su)\s+konus\w*", r"\bkonusur\s+musun\b",
+                    r"\bseslendirir\s+misin\b")
+    for t in tts_triggers:
+        m = re.search(t, low)
+        if m:
+            # tetikleyiciyi at, kalan özgün metni al
+            text = msg[m.end():].lstrip(":： \t\"'").strip()[:2000]
+            if text and not re.search(r"(istiyorum|istiyoruz|miyim|miyiz)\s*$",
+                                      low):
+                return {"tool": "tts", "text": text}
+            break
+    m = re.search(r"\b(dinle|dinler\s+misin|transkribe\w*|metne\s+cevir\w*)\b",
+                  low)
+    if m:
+        path = _find_path(msg)
+        if path:
+            return {"tool": "stt", "path": path}
+    if "video" in low and re.search(r"olustur|uret|yap\b|hazirla", low):
+        mv = re.search(r"\bvideo\w*", low)
+        mo = re.search(r"\b(olustur\w*|uret\w*|yap\w*|hazirla\w*)\b", low)
+        start = (mo.end() if mo and mv and mo.start() > mv.start()
+                 else (mv.end() if mv else 0))
+        prompt = msg[start:].lstrip(":： \t\"'").strip()[:500]
+        if prompt:
+            return {"tool": "video", "prompt": prompt}
+
+    # --- yol odaklı eylemler ----------------------------------------------
+    list_verbs = ("listele", "icerigini listele", "klasoru goster",
+                  "dizini goster", "klasorun icerigini")
+    read_verbs = ("oku", "ac ", "goster", "icerigini goster",
+                  "icerigini getir", "dosyasini ac")
+
+    # "buraya/buna/bu klasöre" → yol yok; proje kökü chat tarafında çözülür
+    _HERE_RE = re.compile(r"\b(buraya|buna|burada\w*|bu\s+klasor\w*|"
+                          r"bu\s+dizin\w*|proje\s+klasor\w*|"
+                          r"secili\s+proje)\b")
+
+    for v in list_verbs:
+        if v in low:
+            path = _find_path(msg) or ("." if not _HERE_RE.search(low) else "")
+            return {"tool": "list_dir", "path": path}
+    for v in read_verbs:
+        if v in low:
+            path = _find_path(msg) or ("" if _HERE_RE.search(low) else None)
+            if path is not None:
+                return {"tool": "read_file", "path": path}
+
+    # klasör/dizin oluştur — "X klasörü oluştur", "2 klasör: proje ve Game".
+    # "proje oluştur"dan ÖNCE: "proje klasörü" create_project'e düşmesin.
+    if re.search(r"(olustur\w*|yarat\w*|ekle\w*|mkdir|yap\b|hazirla\w*)", low) \
+            and re.search(r"(klasor\w*|dizin\w*|folder|mkdir)", low):
+        targets = _dir_targets(msg, low)
+        if targets:
+            return {"tool": "create_dir", "paths": targets}
+
+    # proje oluştur / görev ekle — yazma kalıplarından ÖNCE kontrol et
+    # ("proje oluştur" içindeki "oluştur" write intent'ini tetiklemesin)
+    if (("proje" in low or "uygulama" in low)
+            and re.search(r"olustur|yarat|baslat|kur\b|ac\b", low)):
+        name_m = re.search(r"([\w\- ]+?)\s*(?:projesi|uygulamasi|proje|uygulama)\s*(?:olustur|yarat|baslat|ac)?", low)
+        path = _find_path(msg)
+        if name_m or path:
+            # Ad önceliği: yol varsa klasör adından türet (daha temiz);
+            # yoksa "adında X" gibi belirltenleri yakala, o da yoksa jenerik.
+            name = ""
+            ad_m = re.search(r"(?:adinda|adli|ismi|isimli|named)\s+[\"']?([\wçğıöşüÇĞİÖŞÜ\- ]+?)[\"']?(?:\s|$|proje|uygulama|olustur|yarat|baslat)", low)
+            if ad_m:
+                cand = ad_m.group(1).strip()
+                if cand.lower() not in {"bir", "yeni", "proje", "uygulama", "ve"}:
+                    name = cand
+            if not name and path:
+                name = path.replace("/", "\\").rstrip("\\").split("\\")[-1]
+            if not name and name_m:
+                name = name_m.group(1).strip()
+            return {"tool": "create_project",
+                    "name": name.title() if name else "Yeni Proje",
+                    "root_path": path or "",
+                    "description": msg[:300]}
+
+    if "gorev" in low and any(v in low for v in ("ekle", "olustur", "yeni")):
+        title = re.sub(r"^.*?gorev[^:：]*[:：]?\s*", "", msg, flags=re.I).strip()
+        if title:
+            return {"tool": "add_task", "title": title[:200]}
+
+    # "hazırla/oluştur" + proje/klasör/oyun → ajan döngüsüne bırak ama
+    # niyet olarak işaretle (modelin araç kullanma olasılığını artırır)
+    if re.search(r"\b(hazirla\w*|olustur\w*|yap\b|gelistir\w*|kodla\w*)\b", low) \
+            and re.search(r"\b(proje|oyun|uygulama|site|bot|script|program)\b", low):
+        path = _find_path(msg)
+        if path:
+            return {"tool": "prepare_project", "path": path,
+                    "brief": msg[:500]}
+
+    # silme — "X klasörünü/dosyasını sil" → delete_path (yüksek risk,
+    # onay politikadan gelir). Yalnız açık yol varken kural niyeti;
+    # "bunları sil" gibi bağlamsal istekler ajana kalır.
+    if re.search(r"\b(sil\w*|kaldir\w*|yok\s*et\w*)\b", low) \
+            and re.search(r"(klasor\w*|dizin\w*|folder|dosya\w*)", low):
+        path = _find_path(msg)
+        if path:
+            return {"tool": "delete_path", "path": path}
+
+    # hatırlatma / zamanlanmış otomasyon — "her sabah 8'de özet gönder",
+    # "bana Cuma 18:00'de hatırlat", "ramazan bayramında bildir"
+    if re.search(r"(hatirlat\w*|bildir\w*|otomat\w*|brifing|ozet\s*gonder)", low) \
+            and re.search(r"(her\s|saat|zaman|gun|hafta|ay|yil|"
+                          r"bayram|kandil|arefe|özel|ozel|bir\s*kez|"
+                          r"gün\s|gun\s)", low):
+        intent = _reminder_rule(msg, low)
+        if intent:
+            return intent
+
+    # yaz/düzenle: "<yol> dosyasına <içerik> yaz" veya "yaz <yol> <içerik>"
+    write_markers = (" yaz", "yaz ", "olustur", "kaydet", "duzenle", "degistir")
+    if any(m in low for m in write_markers):
+        path = _find_path(msg)
+        if path:
+            # içerik: tırnak içi veya yol'dan sonraki metin
+            content = ""
+            qm = re.search(r'"([^"]+)"', msg)
+            if qm:
+                content = qm.group(1)
+            else:
+                idx = msg.find(path)
+                tail = msg[idx + len(path):].strip(" \t\"'")
+                # fiil kelimesini at
+                tail = re.sub(r"^(?:dosyasina|dosyaya|dosyasina|icine|icerik|bir|sunu|su)\s*", "", tail, flags=re.I)
+                content = tail[:4000]
+            if content:
+                return {"tool": "write_file", "path": path, "content": content}
+
+    # çalıştır
+    run_markers = ("calistir", "komut", "terminal", "komut satiri")
+    if any(m in low for m in run_markers):
+        # "X komutunu çalıştır" → komut metnini çıkar
+        cmd = None
+        m = re.search(r"`([^`]+)`", msg)
+        if m:
+            cmd = m.group(1)
+        else:
+            # tırnak içi veya sondaki metin
+            qm = re.search(r'"([^"]+)"', msg) or re.search(r"'([^']+)'", msg)
+            if qm:
+                cmd = qm.group(1)
+        if cmd:
+            return {"tool": "run_command", "command": cmd}
+        path = _find_path(msg)
+        if path:
+            return {"tool": "run_command", "command": f"dir {path}"}
+
+    # ara
+    if "ara" in low or "bul" in low:
+        pat = None
+        m = re.search(r"([\w.*\-]+\.[a-z]{1,5})\b", low)
+        if m:
+            pat = m.group(1)
+        if pat:
+            path = _find_path(msg) or "."
+            return {"tool": "search_files", "pattern": pat, "path": path}
+
+    return None
+
+
+_TOOL_JSON_RE = re.compile(r"```tool\s*(\{.*?\})\s*```", re.DOTALL)
+
+
+def parse_model_tool_call(text: str) -> dict[str, Any] | None:
+    """Model çıktısındaki ```tool {...}``` bloğunu ayıklar."""
+    m = _TOOL_JSON_RE.search(text)
+    if not m:
+        return None
+    try:
+        data = json.loads(m.group(1))
+    except json.JSONDecodeError:
+        # sondaki } eksik olabilir — kaba onarım
+        try:
+            data = json.loads(m.group(1).rsplit("}", 1)[0] + "}")
+        except json.JSONDecodeError:
+            return None
+    if isinstance(data, dict) and data.get("tool"):
+        return data
+    return None
+
+
+def model_messages(user_text: str, history: list[dict[str, str]] | None = None,
+                   project_name: str | None = None,
+                   project_root: str | None = None,
+                   memory_context: str | None = None,
+                   recent_actions: str | None = None) -> list[dict[str, str]]:
+    """Sistem talimatı + araç sözleşmesi + konuşma geçmişi + hafıza."""
+    sys = ("Sen JarvisCore'sun: kişisel, yerel yapay zekâ çalışma ortamı. "
+           "Türkçe, sakin ve net konuş. Finansal sistemlere erişim kesinlikle "
+           "yasaktır. " + TOOL_CONTRACT)
+    if project_name:
+        sys += f"\nAktif proje: {project_name}."
+    if project_root:
+        sys += (f"\nProje kök klasörü: `{project_root}` — projeye dosya "
+                f"yazarken/düzenlerken path alanına bu kökün altındaki "
+                f"TAM yolu kullan (örn. `{project_root}\\dosya.py`).")
+    if memory_context:
+        sys += f"\n\nProje hafızasından ilgili kayıtlar:\n{memory_context}"
+    if recent_actions:
+        sys += ("\n\nSON GERÇEK İŞLEMLER (işlem günlüğünden — bunları "
+                "hatırlıyorsun; 'oluşturduğun/sildiğin dosyaları "
+                "söyle' gibi sorularda BUNLARA dayan, uydurma):\n"
+                + recent_actions)
+    msgs = [{"role": "system", "content": sys}]
+    for h in (history or [])[-10:]:
+        msgs.append({"role": h["role"], "content": h["content"]})
+    msgs.append({"role": "user", "content": user_text})
+    return msgs
+
+
+MAX_TOOL_ROUNDS = 3
+
+# Modelin araç çıktısını TAKLİT ettiğini ele veren kalıplar — geçmiş
+# yanıtlardaki gerçek formatı görüp uydurma "dir/rmdir çıktısı" yazarsa
+# yakalanır ve bir kez düzeltilmesi istenir.
+_FAKE_TOOL_RE = re.compile(
+    r"\[çıkış kodu:|\[exit code|Volume in drive|Directory of [A-Za-z]:\\|"
+    r"Could not find|cannot find the (file|path)|File Not Found",
+    re.IGNORECASE)
+
+
+def _looks_like_fake_tool_output(text: str) -> bool:
+    return bool(_FAKE_TOOL_RE.search(text))
+
+
+def run_agent(messages: list[dict[str, str]], model_call,
+              dispatch, max_rounds: int = MAX_TOOL_ROUNDS,
+              on_event=None) -> dict[str, Any]:
+    """Çok turlu ajan döngüsü.
+
+    model_call(messages) -> modelin ham metin yanıtı
+    dispatch(tool_dict)  -> çalıştırılmış sonucun metin özeti
+
+    Model ```tool``` bloğu üretirse çalıştırır, sonucu "ARAÇ SONUCU"
+    olarak geri besler ve en fazla max_rounds tur devam eder.
+    """
+    rounds = 0
+    raw = ""
+    fake_retry = False
+    while True:
+        if on_event:
+            on_event({"type": "llm", "round": rounds + 1,
+                      "max_rounds": max_rounds})
+        raw = model_call(messages)
+        tc = parse_model_tool_call(raw)
+        if tc is None:
+            # Model araç çıktısını uydurmuş olabilir — bir kez düzelt
+            if (not fake_retry and rounds == 0
+                    and _looks_like_fake_tool_output(raw)):
+                fake_retry = True
+                messages.append({"role": "assistant", "content": raw})
+                messages.append({"role": "user", "content":
+                    "⚠ Bu yanıt GERÇEK araç çıktısı içermiyor — komut "
+                    "çıktılarını kendin uyduramazsın. İşlemi gerçekten "
+                    "yapmak için ```tool {...}``` bloğu üret (örn. "
+                    "delete_path, list_dir, run_command); sadece "
+                    "bilgi sorusuna metinle cevap ver."})
+                continue
+            return {"reply": raw, "tool_calls": rounds, "final": True}
+        if rounds >= max_rounds:
+            # limit doldu: son çağrıyı yine de çalıştırıp özetle
+            out = dispatch(tc)
+            pre = raw.split("```tool")[0].strip()
+            return {"reply": (pre + "\n\n" if pre else "") + out,
+                    "tool_calls": rounds + 1, "final": False,
+                    "limit_reached": True}
+        out = dispatch(tc)
+        rounds += 1
+        if on_event:
+            on_event({"type": "tool_done", "tool": tc.get("tool"),
+                      "round": rounds})
+        messages.append({"role": "assistant", "content": raw})
+        messages.append({"role": "user",
+                         "content": f"ARAÇ SONUCU (araç: {tc.get('tool')}):\n{out}\n\n"
+                                    "Devam et veya sonucu kullanıcıya özetle."})

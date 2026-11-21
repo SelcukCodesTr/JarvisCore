@@ -1,0 +1,30 @@
+# Ozel / buyuk veriler (ASLA repoya girmez)
+data/
+models/
+runtime/
+out/
+*.gguf
+*.mp4
+*.wav
+*.mp3
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Gecici / debug
+_*.py
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Kisisel notlar / sirlar
+*.private.md
+secrets*.json
+.env
+.env.*

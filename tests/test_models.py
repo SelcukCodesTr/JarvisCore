@@ -1,0 +1,156 @@
+"""Model katmanı testleri — envanter + Ollama köprüsü (ağ çağrıları mock'lu)."""
+
+import pytest
+
+from jarviscore.core.models import LlamaCppServer, ModelInventory, OllamaServer
+
+
+@pytest.fixture
+def inventory(tmp_path):
+    return ModelInventory(tmp_path / "models.json")
+
+
+class TestInventory:
+    def test_add_ollama_record(self, inventory):
+        rec = inventory.add(
+            "ornith-122b", "ollama://ornith-122b:latest",
+            size_bytes=54_286_852_534, backend="ollama",
+            runtime_ref="ollama://ornith-122b:latest",
+            notes="qwen35moe 124.6B",
+        )
+        assert rec.backend == "ollama"
+        assert rec.size_bytes == 54_286_852_534
+        assert inventory.get(rec.id).enabled is False
+
+    def test_enable_disable(self, inventory):
+        rec = inventory.add("m1", "p", backend="ollama",
+                            runtime_ref="ollama://m1:latest")
+        assert inventory.set_enabled(rec.id, True)
+        assert inventory.all(enabled_only=True)[0].id == rec.id
+        assert inventory.set_enabled(rec.id, False)
+        assert inventory.all(enabled_only=True) == []
+
+    def test_remove(self, inventory):
+        rec = inventory.add("m1", "p")
+        assert inventory.remove(rec.id)
+        assert inventory.get(rec.id) is None
+
+    def test_scan_directory_finds_gguf(self, tmp_path, inventory):
+        (tmp_path / "model-a.gguf").write_bytes(b"x" * 100)
+        (tmp_path / "sub").mkdir()
+        (tmp_path / "sub" / "model-b.gguf").write_bytes(b"y" * 50)
+        found = inventory.scan_directory(tmp_path)
+        assert len(found) == 2
+        assert all(f.source == "scanned" and not f.enabled for f in found)
+        # Tarama envanteri kirletmez
+        assert inventory.all() == []
+
+
+class TestOllamaServer:
+    @pytest.fixture
+    def server(self, monkeypatch):
+        s = OllamaServer(exe="ollama.exe")
+        return s
+
+    def test_status_unreachable(self, server, monkeypatch):
+        monkeypatch.setattr(server, "_get", lambda *a, **k: None)
+        st = server.status()
+        assert st["reachable"] is False
+        assert st["models"] == []
+
+    def test_sync_inventory_adds_suggestions(self, server, inventory, monkeypatch):
+        monkeypatch.setattr(server, "list_models", lambda: [
+            {"name": "ornith-122b:latest", "size": 1000,
+             "details": {"family": "qwen35moe", "parameter_size": "124.6B"}},
+        ])
+        monkeypatch.setattr(server, "status", lambda: {"reachable": True})
+        added = server.sync_inventory(inventory)
+        assert len(added) == 1
+        rec = inventory.get("ornith-122b")
+        assert rec.backend == "ollama"
+        assert rec.source == "ollama-scan"
+        assert rec.enabled is False  # etkinleştirme kullanıcı onayı ister
+
+    def test_sync_idempotent(self, server, inventory, monkeypatch):
+        monkeypatch.setattr(server, "list_models", lambda: [
+            {"name": "m:latest", "size": 1, "details": {}},
+        ])
+        server.sync_inventory(inventory)
+        assert server.sync_inventory(inventory) == []
+
+    def test_chat_payload_shape(self, server, monkeypatch):
+        captured = {}
+
+        def fake_post(path, payload, timeout=600.0):
+            captured["path"] = path
+            captured["payload"] = payload
+            return {"message": {"role": "assistant", "content": "merhaba"}}
+
+        monkeypatch.setattr(server, "_post", fake_post)
+        out = server.chat("ornith-122b:latest",
+                          [{"role": "user", "content": "selam"}])
+        assert out["message"]["content"] == "merhaba"
+        assert captured["path"] == "/api/chat"
+        assert captured["payload"]["model"] == "ornith-122b:latest"
+        assert captured["payload"]["stream"] is False
+
+
+class TestLlamaCppServer:
+    @pytest.fixture
+    def server(self, tmp_path):
+        # Boş port: gerçek llama-server çalışıyor olabilir
+        return LlamaCppServer(binary=str(tmp_path / "fake-server.exe"),
+                              port=18099, idle_unload_seconds=0)
+
+    def test_status_no_binary_not_running(self, server):
+        st = server.status()
+        assert st["running"] is False
+        assert st["reachable"] is False
+
+    def test_ensure_model_missing_file(self, server, tmp_path):
+        out = server.ensure_model(str(tmp_path / "yok.gguf"))
+        assert out["ok"] is False
+        assert "bulunamadı" in out["error"] or "yok" in out["error"]
+
+    def test_start_without_binary(self, server, tmp_path):
+        f = tmp_path / "m.gguf"
+        f.write_bytes(b"GGUF")
+        server.binary = None
+        out = server.start(str(f))
+        assert out["ok"] is False
+        assert "bulunamadı" in out["error"]
+
+    def test_loaded_model_none_when_stopped(self, server):
+        assert server.loaded_model() is None
+
+    def test_chat_marks_last_used(self, server, monkeypatch):
+        monkeypatch.setattr(server, "_last_used", 0.0)
+        monkeypatch.setattr(
+            "urllib.request.urlopen",
+            lambda *a, **k: (_ for _ in ()).throw(OSError("kapali")))
+        out = server.chat([{"role": "user", "content": "x"}])
+        assert out["ok"] is False
+        assert server._last_used > 0
+
+    def test_maybe_unload_when_idle(self, server):
+        server._model_path = "x.gguf"
+        server._proc = type("P", (), {
+            "poll": lambda s: None,
+            "terminate": lambda s: None,
+            "wait": lambda s, timeout=None: None,
+        })()
+        server._last_used = 0.0
+        server.idle_unload_seconds = 1
+        out = server.maybe_unload()
+        assert out["ok"] is True
+        assert out["unloaded"] is True
+
+
+class TestShardScan:
+    def test_split_gguf_single_record(self, tmp_path, inventory):
+        (tmp_path / "buyuk-model-00001-of-00002.gguf").write_bytes(b"a" * 100)
+        (tmp_path / "buyuk-model-00002-of-00002.gguf").write_bytes(b"b" * 50)
+        found = inventory.scan_directory(tmp_path)
+        assert len(found) == 1
+        assert found[0].path.endswith("00001-of-00002.gguf")
+        assert found[0].size_bytes == 150  # shard toplamı

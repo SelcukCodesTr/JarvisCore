@@ -1,0 +1,108 @@
+"""Ayarlar sistemi testleri — şema doğrulama + endpoint'ler."""
+import pytest
+from fastapi.testclient import TestClient
+
+import jarviscore.server.app as srv
+from jarviscore.server.app import app
+from jarviscore.core.settings import SettingsStore
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr("jarviscore.server.app.DATA", tmp_path)
+    from jarviscore.core.journal import Journal
+    from jarviscore.core.memory import MemoryStore
+    from jarviscore.core.models import ModelInventory
+    from jarviscore.core.workspace import WorkspaceRegistry
+    srv.journal = Journal(tmp_path / "journal.jsonl")
+    srv.memory = MemoryStore(tmp_path / "memory.json")
+    srv.workspaces = WorkspaceRegistry(tmp_path / "workspaces.json")
+    srv.models = ModelInventory(tmp_path / "models.json")
+    srv.settings = SettingsStore(tmp_path / "settings.json")
+    srv.media.defaults = {}
+    srv.media.vram_min_mb = 9 * 1024
+    return TestClient(app)
+
+
+class TestSettingsStore:
+    def test_defaults_present(self, tmp_path):
+        from jarviscore.core.settings import SettingsStore
+        s = SettingsStore(tmp_path / "s.json")
+        vals = s.all()
+        assert vals["models"]["idle_unload_seconds"] == 600
+        assert vals["media"]["video_steps"] == 30
+        assert vals["ui"]["theme"] == "dark"
+
+    def test_update_and_persist(self, tmp_path):
+        from jarviscore.core.settings import SettingsStore
+        s = SettingsStore(tmp_path / "s.json")
+        res = s.update("media", {"video_steps": 20})
+        assert res["ok"] and res["applied"]["video_steps"] == 20
+        s2 = SettingsStore(tmp_path / "s.json")
+        assert s2.get("media", "video_steps") == 20
+
+    def test_invalid_rejected(self, tmp_path):
+        from jarviscore.core.settings import SettingsStore
+        s = SettingsStore(tmp_path / "s.json")
+        res = s.update("media", {"video_steps": 5})
+        assert res["ok"] is False
+        assert "video_steps" in res["errors"]
+        assert s.get("media", "video_steps") == 30  # değişmedi
+
+    def test_unknown_group_and_key(self, tmp_path):
+        from jarviscore.core.settings import SettingsStore
+        s = SettingsStore(tmp_path / "s.json")
+        assert s.update("yok", {"a": 1})["ok"] is False
+        res = s.update("media", {"olmayan": 1})
+        assert res["errors"]["olmayan"] == "Bilinmeyen ayar"
+
+    def test_stored_only_explicit(self, tmp_path):
+        from jarviscore.core.settings import SettingsStore
+        s = SettingsStore(tmp_path / "s.json")
+        s.update("policy", {"require_approval_write": False})
+        st = s.stored("policy")
+        assert st == {"require_approval_write": False}
+        assert "require_approval_run_command" not in st
+
+
+class TestSettingsEndpoints:
+    def test_get_settings(self, client):
+        r = client.get("/api/settings")
+        assert r.status_code == 200
+        body = r.json()
+        assert "values" in body and "schema" in body
+        assert "models" in body["values"]
+
+    def test_put_settings(self, client):
+        r = client.put("/api/settings/ui",
+                       json={"font_scale": 1.1})
+        assert r.status_code == 200
+        assert r.json()["applied"]["font_scale"] == 1.1
+
+    def test_put_invalid(self, client):
+        r = client.put("/api/settings/media", json={"video_steps": 999})
+        # 999 > max 100 → hata ama applied boş → 400
+        assert r.status_code in (400, 200)
+        if r.status_code == 200:
+            assert r.json()["errors"]
+
+    def test_put_unknown_group(self, client):
+        r = client.put("/api/settings/hayir", json={"x": 1})
+        assert r.status_code == 400
+
+    def test_fs_list(self, client):
+        r = client.get("/api/fs/list", params={"path": "."})
+        assert r.status_code == 200
+        assert r.json()["ok"] is True
+
+    def test_critical_dirs_setting(self, client):
+        r = client.put("/api/settings/policy",
+                       json={"critical_dirs": ["E:\\KritikDeneme"]})
+        assert r.status_code == 200
+        from jarviscore.policy.locations import classify_location
+        from jarviscore.policy.model import LocationClass
+        assert classify_location(r"E:\KritikDeneme\x.txt")[0] \
+            == LocationClass.PROTECTED
+        # temizlik — diğer testleri etkilemesin
+        from jarviscore.policy import locations
+        locations.set_extra_protected([])

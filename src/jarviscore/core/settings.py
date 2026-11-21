@@ -1,0 +1,326 @@
+"""Kullanıcı ayarları — şema doğrulamalı kalıcı depo.
+
+`data/settings.json` dosyasında saklanır. Her ayarın tipi, aralığı ve
+varsayılanı SCHEMA içinde tanımlıdır; PUT ile gelen kısmi güncellemeler
+doğrulanır, geçersizse reddedilir. Değişikliklerin canlı bileşenlere
+nasıl uygulanacağı app.py'deki _apply_settings tarafından yapılır.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+
+class SettingSpec:
+    """Tek bir ayarın tanımı."""
+
+    def __init__(self, key: str, *, type_: str, default: Any,
+                 label: str, help_text: str = "",
+                 minimum: float | None = None, maximum: float | None = None,
+                 options: list[str] | None = None,
+                 readonly: bool = False, restart: bool = False) -> None:
+        self.key = key
+        self.type = type_                    # bool | int | float | str | list
+        self.default = default
+        self.label = label
+        self.help = help_text
+        self.minimum = minimum
+        self.maximum = maximum
+        self.options = options
+        self.readonly = readonly
+        self.restart = restart              # değişiklik restart ister
+
+
+# Grup -> {anahtar: SettingSpec}. UI bu şemayı kullanarak formu çizer.
+SCHEMA: dict[str, dict[str, SettingSpec]] = {
+    "models": {
+        "idle_unload_seconds": SettingSpec(
+            "idle_unload_seconds", type_="int", default=600,
+            label="Boşta kalma süresi",
+            help_text="Model bu süre kullanılmayınca bellekten atılır.",
+            options=[0, 300, 600, 1800, 3600]),
+        "auto_load_on_start": SettingSpec(
+            "auto_load_on_start", type_="bool", default=False,
+            label="Açılışta modeli yükle",
+            help_text="Uygulama açıldığında seçili model belleğe alınır.",
+            restart=True),
+        "ctx_size": SettingSpec(
+            "ctx_size", type_="int", default=8192,
+            label="Bağlam boyutu (token)",
+            help_text="Modelin hatırlayacağı azami konuşma uzunluğu.",
+            options=[4096, 8192, 16384, 32768, 65536]),
+        "n_gpu_layers": SettingSpec(
+            "n_gpu_layers", type_="int", default=-1,
+            label="GPU katman sayısı",
+            help_text="Otomatik = tüm katmanlar GPU'ya.",
+            options=[-1, 0, 20, 40, 999]),
+        "auto_route": SettingSpec(
+            "auto_route", type_="bool", default=False,
+            label="Niyete göre model yönlendir",
+            help_text="Kod sorularında coder, araştırmada derin model "
+                      "otomatik seçilir. Kapalıyken seçili model kullanılır."),
+        "auto_escalate": SettingSpec(
+            "auto_escalate", type_="bool", default=True,
+            label="Otomatik derin model eskalasyonu",
+            help_text="Hızlı model tur limitini doldurur, hata verir veya "
+                      "boş kalırsa derin profile bir kez düşer."),
+    },
+    "media": {
+        "tts_voice": SettingSpec(
+            "tts_voice", type_="str", default="tr_TR-dfki-medium",
+            label="TTS sesi",
+            options=["tr_TR-dfki-medium"],
+            help_text="Kurulu sesler E:\\JarvisCoreModels\\audio\\piper altında."),
+        "tts_persona": SettingSpec(
+            "tts_persona", type_="str", default="asistan",
+            label="Sesli asistan personası",
+            options=["asistan", "arkadaş", "öğretmen", "oyuncu",
+                     "çocuklara anlatır gibi", "resmi danışman"],
+            help_text="Yanıtların karakteri ve üslubu."),
+        "tts_style": SettingSpec(
+            "tts_style", type_="str", default="dogal ve sıcak",
+            label="Ses tonu / tarz",
+            options=["dogal ve sıcak", "resmi", "enerjik", "sakin",
+                     "oyuncu", "fısıltı"],
+            help_text="Sesin duygusal tonu."),
+        "tts_auto_speak": SettingSpec(
+            "tts_auto_speak", type_="bool", default=False,
+            label="Yanıtları seslendir",
+            help_text="Model yanıtları otomatik olarak sesli okunur."),
+        "stt_language": SettingSpec(
+            "stt_language", type_="str", default="tr",
+            label="STT dili", options=["tr", "en", "de", "fr", "auto"],
+            help_text="auto = Whisper dili kendisi belirler."),
+        "video_frames": SettingSpec(
+            "video_frames", type_="int", default=49,
+            label="Video kare sayısı",
+            help_text="4n+1 formatı; ~2sn@24fps = 49 kare.",
+            options=[25, 33, 41, 49, 57, 81, 97]),
+        "video_steps": SettingSpec(
+            "video_steps", type_="int", default=30,
+            label="Video adım sayısı",
+            help_text="Az = hızlı/düşük kalite, çok = yavaş/kaliteli.",
+            options=[20, 30, 40, 50, 60]),
+        "video_height": SettingSpec(
+            "video_height", type_="int", default=480,
+            label="Video yükseklik", options=[240, 360, 480, 540, 720]),
+        "video_width": SettingSpec(
+            "video_width", type_="int", default=832,
+            label="Video genişlik", options=[320, 480, 640, 832, 1280]),
+        "video_guidance": SettingSpec(
+            "video_guidance", type_="float", default=5.0,
+            label="Video guidance",
+            help_text="Yüksek = prompt'a daha sadık, düşük = daha serbest.",
+            options=[3.0, 5.0, 7.5, 10.0]),
+        "vram_min_mb": SettingSpec(
+            "vram_min_mb", type_="int", default=9216,
+            label="Min. boş VRAM",
+            help_text="Bunun altındaysa video üretimi başlatılmaz.",
+            options=[4096, 6144, 9216, 12288]),
+    },
+    "policy": {
+        "mode": SettingSpec(
+            "mode", type_="str", default="kisitli",
+            label="Yetki modu",
+            options=["yasak", "kisitli", "serbest"],
+            help_text="yasak = hiçbir dış etki; kısıtlı = onaylı; "
+                      "serbest = onaysız (finans engeli her zaman aktif)."),
+        "require_approval_run_command": SettingSpec(
+            "require_approval_run_command", type_="bool", default=True,
+            label="Komut çalıştırmada onay iste",
+            help_text="Kapatılırsa run_command onaysız çalışır (riskli)."),
+        "require_approval_write": SettingSpec(
+            "require_approval_write", type_="bool", default=True,
+            label="Dosya yazmada onay iste"),
+        "require_approval_fetch": SettingSpec(
+            "require_approval_fetch", type_="bool", default=False,
+            label="URL okumada onay iste"),
+        "require_approval_delete": SettingSpec(
+            "require_approval_delete", type_="bool", default=True,
+            label="Silme işleminde onay iste",
+            help_text="Kapatılırsa delete_path onaysız çalışır "
+                      "(geri alınamaz — riskli)."),
+        "critical_dirs": SettingSpec(
+            "critical_dirs", type_="list", default=[],
+            label="Korumalı klasörler",
+            help_text='JSON liste: ["E:\\\\Önemli", "D:\\\\Arsiv"] — '
+                      "içlerinde yazma/silme/komut onay ister."),
+        # Finans engeli bilinçli olarak burada YOK — değiştirilemez.
+    },
+    "ui": {
+        "theme": SettingSpec(
+            "theme", type_="str", default="dark",
+            label="Tema", options=["dark", "light"],
+            restart=True),
+        "font_scale": SettingSpec(
+            "font_scale", type_="float", default=1.0,
+            label="Yazı boyutu",
+            options=[0.9, 1.0, 1.1, 1.25], restart=True),
+        "notifications": SettingSpec(
+            "notifications", type_="bool", default=True,
+            label="Uygulama içi bildirimler",
+            help_text="İş bitişleri ve onay istekleri için uyarı."),
+        "os_notifications": SettingSpec(
+            "os_notifications", type_="bool", default=False,
+            label="Sistem bildirimi (Windows)",
+            help_text="İş bitince Windows toast bildirimi göster."),
+        "show_thumbnails": SettingSpec(
+            "show_thumbnails", type_="bool", default=True,
+            label="Görsel önizlemeleri",
+            help_text="Eklenen görsellerin küçük halini göster."),
+    },
+    "system": {
+        "autostart": SettingSpec(
+            "autostart", type_="bool", default=False,
+            label="Windows açılışında başlat"),
+        "start_minimized": SettingSpec(
+            "start_minimized", type_="bool", default=False,
+            label="Küçültülmüş başlat"),
+        "journal_keep_days": SettingSpec(
+            "journal_keep_days", type_="int", default=30,
+            label="Günlük saklama", options=[7, 30, 90, 365]),
+    },
+    "paths": {
+        "model_roots": SettingSpec(
+            "model_roots", type_="list", default=None,
+            label="Model kökleri",
+            help_text="GGUF taraması yapılacak klasörler (JSON listesi).",
+            restart=True),
+        "media_root": SettingSpec(
+            "media_root", type_="str", default=r"E:\JarvisCoreModels",
+            label="Medya kökü", restart=True),
+    },
+}
+
+# paths.model_roots varsayılanı None → uygulama MODEL_ROOTS'u kullanır.
+
+
+class SettingsStore:
+    """settings.json'u okur/yazar; doğrulama SCHEMA'ya göre."""
+
+    def __init__(self, path: Path | str) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._data: dict[str, dict[str, Any]] = self._load()
+
+    def _load(self) -> dict[str, dict[str, Any]]:
+        data: dict[str, dict[str, Any]] = {}
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            for grp, vals in raw.items():
+                if isinstance(vals, dict):
+                    data[grp] = vals
+        except (OSError, json.JSONDecodeError):
+            pass
+        return data
+
+    def _save(self) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self._data, ensure_ascii=False,
+                                  indent=2), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def get(self, group: str, key: str, default: Any = None) -> Any:
+        spec = SCHEMA.get(group, {}).get(key)
+        fallback = spec.default if spec else default
+        return self._data.get(group, {}).get(key, fallback)
+
+    def stored(self, group: str) -> dict[str, Any]:
+        """Yalnızca diske açıkça yazılmış değerler (varsayılanlar hariç)."""
+        return dict(self._data.get(group, {}))
+
+    def all(self) -> dict[str, dict[str, Any]]:
+        """Varsayılanlar + kayıtlı değerler birleşik görünüm."""
+        out: dict[str, dict[str, Any]] = {}
+        for grp, specs in SCHEMA.items():
+            out[grp] = {}
+            for key, spec in specs.items():
+                val = self._data.get(grp, {}).get(key, spec.default)
+                if val is None and spec.default is None:
+                    val = spec.default
+                out[grp][key] = val
+        return out
+
+    def schema(self) -> dict[str, Any]:
+        """UI'nin formu çizmesi için şema (readonly dahil)."""
+        out: dict[str, Any] = {}
+        for grp, specs in SCHEMA.items():
+            out[grp] = [
+                {"key": s.key, "type": s.type, "label": s.label,
+                 "help": s.help, "default": s.default,
+                 "min": s.minimum, "max": s.maximum,
+                 "options": s.options, "readonly": s.readonly,
+                 "restart": s.restart}
+                for s in specs.values()
+            ]
+        return out
+
+    def update(self, group: str, values: dict[str, Any]) -> dict[str, Any]:
+        """Doğrulanmış kısmi güncelleme; {uygulanan, hatalar} döner."""
+        specs = SCHEMA.get(group)
+        if specs is None:
+            return {"ok": False, "errors": {"_": f"Bilinmeyen grup: {group}"}}
+        errors: dict[str, str] = {}
+        applied: dict[str, Any] = {}
+        grp_data = self._data.setdefault(group, {})
+        for key, raw in values.items():
+            spec = specs.get(key)
+            if spec is None:
+                errors[key] = "Bilinmeyen ayar"
+                continue
+            if spec.readonly:
+                errors[key] = "Bu ayar değiştirilemez"
+                continue
+            val, err = self._coerce(spec, raw)
+            if err:
+                errors[key] = err
+                continue
+            grp_data[key] = val
+            applied[key] = val
+        if applied:
+            self._save()
+        return {"ok": not errors, "applied": applied, "errors": errors}
+
+    @staticmethod
+    def _coerce(spec: SettingSpec, raw: Any) -> tuple[Any, str | None]:
+        t = spec.type
+        try:
+            if t == "bool":
+                if isinstance(raw, str):
+                    raw = raw.strip().lower() in ("1", "true", "evet", "on")
+                val = bool(raw)
+            elif t == "int":
+                val = int(raw)
+            elif t == "float":
+                val = float(raw)
+            elif t == "str":
+                val = str(raw)
+            elif t == "list":
+                if isinstance(raw, str):
+                    try:
+                        raw = json.loads(raw)
+                    except json.JSONDecodeError:
+                        return None, "Liste JSON biçiminde olmalı"
+                if not isinstance(raw, list):
+                    return None, "Liste bekleniyor"
+                val = [str(x) for x in raw]
+            else:
+                val = raw
+        except (TypeError, ValueError):
+            return None, f"Geçersiz {t} değeri"
+        if spec.minimum is not None and isinstance(val, (int, float)) \
+                and val < spec.minimum:
+            return None, f"En az {spec.minimum} olmalı"
+        if spec.maximum is not None and isinstance(val, (int, float)) \
+                and val > spec.maximum:
+            return None, f"En çok {spec.maximum} olmalı"
+        if spec.options and val not in spec.options:
+            return None, f"Seçenekler: {', '.join(str(o) for o in spec.options)}"
+        return val, None
+
+
+def utc_now() -> float:
+    return time.time()

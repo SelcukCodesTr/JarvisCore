@@ -1,0 +1,154 @@
+"""Sohbet oturumları — çoklu konuşma listesi + otomatik başlık.
+
+Her konuşma: {id, title, project_id, created_at, updated_at, messages[]}
+Mesajlar {role, content, ts} biçiminde saklanır. Başlık ilk kullanıcı
+mesajından kural tabanlı türetilir (modele gerek yok).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+
+class ConversationStore:
+    def __init__(self, path: Path):
+        self.path = path
+        self._items: list[dict[str, Any]] = []
+        self._load()
+
+    def _load(self) -> None:
+        try:
+            self._items = json.loads(
+                self.path.read_text(encoding="utf-8"))
+        except Exception:
+            self._items = []
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(
+            json.dumps(self._items, ensure_ascii=False, indent=1),
+            encoding="utf-8")
+
+    @staticmethod
+    def _auto_title(text: str) -> str:
+        """İlk mesajdan kısa başlık üret (ilk 6 anlamlı kelime)."""
+        words = [w for w in text.replace("\n", " ").split() if len(w) > 1]
+        title = " ".join(words[:6]).strip(" .,!?:;-")
+        return (title[:60] + "…") if len(title) > 60 else (title or "Yeni sohbet")
+
+    def list(self) -> list[dict[str, Any]]:
+        """Özet liste (mesajlar hariç, güncel önce)."""
+        out = []
+        for c in self._items:
+            item = {k: c[k] for k in
+                    ("id", "title", "project_id", "created_at",
+                     "updated_at") if k in c}
+            item["message_count"] = len(c.get("messages", []))
+            out.append(item)
+        out.sort(key=lambda c: c.get("updated_at", 0), reverse=True)
+        return out
+
+    def get(self, cid: str) -> dict[str, Any] | None:
+        for c in self._items:
+            if c["id"] == cid:
+                return c
+        return None
+
+    def create(self, title: str = "", project_id: str | None = None) -> dict:
+        c = {"id": uuid.uuid4().hex[:12], "title": title or "Yeni sohbet",
+             "project_id": project_id,
+             "created_at": time.time(), "updated_at": time.time(),
+             "messages": []}
+        self._items.append(c)
+        self._save()
+        return c
+
+    def append(self, cid: str, role: str, content: str,
+               meta: dict | None = None) -> dict | None:
+        c = self.get(cid)
+        if not c:
+            return None
+        msg = {"role": role, "content": content, "ts": time.time()}
+        if meta:
+            msg["meta"] = meta
+        c["messages"].append(msg)
+        try:
+            from .archive import archive
+            archive.add(cid, role, content, project_id=c.get("project_id"),
+                        ts=c["messages"][-1]["ts"])
+        except Exception:
+            pass  # arşiv hatası sohbeti bloklamaz
+        c["updated_at"] = time.time()
+        # İlk kullanıcı mesajı geldiyse başlığı ondan türet
+        if role == "user" and c["title"] in ("", "Yeni sohbet"):
+            c["title"] = self._auto_title(content)
+        # Sınır: konuşama başına son 200 mesaj
+        c["messages"] = c["messages"][-200:]
+        self._save()
+        return c
+
+    def ensure_for_message(self, text: str,
+                           project_id: str | None = None) -> dict:
+        """conversation_id yoksa yeni konuşma aç ve ilk mesajı yaz."""
+        c = self.create(project_id=project_id)
+        self.append(c["id"], "user", text)
+        return c
+
+    def update_message(self, cid: str, index: int,
+                       content: str) -> bool:
+        """Mesaj içeriğini yerinde günceller (kullanıcı düzeltmesi)."""
+        c = self.get(cid)
+        if not c or index < 0 or index >= len(c["messages"]):
+            return False
+        c["messages"][index]["content"] = content
+        c["updated_at"] = time.time()
+        self._save()
+        return True
+
+    def all_raw(self) -> list[dict[str, Any]]:
+        """Dışa aktarma için tam kopya (mesajlar dahil)."""
+        return json.loads(json.dumps(self._items, ensure_ascii=False))
+
+    def import_items(self, items: list[dict[str, Any]]) -> int:
+        """Dışa aktarılmış sohbetleri yeni id'lerle içe aktarır."""
+        n = 0
+        for it in items or []:
+            if not isinstance(it, dict) or not it.get("messages"):
+                continue
+            c = self.create(title=(it.get("title") or "İçe aktarılan")[:80],
+                            project_id=it.get("project_id"))
+            for m in it["messages"][-200:]:
+                if m.get("role") in ("user", "assistant") \
+                        and m.get("content"):
+                    self.append(c["id"], m["role"], str(m["content"])[:20000])
+            n += 1
+        return n
+
+    def rename(self, cid: str, title: str) -> bool:
+        c = self.get(cid)
+        if not c:
+            return False
+        c["title"] = title.strip()[:80] or c["title"]
+        self._save()
+        return True
+
+    def delete(self, cid: str) -> bool:
+        n = len(self._items)
+        self._items = [c for c in self._items if c["id"] != cid]
+        if len(self._items) != n:
+            self._save()
+            return True
+        return False
+
+    def history(self, cid: str, limit: int = 10) -> list[dict[str, str]]:
+        """Son turları model_messages biçimine çevir."""
+        c = self.get(cid)
+        if not c:
+            return []
+        return [{"role": m["role"], "content": m["content"]}
+                for m in c["messages"][-(limit * 2):]
+                if m["role"] in ("user", "assistant")]

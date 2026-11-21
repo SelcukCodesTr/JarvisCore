@@ -1,0 +1,76 @@
+"""İşlem günlüğü: eklemeli (append-only) JSONL denetim kaydı.
+
+Her politika kararı, dosya değişikliği, onay ve model işlemi buraya
+yazılır. Kayıtlar silinmez; düzeltme yeni kayıtla yapılır.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import uuid
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Iterator
+
+
+@dataclass
+class JournalEntry:
+    ts: float
+    kind: str                       # policy_decision | file_change | approval | model | chat | system
+    actor: str = "jarviscore"
+    summary: str = ""
+    data: dict[str, Any] = field(default_factory=dict)
+    entry_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class Journal:
+    """Tek dosyalık, thread-safe, eklemeli günlük."""
+
+    def __init__(self, path: Path | str) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        if not self.path.exists():
+            self.path.touch()
+
+    def append(self, kind: str, summary: str = "", *,
+               actor: str = "jarviscore", data: dict[str, Any] | None = None) -> JournalEntry:
+        entry = JournalEntry(ts=time.time(), kind=kind, actor=actor,
+                             summary=summary, data=data or {})
+        line = json.dumps(entry.to_dict(), ensure_ascii=False)
+        with self._lock:
+            with self.path.open("a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        return entry
+
+    def tail(self, n: int = 100) -> list[dict[str, Any]]:
+        entries: list[dict[str, Any]] = []
+        try:
+            with self.path.open("r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line:
+                        try:
+                            entries.append(json.loads(line))
+                        except json.JSONDecodeError:
+                            continue
+        except OSError:
+            return []
+        return entries[-n:]
+
+    def iter_all(self) -> Iterator[dict[str, Any]]:
+        with self._lock:
+            with self.path.open("r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        yield json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
