@@ -95,6 +95,38 @@ class TestSettingsEndpoints:
         assert r.status_code == 200
         assert r.json()["ok"] is True
 
+    def test_list_preserves_dict_items(self, tmp_path):
+        """custom_days / kosullar.rules / ekip.roles gibi nesne
+        öğeli listeler JSON yapılarını korumalı (str'e çevrilmemeli)."""
+        from jarviscore.core.settings import SettingsStore
+        s = SettingsStore(tmp_path / "s.json")
+        res = s.update("takvim", {"custom_days":
+                                  [{"ad": "Yıldönümü", "tarih": "12-25"}]})
+        assert res["ok"]
+        assert s.get("takvim", "custom_days") == \
+            [{"ad": "Yıldönümü", "tarih": "12-25"}]
+        res2 = s.update("kosullar", {"rules":
+                                     [{"metrik": "gpu_util", "op": ">",
+                                       "deger": 90, "mesaj": "aşırı"}]})
+        assert res2["ok"]
+        assert s.get("kosullar", "rules")[0]["deger"] == 90
+
+    def test_backup_roundtrip(self, client):
+        r = client.post("/api/backup")
+        assert r.status_code == 200
+        name = r.json()["file"]
+        lst = client.get("/api/backups").json()["backups"]
+        assert any(b["name"] == name for b in lst)
+        dl = client.get(f"/api/backups/{name}/download")
+        assert dl.status_code == 200
+        # restore mevcut veriye dokunmadan ayrı klasöre açar
+        rs = client.post(f"/api/backups/{name}/restore")
+        assert rs.status_code == 200
+        assert "_restore_" in rs.json()["restored_to"]
+        # path traversal reddedilir
+        bad = client.post("/api/backups/..%2F..%2Fevil.zip/restore")
+        assert bad.status_code in (400, 404)
+
     def test_critical_dirs_setting(self, client):
         r = client.put("/api/settings/policy",
                        json={"critical_dirs": ["E:\\KritikDeneme"]})

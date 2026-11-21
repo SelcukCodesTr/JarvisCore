@@ -1221,13 +1221,17 @@ def snaps_remove(sid: str):
 # data/ yedekleme — zip export + güvenli import (üzerine yazmaz)
 # ---------------------------------------------------------------------------
 
-_BACKUP_DIR = DATA / "backups"
+def _backup_dir() -> Path:
+    """Yedek dizini — DATA'ya bağlı (testlerde monkeypatch'lenebilir)."""
+    return DATA / "backups"
+
+
 _BACKUP_SKIP = {"backups", "__pycache__", ".git"}
 
 
 def _backup_zip(target: Path) -> dict:
     import zipfile
-    _BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    _backup_dir().mkdir(parents=True, exist_ok=True)
     n = 0
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
         for f in DATA.rglob("*"):
@@ -1247,7 +1251,7 @@ def _backup_zip(target: Path) -> dict:
 def backup_create():
     """data/ klasörünün tamamını zip olarak yedekler."""
     ts = time.strftime("%Y%m%d-%H%M%S")
-    target = _BACKUP_DIR / f"jarviscore-{ts}.zip"
+    target = _backup_dir() / f"jarviscore-{ts}.zip"
     res = _backup_zip(target)
     journal.append("system", f"Yedek alındı: {res['file']}",
                    data={"files": res["files"]})
@@ -1256,11 +1260,11 @@ def backup_create():
 
 @app.get("/api/backups")
 def backups_list():
-    _BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    _backup_dir().mkdir(parents=True, exist_ok=True)
     items = [{"name": f.name,
               "size_mb": round(f.stat().st_size / 1e6, 2),
               "created": f.stat().st_mtime}
-             for f in sorted(_BACKUP_DIR.glob("*.zip"),
+             for f in sorted(_backup_dir().glob("*.zip"),
                              key=lambda x: x.stat().st_mtime,
                              reverse=True)]
     return {"backups": items}
@@ -1270,7 +1274,7 @@ def backups_list():
 def backup_download(name: str):
     from fastapi.responses import FileResponse
     safe = Path(name).name
-    f = _BACKUP_DIR / safe
+    f = _backup_dir() / safe
     if not f.is_file() or f.suffix != ".zip":
         raise HTTPException(404, "Yedek yok")
     return FileResponse(f, filename=safe,
@@ -1285,7 +1289,7 @@ def backup_restore(name: str):
     yazma riski yok."""
     import zipfile
     safe = Path(name).name
-    f = _BACKUP_DIR / safe
+    f = _backup_dir() / safe
     if not f.is_file() or f.suffix != ".zip":
         raise HTTPException(404, "Yedek yok")
     dest = DATA / f"_restore_{int(time.time())}"
@@ -1788,12 +1792,12 @@ def _maybe_auto_backup() -> None:
     days = int(settings.get("system", "backup_interval_days", 0) or 0)
     if days <= 0:
         return
-    _BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    zips = list(_BACKUP_DIR.glob("*.zip"))
+    _backup_dir().mkdir(parents=True, exist_ok=True)
+    zips = list(_backup_dir().glob("*.zip"))
     newest = max((f.stat().st_mtime for f in zips), default=0)
     if time.time() - newest < days * 86400:
         return
-    res = _backup_zip(_BACKUP_DIR /
+    res = _backup_zip(_backup_dir() /
                       f"auto-{time.strftime('%Y%m%d-%H%M%S')}.zip")
     journal.append("system", f"Otomatik yedek: {res['file']}",
                    data={"files": res["files"]})

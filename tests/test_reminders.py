@@ -78,3 +78,33 @@ def test_special_names_cover_aliases():
     assert "dini:ramazan_bayrami" in names
     assert "resmi:cumhuriyet_bayrami" in names
     assert special_label("dini:ramazan_bayrami") == "Ramazan Bayramı"
+
+
+def test_custom_days_merge_and_lookup():
+    """takvim.custom_days sağlayıcısı special_days'e karışır ve
+    'ozel:<ad>' anahtarıyla çözülür."""
+    from jarviscore.core import reminders as rem
+    rem.set_custom_days_source(lambda: [
+        {"ad": "Yıldönümü", "tarih": "12-25"},
+        {"ad": "TekSefer", "tarih": "2031-06-15"},
+        {"ad": "", "tarih": "01-01"},          # boş ad atlanır
+        {"ad": "Bozuk", "tarih": "gecersiz"},  # bozuk tarih atlanır
+    ])
+    try:
+        days = special_days(2031)
+        custom = [e for e in days if e["kind"] == "ozel"
+                  and e["name"].startswith(("Yıl", "Tek"))]
+        assert any(e["name"] == "TekSefer" and
+                   e["date"] == date(2031, 6, 15) for e in custom)
+        assert any(e["name"] == "Yıldönümü" and
+                   e["date"] == date(2031, 12, 25) for e in custom)
+        # 2030'daki tek seferlik gün 2031'e taşmamalı
+        assert not any(e["name"] == "TekSefer"
+                       for e in special_days(2032))
+        nxt = next_special_date("ozel:yildonumu", date(2031, 1, 1))
+        assert nxt == date(2031, 12, 25)
+        nxt2 = next_special_date("ozel:teksefer", date(2031, 1, 1))
+        assert nxt2 == date(2031, 6, 15)
+        assert next_special_date("ozel:olmayan", date(2031, 1, 1)) is None
+    finally:
+        rem.set_custom_days_source(None)
