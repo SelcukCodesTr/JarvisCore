@@ -1765,7 +1765,24 @@ async function renderModeller() {
       <div class="kv"><span>Bağlam</span><b>${d.ctx_size} token</b></div>
       <small style="color:var(--text-dim)">Plan, Ayarlar → Modeller →
       "Akıllı katman dağıtımı" açıkken yüklemede uygulanır.</small></div>`;
-    for (const m of (d.items || [])) {
+    // yükleme planı özeti — ne sığar, ne sırayla yüklenir
+    const items = d.items || [];
+    const fit = v => items.filter(m => m.verdict === v && m.enabled);
+    const planRows = [
+      ["✅ Sığan", fit("tam_gpu").length, "tam GPU'ya yüklenir"],
+      ["🔀 MoE", fit("cpu_moe").length, "uzmanlar CPU'da, dikkat GPU'da"],
+      ["◐ Kısmi", fit("kismi_gpu").length, "bazı katmanlar RAM'e taşar"],
+      ["💻 CPU", fit("cpu").length, "yalnızca RAM — yavaş"],
+    ];
+    html += `<div class="panel-section" style="border-left:3px solid var(--accent)">
+      <h3 style="margin:0">📋 Yükleme Planı</h3>
+      <small style="color:var(--text-dim)">Bellek yettiğinde sıra:
+      tam GPU → MoE → kısmi → CPU. Preflight sığmayanı yüklemeden reddeder.</small>
+      ${planRows.map(([l, n, d]) =>
+        `<div class="kv"><span>${l}</span><b>${n} model</b>
+         <small style="color:var(--text-dim)">${d}</small></div>`).join("")}
+    </div>`;
+    for (const m of items) {
       const [label, color] = VERDICT[m.verdict] || VERDICT.bilinmiyor;
       const flags = [
         m.active ? "⭐ aktif" : "", m.loaded ? "⚡ bellekte" : "",
