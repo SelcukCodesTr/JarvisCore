@@ -24,16 +24,12 @@ _lock = threading.Lock()
 def sample() -> dict[str, Any] | None:
     """nvidia-smi'dan anlık util/VRAM/sıcaklık/güç okur."""
     try:
-        out = subprocess.run(
-            ["nvidia-smi",
-             "--query-gpu=utilization.gpu,memory.used,memory.total,"
-             "temperature.gpu,power.draw",
-             "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=10,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        if out.returncode != 0:
+        out = _smi(["--query-gpu=utilization.gpu,memory.used,memory.total,"
+                    "temperature.gpu,power.draw",
+                    "--format=csv,noheader,nounits"])
+        if out is None:
             return None
-        parts = [p.strip() for p in out.stdout.strip().split(",")]
+        parts = [p.strip() for p in out.strip().split(",")]
         if len(parts) < 3:
             return None
         res = {"util": int(parts[0]), "mem_used": int(parts[1]),
@@ -47,9 +43,52 @@ def sample() -> dict[str, Any] | None:
                 res["power_w"] = float(parts[4])
             except ValueError:
                 pass
+        res["external_gpu"] = _gpu_compute_apps()
         return res
     except Exception:
         return None
+
+
+# Kendi proseslerimiz — GPU'da görünmeleri normal, "dış yük" sayılmaz
+_OWN_GPU_NAMES = ("llama-server", "llama.cpp", "python")
+
+
+def _smi(args: list[str]) -> str | None:
+    try:
+        out = subprocess.run(
+            ["nvidia-smi"] + args, capture_output=True, text=True,
+            timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return out.stdout if out.returncode == 0 else None
+    except Exception:
+        return None
+
+
+def _gpu_compute_apps() -> list[dict[str, Any]]:
+    """GPU belleği kullanan prosesler — kendi sunucularımız elenir.
+
+    Oyun/başka uygulama GPU'dayken auto-pause'un gerçek hedefi budur;
+    kendi llama-server'ımızın inference yükü 'dış yük' sayılmaz.
+    """
+    out = _smi(["--query-compute-apps=pid,process_name,used_memory",
+                "--format=csv,noheader,nounits"])
+    if not out:
+        return []
+    apps = []
+    for line in out.strip().splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 3:
+            continue
+        name = parts[1].lower()
+        if any(k in name for k in _OWN_GPU_NAMES):
+            continue
+        try:
+            apps.append({"pid": int(parts[0]), "name": parts[1],
+                         "mem_mb": int(float(parts[2].split()[0]))})
+        except ValueError:
+            apps.append({"pid": parts[0], "name": parts[1],
+                         "mem_mb": 0})
+    return apps
 
 
 def update(threshold: int = DEFAULT_THRESHOLD) -> dict[str, Any]:

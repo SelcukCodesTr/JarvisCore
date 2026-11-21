@@ -50,8 +50,25 @@ def test_history_records(monkeypatch):
 
 def test_sample_parses_temp_power(monkeypatch):
     class P:
-        returncode = 0
-        stdout = "63, 872, 12288, 55, 30.5\n"
-    monkeypatch.setattr(lw.subprocess, "run", lambda *a, **k: P())
+        def __init__(self, out):
+            self.returncode = 0
+            self.stdout = out
+    def fake_run(args, **k):
+        if any("compute-apps" in str(a) for a in args):
+            return P("1234, C:\\Games\\game.exe, 2048 MiB\n"
+                     "99, llama-server.exe, 9000 MiB\n")
+        return P("63, 872, 12288, 55, 30.5\n")
+    monkeypatch.setattr(lw.subprocess, "run", fake_run)
     s = lw.sample()
     assert s["util"] == 63 and s["temp_c"] == 55 and s["power_w"] == 30.5
+    # llama-server elenir, oyun kalır
+    assert len(s["external_gpu"]) == 1
+    assert s["external_gpu"][0]["name"].endswith("game.exe")
+
+
+def test_gpu_compute_apps_empty(monkeypatch):
+    class P:
+        returncode = 0
+        stdout = ""
+    monkeypatch.setattr(lw.subprocess, "run", lambda *a, **k: P())
+    assert lw._gpu_compute_apps() == []

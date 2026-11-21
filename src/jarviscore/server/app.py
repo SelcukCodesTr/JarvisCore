@@ -1030,6 +1030,7 @@ def gpu_status():
     return {"busy": st.get("busy"), "util": st.get("util"),
             "mem_used": st.get("mem_used"), "mem_total": st.get("mem_total"),
             "temp_c": st.get("temp_c"), "power_w": st.get("power_w"),
+            "external_gpu": st.get("external_gpu") or [],
             "ts": st.get("ts"), "error": st.get("error"),
             "history": _loadwatch.history(60)}
 
