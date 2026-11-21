@@ -228,6 +228,35 @@ class TestCustomToolDispatch:
         assert ct.find("yok") is None
 
 
+class TestPlanner:
+    def test_bullet_list_splits(self):
+        from jarviscore.core import planner
+        steps = planner.split_steps("- oku a.txt\n- b.txt yaz\n- listele")
+        assert steps == ["oku a.txt", "b.txt yaz", "listele"]
+
+    def test_seq_connectors_split(self):
+        from jarviscore.core import planner
+        steps = planner.split_steps("önce git status çalıştır sonra log göster")
+        assert len(steps) == 2
+        assert "git status" in steps[0]
+
+    def test_single_step_not_plan(self):
+        from jarviscore.core import planner
+        assert planner.split_steps("merhaba nasılsın") == ["merhaba nasılsın"]
+
+    def test_run_plan_none_for_conversation(self, env):
+        #Hiçbiri araç niyetine çevrilemeyen "plan" → None (sohbete düşer)
+        assert srv._run_plan("önce kahvaltı yap sonra işe git") is None
+
+    def test_run_plan_executes_steps(self, env, tmp_path):
+        f = tmp_path / "not.txt"
+        f.write_text("içerik", encoding="utf-8")
+        out = srv._run_plan(f"{f} oku sonra {tmp_path} klasörünü listele")
+        assert out is not None
+        assert out["plan"]["steps"] >= 2
+        assert "Plan" in out["reply"]
+
+
 class TestTemporalRecall:
     def _seed(self, path, entries):
         with open(path, "a", encoding="utf-8") as f:

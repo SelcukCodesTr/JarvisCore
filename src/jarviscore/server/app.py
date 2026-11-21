@@ -98,6 +98,7 @@ tools = ToolLayer(engine, journal)
 settings = SettingsStore(DATA / "settings.json")
 from jarviscore.core.persona import PersonaStore  # noqa: E402
 from jarviscore.core import notify as _notify      # noqa: E402
+from jarviscore.core import planner                  # noqa: E402
 from jarviscore.core.reminders import (            # noqa: E402
     ReminderStore, special_days, special_label, special_names)
 persona = PersonaStore(DATA / "persona.json")
@@ -1252,6 +1253,7 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
 • `/hatirlat <metin> | <tip> <saat> [ek]` — hatırlatma/otomasyon kur.
 • `/derin <mesaj>` — isteği derin profile sahip modele zorla (Ornith).
 • `/ruh [mod]` — kişilik/mizah modu: kuru, normal, espri, resmi, ruh.
+• `/plan <istek>` — çok adımlı işi alt adımlara bölüp sırayla çalıştır.
   Tipler: `gunluk`, `haftalik` (ek: gun listesi "0-4" veya "pzt,car"),
   `yillik` (ek: "AA-GG"), `birkez` (ek: "YYYY-MM-DD"),
   `ozel:<gun-adi>` (örn. `ozel:ramazan_bayrami`), `brifing` (günlük özet),
@@ -1383,6 +1385,17 @@ def _tool_reply(msg: str):
         return _hatirlat_command(arg)
     if cmd == "/ruh":
         return _ruh_command(arg)
+    if cmd == "/plan":
+        if not arg:
+            return usage("`/plan <çok adımlı istek>` — örn: "
+                         "`/plan C:\\proje\\a.txt oku, sonra b.txt yaz ve "
+                         "son olarak klasörü listele`")
+        out = _run_plan(arg, None)
+        if out is None:
+            return {"reply": "Bu istek planlanabilir adımlara "
+                             "çözülemedi — tek tek yazmayı dene.",
+                    "backend": "arac"}
+        return out
     if cmd == "/modeller":
         return _list_models_reply()
     if cmd == "/oku":
@@ -1771,6 +1784,50 @@ def _schedule_reminder_intent(intent: dict):
                       f"`/reddet`."),
             "backend": "orchestrator",
             "pending_count": len(_pending_tools)}
+
+
+def _run_plan(text: str, project_id: str | None = None):
+    """Çok adımlı isteği planlayıp adım adım çalıştırır (orkestra şefi).
+
+    Her adım rule_intent → _dispatch_intent hattından geçer; politika,
+    onay ve journal akışı korunur. En az bir adım araç niyetine
+    çevrilemiyorsa None döner (normal akışa bırakılır).
+    """
+    steps = planner.split_steps(text)
+    if len(steps) < 2:
+        return None
+    # Ön tarama: hiçbiri niyete çevrilemiyorsa bu plan değil,
+    # normal sohbete bırak ("önce kahvaltı sonra işe git" gibi)
+    parsed = [(st, rule_intent(st)) for st in steps]
+    if not any(intent for _, intent in parsed):
+        return None
+
+    lines = [f"🧭 **Plan: {len(steps)} adım**", ""]
+    done = skipped = 0
+    for i, (st, intent) in enumerate(parsed, 1):
+        lines.append(f"**{planner.step_label(i, st)}**")
+        if intent is None:
+            lines.append("   ⏭ Araç niyetine çevrilemedi — atlandı.")
+            skipped += 1
+            continue
+        try:
+            out = _dispatch_intent(intent, project_id)
+            reply = str(out.get("reply", ""))
+            snippet = "\n".join("   " + l for l in reply.splitlines()[:6])
+            lines.append(snippet or "   _(boş sonuç)_")
+            done += 1
+        except Exception as e:  # noqa: BLE001 — adım hatası planı durdurmaz
+            lines.append(f"   ⚠ Adım hatası: {e}")
+            skipped += 1
+    lines += ["", f"_{done} adım tamamlandı"
+              + (f", {skipped} atlandı" if skipped else "") + "_"]
+    journal.append("system",
+                   f"Plan çalıştırıldı: {len(steps)} adım "
+                   f"({done} ok, {skipped} atla)",
+                   data={"project_id": project_id, "kind": "plan"})
+    return {"reply": "\n".join(lines), "backend": "orkestrator",
+            "plan": {"steps": len(steps), "done": done,
+                     "skipped": skipped}}
 
 
 def _dispatch_intent(intent: dict, project_id: str | None = None):
@@ -2201,6 +2258,15 @@ def _chat_impl(body: ChatIn, on_delta=None):
         journal.append("chat", body.message[:200],
                        data={"project_id": body.project_id, "backend": "arac"})
         return {**tool_out, "llm": False, "mode": engine.mode.value}
+
+    # Çok adımlı istek → orkestra şefi: planla + adım adım çalıştır.
+    # (Tek niyetlilerde None döner, akış devam eder.)
+    plan_out = _run_plan(body.message, body.project_id)
+    if plan_out is not None:
+        journal.append("chat", body.message[:200],
+                       data={"project_id": body.project_id,
+                             "backend": "orkestra-plani"})
+        return {**plan_out, "llm": False, "mode": engine.mode.value}
 
     # Kural niyet eşleştirici — belirgin eylemleri model beklemeden yakalar
     intent = rule_intent(body.message)
