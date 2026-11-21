@@ -109,6 +109,34 @@ class ConversationStore:
         self._save()
         return True
 
+    def branch(self, cid: str, upto: int) -> dict | None:
+        """`upto` indeksindeki mesajı da içeren yeni bir dallanmış
+        sohbet oluşturur (multiverse: aynı geçmişten farklı yol)."""
+        src = self.get(cid)
+        if not src:
+            return None
+        upto = max(0, min(upto, len(src["messages"]) - 1))
+        c = self.create(title=(src.get("title") or "Sohbet") + " ⑂",
+                        project_id=src.get("project_id"))
+        for m in src["messages"][:upto + 1]:
+            if m.get("role") not in ("user", "assistant"):
+                continue
+            msg = {"role": m["role"], "content": m["content"],
+                   "ts": m.get("ts", time.time())}
+            if m.get("meta"):
+                msg["meta"] = m["meta"]
+            c["messages"].append(msg)
+            try:
+                from .archive import archive
+                archive.add(c["id"], m["role"], m["content"],
+                            project_id=c.get("project_id"),
+                            ts=msg["ts"])
+            except Exception:
+                pass
+        c["updated_at"] = time.time()
+        self._save()
+        return c
+
     def all_raw(self) -> list[dict[str, Any]]:
         """Dışa aktarma için tam kopya (mesajlar dahil)."""
         return json.loads(json.dumps(self._items, ensure_ascii=False))

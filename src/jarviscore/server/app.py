@@ -5177,15 +5177,11 @@ class BranchIn(BaseModel):
 @app.post("/api/conversations/{cid}/branch")
 def conv_branch(cid: str, body: BranchIn):
     """Sohbeti bir noktadan dallandırır: ilk N mesajı yeni sohbete kopyalar."""
-    c = conversations.get(cid)
-    if not c:
+    if body.up_to < 1:
+        raise HTTPException(400, "up_to >= 1 olmalı")
+    nc = conversations.branch(cid, body.up_to - 1)
+    if not nc:
         raise HTTPException(404, "Sohbet bulunamadı")
-    msgs = c.get("messages", [])
-    n = max(0, min(body.up_to, len(msgs)))
-    nc = conversations.create(title=(c.get("title") or "Sohbet") + " (dal)",
-                              project_id=c.get("project_id"))
-    for m in msgs[:n]:
-        conversations.append(nc["id"], m["role"], m["content"])
     return {"ok": True, "conversation": nc}
 
 
