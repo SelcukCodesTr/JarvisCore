@@ -680,6 +680,7 @@
     <button class="rail-btn" data-sec="dosyalar" title="Dosyalar">🗂</button>
     <button class="rail-btn" data-sec="ayarlar" title="Ayarlar">⚙</button>
     <button class="rail-btn" data-sec="gunluk" title="Günlük">📜</button>
+    <button class="rail-btn" data-sec="terminal" title="Terminal">⌨</button>
     <button class="rail-btn" data-sec="karantina" title="Karantina">🛡</button>
     <button class="rail-btn" data-sec="yetenekler" title="Yetenekler">🧩</button>
     <button class="rail-btn" data-sec="profil" title="Ben & Jarvis">🪪</button>
@@ -803,6 +804,7 @@ const SECTIONS = {
   sohbetler: renderSohbetler,
   durum: renderDurum, modeller: renderModeller, medya: renderMedya, projeler: renderProjeler,
   dosyalar: renderDosyalar, ayarlar: renderAyarlar, gunluk: renderGunluk,
+  terminal: renderTerminal,
   karantina: renderKarantina, yetenekler: renderYetenekler,
   profil: renderProfil, bildirimler: renderBildirimler,
 };
@@ -3855,6 +3857,83 @@ $("#conv-search-q")?.addEventListener("keydown", e => {
 });
 $("#conv-search-x")?.addEventListener("click",
   () => $("#conv-search").style.display = "none");
+
+// ---------- gömülü terminal ----------
+let termHistory = JSON.parse(localStorage.getItem("jc_term_hist") || "[]");
+let termBusy = false;
+
+function renderTerminal() {
+  const p = $("#panel");
+  const _scrollKeep = p.scrollTop;
+  p.innerHTML = `
+    <div class="panel-section"><h3>Terminal</h3>
+      <div class="readonly-note">Komutlar RUN_COMMAND politika kapısından geçer;
+        kısıtlı modda onay istenir. Silme komutları engellenir —
+        <code>delete_path</code> kullanın.</div>
+      <div id="term-out" style="max-height:50vh;overflow-y:auto;
+        background:var(--bg);border:1px solid var(--border);
+        border-radius:8px;padding:8px;font-family:var(--mono,monospace);
+        font-size:12px;white-space:pre-wrap;word-break:break-all"></div>
+      <div style="display:flex;gap:6px;margin-top:8px">
+        <input id="term-in" placeholder="komut yazın… (Enter)"
+          style="flex:1;padding:7px 9px;border-radius:8px;
+          border:1px solid var(--border);background:var(--bg);
+          color:var(--text);font-family:var(--mono,monospace);font-size:12px"
+          ${termBusy ? "disabled" : ""}>
+        <button id="term-run" class="btn-primary"
+          style="padding:7px 12px" ${termBusy ? "disabled" : ""}>▶</button>
+        <button id="term-clear" class="btn-ghost"
+          style="padding:7px 10px">✕</button>
+      </div>
+    </div>`;
+  requestAnimationFrame(() => { p.scrollTop = _scrollKeep; });
+  const out = $("#term-out");
+  termHistory.slice(-80).forEach(e => {
+    const d = document.createElement("div");
+    d.innerHTML = e.ok
+      ? `<span style="color:var(--accent)">❯ ${escapeHtml(e.cmd)}</span>\n${escapeHtml(e.out)}`
+      : `<span style="color:var(--danger,#e06c75)">❯ ${escapeHtml(e.cmd)}</span>\n${escapeHtml(e.out || e.err || "hata")}`;
+    out.appendChild(d);
+  });
+  out.scrollTop = out.scrollHeight;
+  const inp = $("#term-in");
+  const run = async () => {
+    const cmd = inp.value.trim();
+    if (!cmd || termBusy) return;
+    termBusy = true; inp.disabled = true; $("#term-run").disabled = true;
+    inp.value = "";
+    const d = document.createElement("div");
+    d.innerHTML = `<span style="color:var(--accent)">❯ ${escapeHtml(cmd)}</span>\n<span style="color:var(--text-dim)">çalışıyor…</span>`;
+    out.appendChild(d); out.scrollTop = out.scrollHeight;
+    try {
+      const r = await api("/api/tools/call", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({tool: "run_command", command: cmd}),
+      });
+      const data = r.data || {};
+      termHistory.push({cmd, ok: !!r.ok,
+        out: (data.output || data.error || JSON.stringify(r)).slice(0, 8000),
+        err: data.error});
+      localStorage.setItem("jc_term_hist",
+        JSON.stringify(termHistory.slice(-200)));
+      d.innerHTML = r.ok
+        ? `<span style="color:var(--accent)">❯ ${escapeHtml(cmd)}</span>\n${escapeHtml(data.output || "(çıktı yok)")}${data.returncode ? `\n<span style="color:var(--danger,#e06c75)">[exit ${data.returncode}]</span>` : ""}`
+        : `<span style="color:var(--danger,#e06c75)">❯ ${escapeHtml(cmd)}</span>\n${escapeHtml(data.error || "komut reddedildi/onay gerekli")}`;
+    } catch (e) {
+      d.innerHTML = `<span style="color:var(--danger,#e06c75)">❯ ${escapeHtml(cmd)}</span>\n${escapeHtml(String(e))}`;
+    }
+    termBusy = false; inp.disabled = false;
+    $("#term-run").disabled = false; inp.focus();
+    out.scrollTop = out.scrollHeight;
+  };
+  inp.onkeydown = e => { if (e.key === "Enter") run(); };
+  $("#term-run").onclick = run;
+  $("#term-clear").onclick = () => {
+    termHistory = []; localStorage.removeItem("jc_term_hist");
+    out.innerHTML = ""; inp.focus();
+  };
+  setTimeout(() => inp.focus(), 50);
+}
 
 checkVersion();  // açılışta tek seferlik güncelleme denetimi — periyodik yok
 setInterval(() => { refreshStatus(); pollNotify(); }, 15000);
