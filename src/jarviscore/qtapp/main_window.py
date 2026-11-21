@@ -107,6 +107,8 @@ class MainWindow(QMainWindow):
         menu = QMenu()
         a_ask = menu.addAction("Hızlı Sor…")
         a_ask.triggered.connect(self._tray_quick_ask)
+        a_pending = menu.addAction("Onay Bekleyenler")
+        a_pending.triggered.connect(self._tray_pending)
         a_show = menu.addAction("Göster")
         a_show.triggered.connect(self._tray_show)
         a_quit = menu.addAction("Çıkış")
@@ -154,6 +156,55 @@ class MainWindow(QMainWindow):
         self._quick_reply.connect(
             lambda t: QMessageBox.information(self, "Jarvis", t))
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _tray_pending(self) -> None:
+        """Tepsiden bekleyen onayları gör/onayla/reddet — native."""
+        from PySide6.QtWidgets import QMessageBox
+        try:
+            with urllib.request.urlopen(
+                    f"{URL}/api/pending", timeout=10) as r:
+                data = json.loads(r.read())
+        except Exception as e:
+            QMessageBox.warning(self, "JarvisCore",
+                                f"Sunucuya ulaşılamadı: {e}")
+            return
+        n = data.get("count", 0)
+        if not n:
+            QMessageBox.information(self, "JarvisCore",
+                                    "Onay bekleyen işlem yok.")
+            return
+        items = data.get("pending") or []
+        desc = "\n".join(
+            f"• {p.get('desc') or p.get('tool') or p.get('kind') or '?'}"
+            for p in items[:8])
+        box = QMessageBox(self)
+        box.setWindowTitle("JarvisCore — Onaylar")
+        box.setText(f"{n} işlem onayınızı bekliyor:")
+        box.setDetailedText(desc + (f"\n… +{n - 8} daha" if n > 8 else ""))
+        b_yes = box.addButton("Tümünü Onayla", QMessageBox.AcceptRole)
+        b_no = box.addButton("Tümünü Reddet", QMessageBox.DestructiveRole)
+        box.addButton("Vazgeç", QMessageBox.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is b_yes:
+            self._pending_call("/api/approve")
+        elif clicked is b_no:
+            self._pending_call("/api/reject")
+
+    def _pending_call(self, path: str) -> None:
+        def _w():
+            try:
+                req = urllib.request.Request(
+                    f"{URL}{path}", data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST")
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    res = json.loads(r.read())
+                self._quick_reply.emit(
+                    "✅ " + str(res.get("reply", "Tamam"))[:1500])
+            except Exception as e:
+                self._quick_reply.emit(f"Hata: {e}")
+        threading.Thread(target=_w, daemon=True).start()
 
     def _real_quit(self) -> None:
         self._quitting = True

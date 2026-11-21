@@ -1994,13 +1994,31 @@ def _pending_load() -> None:
         pass
 
 
+_PENDING_LAST_COUNT = 0
+
+
 def _pending_save() -> None:
+    global _PENDING_LAST_COUNT
     try:
         _PENDING_FILE.write_text(
             json.dumps(_pending_tools, ensure_ascii=False, indent=1),
             encoding="utf-8")
     except OSError:
         pass
+    # Yeni onay kuyruğa girdiğinde kullanıcıyı haberdar et — uygulama
+    # kapalı/odakta değilken bile Windows toast + uygulama bildirimi.
+    n = len(_pending_tools)
+    if n > _PENDING_LAST_COUNT and n > 0:
+        try:
+            reminders.notify(
+                "🔐 Onay bekliyor",
+                f"{n} işlem onayınızı bekliyor — sohbette `/onay` "
+                "onaylar, `/reddet` reddeder.", kind="approval")
+            _notify.toast("JarvisCore",
+                          f"{n} onay bekliyor — /onay veya /reddet")
+        except Exception:
+            pass
+    _PENDING_LAST_COUNT = n
 
 
 def _pending_prune() -> int:
