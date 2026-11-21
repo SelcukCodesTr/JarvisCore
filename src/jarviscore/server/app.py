@@ -1473,6 +1473,9 @@ _WEEKDAY_TR = {"pazartesi": 0, "salı": 1, "sali": 1, "çarşamba": 2,
                "carsamba": 2, "perşembe": 3, "persembe": 3,
                "cuma": 4, "cumartesi": 5, "pazar": 6}
 
+_WEEKDAY_ABBR = {"pzt": 0, "sal": 1, "çar": 2, "car": 2, "per": 3,
+                 "cum": 4, "cmt": 5, "paz": 6}
+
 _SPECIAL_ALIASES = {
     "ramazan bayramı": "dini:ramazan_bayrami",
     "ramazan bayrami": "dini:ramazan_bayrami",
@@ -1542,6 +1545,8 @@ def _hatirlat_command(arg: str):
                 continue
             if tok in _WEEKDAY_TR:
                 days.append(_WEEKDAY_TR[tok])
+            elif tok in _WEEKDAY_ABBR:
+                days.append(_WEEKDAY_ABBR[tok])
             elif tok == "ici":
                 days = list(range(5))
             elif tok == "sonu":
@@ -1577,6 +1582,8 @@ def _hatirlat_command(arg: str):
             tok = tok.strip().lower()
             if tok in _WEEKDAY_TR:
                 days.append(_WEEKDAY_TR[tok])
+            elif tok in _WEEKDAY_ABBR:
+                days.append(_WEEKDAY_ABBR[tok])
             elif tok.isdigit() and 0 <= int(tok) <= 6:
                 days.append(int(tok))
         intent.update(type="chain", days=sorted(set(days)) or [0])

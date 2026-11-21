@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import math
+import threading
 import time
 import uuid
 from datetime import date, datetime, time as dtime, timedelta
@@ -228,6 +229,7 @@ class ReminderStore:
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
         if not self.path.exists():
             self._save({"reminders": [], "notifications": []})
 
@@ -241,7 +243,16 @@ class ReminderStore:
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2),
                        encoding="utf-8")
-        tmp.replace(self.path)
+        # Windows'ta hedef dosya kısa süre açık kalırsa replace
+        # WinError 32 verir — kısa retry ile aş.
+        for attempt in range(5):
+            try:
+                tmp.replace(self.path)
+                return
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
 
     # -- hatırlatıcılar -------------------------------------------------------
 
@@ -252,12 +263,13 @@ class ReminderStore:
         text = " ".join(str(text).split())[:300]
         if not text:
             raise ValueError("Hatırlatma metni boş olamaz")
-        data = self._load()
-        entry = {"id": uuid.uuid4().hex[:10], "text": text,
-                 "schedule": schedule, "enabled": enabled,
-                 "created": time.time(), "last_fired": None}
-        data["reminders"].append(entry)
-        self._save(data)
+        with self._lock:
+            data = self._load()
+            entry = {"id": uuid.uuid4().hex[:10], "text": text,
+                     "schedule": schedule, "enabled": enabled,
+                     "created": time.time(), "last_fired": None}
+            data["reminders"].append(entry)
+            self._save(data)
         return entry
 
     def list(self, *, enabled_only: bool = False) -> list[dict]:
@@ -274,22 +286,24 @@ class ReminderStore:
         return None
 
     def remove(self, rid: str) -> bool:
-        data = self._load()
-        before = len(data["reminders"])
-        data["reminders"] = [r for r in data["reminders"]
-                             if r["id"] != rid]
-        if len(data["reminders"]) != before:
-            self._save(data)
-            return True
+        with self._lock:
+            data = self._load()
+            before = len(data["reminders"])
+            data["reminders"] = [r for r in data["reminders"]
+                                 if r["id"] != rid]
+            if len(data["reminders"]) != before:
+                self._save(data)
+                return True
         return False
 
     def set_enabled(self, rid: str, enabled: bool) -> bool:
-        data = self._load()
-        for r in data["reminders"]:
-            if r["id"] == rid:
-                r["enabled"] = bool(enabled)
-                self._save(data)
-                return True
+        with self._lock:
+            data = self._load()
+            for r in data["reminders"]:
+                if r["id"] == rid:
+                    r["enabled"] = bool(enabled)
+                    self._save(data)
+                    return True
         return False
 
     # -- tetikleme ------------------------------------------------------------
@@ -389,22 +403,24 @@ class ReminderStore:
         return out
 
     def mark_fired(self, rid: str) -> None:
-        data = self._load()
-        for r in data["reminders"]:
-            if r["id"] == rid:
-                r["last_fired"] = time.time()
-        self._save(data)
+        with self._lock:
+            data = self._load()
+            for r in data["reminders"]:
+                if r["id"] == rid:
+                    r["last_fired"] = time.time()
+            self._save(data)
 
     # -- bildirimler (uygulama içi akış) ---------------------------------------
 
     def notify(self, title: str, body: str, *, kind: str = "info") -> dict:
-        data = self._load()
-        n = {"id": uuid.uuid4().hex[:10], "ts": time.time(),
-             "title": title[:200], "body": body[:800],
-             "kind": kind, "read": False}
-        data.setdefault("notifications", []).append(n)
-        data["notifications"] = data["notifications"][-300:]
-        self._save(data)
+        with self._lock:
+            data = self._load()
+            n = {"id": uuid.uuid4().hex[:10], "ts": time.time(),
+                 "title": title[:200], "body": body[:800],
+                 "kind": kind, "read": False}
+            data.setdefault("notifications", []).append(n)
+            data["notifications"] = data["notifications"][-300:]
+            self._save(data)
         return n
 
     def notifications(self, *, unread_only: bool = False,
@@ -416,12 +432,13 @@ class ReminderStore:
         return list(reversed(ns))[:limit]
 
     def mark_all_read(self) -> int:
-        data = self._load()
-        n = 0
-        for note in data.get("notifications", []):
-            if not note.get("read"):
-                note["read"] = True
-                n += 1
-        if n:
-            self._save(data)
+        with self._lock:
+            data = self._load()
+            n = 0
+            for note in data.get("notifications", []):
+                if not note.get("read"):
+                    note["read"] = True
+                    n += 1
+            if n:
+                self._save(data)
         return n
