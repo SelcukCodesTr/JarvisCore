@@ -91,9 +91,11 @@ render edilir:
 "list":["madde"],"progress":0-100,
 "actions":[{"label":"Onayla","cmd":"/onay"}]}
 ```
-"live":"gpu|status|pending|telemetry|tasks" verilirse kart 5
-saniyede bir canlı veriyle yenilenir (GPU, sistem durumu, onay,
-telemetri, görev kuyruğu) — durum panosu tarzı isteklerde kullan.
+"live":"gpu|status|pending|telemetry|tasks|journal|media" verilirse
+kart 5 saniyede bir canlı veriyle yenilenir — durum panosu tarzı
+isteklerde kullan. "table":{"head":["A","B"],"rows":[["1","2"]]}
+çok sütunlu veri için; actions[].api verilirse buton doğrudan API'ye
+POST atar (örn. "/api/approve"), cmd verilirse sohbete mesaj gönderir.
 actions[].cmd sohbete komut olarak gönderilir (slash komutları veya
 normal mesaj) — yalnızca kullanıcının açıkça başlatması gereken
 adımlarda kullan.

@@ -580,6 +580,13 @@
     background: var(--bg); border: 1px solid var(--accent);
     color: var(--accent); cursor: pointer; }
   .uc-btn:hover { background: var(--accent); color: var(--bg); }
+  .uc-btn:disabled { opacity: .5; cursor: default; }
+  .uc-table { border-collapse: collapse; margin-top: 8px; font-size: 12.5px;
+    max-width: 100%; }
+  .uc-table th, .uc-table td { border: 1px solid var(--border);
+    padding: 4px 10px; text-align: left; }
+  .uc-table th { background: var(--bg); color: var(--accent); }
+  .uc-table td { overflow-wrap: anywhere; }
   .date-sep { text-align: center; margin: 14px 0 8px; }
   .date-sep span { font-size: 11px; color: var(--text-dim);
     background: var(--bg-elev); border: 1px solid var(--border);
@@ -3739,6 +3746,24 @@ const LIVE_SRC = {
             ["Biten", cnt("done")], ["Hata", cnt("failed")],
             ["Aktif işler", running || "—"]];
   },
+  journal: async () => {
+    const j = await api("/api/journal?limit=200");
+    const es = (j.entries || []).slice(-5).reverse();
+    if (!es.length) return [["Kayıt", "henüz yok"]];
+    const fmt = ts => new Date(ts * 1000)
+      .toLocaleTimeString("tr-TR", {hour: "2-digit", minute: "2-digit"});
+    return es.map(e => [fmt(e.ts), (e.summary || e.kind || "").slice(0, 42)]);
+  },
+  media: async () => {
+    const j = await api("/api/media/jobs");
+    const jobs = Object.values(j.jobs || {});
+    const act = jobs.filter(x => !["done", "failed", "error"].includes(
+      (x.status || x.state || "").toLowerCase()));
+    const last = jobs[jobs.length - 1];
+    return [["Aktif iş", act.length],
+            ["Son iş", last ? (last.status || last.state || "?") : "—"],
+            ["Çıktı klasörü", j.out_dir || "—"]];
+  },
 };
 async function updateLiveCards() {
   for (const c of [..._liveCards]) {
@@ -3837,12 +3862,25 @@ function richHtml(text) {
         h += `<div class="uc-prog"><div style="width:${p}%"></div></div>` +
              `<div class="uc-prog-l">%${p}</div>`;
       }
+      if (spec.table && Array.isArray(spec.table.rows)) {
+        const head = spec.table.head || spec.table.rows[0] || [];
+        const body = spec.table.head ? spec.table.rows : spec.table.rows.slice(1);
+        h += '<table class="uc-table"><thead><tr>' +
+          (head || []).map(c => `<th>${E(c)}</th>`).join("") +
+          '</tr></thead><tbody>' +
+          body.slice(0, 12).map(r =>
+            '<tr>' + (r || []).map(c => `<td>${E(c)}</td>`).join("") +
+            '</tr>').join("") + '</tbody></table>';
+      }
     }
     if (Array.isArray(spec.actions) && spec.actions.length) {
       h += '<div class="uc-actions">' + spec.actions.slice(0, 4)
-        .map(a => `<button class="uc-btn" data-cmd="${E(a.cmd ?? a.command ?? "")}">` +
-                  `${E(a.label ?? a.cmd ?? "?")}</button>`).join("") +
-        "</div>";
+        .map((a, i) => {
+          const cmd = a.cmd ?? a.command ?? "";
+          const api = a.api ?? "";
+          return `<button class="uc-btn" data-cmd="${E(cmd)}" ` +
+                 `data-api="${E(api)}">${E(a.label ?? cmd ?? api ?? "?")}</button>`;
+        }).join("") + "</div>";
     }
     return h + "</div>";
   };
@@ -3883,8 +3921,18 @@ function applyRich(d) {
     navigator.clipboard?.writeText(code).catch(() => {});
     b.textContent = "✓"; setTimeout(() => b.textContent = "📋 kopyala", 800);
   });
-  d.querySelectorAll(".uc-btn").forEach(b => b.onclick = () => {
+  d.querySelectorAll(".uc-btn").forEach(b => b.onclick = async () => {
     const cmd = b.dataset.cmd || "";
+    const apiPath = b.dataset.api || "";
+    if (apiPath) {
+      // doğrudan API çağrısı (onay gibi) — mesaj göndermeden
+      b.disabled = true;
+      try {
+        const r = await api(apiPath, {method: "POST"});
+        toast("✓ " + (r.reply || "Tamam"));
+      } catch (e) { toast("Hata: " + e); b.disabled = false; }
+      return;
+    }
     if (!cmd) return;
     $("#input").value = cmd;
     send();
