@@ -84,6 +84,11 @@
   #panel h3 { font-size: 12px; text-transform: uppercase;
               letter-spacing: 1px; color: var(--text-dim); margin-bottom: 8px; }
   .panel-section { margin-bottom: 18px; overflow-wrap: anywhere; }
+  .pf-fold summary { cursor: pointer; list-style: none; }
+  .pf-fold summary::-webkit-details-marker { display: none; }
+  .pf-fold summary h3 { display: inline; }
+  .pf-fold[open] summary { margin-bottom: 8px; }
+  .pf-list { max-height: 260px; overflow-y: auto; }
 
   /* Ana: sohbet */
   #chat-col { flex: 1; display: flex; flex-direction: column; min-width: 0;
@@ -2524,19 +2529,28 @@ async function renderProfil() {
         <div class="kv"><span>Öğrendikleri</span><b>${d.counts?.jarvis || 0} kayit</b></div>
         <div class="kv"><span>Dünya bilgisi</span><b>${d.counts?.world || 0} kaynak</b></div>
       </div>
-      <div class="panel-section"><h3>🧠 Jarvis'in öğrendikleri</h3>
+      <div class="panel-section"><details class="pf-fold" open>
+        <summary><h3 style="display:inline">🧠 Jarvis'in öğrendikleri</h3></summary>
+        <div class="pf-list">
         ${jarvisLearned.slice(0, 15).map(entryRow).join("") ||
           '<small style="color:var(--text-dim)">Henüz kayıt yok — sohbet ettikçe dolar.</small>'}
+        </div></details>
       </div>
-      <div class="panel-section"><h3>👤 Senin hakkında</h3>
+      <div class="panel-section"><details class="pf-fold">
+        <summary><h3 style="display:inline">👤 Senin hakkında</h3></summary>
+        <div class="pf-list">
         ${userEntries.slice(0, 15).map(entryRow).join("") ||
           '<small style="color:var(--text-dim)">Henüz profil yok — "bunu hatırla …" yaz veya tercihlerini belirt.</small>'}
+        </div>
         <div class="readonly-note">Düzeltmelerin ("yanlış", "olmaz") da
-          öğrenme sinyali olarak kaydedilir.</div>
+          öğrenme sinyali olarak kaydedilir.</div></details>
       </div>
-      <div class="panel-section"><h3>🌍 Dünya bilgisi</h3>
+      <div class="panel-section"><details class="pf-fold">
+        <summary><h3 style="display:inline">🌍 Dünya bilgisi</h3></summary>
+        <div class="pf-list">
         ${(d.learned || []).filter(e => e.scope === "world").slice(0, 10).map(entryRow).join("") ||
           '<small style="color:var(--text-dim)">Ziyaret edilen kaynaklar burada birikir.</small>'}
+        </div></details>
       </div>`;
     p.querySelectorAll(".pf-del").forEach(b => b.onclick = async () => {
       await api(`/api/persona/${b.dataset.id}`, {method: "DELETE"});
