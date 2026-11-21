@@ -48,6 +48,11 @@ class Journal:
         with self._lock:
             with self.path.open("a", encoding="utf-8") as f:
                 f.write(line + "\n")
+        try:
+            from jarviscore.core import events as _ev
+            _ev.publish("journal", {"kind": kind})
+        except Exception:
+            pass
         return entry
 
     def tail(self, n: int = 100) -> list[dict[str, Any]]:

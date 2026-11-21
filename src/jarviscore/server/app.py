@@ -118,6 +118,7 @@ from jarviscore.core import loadwatch as _loadwatch
 from jarviscore.core import clipboard as _clipboard
 from jarviscore.core import botbridge as _bots
 from jarviscore.core import snapshots as _snaps
+from jarviscore.core import events as _events
 _BOOT_TS = time.time()          # bu oturumun başlangıcı (uptime)
 _LOC_CACHE: dict[str, Any] = {"ts": 0.0, "count": 0}
 _TESTS_CACHE: dict[str, Any] = {"ts": 0.0, "stats": {}}
@@ -1204,6 +1205,32 @@ def snaps_remove(sid: str):
     if not _snaps.remove(sid):
         raise HTTPException(404, "Snapshot yok")
     return {"ok": True}
+
+
+@app.get("/api/events")
+def events_stream():
+    """SSE olay akışı — veri değişince istemciye anında haber verir.
+
+    Periyodik yoklama yok: journal/notify/model değişimleri
+    `core/events.publish` ile itilir; istemci ilgili paneli tazeler.
+    """
+    q = _events.subscribe()
+
+    def gen():
+        try:
+            yield "retry: 3000\n\n"
+            while True:
+                try:
+                    msg = q.get(timeout=25)
+                    yield f"data: {msg}\n\n"
+                except queue.Empty:
+                    yield ": ping\n\n"   # bağlantı canlı tutma
+        finally:
+            _events.unsubscribe(q)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache",
+                                      "X-Accel-Buffering": "no"})
 
 
 @app.get("/api/watch")

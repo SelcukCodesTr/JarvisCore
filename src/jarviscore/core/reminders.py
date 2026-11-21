@@ -428,6 +428,11 @@ class ReminderStore:
                 _n.toast(title, body)
             except Exception:
                 pass   # toast hatası bildirimi asla düşürmez
+        try:
+            from jarviscore.core import events as _ev
+            _ev.publish("notify", {"kind": kind})
+        except Exception:
+            pass
         return n
 
     def notifications(self, *, unread_only: bool = False,

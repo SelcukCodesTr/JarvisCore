@@ -4019,16 +4019,34 @@ function renderTerminal() {
 }
 
 checkVersion();  // açılışta tek seferlik güncelleme denetimi — periyodik yok
-// salt-okunur bölümler kendini tazeler (yetenekler/karantina/durum/günlük/
-// bildirimler) — ayarlar ve formlar kullanıcı yazarken yenilenmez
-setInterval(() => {
-  const AUTO = ["yetenekler", "karantina", "durum", "gunluk", "bildirimler", "modeller"];
-  if (activeSec && AUTO.includes(activeSec)) {
+// olay güdümlü tazeleme — sunucu değişince SSE ile haber verir,
+// istemci yalnızca ilgili açık paneli yeniden çizer (periyodik yok)
+(function () {
+  const KIND2SEC = {journal: "durum", notify: "bildirimler",
+                    skills: "yetenekler", mcp: "yetenekler",
+                    quarantine: "karantina", watch: "durum",
+                    model: "modeller", media: "medya"};
+  const refresh = sec => {
+    if (!sec || !SECTIONS[sec]) return;
     const st = $("#panel").scrollTop;
-    SECTIONS[activeSec]();
+    SECTIONS[sec]();
     requestAnimationFrame(() => { $("#panel").scrollTop = st; });
-  }
-}, 30000);
+  };
+  try {
+    const es = new EventSource("/api/events");
+    es.onmessage = e => {
+      try {
+        const ev = JSON.parse(e.data);
+        // herhangi bir olay → açık olan salt-okunur paneli tazele;
+        // ayarlar/formlar ASLA otomatik yenilenmez
+        const AUTO = ["yetenekler", "karantina", "durum", "gunluk",
+                      "bildirimler", "modeller", "medya", "sohbetler",
+                      "projeler", "profil"];
+        if (activeSec && AUTO.includes(activeSec)) refresh(activeSec);
+      } catch (_) {}
+    };
+  } catch (_) {}
+})();
 setInterval(() => { refreshStatus(); pollNotify(); }, 15000);
 pollNotify();
 setInterval(pollJobs, 20000);
