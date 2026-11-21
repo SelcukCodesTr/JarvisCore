@@ -117,6 +117,7 @@ from jarviscore.core import watchfolders as _watchfolders
 from jarviscore.core import loadwatch as _loadwatch
 from jarviscore.core import clipboard as _clipboard
 from jarviscore.core import botbridge as _bots
+from jarviscore.core import snapshots as _snaps
 _BOOT_TS = time.time()          # bu oturumun başlangıcı (uptime)
 _LOC_CACHE: dict[str, Any] = {"ts": 0.0, "count": 0}
 _TESTS_CACHE: dict[str, Any] = {"ts": 0.0, "stats": {}}
@@ -1142,6 +1143,66 @@ def bot_update(token: str, body: dict):
                            data={"bot": bot.get("name")})
 
     threading.Thread(target=worker, daemon=True).start()
+    return {"ok": True}
+
+
+# ---------- durum snapshot'ları ----------
+
+class SnapIn(BaseModel):
+    name: str = ""
+
+
+def _capture_state() -> dict:
+    """Geri yüklenebilir durum: tüm ayarlar + aktif model + politika."""
+    try:
+        active = json.loads(ACTIVE_MODEL_FILE.read_text(
+            encoding="utf-8")) if ACTIVE_MODEL_FILE.exists() else None
+    except Exception:
+        active = None
+    return {"settings": settings.all(), "active_model": active,
+            "policy_mode": engine.mode.value}
+
+
+@app.get("/api/snapshots")
+def snaps_list():
+    return {"snapshots": _snaps.list_snaps()}
+
+
+@app.post("/api/snapshots")
+def snaps_create(body: SnapIn):
+    res = _snaps.create(body.name, _capture_state())
+    journal.append("system", f"Snapshot alındı: {res['snapshot']['name']}")
+    return res
+
+
+@app.post("/api/snapshots/{sid}/restore")
+def snaps_restore(sid: str):
+    s = _snaps.get(sid)
+    if not s:
+        raise HTTPException(404, "Snapshot yok")
+    data = s.get("data") or {}
+    for grp, vals in (data.get("settings") or {}).items():
+        if isinstance(vals, dict):
+            settings.update(grp, vals)
+    if data.get("active_model") is not None:
+        ACTIVE_MODEL_FILE.write_text(
+            json.dumps(data["active_model"], ensure_ascii=False),
+            encoding="utf-8")
+    pm = data.get("policy_mode")
+    if pm:
+        try:
+            engine.set_mode(_mode_enum(str(pm)))
+        except Exception:
+            pass
+    journal.append("system", f"Snapshot geri yüklendi: {s['name']}",
+                   data={"snapshot_id": sid})
+    return {"ok": True, "restored": s["name"]}
+
+
+@app.delete("/api/snapshots/{sid}")
+def snaps_remove(sid: str):
+    if not _snaps.remove(sid):
+        raise HTTPException(404, "Snapshot yok")
     return {"ok": True}
 
 
