@@ -3055,6 +3055,14 @@ def _chat_impl(body: ChatIn, on_delta=None):
         persona.learn_from_exchange(
             body.message, reply, collected_sources, used_tools,
             project_id=body.project_id)
+        from jarviscore.core import skills as _skills
+        new_skill = _skills.observe(body.message, used_tools)
+        if new_skill:
+            journal.append(
+                "system",
+                f"Skill adayı: {new_skill['id']} ({len(new_skill['tools'])} araç, "
+                f"{new_skill['hits']} tekrar)",
+                data={"skill_id": new_skill["id"]})
     except Exception:
         pass
 
@@ -4079,6 +4087,40 @@ def mcp_call(body: MCPCallIn):
     journal.append("tool", f"MCP test çağrısı: {body.server}:{body.tool}",
                    data={"ok": res.get("ok")})
     return {"ok": res.get("ok"), "text": _mcp_text(res), "raw": res}
+
+
+# ---------- skill adayları (skill-from-success) ----------
+
+from jarviscore.core import skills as _skills
+
+
+@app.get("/api/skills")
+def skills_list(status: str | None = None):
+    return {"skills": _skills.list_skills(status)}
+
+
+class SkillStatusIn(BaseModel):
+    status: str  # approved | rejected | watching
+
+
+@app.post("/api/skills/{sid}/status")
+def skills_set_status(sid: str, body: SkillStatusIn):
+    rec = _skills.set_status(sid, body.status)
+    if rec is None:
+        raise HTTPException(404, "Skill bulunamadı veya geçersiz durum")
+    journal.append("system", f"Skill {body.status}: {sid}",
+                   data={"skill_id": sid})
+    return {"ok": True, "skill": rec}
+
+
+@app.post("/api/skills/{sid}/invoke")
+def skills_invoke(sid: str):
+    """Onaylı skill'in tekrar çalıştırma paketini döner."""
+    inv = _skills.invoke(sid)
+    if inv is None:
+        raise HTTPException(404, "Skill yok veya onaylı değil")
+    journal.append("tool", f"Skill çağrıldı: {sid}", data={"skill_id": sid})
+    return {"ok": True, **inv}
 
 
 # ---------- medya (ses / video) ----------

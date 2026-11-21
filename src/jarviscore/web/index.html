@@ -145,6 +145,11 @@
   #pending-img img { width: 56px; height: 56px; object-fit: cover;
                      border-radius: 8px; border: 1px solid var(--border); }
   #pending-img button { font-size: 11px; padding: 4px 8px; }
+  #pending-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 12px; }
+  .file-chip { font-size: 11.5px; background: var(--panel2, #1e2430);
+    border: 1px solid var(--border, #333); border-radius: 10px;
+    padding: 3px 8px; }
+  .file-chip .file-x { cursor: pointer; color: var(--text-dim); margin-left: 4px; }
 
   #activity-bar {
     display: none; padding: 8px 20px; font-size: 12.5px;
@@ -687,6 +692,7 @@
     <div id="pending-img"><img id="pending-img-thumb" alt="">
       <span id="pending-img-name"></span>
       <button id="pending-img-x">✕ Kaldır</button></div>
+    <div id="pending-files"></div>
     <div id="activity-bar"></div>
     <div id="composer">
       <select id="mode-select" title="Yetki modu">
@@ -805,7 +811,9 @@ async function renderSohbetler() {
         <button id="conv-import" style="flex:1;font-size:11.5px" title="JSON yedeğinden içe aktar">⤒ İçe aktar</button>
         <input type="file" id="conv-import-file" accept=".json" style="display:none">
       </div>
-      <input id="arch-q" placeholder="Geçmişte ara…" style="width:100%;margin-bottom:8px;font-size:12.5px">
+      <input id="arch-q" placeholder="Geçmişte ara…" style="width:100%;margin-bottom:4px;font-size:12.5px">
+      <label style="font-size:11px;color:var(--text-dim);display:flex;gap:5px;align-items:center;margin-bottom:6px">
+        <input type="checkbox" id="arch-sem"> anlamsal arama (bge-m3)</label>
       <div id="arch-results"></div>
       <div id="conv-list" style="margin-top:8px"></div>
       <button id="conv-new" style="margin-top:8px; width:100%; font-size:12.5px">+ Yeni sohbet</button>
@@ -840,7 +848,10 @@ async function renderSohbetler() {
     if (q.length < 3) { $("#arch-results").innerHTML = ""; return; }
     archTimer = setTimeout(async () => {
       try {
-        const r = await api(`/api/archive/search?q=${encodeURIComponent(q)}&limit=8`);
+        const sem = $("#arch-sem")?.checked;
+        const url = sem ? "/api/archive/semantic" : "/api/archive/search";
+        const r = await api(`${url}?q=${encodeURIComponent(q)}&limit=8`);
+        const items = r.items || r.results || [];
         $("#arch-results").innerHTML = (r.items || []).map(m =>
           `<div class="proj-item" style="flex-direction:column;align-items:stretch;gap:2px"
              onclick="archOpen('${m.conversation_id}')">
@@ -1290,9 +1301,30 @@ const chatCol = $("#chat-col");
 ["dragleave", "drop"].forEach(ev =>
   chatCol.addEventListener(ev, e => { e.preventDefault(); chatCol.classList.remove("drop-hint"); }));
 chatCol.addEventListener("drop", e => {
-  const f = [...(e.dataTransfer?.files || [])].find(x => x.type.startsWith("image/"));
-  if (f) uploadImageFile(f);
+  const files = [...(e.dataTransfer?.files || [])];
+  const img = files.find(x => x.type.startsWith("image/"));
+  if (img) { uploadImageFile(img); return; }
+  files.forEach(f => {
+    if (f.size > 256 * 1024) { toast(`${f.name}: 256KB üstü — eklenemedi`); return; }
+    const rd = new FileReader();
+    rd.onload = () => {
+      pendingFiles.push({name: f.name, content: String(rd.result).slice(0, 20000)});
+      renderPendingFiles();
+    };
+    rd.readAsText(f);
+  });
 });
+// metin/dosya ekleri — sohbete sürüklenen resim-olmayan dosyalar
+let pendingFiles = [];
+function renderPendingFiles() {
+  const el = $("#pending-files");
+  el.innerHTML = pendingFiles.map((f, i) =>
+    `<span class="file-chip">📄 ${escapeHtml(f.name)}
+     <b data-i="${i}" class="file-x">✕</b></span>`).join("");
+  el.querySelectorAll(".file-x").forEach(b => b.onclick = () => {
+    pendingFiles.splice(+b.dataset.i, 1); renderPendingFiles();
+  });
+}
 $("#pending-img-x").onclick = () => {
   pendingImage = null;
   $("#pending-img").classList.remove("show");
@@ -2168,6 +2200,12 @@ async function renderYetenekler() {
         <small style="color:var(--text-dim);display:block;margin-top:6px">
         MCP araçları <code>mcp:&lt;sunucu&gt;:&lt;araç&gt;</code> adıyla
         ajana açılır; her çağrı politika onayından geçer.</small>
+      </div>
+      <div class="panel-section"><h3>⭐ Skill Adayları</h3>
+        <div id="skills-list"></div>
+        <small style="color:var(--text-dim);display:block;margin-top:6px">
+        Aynı araç zinciri 2+ kez başarıyla tekrarlanırsa aday olur;
+        onaylanan skill tek tıkla yeniden çalıştırılır.</small>
       </div>`;
   } catch (e) { p.innerHTML = "Yetenekler alınamadı: " + e; }
   // "Tümünü görüntüle" — araçların tam listesi modalda (arama + sayfalama)
@@ -2238,6 +2276,51 @@ async function renderYetenekler() {
       renderYetenekler();
     } catch (e) { toast("MCP eklenemedi: " + e); }
   };
+  // Skill adayları
+  const skillsRender = async () => {
+    try {
+      const d = await api("/api/skills");
+      const el = $("#skills-list");
+      if (!el) return;
+      const badge = {candidate: "🟡 aday", approved: "✅ aktif",
+                     watching: "👁 izleniyor", rejected: "🚫"};
+      el.innerHTML = (d.skills || []).map(s => `
+        <div class="kv" style="align-items:flex-start">
+          <span>${badge[s.status] || s.status} <b>${escapeHtml((s.tools||[]).join(" → "))}</b>
+            <br><small style="color:var(--text-dim)">${s.hits} tekrar · ${escapeHtml((s.example_message||"").slice(0,80))}</small></span>
+          <b style="display:flex;gap:6px">
+            ${s.status === "candidate" ? `
+              <button class="sk-ok" data-id="${s.id}" style="font-size:10.5px">onayla</button>
+              <button class="sk-no" data-id="${s.id}" style="font-size:10.5px">reddet</button>` : ""}
+            ${s.status === "approved" ? `
+              <button class="sk-run" data-id="${s.id}" style="font-size:10.5px">▶ çalıştır</button>` : ""}
+          </b>
+        </div>`).join("") ||
+        '<small style="color:var(--text-dim)">Henüz skill adayı yok</small>';
+      el.querySelectorAll(".sk-ok").forEach(b => b.onclick = async () => {
+        await api(`/api/skills/${b.dataset.id}/status`, {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({status: "approved"})});
+        skillsRender();
+      });
+      el.querySelectorAll(".sk-no").forEach(b => b.onclick = async () => {
+        await api(`/api/skills/${b.dataset.id}/status`, {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({status: "rejected"})});
+        skillsRender();
+      });
+      el.querySelectorAll(".sk-run").forEach(b => b.onclick = async () => {
+        try {
+          const inv = await api(`/api/skills/${b.dataset.id}/invoke`, {method: "POST"});
+          if (inv.message) {
+            $("#chat-input").value = inv.message;
+            toast("Skill ipucu yüklendi — gönderince aynı zincir tekrarlanır");
+          }
+        } catch (e) { toast("Skill çalıştırılamadı: " + e); }
+      });
+    } catch (e) {}
+  };
+  skillsRender();
   // Araç keşfi
   const tdGo = $("#td-go");
   if (tdGo) {
@@ -3237,13 +3320,21 @@ function stripToolBlocks(s) {
 // ---------- sohbet gönder ----------
 let lastUserMsg = null;
 async function send() {
-  const text = $("#input").value.trim();
+  let text = $("#input").value.trim();
+  const files = pendingFiles.splice(0);
+  if (files.length) {
+    const blocks = files.map(f =>
+      `[Dosya: ${f.name}]\n\`\`\`\n${f.content}\n\`\`\``).join("\n\n");
+    text = (text ? text + "\n\n" : "") + blocks;
+    renderPendingFiles();
+  }
   if (!text && !pendingImage) return;
-  lastUserMsg = text || "(görsel)";
+  lastUserMsg = $("#input").value.trim() || "(görsel)" +
+    (files.length ? ` +${files.length} dosya` : "");
   addDateSep(Date.now() / 1000);
   $("#input").value = "";
   const img = pendingImage;
-  addMsg(text || "(görsel)", "user", img?.path);
+  addMsg(lastUserMsg, "user", img?.path);
   stickBottom = true;   // kendi mesajını gönderince dibe dön
   pendingImage = null;
   $("#pending-img").classList.remove("show");
