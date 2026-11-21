@@ -1687,6 +1687,11 @@ _TOOL_MAP = {
         b.query or b.pattern or "", semantic=b.semantic,
         approved=b.approved),
     "quarantine_file": lambda t, b: _quarantine_tool(b),
+    "forge_tool": lambda t, b: t.forge_tool(
+        (b.arguments or {}).get("name", ""),
+        (b.arguments or {}).get("code", ""),
+        description=(b.arguments or {}).get("description", ""),
+        approved=b.approved),
 }
 
 
@@ -2772,11 +2777,29 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
                  "tool": result.to_dict()}
         return reply
 
+    # forge_tool: model {"tool":"forge_tool","name":..,"code":..}
+    # veya {"arguments": {...}} üretebilir — tek biçime normalize et
+    if tool == "forge_tool":
+        fargs = intent.get("arguments")
+        if isinstance(fargs, str):
+            try:
+                fargs = json.loads(fargs)
+            except Exception:
+                fargs = {}
+        fargs = dict(fargs) if isinstance(fargs, dict) else {}
+        for k in ("name", "code", "description", "desc"):
+            if intent.get(k) is not None:
+                fargs.setdefault(k, intent[k])
+        fargs.setdefault("description",
+                         fargs.pop("desc", "") or "")
+        intent = {**intent, "arguments": fargs}
+
     if tool in _TOOL_MAP:
         kw = {k: v for k, v in intent.items() if k in
               ("path", "content", "command", "pattern", "cwd", "url",
                "approved", "old", "new", "replace_all", "sub", "extra",
-               "query", "edits", "code", "file_glob", "patch")}
+               "query", "edits", "code", "file_glob", "patch",
+               "arguments")}
         body = ToolCallIn(tool=tool, **kw)
         result = _TOOL_MAP[tool](tools, body)
         reply_txt = _format_tool_result(result)

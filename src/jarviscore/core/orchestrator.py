@@ -71,6 +71,16 @@ custom:<ad> — kullanıcı tanımlı özel komut aracı; "args" alanına
 argümanlar gelir, komut policy onayından geçerek çalışır. Yalnızca
 sistem bağlamında listelenen adları kullan; listede olmayan custom
 aracı uydurma.
+forge_tool — YENİ KALICI ARAÇ ÜRET (self-forging): aynı dosya/
+komut işlemini tekrar tekrar yapıyorsan veya kullanıcı "bunu araç
+yap", "bunu hatırla/otomatikleştir" derse kullan.
+{"tool":"forge_tool","name":"<arac-adi>","code":"<python kodu>",
+"description":"<ne işe yarar>"}
+Kurallar: kod sys.argv[1:] ile argüman alır, sonucu stdout'a basar;
+stdlib dışı kütüphane KULLANMA; eval/exec/subprocess/soket/ağ
+girişimi YAZMA (karantina reddeder); en fazla ~60 satır. Araç
+kaydedilince custom:<ad> olarak çağrılır ve her çalışma run_command
+onayından geçer. Kullanıcı açıkça istemedikçe forge etme.
 Mevcut dosyada küçük değişiklik için write_file yerine edit_file kullan:
 "old" dosyadaki metnin BİREBİR kopyası olmalı (read_file ile doğrula).
 Dosya yolu gerekiyorsa kullanıcının verdiği yolu AYNEN kullan.

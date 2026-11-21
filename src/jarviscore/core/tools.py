@@ -936,3 +936,62 @@ class ToolLayer:
         except Exception as e:
             return ToolResult(False, "memory_search", d.to_dict(),
                               {"error": str(e)})
+
+    def forge_tool(self, name: str, code: str, *,
+                   description: str = "",
+                   approved: bool = False) -> ToolResult:
+        """Self-forging: modelin önerdiği Python aracı karantinadan
+        geçirilip özel araç (custom:) olarak kaydedilir.
+
+        Güvenlik: dosya WRITE_LOCAL kapısından geçer, statik tarama
+        (quarantine) bulgu verirse KAYDEDİLMEZ; çalışma zamanı her
+        çağrı run_command politika kapısından geçmeye devam eder."""
+        from . import customtools, quarantine
+        slug = re.sub(r"[^a-zA-Z0-9_-]", "-",
+                      (name or "").strip()).strip("-_")
+        if len(slug) < 2:
+            return ToolResult(False, "forge_tool", {}, {
+                "error": "Araç adı geçersiz (2+ harf/rakam/-/_)"})
+        if not code or not code.strip():
+            return ToolResult(False, "forge_tool", {}, {"error": "Kod boş"})
+        if len(code.encode("utf-8", "ignore")) > 64 * 1024:
+            return ToolResult(False, "forge_tool", {}, {
+                "error": "Kod 64KB sınırını aşıyor"})
+        fdir = Path(quarantine.QUAR_DIR).parent / "forged_tools"
+        fdir.mkdir(parents=True, exist_ok=True)
+        fpath = fdir / f"{slug}.py"
+        action = Action(type=ActionType.WRITE_LOCAL, path=str(fpath),
+                        approved=approved)
+        d, err = self._gate(action)
+        if err:
+            return err
+        try:
+            fpath.write_text(code, encoding="utf-8")
+        except OSError as e:
+            return ToolResult(False, "forge_tool", d.to_dict(),
+                              {"error": str(e)})
+        q = quarantine.quarantine.submit(fpath, name=f"forge:{slug}",
+                                         origin="self-forge")
+        rec = q.get("record") or {}
+        if rec.get("verdict") != "approved":
+            return ToolResult(False, "forge_tool", d.to_dict(), {
+                "error": "Karantina onaylanmadı — araç kaydedilmedi",
+                "findings": rec.get("findings") or ["bilinmeyen"],
+                "quarantine_id": rec.get("id"),
+                "pending_human": rec.get("verdict") == "pending"})
+        cmd = f'"{sys.executable}" "{fpath}" {{args}}'
+        added = customtools.add(
+            slug, cmd,
+            description=description or f"Forge edilmiş araç: {slug}")
+        if not added.get("ok"):
+            return ToolResult(False, "forge_tool", d.to_dict(), {
+                "error": added.get("error")})
+        self.journal.append(
+            "tool", f"Self-forge: '{slug}' kaydedildi "
+                    f"(karantina {rec.get('id')})",
+            data={"tool": slug, "quarantine": rec.get("id")})
+        return ToolResult(True, "forge_tool", d.to_dict(), {
+            "name": slug, "path": str(fpath), "command": cmd,
+            "quarantine_id": rec.get("id"),
+            "hint": f"Çalıştırmak için custom:{slug} <argümanlar> "
+                    "(run_command politika kapısından geçer)"})

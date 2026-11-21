@@ -198,3 +198,41 @@ class TestMemorySearch:
         monkeypatch.setattr(emb, "embedder", _NoEmb())
         r = tl.memory_search("x", semantic=True, approved=True)
         assert r.ok and "note" in r.data
+
+
+class TestForge:
+    def _patch_stores(self, monkeypatch, tmp_path):
+        import jarviscore.core.quarantine as q
+        import jarviscore.core.customtools as ct
+        qdir = tmp_path / "quarantine"
+        qdir.mkdir()
+        monkeypatch.setattr(q, "QUAR_DIR", qdir)
+        monkeypatch.setattr(q, "META_FILE", qdir / "_meta.json")
+        monkeypatch.setattr(ct, "STORE", tmp_path / "custom_tools.json")
+
+    def test_forge_clean_tool_registers(self, tools, monkeypatch, tmp_path):
+        tl, _, _ = tools
+        self._patch_stores(monkeypatch, tmp_path)
+        code = "import sys\nprint(' '.join(sys.argv[1:]).upper())\n"
+        r = tl.forge_tool("buyuk-harf", code,
+                          description="argümanları büyültür")
+        assert r.ok, r.data
+        assert r.data["name"] == "buyuk-harf"
+        from jarviscore.core import customtools
+        t = customtools.find("buyuk-harf")
+        assert t and "forged_tools" in t["command"]
+
+    def test_forge_banned_code_rejected(self, tools, monkeypatch, tmp_path):
+        tl, _, _ = tools
+        self._patch_stores(monkeypatch, tmp_path)
+        code = "import subprocess\nsubprocess.run('dir', shell=True)\n"
+        r = tl.forge_tool("kotu-arac", code)
+        assert not r.ok
+        assert r.data.get("findings")
+        from jarviscore.core import customtools
+        assert customtools.find("kotu-arac") is None
+
+    def test_forge_invalid_name(self, tools):
+        tl, _, _ = tools
+        r = tl.forge_tool("!", "print(1)")
+        assert not r.ok
