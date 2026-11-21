@@ -12,11 +12,12 @@ from pathlib import Path
 import json
 import urllib.request
 
-from PySide6.QtCore import QTimer, Qt, QUrl
-from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QDockWidget, QFormLayout, QLabel,
-                               QMainWindow, QStatusBar, QToolBar,
-                               QVBoxLayout, QWidget)
+from PySide6.QtCore import QSettings, QTimer, Qt, QUrl
+from PySide6.QtGui import QAction, QIcon, QKeySequence
+from PySide6.QtWidgets import (QApplication, QDockWidget, QFormLayout,
+                               QLabel, QMainWindow, QMenu, QStatusBar,
+                               QSystemTrayIcon, QToolBar, QVBoxLayout,
+                               QWidget)
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWebEngineCore import QWebEngineSettings
 
@@ -84,6 +85,65 @@ class MainWindow(QMainWindow):
         self._status_timer.timeout.connect(self._refresh_status)
         self._status_timer.start(5000)
         self._refresh_status()
+
+        # Sistem tepsisi + pencere durum kalıcılığı
+        self._build_tray()
+        self._restore_geometry()
+
+    # -- tepsi / pencere durumu -------------------------------------------
+
+    def _build_tray(self) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        self._tray = QSystemTrayIcon(self)
+        self._tray.setToolTip("JarvisCore")
+        icon = self.windowIcon()
+        if icon.isNull():
+            icon = QApplication.style().standardIcon(
+                QApplication.style().SP_ComputerIcon)
+        self._tray.setIcon(icon)
+        menu = QMenu()
+        a_show = menu.addAction("Göster")
+        a_show.triggered.connect(self._tray_show)
+        a_quit = menu.addAction("Çıkış")
+        a_quit.triggered.connect(self._real_quit)
+        self._tray.setContextMenu(menu)
+        self._tray.activated.connect(
+            lambda r: self._tray_show()
+            if r == QSystemTrayIcon.Trigger
+            else None)
+        self._tray.show()
+
+    def _tray_show(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _real_quit(self) -> None:
+        self._quitting = True
+        QApplication.quit()
+
+    def _settings(self) -> QSettings:
+        return QSettings("JarvisCore", "JarvisCore")
+
+    def _restore_geometry(self) -> None:
+        s = self._settings()
+        geo = s.value("geometry")
+        if geo is not None:
+            self.restoreGeometry(geo)
+        else:
+            self.resize(1360, 860)
+
+    def closeEvent(self, ev) -> None:
+        # Çarpıya basınca tepsiye küçült (gerçek çıkış tepsi menüsünden)
+        if (getattr(self, "_tray", None) is not None
+                and not getattr(self, "_quitting", False)):
+            self._settings().setValue("geometry", self.saveGeometry())
+            self.hide()
+            ev.ignore()
+        else:
+            self._settings().setValue("geometry", self.saveGeometry())
+            super().closeEvent(ev)
 
     def _build_status_dock(self) -> None:
         dock = QDockWidget("Sistem", self)
