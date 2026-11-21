@@ -2426,7 +2426,7 @@ def _hatirlat_command(arg: str):
     if "|" not in arg:
         return {"reply": "Kullanım: `/hatirlat <metin> | <tip> <saat> [ek]`\n"
                 "Tipler: gunluk, haftalik, yillik, birkez, ozel:<ad>, "
-                "brifing, video, zincir",
+                "brifing, hava, video, zincir",
                 "backend": "arac"}
     text, spec_str = arg.split("|", 1)
     text = text.strip()
@@ -2476,6 +2476,8 @@ def _hatirlat_command(arg: str):
                       special=typ[5:].replace("_", " "))
     elif typ in ("brifing", "ozet", "briefing"):
         intent.update(type="briefing")
+    elif typ in ("hava", "weather"):
+        intent.update(type="weather")
     elif typ == "video":
         # zamanlanmış medya üretimi: ek = prompt (yoksa metin)
         intent.update(type="video", prompt=ek or text)
@@ -2499,6 +2501,8 @@ def _hatirlat_command(arg: str):
         sched_type = intent.get("type", "daily")
         if sched_type == "briefing":
             sched = {"type": "daily", "time": hm, "briefing": True}
+        elif sched_type == "weather":
+            sched = {"type": "daily", "time": hm, "weather": True}
         elif sched_type == "once":
             sched = {"type": "once", "time": hm,
                      "date": intent.get("date", "")}
