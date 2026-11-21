@@ -2310,11 +2310,40 @@ def _chat_impl(body: ChatIn, on_delta=None):
     except Exception:
         pass
 
+    # Çalışma zamanı bağlamı — model "kimsin / model kim / yeteneklerin"
+    # sorularını gerçek durumla cevaplayabilsin (uydurma yok).
+    rt_lines = [
+        f"- Tarih/saat: {time.strftime('%d.%m.%Y %H:%M')}",
+        f"- Yetki modu: {engine.mode.value}",
+        "- Arayüz: JarvisCore sohbet paneli (tarayıcı); "
+        "masaüstü PySide6 uygulaması geliştirme aşamasında.",
+        "- Yeteneklerin: dosya okuma/yazma/düzenleme, klasör "
+        "oluşturma/silme (onaylı), komut çalıştırma, web arama + "
+        "sayfa okuma, git (salt-okunur), python_exec, çoklu dosya "
+        "düzenleme, içerik arama, apply_patch, zamanlanmış "
+        "hatırlatma/otomasyon (onaylı), video üretimi, görsel analizi.",
+        "- Zamansal sorular ('dün ne yaptın') sistemce journal'dan "
+        "cevaplanır; '/ozet', '/rapor', '/hatirlat', '/derin', "
+        "'/modeller' komutları mevcut.",
+    ]
+    if active is not None:
+        rt_lines.insert(0, f"- Aktif model: {active.name} "
+                           f"(backend: {active.backend}, "
+                           f"profil: {active.profile})")
+        rt_lines.append("- Sen bu model üzerinde çalışan Jarvis "
+                        "asistanısın; 'model kim' sorusuna yukarıdaki "
+                        "model adını söyle.")
+    else:
+        rt_lines.append("- Aktif model yok — sohbet için model "
+                        "seçilmeli.")
+    runtime_ctx = "\n".join(rt_lines)
+
     messages = model_messages(body.message, history=history,
                               project_name=proj_name,
                               project_root=proj_root,
                               memory_context=mem_ctx,
-                              recent_actions=recent_actions)
+                              recent_actions=recent_actions,
+                              runtime_context=runtime_ctx)
     if prep_note:
         messages.append({"role": "user", "content": prep_note})
 

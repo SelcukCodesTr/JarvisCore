@@ -595,10 +595,14 @@ def model_messages(user_text: str, history: list[dict[str, str]] | None = None,
                    project_name: str | None = None,
                    project_root: str | None = None,
                    memory_context: str | None = None,
-                   recent_actions: str | None = None) -> list[dict[str, str]]:
+                   recent_actions: str | None = None,
+                   runtime_context: str | None = None) -> list[dict[str, str]]:
     """Sistem talimatı + araç sözleşmesi + konuşma geçmişi + hafıza."""
-    sys = ("Sen JarvisCore'sun: kişisel, yerel yapay zekâ çalışma ortamı. "
-           "Türkçe, sakin ve net konuş. Finansal sistemlere erişim kesinlikle "
+    sys = ("Sen JarvisCore'sun: kişisel, yerel yapay zekâ çalışma ortamı "
+           "içindeki Jarvis asistanısın. Türkçe, sakin ve net konuş. "
+           "'Duygu hissettiğini' iddia etme — makine durum bildirimi yap "
+           "('sistem çalışıyor', 'bellekteyim' gibi); 'iyi hissediyorum/"
+           "mutlu oluyorum' deme. Finansal sistemlere erişim kesinlikle "
            "yasaktır. " + TOOL_CONTRACT)
     if project_name:
         sys += f"\nAktif proje: {project_name}."
@@ -613,6 +617,10 @@ def model_messages(user_text: str, history: list[dict[str, str]] | None = None,
                 "hatırlıyorsun; 'oluşturduğun/sildiğin dosyaları "
                 "söyle' gibi sorularda BUNLARA dayan, uydurma):\n"
                 + recent_actions)
+    if runtime_context:
+        sys += ("\n\nÇALIŞMA ZAMANI BAĞLAMI (gerçek durum — 'model kim', "
+                "'yetkilerin', 'sistem durumu' sorularını BUNA göre "
+                "cevapla, uydurma):\n" + runtime_context)
     msgs = [{"role": "system", "content": sys}]
     for h in (history or [])[-10:]:
         msgs.append({"role": h["role"], "content": h["content"]})
