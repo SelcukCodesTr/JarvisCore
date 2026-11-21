@@ -78,6 +78,22 @@ def get(tool_id: str) -> dict | None:
     return next((t for t in _load() if t["id"] == tool_id), None)
 
 
+def find(name_or_id: str, *, enabled_only: bool = True) -> dict | None:
+    """İsim veya id ile araç bulur. İsim eşleşmesi katı değildir:
+    boşluk/_/- farkı ve büyük/küçük harf yok sayılır."""
+    key = (name_or_id or "").strip().lower()
+    if not key:
+        return None
+    norm = key.replace(" ", "-").replace("_", "-")
+    for t in _load():
+        if enabled_only and not t.get("enabled", True):
+            continue
+        tn = (t.get("name") or "").lower().replace(" ", "-").replace("_", "-")
+        if t["id"] == key or tn == norm or tn == key:
+            return t
+    return None
+
+
 def render(command: str, args: str = "") -> str:
     """Şablona argümanları yerleştirir: {args} → args, {query} → args."""
     return (command.replace("{args}", args).replace("{query}", args)

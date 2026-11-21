@@ -54,6 +54,10 @@ tarihinde hatırlat", "bana X'te bildir", "sabah özet gönder" derse):
   cumhuriyet bayramı, anneler günü, babalar günü.
 - Hafta günleri: 0=Pazartesi … 6=Pazar. "hafta içi" → [0,1,2,3,4].
 Bu araç ONAY İSTER — kullanıcı onaylayınca kurulur; sen sadece önerirsin.
+custom:<ad> — kullanıcı tanımlı özel komut aracı; "args" alanına
+argümanlar gelir, komut policy onayından geçerek çalışır. Yalnızca
+sistem bağlamında listelenen adları kullan; listede olmayan custom
+aracı uydurma.
 Mevcut dosyada küçük değişiklik için write_file yerine edit_file kullan:
 "old" dosyadaki metnin BİREBİR kopyası olmalı (read_file ile doğrula).
 Dosya yolu gerekiyorsa kullanıcının verdiği yolu AYNEN kullan.

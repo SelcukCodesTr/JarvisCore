@@ -194,6 +194,40 @@ class TestModelRouting:
         assert srv._escalation_target(fast) is None
 
 
+class TestCustomToolDispatch:
+    """custom:<ad> → run_command genişlemesi (gerçek entegrasyon)."""
+
+    @pytest.fixture
+    def ct(self, tmp_path, monkeypatch):
+        from jarviscore.core import customtools
+        monkeypatch.setattr(customtools, "STORE",
+                            tmp_path / "custom_tools.json")
+        return customtools
+
+    def test_custom_tool_executes_via_run_command(self, env, ct):
+        ct.add("selam", "echo {args} --custom-ok")
+        out = srv._dispatch_intent(
+            {"tool": "custom:selam", "args": "dunya"})
+        assert "custom-ok" in out["reply"]
+        assert "dunya" in out["reply"]
+
+    def test_custom_tool_missing(self, env, ct):
+        out = srv._dispatch_intent({"tool": "custom:yok-boyle"})
+        assert "bulunamadı" in out["reply"].lower()
+
+    def test_custom_tool_disabled_rejected(self, env, ct):
+        t = ct.add("kapali", "echo x")["tool"]
+        ct.set_enabled(t["id"], False)
+        out = srv._dispatch_intent({"tool": "custom:kapali"})
+        assert "devre dışı" in out["reply"]
+
+    def test_find_normalizes_names(self, env, ct):
+        ct.add("Benim Aracim", "echo hi")
+        assert ct.find("benim-aracim") is not None
+        assert ct.find("BENIM_ARACIM") is not None
+        assert ct.find("yok") is None
+
+
 class TestTemporalRecall:
     def _seed(self, path, entries):
         with open(path, "a", encoding="utf-8") as f:

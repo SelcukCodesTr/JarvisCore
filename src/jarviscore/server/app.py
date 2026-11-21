@@ -1932,6 +1932,30 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
                 "artifacts": [{"type": "video_job",
                                "job_id": res.get("job_id")}]}
 
+    # custom:<ad> — kullanıcı tanımlı komut şablonu → run_command'a
+    # genişletilir; böylece onay/politika/kuyruk akışı aynen çalışır.
+    if tool == "custom" or str(tool).startswith("custom:"):
+        name = (str(tool).split(":", 1)[1] if ":" in str(tool)
+                else str(intent.get("name") or intent.get("tool_name")
+                         or ""))
+        t = customtools.find(name)
+        if not t:
+            # kapalı kayıtları da kontrol et — mesajı netleştir
+            t_off = customtools.find(name, enabled_only=False)
+            if t_off:
+                return {"reply": f"Özel araç '{t_off['name']}' devre dışı.",
+                        "backend": "orchestrator"}
+            return {"reply": f"Özel araç bulunamadı: {name or '?'}. "
+                    "Kullanılabilirleri sormak için 'özel araçlar' de.",
+                    "backend": "orchestrator"}
+        args = str(intent.get("args") or intent.get("content")
+                   or intent.get("query") or intent.get("pattern") or "")
+        cmd = customtools.render(t["command"], args)
+        journal.append("tool", f"Özel araç çağrıldı: {t['name']} → {cmd[:100]}",
+                       data={"tool_id": t["id"], "args": args[:200]})
+        intent = {**intent, "tool": "run_command", "command": cmd}
+        tool = "run_command"
+
     if tool in _TOOL_MAP:
         kw = {k: v for k, v in intent.items() if k in
               ("path", "content", "command", "pattern", "cwd", "url",
@@ -2375,6 +2399,21 @@ def _chat_impl(body: ChatIn, on_delta=None):
     except Exception:
         pers = "kuru"
     rt_lines.append(_RUH.get(pers, _RUH["kuru"]))
+    # Kullanıcının özel komut araçları — modelin çağırabilmesi için
+    # ad + açıklama listele (custom:<ad>, args=argüman).
+    try:
+        cts = [t for t in customtools.list_tools()
+               if t.get("enabled", True)]
+        if cts:
+            items = "; ".join(
+                f"{t['name']}" + (f" ({t['description'][:60]})"
+                                 if t.get("description") else "")
+                for t in cts[:12])
+            rt_lines.append("Özel komut araçların — "
+                            "{\"tool\":\"custom:<ad>\",\"args\":\"<arg>\"} "
+                            "biçiminde çağır:\n" + items)
+    except Exception:
+        pass
     if active is not None:
         rt_lines.insert(0, f"- Aktif model: {active.name} "
                            f"(backend: {active.backend}, "
