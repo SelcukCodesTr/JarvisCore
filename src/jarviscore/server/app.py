@@ -112,6 +112,7 @@ if _embed_path:
     embedder.model_path = str(_embed_path)
 embedder.start()  # arşiv backfill işçisini başlat
 reminders = ReminderStore(DATA / "reminders.json")
+from jarviscore.core import watchfolders as _watchfolders
 _BOOT_TS = time.time()          # bu oturumun başlangıcı (uptime)
 _LOC_CACHE: dict[str, Any] = {"ts": 0.0, "count": 0}
 _TESTS_CACHE: dict[str, Any] = {"ts": 0.0, "stats": {}}
@@ -1008,6 +1009,50 @@ def toggle_reminder(rid: str, enabled: bool = True):
     return {"ok": True}
 
 
+# ---------- sıcak klasörler (watch folders) ----------
+
+class WatchIn(BaseModel):
+    path: str
+    pattern: str = "*"
+    recursive: bool = True
+
+
+@app.get("/api/watch")
+def watch_list():
+    return {"watches": _watchfolders.list_watches()}
+
+
+@app.post("/api/watch")
+def watch_add(body: WatchIn):
+    res = _watchfolders.add(body.path, pattern=body.pattern,
+                            recursive=body.recursive)
+    if not res.get("ok"):
+        raise HTTPException(400, res.get("error", "Eklenemedi"))
+    journal.append("system", f"Watch folder: {body.path}",
+                   data={"watch_id": res["watch"]["id"]})
+    return res
+
+
+@app.delete("/api/watch/{wid}")
+def watch_remove(wid: str):
+    if not _watchfolders.remove(wid):
+        raise HTTPException(404, "İzleme kaydı yok")
+    return {"ok": True}
+
+
+@app.post("/api/watch/{wid}/toggle")
+def watch_toggle(wid: str, enabled: bool = True):
+    if not _watchfolders.set_enabled(wid, enabled):
+        raise HTTPException(404, "İzleme kaydı yok")
+    return {"ok": True}
+
+
+@app.get("/api/watch/scan")
+def watch_scan_now():
+    """Anında tara — scheduler'ı beklemeden yeni dosyaları getir."""
+    return {"events": _watchfolders.scan()}
+
+
 @app.get("/api/notifications")
 def list_notifications(unread: bool = False):
     return {"notifications": reminders.notifications(unread_only=unread),
@@ -1241,11 +1286,28 @@ media.on_job_done = _video_done_hook
 
 
 def _reminder_loop() -> None:
-    """30 sn'de bir vadesi gelen hatırlatıcıları ateşler."""
+    """30 sn'de bir vadesi gelen hatırlatıcıları + sıcak klasörleri tarar."""
     while True:
         try:
             for rem in reminders.due():
                 _fire_reminder(rem)
+        except Exception:
+            pass
+        try:
+            for ev in _watchfolders.scan():
+                names = ", ".join(Path(f["path"]).name
+                                  for f in ev["files"][:5])
+                more = f" +{ev['count'] - 5} daha" \
+                    if ev["count"] > 5 else ""
+                reminders.notify(
+                    "📁 Sıcak klasör",
+                    f"{ev['path']} içinde {ev['count']} değişiklik: "
+                    f"{names}{more}", kind="watch")
+                journal.append("system",
+                               f"Watch folder: {ev['count']} dosya — "
+                               f"{ev['path']}",
+                               data={"watch_id": ev["watch_id"],
+                                     "count": ev["count"]})
         except Exception:
             pass
         time.sleep(30)
