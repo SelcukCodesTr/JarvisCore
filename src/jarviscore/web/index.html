@@ -1736,9 +1736,18 @@ async function drawGpuHist() {
     ctx.beginPath(); ctx.moveTo(0, ty); ctx.lineTo(w, ty); ctx.stroke();
     ctx.setLineDash([]);
     const last = hist[hist.length - 1];
+    const avg = Math.round(util.reduce((a, b) => a + b, 0) / util.length);
+    const peak = Math.max(...util);
+    const temps = hist.map(p => p.temp_c).filter(t => t != null);
+    const avgT = temps.length
+      ? Math.round(temps.reduce((a, b) => a + b, 0) / temps.length) : null;
     $("#dur-gpu-n").innerHTML =
       ` son: %${last.util} · ${last.temp_c ?? "?"}°C · ` +
       `${g.busy ? '<span style="color:#e06c75">⏸ meşgul</span>' : "boşta"}` +
+      ` · ort %${avg} / zirve %${peak}` +
+      (avgT ? ` · ort ${avgT}°C` : "") +
+      (g.external_gpu?.length
+        ? ` · <span style="color:#e0a050">${g.external_gpu.length} dış GPU prosesi</span>` : "") +
       (busyN ? ` · <span style="color:#e0a050">${busyN} örnek eşik üstü</span>` : "");
   } catch (e) {}
 }
