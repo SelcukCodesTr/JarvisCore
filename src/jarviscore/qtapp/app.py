@@ -79,8 +79,13 @@ def main() -> None:
     QLocalServer.removeServer("JarvisCore-singleton")  # bayat soket kalırsa
     server.listen("JarvisCore-singleton")
 
+    tray_only = "--tray" in sys.argv or "--minimized" in sys.argv
     win = MainWindow()
-    win.show()
+    if tray_only:
+        # pencere hiç gösterilmez — yalnızca tepsi simgesi çalışır
+        win.hide()
+    else:
+        win.show()
 
     _install_global_hotkey(win)
     sys.exit(app.exec())

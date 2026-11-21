@@ -1213,6 +1213,95 @@ def snaps_remove(sid: str):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------------------
+# data/ yedekleme — zip export + güvenli import (üzerine yazmaz)
+# ---------------------------------------------------------------------------
+
+_BACKUP_DIR = DATA / "backups"
+_BACKUP_SKIP = {"backups", "__pycache__", ".git"}
+
+
+def _backup_zip(target: Path) -> dict:
+    import zipfile
+    _BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    n = 0
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in DATA.rglob("*"):
+            if not f.is_file():
+                continue
+            rel = f.relative_to(DATA)
+            if rel.parts and (rel.parts[0] in _BACKUP_SKIP
+                              or rel.parts[0].startswith("_restore")):
+                continue
+            z.write(f, rel.as_posix())
+            n += 1
+    return {"ok": True, "file": target.name, "files": n,
+            "size_mb": round(target.stat().st_size / 1e6, 2)}
+
+
+@app.post("/api/backup")
+def backup_create():
+    """data/ klasörünün tamamını zip olarak yedekler."""
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    target = _BACKUP_DIR / f"jarviscore-{ts}.zip"
+    res = _backup_zip(target)
+    journal.append("system", f"Yedek alındı: {res['file']}",
+                   data={"files": res["files"]})
+    return res
+
+
+@app.get("/api/backups")
+def backups_list():
+    _BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    items = [{"name": f.name,
+              "size_mb": round(f.stat().st_size / 1e6, 2),
+              "created": f.stat().st_mtime}
+             for f in sorted(_BACKUP_DIR.glob("*.zip"),
+                             key=lambda x: x.stat().st_mtime,
+                             reverse=True)]
+    return {"backups": items}
+
+
+@app.get("/api/backups/{name}/download")
+def backup_download(name: str):
+    from fastapi.responses import FileResponse
+    safe = Path(name).name
+    f = _BACKUP_DIR / safe
+    if not f.is_file() or f.suffix != ".zip":
+        raise HTTPException(404, "Yedek yok")
+    return FileResponse(f, filename=safe,
+                        media_type="application/zip")
+
+
+@app.post("/api/backups/{name}/restore")
+def backup_restore(name: str):
+    """Yedeği data/_restore_<ts>/ altına açar — mevcut veriye DOKUNMAZ.
+
+    Kullanıcı dosyaları karşılaştırıp elle taşır; yanlışlıkla üzerine
+    yazma riski yok."""
+    import zipfile
+    safe = Path(name).name
+    f = _BACKUP_DIR / safe
+    if not f.is_file() or f.suffix != ".zip":
+        raise HTTPException(404, "Yedek yok")
+    dest = DATA / f"_restore_{int(time.time())}"
+    dest.mkdir(parents=True, exist_ok=False)
+    n = 0
+    with zipfile.ZipFile(f) as z:
+        for info in z.infolist():
+            # path traversal koruması
+            rel = Path(info.filename)
+            if rel.is_absolute() or ".." in rel.parts:
+                continue
+            z.extract(info, dest)
+            n += 1
+    journal.append("system", f"Yedek geri yükleme klasörü: {dest.name}",
+                   data={"backup": safe, "files": n})
+    return {"ok": True, "restored_to": str(dest), "files": n,
+            "note": "Mevcut data/ üzerine yazılmadı — dosyaları elle "
+                    "karşılaştırıp taşıyın."}
+
+
 @app.get("/api/events")
 def events_stream():
     """SSE olay akışı — veri değişince istemciye anında haber verir.
