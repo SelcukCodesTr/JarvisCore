@@ -45,6 +45,7 @@ from jarviscore.core import tooldiscovery                            # noqa: E40
 from jarviscore.core.scaffold import scaffold_project, starter_tasks  # noqa: E402
 from jarviscore.core.settings import SCHEMA, SettingsStore         # noqa: E402
 from jarviscore.core.tools import ToolLayer                        # noqa: E402
+from jarviscore.core import tools as _tools_mod                    # noqa: E402
 from jarviscore.core.workspace import WorkspaceRegistry          # noqa: E402
 from jarviscore.policy.engine import PolicyEngine                # noqa: E402
 from jarviscore.policy.model import (                            # noqa: E402
@@ -422,6 +423,29 @@ def _model_fit_warning(rec) -> str | None:
     return None
 
 
+def _kv_args() -> list[str]:
+    """KV cache quantization argümanları (ayar: models.kv_cache_quant)."""
+    q = str(settings.get("models", "kv_cache_quant", "f16"))
+    if q in ("q8_0", "q4_0", "q4_1", "iq4_nl"):
+        return ["--cache-type-k", q, "--cache-type-v", q]
+    return []
+
+
+def _ctx_fit_warning(rec, ctx_size: int) -> str | None:
+    """Bağlam boyutu KV cache'i boş RAM'e sığmıyorsa uyarı metni."""
+    try:
+        kv = LlamaCppServer._gguf_kv_bytes(str(rec.path), ctx_size)
+    except Exception:
+        return None
+    free = LlamaCppServer._free_ram_mb()
+    if free and kv / 1e6 > free * 0.9:
+        return (f"ctx={ctx_size} için tahmini KV ~{kv / 1e9:.1f} GB — "
+                f"boş RAM {free / 1024:.1f} GB; büyük ihtimalle yetmez. "
+                f"Daha düşük ctx seçin veya KV quantization "
+                f"(q8_0) açın.")
+    return None
+
+
 def _switch_model(query: str) -> dict:
     """Modeli aktif seçer: etkinleştirir + active_model.json'a yazar."""
     query = (query or "").strip()
@@ -733,6 +757,7 @@ def _apply_settings(group: str, applied: dict) -> list[str]:
                           ("video_frames", "video_steps", "video_height",
                            "video_width", "video_guidance")}
         media.vram_min_mb = int(mv.get("vram_min_mb", 9216))
+        media.ram_min_mb = int(mv.get("ram_min_mb", 12288))
     elif group == "policy":
         if "mode" in applied:
             try:
@@ -1246,6 +1271,50 @@ def tool_call(body: ToolCallIn):
 # ---------- sohbet ----------
 
 _pending_tools: list[dict] = []   # onay bekleyen araç çağrıları (kuyruk)
+_PENDING_FILE = DATA / "pending_approvals.json"
+_PENDING_TTL_S = 30 * 60          # 30 dk sonra bekleyen onaylar düşer
+
+
+def _pending_load() -> None:
+    """Restart'ta kaybolmasın diye bekleyen onayları diskten yükle."""
+    global _pending_tools
+    try:
+        raw = json.loads(_PENDING_FILE.read_text(encoding="utf-8"))
+        if isinstance(raw, list):
+            _pending_tools = [p for p in raw
+                              if isinstance(p, dict)
+                              and time.time() - float(
+                                  p.get("_ts", 0)) < _PENDING_TTL_S]
+    except (OSError, ValueError):
+        pass
+
+
+def _pending_save() -> None:
+    try:
+        _PENDING_FILE.write_text(
+            json.dumps(_pending_tools, ensure_ascii=False, indent=1),
+            encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _pending_prune() -> int:
+    """Süresi dolmuş onayları düşür; düşen sayısını döndür."""
+    global _pending_tools
+    now = time.time()
+    keep = [p for p in _pending_tools
+            if now - float(p.get("_ts", now)) < _PENDING_TTL_S]
+    n = len(_pending_tools) - len(keep)
+    if n:
+        _pending_tools = keep
+        _pending_save()
+    return n
+
+
+_pending_load()
+_DEFAULT_CONV_ID: dict[str, str] = {}  # project_id → varsayılan
+                                       # konuşma id'si (id'siz mesajlar
+                                       # proje/proje'siz tek sohbette)
 
 
 _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
@@ -1305,10 +1374,12 @@ def _split_first_arg(s: str) -> tuple[str, str]:
 def _approve_pending() -> str:
     """Kuyruktaki tüm bekleyen işlemleri onaylar; özet metin döner."""
     global _pending_tools
+    _pending_prune()
     if not _pending_tools:
         return "Onay bekleyen bir işlem yok. `/yardim` ile komutlara bakabilirsiniz."
     pending = list(_pending_tools)
     _pending_tools = []
+    _pending_save()
     lines = []
     for kw in pending:
         if kw.get("kind") == "reminder":
@@ -1332,16 +1403,19 @@ def _approve_pending() -> str:
 
 def _reject_pending() -> str:
     global _pending_tools
+    _pending_prune()
     if not _pending_tools:
         return "Reddedilecek bekleyen işlem yok."
     n = len(_pending_tools)
     _pending_tools = []
+    _pending_save()
     return (f"{n} bekleyen işlem reddedildi." if n > 1
             else "İşlem reddedildi.")
 
 
 def _pending_summary() -> list[dict]:
     """UI onay butonları için bekleyen işlemlerin özeti."""
+    _pending_prune()
     out = []
     for kw in _pending_tools:
         if kw.get("kind") == "reminder":
@@ -1380,6 +1454,8 @@ def _tool_reply(msg: str):
         if data.get("pending_approval"):
             _pending_tools.append({k: v for k, v in kw.items()
                                    if v is not None})
+            _pending_tools[-1]["_ts"] = time.time()
+            _pending_save()
         return {"reply": _format_tool_result(result), "backend": "arac",
                 "tool": result.to_dict()}
 
@@ -1790,7 +1866,9 @@ def _schedule_reminder_intent(intent: dict):
     reminders.remove(probe["id"])
     when = nf.strftime("%d.%m.%Y %H:%M") if nf else "(hesaplanamadı)"
 
-    _pending_tools.append({"kind": "reminder", "spec": spec})
+    _pending_tools.append({"kind": "reminder", "spec": spec,
+                           "_ts": time.time()})
+    _pending_save()
     return {"reply": (f"⏰ Otomasyon önerisi — onayınızı bekliyor:\n"
                       f"• Metin: {text[:120]}\n"
                       f"• Tür: {typ} · Saat: {hm}\n"
@@ -2057,7 +2135,9 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
         if result.data.get("pending_approval"):
             _pending_tools.append({k: v for k, v in kw.items()
                                    if v is not None})
+            _pending_tools[-1]["_ts"] = time.time()
             _pending_tools[-1]["tool"] = tool
+            _pending_save()
             reply_txt += (f"\n_(bekleyen onay sayısı: {len(_pending_tools)} — "
                           "`/onay` hepsini onaylar)_")
         reply = {"reply": reply_txt,
@@ -2248,6 +2328,28 @@ def _compress_history(history: list[dict[str, str]],
     return recent, summary[:summary_len]
 
 
+def _resolve_conv_id(body) -> str | None:
+    """İstek için kullanılacak conversation id'sini döner.
+
+    - Geçerli id verilmişse onu döner.
+    - Yoksa varsayılan konuşmayı döner (yoksa oluşturur) — id'siz
+      sohbet mesajları tek konuşmada toplanır, her mesaj ayrı
+      konuşma açmaz.
+    """
+    global _DEFAULT_CONV_ID
+    if body.conversation_id and conversations.get(body.conversation_id):
+        return body.conversation_id
+    # Proje başına (ve projesiz için) tek varsayılan konuşma — her
+    # mesaj ayrı konuşma açmasın, projeler birbirine karışmasın.
+    key = body.project_id or ""
+    cached = _DEFAULT_CONV_ID.get(key)
+    if cached and conversations.get(cached):
+        return cached
+    c = conversations.create(project_id=body.project_id)
+    _DEFAULT_CONV_ID[key] = c["id"]
+    return c["id"]
+
+
 def _chat_impl(body: ChatIn, on_delta=None):
     """Sohbet akışı: model sunucusu çalışıyorsa ona iletir, değilse
     politika-farkında kural tabanlı yanıt verir.
@@ -2255,11 +2357,15 @@ def _chat_impl(body: ChatIn, on_delta=None):
     on_delta verilirse model içerik deltaları çağrı anında iletilir
     (SSE akışı için)."""
     t0 = time.perf_counter()
+    req_mode = None
     if body.mode:
         try:
-            engine.set_mode(_mode_enum(body.mode))
+            req_mode = _mode_enum(body.mode)
         except ValueError:
             raise HTTPException(400, f"Geçersiz mod: {body.mode}")
+    # Not: REQUEST_MODE contextvar'ı endpoint sarmalayıcılarında
+    # set/reset edilir (chat/chat_stream) — burada yalnızca etkin
+    # mod değeri hesaplanır.
 
     project_ctx = ""
     if body.project_id:
@@ -2384,9 +2490,12 @@ def _chat_impl(body: ChatIn, on_delta=None):
         if notes:
             mem_ctx = "\n".join(f"- {n}" for n in notes)
     else:
-        # Sohbet oturumu varsa onun geçmişi, yoksa genel oturum dosyası
-        if body.conversation_id and conversations.get(body.conversation_id):
-            history = conversations.history(body.conversation_id)
+        # Sohbet oturumu varsa onun geçmişi; yoksa varsayılan konuşmanın
+        # (id'siz mesajlar tek sohbette toplanır — aksi halde her mesaj
+        # ayrı konuşma açar ve model bağlamı kopar).
+        conv_id = _resolve_conv_id(body)
+        if conv_id:
+            history = conversations.history(conv_id)
         else:
             history = _load_session_history()
         # Kademeli bağlam yönetimi: %80 → hafif özet, %95 → agresif rebuild
@@ -2598,6 +2707,9 @@ def _chat_impl(body: ChatIn, on_delta=None):
                 if on_delta is not None:
                     parts = []
                     for ch in llm.chat_stream(msgs):
+                        if ch.startswith("\x00THINK\x00"):
+                            _llm_meta["reasoning"] += ch[8:]
+                            continue
                         parts.append(ch)
                         on_delta(ch)
                     return "".join(parts)
@@ -2621,7 +2733,8 @@ def _chat_impl(body: ChatIn, on_delta=None):
                     n_gpu_layers=int(settings.get("models",
                                                  "n_gpu_layers", -1)),
                     ctx_size=int(settings.get("models", "ctx_size", 8192)),
-                    extra_args=_vision_args(model_rec.path))
+                    extra_args=(_kv_args()
+                                + _vision_args(model_rec.path)))
             finally:
                 _activity_done("model")
             load_ms = int((time.perf_counter() - t_ens) * 1000)
@@ -2720,22 +2833,8 @@ def _chat_impl(body: ChatIn, on_delta=None):
     journal.append("chat", body.message[:200],
                    data={"project_id": body.project_id, "reply_len": len(reply),
                          "backend": used})
-    if body.project_id:
-        memory.remember(body.project_id, "note",
-                        f"Kullanıcı: {body.message}\nJarvisCore: {reply[:500]}",
-                        source="chat")
-    else:
-        sources = collected_sources[:12]
-        if body.conversation_id and conversations.get(body.conversation_id):
-            conversations.append(body.conversation_id, "user", body.message)
-            conversations.append(body.conversation_id, "assistant",
-                                  reply[:2000],
-                                  meta={"sources": sources} if sources else None)
-        else:
-            hist = _load_session_history()
-            hist.append({"role": "user", "content": body.message})
-            hist.append({"role": "assistant", "content": reply[:2000]})
-            _save_session_history(hist)
+    # Kalıcılık endpoint sarmalayıcılarında yapılır (_persist_chat) —
+    # deterministik erken dönüşler de aynı şekilde arşive düşsün.
     # Öğrenme: bu turdan persona'ya kaydet (deterministik, model çağrısız)
     try:
         persona.learn_from_exchange(
@@ -2747,9 +2846,10 @@ def _chat_impl(body: ChatIn, on_delta=None):
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
     ctx_used = _est_tokens(messages)
     ctx_limit = int(settings.get("models", "ctx_size", 8192))
+    eff_mode = req_mode.value if req_mode else engine.mode.value
     return {"reply": reply, "llm": llm.status()["reachable"]
             or used.startswith(("llama.cpp", "ollama")),
-            "mode": engine.mode.value, "backend": used,
+            "mode": eff_mode, "backend": used,
             "model": active.name if active else None,
             "routed_from": routed_from,
             "elapsed_ms": elapsed_ms,
@@ -2759,9 +2859,51 @@ def _chat_impl(body: ChatIn, on_delta=None):
             "load_ms": t_load_ms}
 
 
+def _req_mode_token(body: ChatIn):
+    """body.mode → REQUEST_MODE contextvar token'ı (yoksa None).
+
+    İstek-bazlı yetki modu: global motor modu değişmez; yalnızca bu
+    isteğin araç kapıları override'ı görür.finally'de reset şart.
+    """
+    if not body.mode:
+        return None
+    try:
+        m = _mode_enum(body.mode)
+    except ValueError:
+        raise HTTPException(400, f"Geçersiz mod: {body.mode}")
+    return _tools_mod.REQUEST_MODE.set(m)
+
+
+def _persist_chat(body: ChatIn, res: dict) -> dict:
+    """Her sohbet turunu (model veya deterministik) konuşma arşivine,
+    FTS'e ve proje hafızasına yazar; conversation_id'yi sonuca ekler."""
+    try:
+        conv_id = res.get("conversation_id") or _resolve_conv_id(body)
+        res["conversation_id"] = conv_id
+        conversations.append(conv_id, "user", body.message)
+        srcs = (res.get("sources") or [])[:12]
+        conversations.append(
+            conv_id, "assistant", (res.get("reply") or "")[:2000],
+            meta={"sources": srcs} if srcs else None)
+        if body.project_id:
+            memory.remember(
+                body.project_id, "note",
+                f"Kullanıcı: {body.message}\n"
+                f"JarvisCore: {(res.get('reply') or '')[:500]}",
+                source="chat")
+    except Exception:
+        pass
+    return res
+
+
 @app.post("/api/chat")
 def chat(body: ChatIn):
-    return _chat_impl(body)
+    tok = _req_mode_token(body)
+    try:
+        return _persist_chat(body, _chat_impl(body))
+    finally:
+        if tok is not None:
+            _tools_mod.REQUEST_MODE.reset(tok)
 
 
 @app.post("/api/chat/stream")
@@ -2780,13 +2922,18 @@ def chat_stream(body: ChatIn):
     emit({"start": True})
 
     def worker():
+        tok = _req_mode_token(body)
         try:
             res = _chat_impl(body, on_delta=lambda c: emit({"delta": c}))
-            emit({"done": True, "payload": res})
+            emit({"done": True,
+                  "payload": _persist_chat(body, res)})
         except Exception as e:  # noqa: BLE001 — akış sınırı: hatayı yanıta çevir
             emit({"done": True, "payload": {
                 "reply": f"Sunucu hatası: {e}", "llm": False,
                 "mode": engine.mode.value, "backend": "hata"}})
+        finally:
+            if tok is not None:
+                _tools_mod.REQUEST_MODE.reset(tok)
 
     threading.Thread(target=worker, daemon=True).start()
 
@@ -3284,6 +3431,13 @@ def tasks_enqueue(body: dict):
     kind = body.get("kind")
     if not kind:
         raise HTTPException(400, "kind gerekli")
+    # Genel türler şu an tüketicisiz — 'queued' kalır ve asla çalışmaz.
+    # Yalnızca video (kendi worker'ı var) ve kayıt amaçlı türlere izin.
+    if kind not in ("video", "note"):
+        raise HTTPException(
+            400, f"Desteklenmeyen görev türü: {kind}. "
+                 "Şu an yalnızca 'video' arka planda çalışır; "
+                 "diğer türler kuyruğa alınıp asla tüketilmezdi.")
     task = task_queue.enqueue(kind, body.get("payload") or {},
                               priority=int(body.get("priority", 5)),
                               depends_on=body.get("depends_on"))
@@ -3554,13 +3708,18 @@ def start_model(body: ModelStartIn):
         raise HTTPException(400, fit_warn)
     result = llm.ensure_model(rec.path, n_gpu_layers=body.n_gpu_layers,
                               ctx_size=body.ctx_size,
-                              extra_args=_vision_args(rec.path))
+                              extra_args=(_kv_args()
+                                          + _vision_args(rec.path)))
+    ctx_warn = _ctx_fit_warning(rec, body.ctx_size)
     journal.append("model", f"Model başlatma: {rec.name}",
                    data={"ok": result.get("ok"), "error": result.get("error")})
     if not result.get("ok"):
         raise HTTPException(500, result.get("error", "Başlatılamadı"))
-    return {"ok": True, "backend": "llama.cpp", "model": rec.name,
-            "loaded_model": rec.path, "status": result.get("status")}
+    out = {"ok": True, "backend": "llama.cpp", "model": rec.name,
+           "loaded_model": rec.path, "status": result.get("status")}
+    if ctx_warn:
+        out["warning"] = ctx_warn
+    return out
 
 
 @app.post("/api/models/stop")

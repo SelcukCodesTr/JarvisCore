@@ -156,6 +156,22 @@ def cmd_video(args) -> int:
         # Eski diffusers: callback desteklemiyorsa adsız çalıştır
         result = pipe(**pipe_kwargs)
     export_to_video(result.frames[0], str(out), fps=24)
+    # İstenen çözünürlük modelin pratik altındaysa ffmpeg ile küçült
+    if getattr(args, "scale_to", None):
+        try:
+            import imageio_ffmpeg
+            import subprocess as _sp
+            target_h = int(args.scale_to)
+            # en-boy oranını koru: 480x832 → h=target için w=target*832/480
+            tw = max(2, int(round(target_h * 832 / 480 / 2) * 2))
+            tmp = out.with_suffix(".tmp.mp4")
+            _sp.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-i", str(out),
+                     "-vf", f"scale={tw}:{target_h}", "-c:v", "libx264",
+                     "-crf", "23", "-pix_fmt", "yuv420p", str(tmp)],
+                    check=True, capture_output=True, timeout=300)
+            tmp.replace(out)
+        except Exception as e:  # noqa: BLE001 — küçültme başarısızsa orijinali bırak
+            print(f"[media_cli] scale-to atlandı: {e}", file=sys.stderr)
     return _emit(ok=True, path=str(out), bytes=out.stat().st_size,
                  prompt=prompt)
 
@@ -194,6 +210,8 @@ def main() -> int:
     p.add_argument("--height", type=int, default=480)
     p.add_argument("--width", type=int, default=832)
     p.add_argument("--guidance", type=float, default=5.0)
+    p.add_argument("--scale-to", type=int, default=None,
+                   help="hedef yükseklik (px) — altındaysa ffmpeg ile küçült")
     p.set_defaults(fn=cmd_video)
 
     p = sub.add_parser("status"); p.set_defaults(fn=cmd_status)

@@ -8,6 +8,7 @@ Onay gerektiren eylemler `approved=False` ile çağrıldığında çalıştırı
 
 from __future__ import annotations
 
+import contextvars
 import difflib
 import os
 import re
@@ -15,7 +16,7 @@ import shutil
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -127,6 +128,12 @@ def _apply_hunks(file_lines: list[str], hunks: list[dict]) -> tuple[list[str] | 
     return lines, ""
 
 
+# İstek-bazlı yetki modu — /api/chat body'sindeki mode global motoru
+# değiştirmesin; yalnızca bu isteğin araç kapıları onu görsün.
+REQUEST_MODE: contextvars.ContextVar = contextvars.ContextVar(
+    "jarvis_request_mode", default=None)
+
+
 class ToolLayer:
     """Politika-kapılı dosya/sistem araçları."""
 
@@ -151,6 +158,9 @@ class ToolLayer:
     # -- iç yardımcılar --------------------------------------------------------
 
     def _gate(self, action: Action) -> tuple[Decision, ToolResult | None]:
+        # İstek-bazlı mod override'ı — Action frozen; kopya üzerinde uygula
+        if action.mode_override is None and REQUEST_MODE.get() is not None:
+            action = replace(action, mode_override=REQUEST_MODE.get())
         d = self.engine.evaluate(action)
         self.journal.append("policy_decision", action.describe(), data={
             "tool": action.type.value,

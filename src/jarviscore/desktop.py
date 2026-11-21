@@ -8,6 +8,7 @@ port zaten doluysa (ör. baslat.bat çalışıyorsa) mevcut sunucuya bağlanır.
 
 from __future__ import annotations
 
+import os
 import socket
 import sys
 import threading
@@ -47,6 +48,10 @@ def _serve() -> None:
 
 
 def main() -> None:
+    # Yeniden başlatma yardımcısı bunu görüp masaüstü penceresini
+    # geri açar; tarayıcı başlatmalarında (baslat.bat/uvicorn) pencere
+    # açılmaz — yalnızca sunucu yeniden başlar.
+    os.environ["JARVIS_SURFACE"] = "desktop"
     started_here = False
     if not _port_open(HOST, PORT):
         t = threading.Thread(target=_serve, daemon=True)

@@ -50,8 +50,18 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
         "ctx_size": SettingSpec(
             "ctx_size", type_="int", default=8192,
             label="Bağlam boyutu (token)",
-            help_text="Modelin hatırlayacağı azami konuşma uzunluğu.",
+            help_text="Modelin hatırlayacağı azami konuşma uzunluğu. "
+                      "Büyük değerler KV cache için çok RAM ister — "
+                      "64K bu donanımda pratik değil; 32K üstünde "
+                      "KV quantization önerilir.",
             options=[4096, 8192, 16384, 32768, 65536]),
+        "kv_cache_quant": SettingSpec(
+            "kv_cache_quant", type_="str", default="f16",
+            label="KV cache quantization",
+            help_text="f16 = tam hassasiyet; q8_0/q4_0 = KV cache'i "
+                      "sıkıştırır, büyük bağlamda RAM tasarrufu sağlar "
+                      "(hafif kalite kaybı olabilir).",
+            options=["f16", "q8_0", "q4_0"], restart=True),
         "n_gpu_layers": SettingSpec(
             "n_gpu_layers", type_="int", default=-1,
             label="GPU katman sayısı",
@@ -120,6 +130,12 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             label="Min. boş VRAM",
             help_text="Bunun altındaysa video üretimi başlatılmaz.",
             options=[4096, 6144, 9216, 12288]),
+        "ram_min_mb": SettingSpec(
+            "ram_min_mb", type_="int", default=12288,
+            label="Min. boş RAM (medya)",
+            help_text="Wan2.2 CPU offload ile ~10-12GB RAM yer; "
+                      "bunun altındaysa video başlatılmaz.",
+            options=[8192, 10240, 12288, 16384]),
     },
     "policy": {
         "mode": SettingSpec(

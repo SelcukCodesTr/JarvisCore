@@ -13,6 +13,7 @@ Video üretimi uzun sürdüğü için arka plan işçisiyle yürütülür;
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import threading
 import time
@@ -41,7 +42,7 @@ class MediaService:
         # Ayarlardan gelen varsayılanlar (app.py _apply_settings doldurur)
         self.defaults: dict[str, Any] = {}
         self.vram_min_mb: int = 9 * 1024
-        self.ram_min_mb: int = 8 * 1024
+        self.ram_min_mb: int = 12 * 1024
         self._jobs: dict[str, dict[str, Any]] = {}
         self._jobs_lock = threading.Lock()
         self._procs: dict[str, subprocess.Popen] = {}
@@ -143,16 +144,87 @@ class MediaService:
         except Exception:
             return None
 
+    # Kullanıcının prompt içine yazdığı süre/çözünürlük talimatları —
+    # "5 saniye 144p kedi" gibi istekler parametreye çevrilir, meta
+    # kelimeler model prompt'undan temizlenir.
+    _SEC_RE = re.compile(
+        r"(\d+)\s*(?:saniye|sn|second|sec|s)\b", re.IGNORECASE)
+    _RES_RE = re.compile(r"(\d{3,4})\s*p\b", re.IGNORECASE)
+    # Wan2.2 TI2V-5B pratik çözünürlükleri (width x height)
+    _RES_PRESETS = {144: (480, 832), 240: (480, 832), 360: (480, 832),
+                    480: (480, 832), 720: (720, 1280)}
+    # Prompt'tan atılacak üretim/meta kelimeleri (görsel tarif kalır)
+    _META_RE = re.compile(
+        r"(?i)\b(video|videosu|videolar|oluştur\w*|olustur\w*|üret\w*|"
+        r"uret\w*|yap\w*|hazırla\w*|hazirla\w*|çek\w*|ce\w*k|"
+        r"saniye|sn\.?|second|sec|kaliteli?|çözünürlük|cozunurluk|"
+        r"düşük|dusuk|yüksek|yuksek|gif|mp4|klip|film|kısa|kisa|"
+        r"bir|ve|ile|için|icin|bana|lutfen|lütfen|the)\b")
+
+    @classmethod
+    def _parse_video_request(cls, prompt: str) -> dict[str, Any]:
+        """Prompt'taki süre/çözünürlük talimatlarını ayıklar.
+
+        Dönüş: {"prompt": temiz_prompt, "seconds": float|None,
+                "frames": int|None, "target_h": int|None,
+                "width": int|None, "height": int|None}
+        frames: 24fps × saniye, Wan2.2 TI2V pratik aralığı 17–121.
+        target_h < 480 ise üretim standart boyutta yapılıp ffmpeg ile
+        küçültülür (model minimum pratik çözünürlüğün altına inemez).
+        """
+        out: dict[str, Any] = {"prompt": prompt}
+        m = cls._SEC_RE.search(prompt)
+        if m:
+            try:
+                sec = float(m.group(1))
+                if 0.5 <= sec <= 30:
+                    out["seconds"] = sec
+                    out["frames"] = max(17, min(121, round(sec * 24)))
+            except ValueError:
+                pass
+        m = cls._RES_RE.search(prompt)
+        if m:
+            h = int(m.group(1))
+            if h in cls._RES_PRESETS or 144 <= h <= 1080:
+                out["target_h"] = h
+                w, hh = cls._RES_PRESETS.get(h, (None, None))
+                if w:
+                    out["width"], out["height"] = w, hh
+        # Meta kelimeleri temizle — model yalnızca görsel tarifi görsün.
+        # Sıra önemli: süre/çözünürlük kalıpları ÖNCE silinir (rakam+
+        # birim birlikte gider), sonra genel meta kelimeler.
+        cleaned = cls._SEC_RE.sub(" ", prompt)
+        cleaned = cls._RES_RE.sub(" ", cleaned)
+        cleaned = cls._META_RE.sub(" ", cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.-")
+        if cleaned:
+            out["prompt"] = cleaned
+        return out
+
     def generate_video(self, prompt: str, *, out_path: str | None = None,
                        frames: int | None = None, steps: int | None = None,
                        height: int | None = None, width: int | None = None,
                        guidance: float | None = None) -> dict[str, Any]:
         """Video üretimini arka planda başlatır; job_id döner."""
         d = self.defaults
-        frames = frames or int(d.get("video_frames", 49))
+        # Prompt'taki "5 saniye 144p" gibi talimatları parametreye çevir
+        parsed = self._parse_video_request(prompt)
+        prompt = parsed["prompt"]
+        frames = frames or parsed.get("frames") or int(d.get("video_frames", 49))
+        target_h = parsed.get("target_h")
         steps = steps or int(d.get("video_steps", 30))
+        # Çözünürlük: hedef >=480 ise doğrudan üretim boyutu; <480 ise
+        # standart üretip ffmpeg ile küçült (--scale-to)
+        if height is None and width is None and parsed.get("height"):
+            height, width = parsed["height"], parsed["width"]
+        elif height is None and parsed.get("target_h", 9999) >= 480 \
+                and parsed.get("height"):
+            height, width = parsed["height"], parsed["width"]
         height = height or int(d.get("video_height", 480))
         width = width or int(d.get("video_width", 832))
+        scale_to = (parsed.get("target_h")
+                    if parsed.get("target_h") and parsed["target_h"] < 480
+                    else None)
         guidance = guidance if guidance is not None \
             else float(d.get("video_guidance", 5.0))
         free = self._free_vram_mb()
@@ -175,6 +247,8 @@ class MediaService:
                 "--frames", str(frames), "--steps", str(steps),
                 "--height", str(height), "--width", str(width),
                 "--guidance", str(guidance)]
+        if scale_to:
+            args += ["--scale-to", str(scale_to)]
         # Kalıcı kuyruk: restart'ta iş kaydı 'interrupted' olur, argümanlar
         # saklı kalır — yeniden başlatma endpoint'i işi tekrar koşturabilir.
         task_id = None

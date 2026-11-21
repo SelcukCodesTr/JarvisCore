@@ -3145,6 +3145,11 @@ async function send() {
       const replyText = r.reply || "(boş yanıt)";
       const bot = addMsg("", "bot");
       bot.dataset.full = replyText;
+      // Backend id'siz sohbette konuşma id'si döner — benimsiyoruz
+      if (r.conversation_id && !activeConvId) {
+        activeConvId = r.conversation_id;
+        renderSohbetler?.();
+      }
       typewrite(bot, replyText, () => botExtras(bot, r, replyText));
     }
   } catch (e) {

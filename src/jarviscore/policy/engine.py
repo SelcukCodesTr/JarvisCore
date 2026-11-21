@@ -12,6 +12,8 @@ Kurallar docs/02, docs/14 ve docs/16'dan türetilmiştir:
 
 from __future__ import annotations
 
+import re
+
 from .finance import finance_hit
 from .locations import classify_location
 from .model import (
@@ -57,6 +59,71 @@ _ABSOLUTE_DENY: dict[LocationClass, frozenset[ActionType]] = {
         ActionType.RUN_COMMAND, ActionType.INSTALL,
     }),
 }
+
+# Komut-içeriği tehlike desenleri — yol/konum sınıfı komutu
+# risklendiremediği için RUN_COMMAND'da ayrıca denetlenir.
+# Her desen: (regex, risk, kural_adı). Eşleşen komut en az "onay"
+# seviyesine çıkar; KRİTİK desenler her modda onay ister.
+_DANGER_PATTERNS: tuple[tuple[re.Pattern, RiskLevel, str], ...] = tuple(
+    (re.compile(p, re.IGNORECASE), r, n) for p, r, n in [
+        # Mutlak yıkıcı — disk/bölüm/önyükleme hasarı
+        (r"\bformat\b[^\n]*\b[a-z]:", RiskLevel.CRITICAL, "danger:format"),
+        (r"\bdiskpart\b", RiskLevel.CRITICAL, "danger:diskpart"),
+        (r"\bbcdedit\b", RiskLevel.CRITICAL, "danger:bcdedit"),
+        (r"\bbootrec\b", RiskLevel.CRITICAL, "danger:bootrec"),
+        # Sistem kapatma/yeniden başlatma
+        (r"\bshutdown\b", RiskLevel.CRITICAL, "danger:shutdown"),
+        (r"\brestart-computer\b", RiskLevel.CRITICAL,
+         "danger:restart-computer"),
+        (r"\bstop-computer\b", RiskLevel.CRITICAL, "danger:stop-computer"),
+        # Kayıt defteri / kullanıcı-hesap yönetimi
+        (r"\breg\s+(delete|add|import)\b", RiskLevel.HIGH,
+         "danger:reg-write"),
+        (r"\bnet\s+(user|localgroup|share|stop|start)\b", RiskLevel.HIGH,
+         "danger:net-mgmt"),
+        (r"\bnetsh\b", RiskLevel.HIGH, "danger:netsh"),
+        (r"\bsc\s+(delete|create|config|stop|start)\b", RiskLevel.HIGH,
+         "danger:sc-mgmt"),
+        # Yetki yükseltme / servis kaçamağı
+        (r"\b(runas|sudo|gsudo| Start-Process\b[^\n]*-Verb\s+RunAs)",
+         RiskLevel.CRITICAL, "danger:elevate"),
+        (r"psexec", RiskLevel.CRITICAL, "danger:psexec"),
+        # Gizli/obfuske komutlar
+        (r"powershell[^\n]*-enc\b|powershell[^\n]*-encodedcommand",
+         RiskLevel.HIGH, "danger:ps-encoded"),
+        (r"powershell[^\n]*-w?hidden|pwsh[^\n]*-w?hidden",
+         RiskLevel.HIGH, "danger:ps-hidden"),
+        (r"certutil[^\n]*-(urlcache|decode)", RiskLevel.HIGH,
+         "danger:certutil"),
+        (r"bitsadmin[^\n]*/transfer", RiskLevel.HIGH, "danger:bitsadmin"),
+        # Zararlı/kalıcı mekanizmalar
+        (r"\b(regsvr32|rundll32|mshta|wscript|cscript)\b[^\n]*http",
+         RiskLevel.CRITICAL, "danger:script-http"),
+        (r"\bschtasks\b[^\n]*/create", RiskLevel.HIGH,
+         "danger:schtasks-create"),
+        # Sistem dosyası/servis tahribatı
+        (r"\b(takeown|icacls)\b[^\n]*[\\/](windows|system32)",
+         RiskLevel.HIGH, "danger:acl-system"),
+        (r"\b(del|erase|rmdir|rd)\b[^\n]*[\\/](windows|program files|"
+         r"programdata)", RiskLevel.CRITICAL, "danger:del-system"),
+        (r"\brm\s+-[rf]+\s+[/~]", RiskLevel.CRITICAL, "danger:rm-root"),
+        # Ağ/interception
+        (r"\b(netsh\s+interface|route\s+(add|delete)|arp\s+-d)",
+         RiskLevel.HIGH, "danger:net-config"),
+        (r"\b(setx|set|reg\s+add)\b[^\n]*\b(path|pathext)\b",
+         RiskLevel.HIGH, "danger:env-path"),
+    ])
+
+
+def _danger_level(command: str | None) -> tuple[RiskLevel, str] | None:
+    """RUN_COMMAND metninde tehlikeli desen ara → (risk, kural) veya None."""
+    if not command:
+        return None
+    for pat, risk, name in _DANGER_PATTERNS:
+        if pat.search(command):
+            return risk, name
+    return None
+
 
 # Konum sınıfına göre ek sıkılaştırma.
 _LOCATION_APPROVAL: dict[LocationClass, frozenset[ActionType]] = {
@@ -203,6 +270,18 @@ class PolicyEngine:
         risk = _max_risk(_ACTION_RISK[action.type],
                          _LOCATION_RISK.get(loc, RiskLevel.INFO) if loc else RiskLevel.INFO)
 
+        # 2c) Komut-içeriği tehlike taraması — RUN_COMMAND'da yol
+        # bağlamı olmayan yıkıcı komutlar (shutdown, reg delete,
+        # format, net user...) burada yakalanır. Eşleşme → en az
+        # onay; KRİTİK desen YASAK modunda da onaya düşer (yasak
+        # modu zaten RUN_COMMAND'u toptan reddediyor).
+        danger_hit = None
+        if action.type == ActionType.RUN_COMMAND:
+            danger_hit = _danger_level(action.command)
+            if danger_hit:
+                drisk, drank = danger_hit
+                risk = _max_risk(risk, drisk)
+
         # 3) Mod bazlı yasaklar
         if action.type in _MODE_DENIED.get(mode, frozenset()):
             return Decision(
@@ -229,10 +308,18 @@ class PolicyEngine:
             approval = True
             loc_rule_name = loc_rule_name or f"always-approval:{action.type.value}"
 
-        # 5b) Kullanıcı ayarı geçersiz kılması — yalnızca onay bayrağı;
-        # mod yasağı (adım 3) ve finans (adım 0) zaten döndü, etkilenmez.
+        # 5b) Tehlikeli komut deseni — risk yükseltildi; onay HER
+        # modda zorunlu (kullanıcı override'ı bile aşamaz: bu açık
+        # onay mekanizması içindir, risk yükseltmesi değil).
+        if danger_hit:
+            approval = True
+            loc_rule_name = loc_rule_name or f"danger:{drank}"
+
+        # 5c) Kullanıcı ayarı geçersiz kılması — yalnızca onay bayrağı;
+        # mod yasağı (adım 3), finans (adım 0) ve tehlike (5b) üstte,
+        # etkilenmez.
         ov = self._approval_overrides.get(action.type)
-        if ov is not None and ov != approval:
+        if ov is not None and ov != approval and not danger_hit:
             approval = ov
             loc_rule_name = (loc_rule_name
                              or f"user-override:{action.type.value}")

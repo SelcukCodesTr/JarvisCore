@@ -730,6 +730,12 @@ class LlamaCppServer:
                     try:
                         obj = json.loads(data)
                         delta = obj["choices"][0].get("delta", {})
+                        # Akıl yürütme deltalarını da ilet — "Düşünce"
+                        # kutusu stream yolunda da dolsun.
+                        chunk = delta.get("reasoning_content") or ""
+                        if chunk:
+                            yield ("\x00THINK\x00" + chunk)
+                            continue
                         chunk = delta.get("content") or ""
                         if chunk:
                             yield chunk

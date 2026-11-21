@@ -353,6 +353,21 @@ def rule_intent(message: str) -> dict[str, Any] | None:
             return {"tool": "fetch_url",
                     "url": url_m.group(0).rstrip(".,;!?")}
 
+    # web araştırma — "internette/ internetteki X'i araştır", "X hakkında
+    # bilgi ver", "X nedir", "X'i incele" → deterministik web_search
+    # (modele kalmadan; model tool-call üretmek zorunda kalmaz)
+    if re.search(r"(internette|internetten|webde|google'?da|duckduckgo)"
+                 r"[^?]*\b(ara|araştır|arastir|bul|incele|öğren|ogren)\b"
+                 r"|\b(araştır|arastir|incele|öğren|ogren)\b[^?]*"
+                 r"(internette|internetten|webde)", low):
+        q = re.sub(r"(?i)\b(internette|internetten|webde|google'?da|"
+                   r"duckduckgo|araştır|arastir|bul|incele|öğren|ogren|"
+                   r"bana|bir|ve|ile|için|icin|lutfen|lütfen|hakkında|"
+                   r"hakkinda|nedir|ne\s)\b", " ", msg)
+        q = re.sub(r"\s+", " ", q).strip(" ?!.,;:")
+        if q:
+            return {"tool": "web_search", "query": q}
+
     # ayar/bilgi soruları — "context limit nerede", "bağlam kaç",
     # "ayarlar ne", "süreyi nereden görürüm" → modele sormadan cevapla
     if re.search(r"\b(context|baglam|token|sinir|limit|ayar\w*|ozet)\b", low) \
