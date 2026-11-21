@@ -115,6 +115,7 @@ embedder.start()  # arşiv backfill işçisini başlat
 reminders = ReminderStore(DATA / "reminders.json")
 from jarviscore.core import watchfolders as _watchfolders
 from jarviscore.core import loadwatch as _loadwatch
+from jarviscore.core import clipboard as _clipboard
 _BOOT_TS = time.time()          # bu oturumun başlangıcı (uptime)
 _LOC_CACHE: dict[str, Any] = {"ts": 0.0, "count": 0}
 _TESTS_CACHE: dict[str, Any] = {"ts": 0.0, "stats": {}}
@@ -1019,6 +1020,17 @@ class WatchIn(BaseModel):
     recursive: bool = True
 
 
+@app.get("/api/clipboard")
+def clipboard_history(limit: int = 20):
+    return {"items": _clipboard.history(min(limit, 100)),
+            "status": _clipboard.status()}
+
+
+@app.post("/api/clipboard/clear")
+def clipboard_clear():
+    return {"ok": True, "cleared": _clipboard.clear()}
+
+
 @app.get("/api/watch")
 def watch_list():
     return {"watches": _watchfolders.list_watches()}
@@ -1357,6 +1369,10 @@ def _reminder_loop() -> None:
 _reminder_thread = threading.Thread(target=_reminder_loop, daemon=True,
                                      name="reminder-scheduler")
 _reminder_thread.start()
+try:
+    _clipboard.start()
+except Exception:
+    pass  # tkinter yoksa/GUI kapalıysa pano dinleyicisi sessizce kapalı
 
 
 @app.get("/api/brief")
@@ -1562,6 +1578,7 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
 • `/hatirlat <metin> | <tip> <saat> [ek]` — hatırlatma/otomasyon kur.
 • `/derin <mesaj>` — isteği derin profile sahip modele zorla (Ornith).
 • `/test` — proje kökünde `python -m pytest -q` çalıştır.
+• `/pano` — son kopyalanan metinleri listele (akıllı pano geçmişi).
 • `/checkpoint [klasör]` — git reposunda değişiklikleri commit'le.
 • `/ruh [mod]` — kişilik/mizah modu: kuru, normal, espri, resmi, ruh.
 • `/plan <istek>` — çok adımlı işi alt adımlara bölüp sırayla çalıştır.
@@ -1769,6 +1786,16 @@ def _tool_reply(msg: str, project_id: str | None = None):
                    command="python -m pytest -q", cwd=root)
     if cmd == "/modeller":
         return _list_models_reply()
+    if cmd == "/pano":
+        items = _clipboard.history(10)
+        if not items:
+            return {"reply": "Pano geçmişi boş — kopyaladıkça burada birikir.",
+                    "backend": "pano"}
+        lines = [f"📋 Son kopyalananlar ({len(items)}):"]
+        for i, it in enumerate(items, 1):
+            t = it["text"].replace("\n", " ")[:80]
+            lines.append(f"{i}. {t}")
+        return {"reply": "\n".join(lines), "backend": "pano"}
     if cmd == "/oku":
         if not arg:
             return usage("`/oku <yol>` — örn: `/oku C:\\proje\\not.txt`")
@@ -3743,7 +3770,8 @@ def capabilities():
         "slash_commands": ["/yardim", "/konus", "/dinle", "/video",
                            "/checkpoint",
                            "/oku", "/yaz", "/ls", "/calistir", "/site",
-                           "/ara", "/modeller", "/model", "/test"],
+                           "/ara", "/modeller", "/model", "/test",
+                           "/pano"],
         "media": media.status(),
         "models": {"total": len(models.all()),
                    "enabled": len(models.all(enabled_only=True)),
