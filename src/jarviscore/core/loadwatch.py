@@ -52,6 +52,10 @@ def sample() -> dict[str, Any] | None:
 # Kendi proseslerimiz — GPU'da görünmeleri normal, "dış yük" sayılmaz
 _OWN_GPU_NAMES = ("llama-server", "llama.cpp", "python")
 
+# VRAM eşiği — bunun altındaki yabancı prosesler (DWM, tarayıcı
+# renderer'ı vb.) "dış yük" sayılmaz; oyun/ağır uygulama yakalanır.
+_HEAVY_APP_MB = 500
+
 
 def _smi(args: list[str]) -> str | None:
     try:
@@ -99,7 +103,12 @@ def update(threshold: int = DEFAULT_THRESHOLD) -> dict[str, Any]:
             _state["error"] = "nvidia-smi yanıt vermedi"
         else:
             _state.update(s)
-            _state["busy"] = s["util"] >= threshold
+            # Dış yük: util eşiği VEYA >500MB VRAM kullanan yabancı
+            # proses (oyun/render) — küçük sistem renderer'ları sayılmaz.
+            heavy = any(a.get("mem_mb", 0) >= _HEAVY_APP_MB
+                        for a in s.get("external_gpu", []))
+            _state["busy"] = s["util"] >= threshold or heavy
+            _state["heavy_external"] = heavy
             _state["error"] = None
             _history.append({"ts": time.time(), **s})
         _state["ts"] = time.time()
