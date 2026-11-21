@@ -442,6 +442,80 @@ def _switch_model(query: str) -> dict:
             "backend": "orchestrator", "model_id": rec.id}
 
 
+_RECALL_TRIGGERS = re.compile(
+    r"(?i)(ne\s+yapt|neler\s+oldu|ne\s+oldu|yap[ıi]ld[ıi]|"
+    r"değiştir|degistir|"
+    r"olanlar|özet|ozet|aktivite|"
+    r"durum|gelişme|gelisme|haber|neler\s+yapt|kayıt|kayit)")
+
+
+def _temporal_recall(message: str) -> dict | None:
+    """'dün ne yaptın?', 'bu hafta neler oldu?' gibi zamansal
+    soruları journal'dan model çağırmadan cevaplar."""
+    low = message.lower()
+    if not _RECALL_TRIGGERS.search(low):
+        return None
+    now = time.time()
+    day_start = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+    # windows: (start_ts, end_ts, label)
+    windows = [
+        (day_start, now, "bugün"),
+        (day_start - 86400, day_start, "dün"),
+        (now - 7 * 86400, now, "son 7 gün"),
+        (now - 14 * 86400, now - 7 * 86400, "geçen hafta"),
+        (now - 30 * 86400, now, "son 30 gün"),
+        (now - 60 * 86400, now - 30 * 86400, "geçen ay"),
+    ]
+    # hangi pencere(ler)?
+    picked = []
+    if re.search(r"(?i)\bbug[uü]n\b|\bbu\s+gun\b", low):
+        picked.append(windows[0])
+    if re.search(r"(?i)\bd[uü]n\b", low):
+        picked.append(windows[1])
+    if re.search(r"(?i)ge[cç]en\s+hafta", low):
+        picked.append(windows[3])
+    if re.search(r"(?i)bu\s+hafta", low):
+        picked.append(windows[2])
+    if re.search(r"(?i)ge[cç]en\s+ay", low):
+        picked.append(windows[5])
+    if re.search(r"(?i)bu\s+ay", low):
+        picked.append(windows[4])
+    if not picked:
+        return None
+
+    entries = journal.tail(50000)
+    lines = []
+    for start, end, label in picked:
+        ev = [e for e in entries
+              if start <= e.get("ts", 0) <= end]
+        chats = sum(1 for e in ev if e.get("kind") == "chat")
+        changes = sum(1 for e in ev if e.get("kind") == "file_change")
+        decisions = sum(1 for e in ev if e.get("kind") == "policy_decision")
+        media = sum(1 for e in ev if e.get("kind") == "media")
+        models_ev = sum(1 for e in ev if e.get("kind") == "model")
+        reminders = sum(1 for e in ev if e.get("kind") == "reminder")
+        lines.append(f"## {label.capitalize()} — kayıtlar")
+        lines.append("")
+        lines.append(f"- 💬 Sohbet: **{chats}** · 📝 Dosya: **{changes}**"
+                     f" · 🛡 Karar: **{decisions}** · 🎬 Medya: **{media}**"
+                     + (f" · 🤖 Model: {models_ev}" if models_ev else "")
+                     + (f" · ⏰ Hatırlatma: {reminders}"
+                        if reminders else ""))
+        recent = [e for e in ev if e.get("summary")][-10:]
+        if recent:
+            lines.append("")
+            lines.append("**Son işlemler:**")
+            for e in recent:
+                when = time.strftime("%H:%M" if label in ("bugün", "dün")
+                                     else "%d.%m %H:%M",
+                                     time.localtime(e["ts"]))
+                lines.append(f"- `{when}` {e['summary'][:110]}")
+        lines.append("")
+    journal.append("system", f"Zamansal hatırlama: {message[:80]}")
+    return {"reply": "\n".join(lines).strip(),
+            "backend": "orchestrator"}
+
+
 def _brief_reply() -> dict:
     """Son 24 saatin özeti — günlük brifing (sohbet sayısı, dosya
     değişiklikleri, politika kararları, medya işleri, hatalar)."""
@@ -1806,6 +1880,15 @@ def _chat_impl(body: ChatIn, on_delta=None):
                              "backend": "orkestrator-kural",
                              "intent": intent.get("tool")})
         return {**out, "llm": False, "mode": engine.mode.value}
+
+    # Zamansal hatırlama — "dün ne yaptın?" gibi sorular model
+    # çağırmadan journal'dan cevaplanır (hızlı + deterministik).
+    recall = _temporal_recall(body.message)
+    if recall is not None:
+        journal.append("chat", body.message[:200],
+                       data={"project_id": body.project_id,
+                             "backend": "orkestrator-hatirla"})
+        return {**recall, "llm": False, "mode": engine.mode.value}
 
     st = llm.status()
     ost = ollama.status()
