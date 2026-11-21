@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import time
@@ -317,34 +318,244 @@ class LlamaCppServer:
         if idle >= self.idle_unload_seconds:
             res = self.stop()
             return {"ok": True, "unloaded": bool(res.get("stopped")),
-                    "idle_seconds": round(idle)}
+                    "idle_seconds": round(idle), "reason": "idle"}
+        # Basınç tetikli erken boşaltma: sistem RAM'i veya VRAM'i
+        # kritiğe yakınsa ve model kısa süredir kullanılmıyorsa
+        # boşalt — sayfa dosyası/çökme riskini önler.
+        if idle >= 120:
+            ram_free = self._free_ram_mb()
+            vram_free = self._free_vram_mb()
+            pressure = (ram_free is not None and ram_free < 6 * 1024) or \
+                       (vram_free is not None and vram_free < 3 * 1024)
+            if pressure:
+                res = self.stop()
+                return {"ok": True,
+                        "unloaded": bool(res.get("stopped")),
+                        "idle_seconds": round(idle),
+                        "reason": "memory_pressure",
+                        "ram_free_mb": ram_free,
+                        "vram_free_mb": vram_free}
         return {"ok": True, "unloaded": False,
                 "idle_seconds": round(idle)}
+
+    @staticmethod
+    def _free_ram_mb() -> int | None:
+        """Boş fiziksel RAM (MB) — GlobalMemoryStatusEx."""
+        try:
+            import ctypes
+            class MEMSTATUSEX(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong),
+                            ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong),
+                            ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong),
+                            ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong),
+                            ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            s = MEMSTATUSEX()
+            s.dwLength = ctypes.sizeof(MEMSTATUSEX)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s))
+            return int(s.ullAvailPhys / (1024 * 1024))
+        except Exception:
+            return None
+
+    @staticmethod
+    def _free_vram_mb() -> int | None:
+        """Boş VRAM (MB) — nvidia-smi; yoksa None."""
+        try:
+            out = subprocess.run(
+                ["nvidia-smi", "--query-gpu=memory.free",
+                 "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if out.returncode == 0:
+                return int(out.stdout.strip().splitlines()[0])
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
+    def _gguf_size_bytes(model_path: str) -> int:
+        """GGUF toplam boyutu — çok parçalı dosyalarda (-00001-of-NNNNN)
+        kardeş parçaları da toplar."""
+        p = Path(model_path)
+        total = 0
+        m = re.search(r"-of-\d+\.gguf$", p.name, re.IGNORECASE)
+        if m:
+            stem = re.sub(r"-\d{5}-of-\d+\.gguf$", "", p.name,
+                          flags=re.IGNORECASE)
+            seen = set()
+            for sib in p.parent.glob(stem + "-*-of-*.gguf"):
+                try:
+                    rp = sib.resolve()
+                    if rp in seen:
+                        continue
+                    seen.add(rp)
+                    total += sib.stat().st_size
+                except OSError:
+                    pass
+            return total
+        return p.stat().st_size if p.exists() else 0
+
+    @staticmethod
+    def _gguf_kv_bytes(model_path: str, ctx_size: int) -> int:
+        """GGUF header'ından KV cache tahmini (bayt, f16 varsayımı).
+
+        llama.cpp KV düzeni: block_count × head_count_kv × key_length
+        × ctx × 2 (K+V) × 2 byte. Metadata okunamazsa kaba üst sınır
+        (~0.6 MB/token) döner — büyük modellerde güvenli tarafta kalır.
+        """
+        try:
+            import struct
+            with open(model_path, "rb") as f:
+                if f.read(4) != b"GGUF":
+                    return 0
+                _ver, n_tensors, n_kv = struct.unpack("<IQQ", f.read(20))
+                want = {"llama.block_count": None,
+                        "llama.attention.head_count_kv": None,
+                        "llama.attention.key_length": None}
+                found = {}
+                for _ in range(min(n_kv, 400)):
+                    klen = struct.unpack("<Q", f.read(8))[0]
+                    key = f.read(klen).decode("utf-8", "replace")
+                    vtype = struct.unpack("<I", f.read(4))[0]
+                    # temel skaler tip boyutları (GGUF tip kodları)
+                    sz = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4,
+                          7: 1, 10: 8, 11: 8, 12: 8}.get(vtype)
+                    if sz is None:
+                        break
+                    if key in want:
+                        if vtype in (4, 5, 6):      # u32/i32/f32
+                            found[key] = struct.unpack(
+                                "<I", f.read(4))[0]
+                        elif vtype in (10, 11, 12):  # u64/i64/f64
+                            found[key] = struct.unpack(
+                                "<Q", f.read(8))[0]
+                        else:
+                            f.read(sz)
+                        continue
+                    # dizi tipleri: u64 uzunluk + elemanlar — atla
+                    if vtype == 8:      # ARRAY
+                        alen = struct.unpack("<Q", f.read(8))[0]
+                        etype = struct.unpack("<I", f.read(4))[0]
+                        esz = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4,
+                               6: 4, 7: 1, 10: 8, 11: 8, 12: 8}.get(etype)
+                        if esz is None or alen > 10_000_000:
+                            break
+                        f.seek(esz * alen, 1)
+                    else:
+                        f.seek(sz, 1)
+                layers = found.get("llama.block_count")
+                kv_h = found.get("llama.attention.head_count_kv")
+                klen_ = found.get("llama.attention.key_length")
+                if layers and kv_h and klen_:
+                    return int(layers * kv_h * klen_ * max(ctx_size, 1)
+                               * 2 * 2)
+        except Exception:
+            pass
+        # Güvenli üst sınır: ~0.6 MB/token (64k ctx → ~38 GB tavan)
+        return int(max(ctx_size, 1) * 0.6 * 1024 * 1024)
+
+    def _preflight(self, model_path: str, ctx_size: int,
+                   n_gpu_layers: int | None) -> dict[str, Any]:
+        """Model+KV'nin RAM+VRAM'e sığıp sığmadığını yüklemeden önce
+        denetler. llama.cpp -ngl -1 katmanları GPU'ya böler; gerisi RAM'e
+        taşar — toplam ihtiyaç ≈ model + KV (her iki havuzdan karşılanır).
+        """
+        size = self._gguf_size_bytes(model_path)
+        kv = self._gguf_kv_bytes(model_path, ctx_size)
+        need_mb = int((size + kv) / (1024 * 1024)) + 2048   # +2GB overhead
+        ram_free = self._free_ram_mb()
+        vram_free = self._free_vram_mb()
+        avail = (ram_free or 0) + (vram_free or 0)
+        detail = {"model_mb": int(size / (1024 * 1024)),
+                  "kv_mb": int(kv / (1024 * 1024)),
+                  "need_mb": need_mb,
+                  "ram_free_mb": ram_free, "vram_free_mb": vram_free}
+        if avail and need_mb > avail * 0.92:
+            return {"ok": False,
+                    "error": (f"Bellek yetersiz: model ~{need_mb/1024:.1f} GB "
+                              f"(model {detail['model_mb']/1024:.1f} + KV "
+                              f"{detail['kv_mb']/1024:.1f} + overhead) "
+                              f"istiyor; boş RAM+VRAM ~{avail/1024:.1f} GB. "
+                              f"Daha küçük model seçin, ctx_size'i düşürün "
+                              f"veya başka uygulamaları kapatın."),
+                    **detail}
+        return {"ok": True, **detail}
+
+    # Çalışan sunucunun başlatma imzası — sahiplenme kararı için
+    _ARGS_FILE = RUNTIME_DIR / "llama_args.json"
+
+    def _sig(self, model_path: str, ctx_size: int,
+             n_gpu_layers: int | None,
+             extra_args: list[str] | None) -> dict[str, Any]:
+        return {"model": os.path.normcase(str(model_path)),
+                "ctx": int(ctx_size or 0),
+                "ngl": n_gpu_layers,
+                "args": list(extra_args or [])}
+
+    def _read_sig(self) -> dict[str, Any] | None:
+        try:
+            return json.loads(self._ARGS_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+
+    def _write_sig(self, sig: dict[str, Any]) -> None:
+        try:
+            self._ARGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            self._ARGS_FILE.write_text(json.dumps(sig), encoding="utf-8")
+        except OSError:
+            pass
+
+    @staticmethod
+    def _sig_eq(a: dict[str, Any] | None, b: dict[str, Any]) -> bool:
+        return bool(a) and a.get("model") == b.get("model") \
+            and a.get("ctx") == b.get("ctx") \
+            and a.get("ngl") == b.get("ngl") \
+            and a.get("args") == b.get("args")
 
     def ensure_model(self, model_path: str, *, n_gpu_layers: int | None = None,
                      ctx_size: int = 8192, extra_args: list[str] | None = None
                      ) -> dict[str, Any]:
         """İstenen model bellekte değilse sunucuyu (yeniden) başlatır.
 
-        Aynı model zaten çalışıyorsa hiçbir şey yapmaz. Farklı model
-        isteniyorsa eski sunucu kapatılıp yenisi açılır — aynı anda tek
-        model bellekte tutulur.
+        Aynı model + aynı argümanlarla zaten çalışıyorsa hiçbir şey
+        yapmaz. Yönetilmeyen (harici) sunucu yalnızca KAYITLI imzası
+        istenenle eşleşiyorsa sahiplenilir — farklı ctx/ngl ile açılmış
+        bir sunucu (örn. 64k ctx'li orphan) sessizce sahiplenilmez,
+        bizim argümanlarımızla yeniden başlatılır.
         """
         self._ensure_idle_watcher()
         path = str(Path(model_path))
         if not Path(model_path).exists():
             return {"ok": False, "error": f"Model dosyası yok: {model_path}"}
         desired_args = list(extra_args or [])
+        sig = self._sig(path, ctx_size, n_gpu_layers, desired_args)
         loaded = self.loaded_model()
         args_changed = self._extra_args != desired_args
         if loaded and os.path.normcase(loaded) == os.path.normcase(path) \
                 and self.status()["reachable"] and not args_changed:
-            # Yönetilmeyen (harici) sunucuysa sahiplen: yolunu kaydet
             if self._proc is None:
-                self._model_path = loaded
-            self._last_used = time.time()
-            return {"ok": True, "already": True, "model": loaded,
-                    "managed": self._proc is not None}
+                # Yönetilmeyen sunucu: kayıtlı imza istenenle aynı mı?
+                recorded = self._read_sig()
+                if recorded and not self._sig_eq(recorded, sig):
+                    # Farklı argümanlarla açılmış — sahiplenme, yeniden başlat
+                    killed = self.stop_external()
+                    if not killed.get("stopped") \
+                            and self.status()["reachable"]:
+                        return {"ok": False, "error":
+                                "Farklı argümanlarla çalışan sunucu "
+                                "kapatılamadı."}
+                else:
+                    self._model_path = loaded
+                    self._last_used = time.time()
+                    return {"ok": True, "already": True, "model": loaded,
+                            "managed": False}
+            else:
+                self._last_used = time.time()
+                return {"ok": True, "already": True, "model": loaded,
+                        "managed": True}
         if loaded:
             if self._proc is not None and self._proc.poll() is None:
                 self.stop()
@@ -411,6 +622,12 @@ class LlamaCppServer:
                     "ensure_model() kullanın."}
         if not Path(model_path).exists():
             return {"ok": False, "error": f"Model dosyası yok: {model_path}"}
+        # Bellek ön denetimi — yetmezse llama-server'ı hiç başlatma
+        pre = self._preflight(model_path, ctx_size, n_gpu_layers)
+        if not pre.get("ok"):
+            return {"ok": False, "error": pre["error"],
+                    "preflight": {k: v for k, v in pre.items()
+                                  if k != "ok"}}
         cmd = [self.binary, "-m", model_path, "--host", self.host,
                "--port", str(self.port), "-c", str(ctx_size), "--jinja"]
         if n_gpu_layers is not None:
@@ -418,6 +635,8 @@ class LlamaCppServer:
         if extra_args:
             cmd += extra_args
         self._extra_args = list(extra_args or [])
+        self._write_sig(self._sig(model_path, ctx_size, n_gpu_layers,
+                                  extra_args))
         try:
             self._proc = subprocess.Popen(
                 cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -450,11 +669,17 @@ class LlamaCppServer:
             self._model_path = None
             self._extra_args = []
             return {"ok": True, "stopped": True}
-        # Yönetilmeyen harici sunucu: süreç elimizde değil, kapatamayız
-        if self._model_path and self.status()["reachable"]:
+        # Yönetilmeyen sunucu da bizim özel portta dinliyorsa kapat —
+        # aksi halde idle-unload asla çalışmaz ve RAM/VRAM kilitli kalır
+        # (örn. 64k ctx'li orphan sürecin 49 GB RAM tutması vakası).
+        if self.status()["reachable"]:
+            killed = self.stop_external()
+            self._model_path = None
+            self._extra_args = []
+            if killed.get("stopped"):
+                return {"ok": True, "stopped": True, "external": True}
             return {"ok": True, "stopped": False,
-                    "note": "Sunucu harici başlatılmış; kapatılamıyor. "
-                            "Elle durdurun veya farklı port kullanın."}
+                    "note": "Sunucu kapatılamadı."}
         self._model_path = None
         return {"ok": True, "stopped": False}
 

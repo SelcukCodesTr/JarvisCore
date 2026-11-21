@@ -20,6 +20,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from jarviscore.core.models import LlamaCppServer
+
 ROOT = Path(__file__).resolve().parents[3]
 MEDIA_CLI = ROOT / "tools" / "media" / "media_cli.py"
 MEDIA_ROOT = Path(r"E:\JarvisCoreModels")
@@ -39,6 +41,7 @@ class MediaService:
         # Ayarlardan gelen varsayılanlar (app.py _apply_settings doldurur)
         self.defaults: dict[str, Any] = {}
         self.vram_min_mb: int = 9 * 1024
+        self.ram_min_mb: int = 8 * 1024
         self._jobs: dict[str, dict[str, Any]] = {}
         self._jobs_lock = threading.Lock()
         self._procs: dict[str, subprocess.Popen] = {}
@@ -159,6 +162,13 @@ class MediaService:
                              f"(eşik: {self.vram_min_mb} MB). "
                              "Bellekteki modeli /model ile değiştirin "
                              "veya unload edin."}
+        ram_free = LlamaCppServer._free_ram_mb()
+        if ram_free is not None and ram_free < self.ram_min_mb:
+            return {"ok": False,
+                    "error": f"Yetersiz RAM: {ram_free} MB boş "
+                             f"(eşik: {self.ram_min_mb} MB). "
+                             "Bellekteki modeli unload edin veya "
+                             "bellek kullanan uygulamaları kapatın."}
         job_id = uuid.uuid4().hex[:12]
         out = Path(out_path) if out_path else OUT_DIR / "video" / f"{job_id}.mp4"
         args = ["video", prompt, "--out", str(out),

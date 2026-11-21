@@ -1,5 +1,7 @@
 """Model katmanı testleri — envanter + Ollama köprüsü (ağ çağrıları mock'lu)."""
 
+import time
+
 import pytest
 
 from jarviscore.core.models import LlamaCppServer, ModelInventory, OllamaServer
@@ -144,6 +146,93 @@ class TestLlamaCppServer:
         out = server.maybe_unload()
         assert out["ok"] is True
         assert out["unloaded"] is True
+
+    def test_preflight_refuses_when_memory_tight(self, server, tmp_path,
+                                                 monkeypatch):
+        f = tmp_path / "dev.gguf"
+        f.write_bytes(b"GGUF" + b"\x00" * 200)
+        monkeypatch.setattr(server, "_free_ram_mb", lambda: 1024)
+        monkeypatch.setattr(server, "_free_vram_mb", lambda: 512)
+        out = server.start(str(f))
+        assert out["ok"] is False
+        assert "Bellek yetersiz" in out["error"]
+        assert "preflight" in out
+
+    def test_preflight_passes_with_room(self, server, tmp_path, monkeypatch):
+        f = tmp_path / "kucuk.gguf"
+        f.write_bytes(b"GGUF" + b"\x00" * 200)
+        monkeypatch.setattr(server, "_free_ram_mb", lambda: 60 * 1024)
+        monkeypatch.setattr(server, "_free_vram_mb", lambda: 10 * 1024)
+        pre = server._preflight(str(f), ctx_size=8192,
+                                n_gpu_layers=-1)
+        assert pre["ok"] is True
+        assert pre["need_mb"] > 0
+
+    def test_preflight_unknown_monitoring_is_permissive(
+            self, server, tmp_path, monkeypatch):
+        f = tmp_path / "m.gguf"
+        f.write_bytes(b"GGUF" + b"\x00" * 200)
+        monkeypatch.setattr(server, "_free_ram_mb", lambda: None)
+        monkeypatch.setattr(server, "_free_vram_mb", lambda: None)
+        pre = server._preflight(str(f), ctx_size=8192, n_gpu_layers=None)
+        assert pre["ok"] is True
+
+    def test_gguf_size_sums_shards(self, server, tmp_path):
+        (tmp_path / "buyuk-00001-of-00002.gguf").write_bytes(b"a" * 100)
+        (tmp_path / "buyuk-00002-of-00002.gguf").write_bytes(b"b" * 50)
+        size = server._gguf_size_bytes(
+            str(tmp_path / "buyuk-00001-of-00002.gguf"))
+        assert size == 150
+
+    def test_sig_mismatch_detects_ctx_change(self, server):
+        a = server._sig("C:/m.gguf", 8192, -1, [])
+        b = server._sig("C:/m.gguf", 64024, -1, [])
+        assert not server._sig_eq(a, b)
+        assert server._sig_eq(a, dict(a))
+        c = server._sig("C:/diger.gguf", 8192, -1, [])
+        assert not server._sig_eq(a, c)
+
+    def test_stop_kills_unmanaged_listener(self, server, monkeypatch):
+        server._model_path = "C:/x.gguf"
+        monkeypatch.setattr(server, "status",
+                            lambda: {"reachable": True})
+        killed = {"stopped": True}
+        monkeypatch.setattr(server, "stop_external",
+                            lambda: killed)
+        out = server.stop()
+        assert out["ok"] is True
+        assert out["stopped"] is True
+        assert out.get("external") is True
+
+    def test_maybe_unload_memory_pressure(self, server, monkeypatch):
+        server._model_path = "x.gguf"
+        server._proc = type("P", (), {
+            "poll": lambda s: None,
+            "terminate": lambda s: None,
+            "wait": lambda s, timeout=None: None,
+        })()
+        server._last_used = time.time() - 130   # >120s ama <idle_unload
+        server.idle_unload_seconds = 600
+        monkeypatch.setattr(server, "_free_ram_mb", lambda: 2048)
+        monkeypatch.setattr(server, "_free_vram_mb", lambda: 8192)
+        out = server.maybe_unload()
+        assert out["unloaded"] is True
+        assert out["reason"] == "memory_pressure"
+
+    def test_maybe_unload_pressure_but_recent_use(self, server,
+                                                  monkeypatch):
+        server._model_path = "x.gguf"
+        server._proc = type("P", (), {
+            "poll": lambda s: None,
+            "terminate": lambda s: None,
+            "wait": lambda s, timeout=None: None,
+        })()
+        server._last_used = time.time() - 10    # aktif kullanım
+        server.idle_unload_seconds = 600
+        monkeypatch.setattr(server, "_free_ram_mb", lambda: 2048)
+        monkeypatch.setattr(server, "_free_vram_mb", lambda: 8192)
+        out = server.maybe_unload()
+        assert out["unloaded"] is False
 
 
 class TestShardScan:

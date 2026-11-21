@@ -796,6 +796,11 @@ def status():
         "media": media.status(),
         "active_model": (active.name if active else None),
         "hardware": HardwareProbe.report(),
+        "resources": {
+            "ram_free_mb": getattr(llm, "_free_ram_mb", lambda: None)(),
+            "vram_free_mb": getattr(llm, "_free_vram_mb", lambda: None)(),
+            "llama_managed": llm.status().get("managed"),
+        },
         "finance_block": "aktif — istisnasız",
     }
 
