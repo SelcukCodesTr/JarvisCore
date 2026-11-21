@@ -668,6 +668,30 @@
     font-size: 13px; display: flex; gap: 8px; align-items: center; }
   .notify-item:hover { background: var(--bg-panel); }
   header { position: relative; }
+  /* giriş ekranı */
+  #landing { position: fixed; inset: 0; z-index: 100; display: none;
+    align-items: center; justify-content: center;
+    background: radial-gradient(1200px 700px at 50% 20%,
+      var(--bg-elev), var(--bg)); }
+  #landing.show { display: flex; }
+  .land-card { text-align: center; max-width: 560px; padding: 40px; }
+  .land-logo { font-size: 52px; font-weight: 800; letter-spacing: 1px; }
+  .land-logo span { color: var(--accent); }
+  .land-sub { color: var(--text-dim); margin: 10px 0 22px; font-size: 15px; }
+  .land-stats { display: flex; gap: 10px; justify-content: center;
+    flex-wrap: wrap; margin-bottom: 26px; }
+  .land-stat { background: var(--bg-panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 16px; font-size: 12.5px;
+    color: var(--text-dim); }
+  .land-stat b { display: block; color: var(--text); font-size: 15px; }
+  .land-actions { display: flex; gap: 8px; justify-content: center;
+    flex-wrap: wrap; }
+  .land-btn { padding: 9px 16px; border-radius: 10px; border: 1px solid
+    var(--border); background: var(--bg-panel); color: var(--text);
+    cursor: pointer; font-size: 13.5px; }
+  .land-btn.primary { background: var(--accent); border-color: var(--accent);
+    color: #fff; font-weight: 600; }
+  .land-hint { margin-top: 22px; font-size: 12px; color: var(--text-dim); }
 </style>
 </head>
 <body>
@@ -680,6 +704,23 @@
   <div class="status-chip" id="notify-chip" style="display:none" title="Bildirimler">🔔<span class="badge" id="notify-count" style="display:none"></span></div>
   <div id="notify-menu"></div>
 </header>
+
+<div id="landing">
+  <div class="land-card">
+    <div class="land-logo">Jarvis<span>Core</span></div>
+    <div class="land-sub" id="land-sub">yükleniyor…</div>
+    <div class="land-stats" id="land-stats"></div>
+    <div class="land-actions">
+      <button class="land-btn primary" id="land-go">Sohbete geç →</button>
+      <button class="land-btn" data-cmd="/modeller">🧠 Modeller</button>
+      <button class="land-btn" data-cmd="/durum">📊 Durum</button>
+      <button class="land-btn" data-cmd="/pano">📋 Pano</button>
+      <button class="land-btn" data-cmd="/yardim">❓ Yardım</button>
+    </div>
+    <div class="land-hint">Enter veya tıklama ile kapatılır ·
+      tercih: <label><input type="checkbox" id="land-always"> her açılışta göster</label></div>
+  </div>
+</div>
 
 <div id="layout">
   <nav id="rail">
@@ -4017,6 +4058,65 @@ function renderTerminal() {
   };
   setTimeout(() => inp.focus(), 50);
 }
+
+// ---------- giriş ekranı ----------
+(function () {
+  const land = $("#landing");
+  const always = localStorage.getItem("jc_land_always") === "1";
+  const seen = localStorage.getItem("jc_land_seen");
+  if (seen && !always) return;
+  land.classList.add("show");
+  localStorage.setItem("jc_land_seen", "1");
+
+  const close = () => { land.classList.remove("show"); $("#input").focus(); };
+  $("#land-go").onclick = close;
+  land.addEventListener("click", e => { if (e.target === land) close(); });
+  document.addEventListener("keydown", function esc(e) {
+    if (land.classList.contains("show") &&
+        ["Enter", "Escape", " "].includes(e.key)) { close(); }
+  });
+  $$("#landing .land-btn[data-cmd]").forEach(b => b.onclick = () => {
+    close();
+    const cmd = b.dataset.cmd;
+    if (cmd === "/yardim") $("#input").value = cmd;
+    else openSection(cmd === "/modeller" ? "modeller" :
+                     cmd === "/durum" ? "durum" : "sohbetler");
+  });
+  const cb = $("#land-always");
+  cb.checked = always;
+  cb.onchange = () => localStorage.setItem("jc_land_always",
+    cb.checked ? "1" : "0");
+
+  // canlı özet
+  (async () => {
+    try {
+      const [s, n] = await Promise.all([
+        api("/api/status"), api("/api/notifications?unread=true")]);
+      const h = new Date().getHours();
+      const selam = h < 6 ? "İyi geceler" : h < 12 ? "Günaydın" :
+                    h < 18 ? "İyi günler" : "İyi akşamlar";
+      $("#land-sub").textContent =
+        `${selam} — ${s.active_model || "model yok"} hazır` +
+        (s.resources?.gpu?.busy ? " · GPU meşgul" : "");
+      const unread = (n.notifications || []).length;
+      $("#land-stats").innerHTML = [
+        ["Model", s.active_model || "—"],
+        ["GPU", s.resources?.gpu?.util != null ?
+          `%${s.resources.gpu.util}` +
+          (s.resources.gpu.temp_c ? ` · ${s.resources.gpu.temp_c}°C` : "")
+          : "—"],
+        ["RAM boş", s.resources?.ram_free_mb != null ?
+          `${Math.round(s.resources.ram_free_mb / 1024)} GB` : "—"],
+        ["Bildirim", unread ? `${unread} okunmamış` : "yok"],
+        ["Sohbet", `${s.conversations?.total ?? "—"}`],
+      ].map(([k, v]) =>
+        `<div class="land-stat">${k}<b>${escapeHtml(String(v))}</b></div>`
+      ).join("");
+    } catch (_) {
+      $("#land-sub").textContent = "JarvisCore hazır";
+    }
+  })();
+})();
 
 checkVersion();  // açılışta tek seferlik güncelleme denetimi — periyodik yok
 // olay güdümlü tazeleme — sunucu değişince SSE ile haber verir,
