@@ -215,6 +215,17 @@ def decide(cid: str, approve: bool) -> dict | None:
     return None
 
 
+def patch(cid: str, **fields) -> dict | None:
+    """Aday kaydına alan ekler/günceller (installed, install_log vb.)."""
+    items = _load()
+    for c in items:
+        if c["id"] == cid:
+            c.update(fields)
+            _save(items)
+            return c
+    return None
+
+
 def fetch_readme(c: dict[str, Any]) -> dict[str, Any]:
     """Adayın README'sini getirir — GitHub raw dosyası dener."""
     if c.get("source") == "github":
