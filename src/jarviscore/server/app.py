@@ -2376,6 +2376,13 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
         srcs = _sources_from_result(result)
         if srcs:
             reply["sources"] = srcs
+        # HTML çıktısı → canlı önizleme artifact'i
+        if (result.ok and tool in ("write_file", "edit_file",
+                                   "multi_edit") and
+                str(result.data.get("path", "")).lower()
+                .endswith((".html", ".htm"))):
+            reply["artifacts"] = [{"type": "preview",
+                                   "path": result.data["path"]}]
         return reply
 
     return {"reply": f"Anlaşılan eylem desteklenmiyor: {tool}",
@@ -4353,6 +4360,25 @@ def media_file(path: str):
     p = Path(path).resolve()
     if not any(p.is_relative_to(r.resolve()) for r in _MEDIA_SERVE_ROOTS):
         raise HTTPException(403, "Yalnızca medya çıktı dizinleri servis edilir")
+    if not p.exists() or not p.is_file():
+        raise HTTPException(404, "Dosya bulunamadı")
+    return FileResponse(p)
+
+
+@app.get("/api/preview")
+def preview_file(path: str):
+    """HTML önizleme — agent'ın yazdığı sayfayı iframe'de gösterir.
+
+    Yalnızca .html/.htm dosyaları; READ_LOCAL politika kapısından geçer.
+    """
+    p = Path(path).resolve()
+    if p.suffix.lower() not in (".html", ".htm"):
+        raise HTTPException(400, "Yalnızca .html/.htm önizlenebilir")
+    action = Action(type=ActionType.READ_LOCAL, path=str(p))
+    d = engine.evaluate(action)
+    if not d.allowed:
+        _journal_decision(action, d)
+        raise HTTPException(403, d.reason)
     if not p.exists() or not p.is_file():
         raise HTTPException(404, "Dosya bulunamadı")
     return FileResponse(p)
