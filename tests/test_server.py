@@ -173,3 +173,10 @@ class TestTeam:
         assert r.status_code == 200
         assert [p["role"] for p in r.json()["passes"]] == [
             "Mimar", "Eleştirmen"]
+
+    def test_team_debate_preset(self, client):
+        r = client.post("/api/team", json={
+            "task": "hangi dil daha iyi", "preset": "debate"})
+        assert r.status_code == 200
+        roles = [p["role"] for p in r.json()["passes"]]
+        assert roles == ["Taraf A", "Taraf B", "Hakem"]

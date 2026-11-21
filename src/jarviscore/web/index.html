@@ -3943,18 +3943,21 @@ async function send() {
   pendingImage = null;
   $("#pending-img").classList.remove("show");
   $("#attach").textContent = "📎";
-  const teamM = text.match(/^\/ekip\s+([\s\S]+)/i);
+  const teamM = text.match(/^\/(ekip|tartisma)\s+([\s\S]+)/i);
   if (teamM) {
+    const preset = teamM[1].toLowerCase() === "tartisma" ? "debate" : null;
+    const taskTxt = teamM[2];
     const bot = addMsg("", "bot");
     const node = bot.firstChild;
-    node.textContent = "👥 Ekip çalışıyor…";
+    node.textContent = preset ? "⚖ Tartışma başlıyor…" : "👥 Ekip çalışıyor…";
     let streamed = false, disp = "", cur = "", final = null;
+    const teamBody = () => JSON.stringify({task: taskTxt, preset,
+      project_id: $("#project-select").value || null,
+      conversation_id: activeConvId || null});
     try {
       const resp = await fetch("/api/team/stream", {
         method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({task: teamM[1],
-          project_id: $("#project-select").value || null,
-          conversation_id: activeConvId || null})});
+        body: teamBody()});
       if (resp.ok && resp.body) {
         streamed = true;
         const reader = resp.body.getReader(), dec = new TextDecoder();
@@ -3990,9 +3993,7 @@ async function send() {
       try {
         const r = await api("/api/team", {
           method: "POST", headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({task: teamM[1],
-            project_id: $("#project-select").value || null,
-            conversation_id: activeConvId || null})});
+          body: teamBody()});
         final = r;
       } catch (e) {
         node.textContent = "Ekip hatası: " + e;

@@ -3828,6 +3828,7 @@ class TeamIn(BaseModel):
     project_id: str | None = None
     conversation_id: str | None = None
     roles: list[str] | None = None      # opsiyonel rol filtresi
+    preset: str | None = None           # "debate" → taraf/taraf/hakem
 
 
 TEAM_ROLES = [
@@ -3840,6 +3841,18 @@ TEAM_ROLES = [
      "kullanıcıya net final özet ver."),
 ]
 
+DEBATE_ROLES = [
+    ("Taraf A", "Görevi kendi perspektifinden en güçlü şekilde savun ve "
+     "uygula: somut argümanlar, adımlar, varsa araçlarla icra. "
+     "Karşı görüşlere yer bırakma."),
+    ("Taraf B", "Taraf A'nın çıktısını gör; onun yaklaşımını çürütmeye "
+     "çalış: zayıf noktaları göster, alternatif çözüm öner ve gerekirse "
+     "kendi çözümünü uygula. Saygılı ama sert eleştir."),
+    ("Hakem", "Taraf A ve B'nin argümanlarını tarafsız değerlendir; "
+     "en güçlü noktaları sentezle, kullanıcının karar vermesi "
+     "gerekenleri net listele ve önerilen final yaklaşımı ver."),
+]
+
 
 def _run_team(body: TeamIn, on_event=None) -> dict:
     """Ekip orkestrasyonu — on_event verilirse pass/delta olayları
@@ -3847,9 +3860,10 @@ def _run_team(body: TeamIn, on_event=None) -> dict:
     task = (body.task or "").strip()
     if not task:
         raise HTTPException(400, "task gerekli")
-    roles = list(TEAM_ROLES)
+    roles = list(DEBATE_ROLES if (body.preset or "").lower() == "debate"
+                 else TEAM_ROLES)
     if body.roles:
-        allowed = {n.lower(): (n, d) for n, d in TEAM_ROLES}
+        allowed = {n.lower(): (n, d) for n, d in roles}
         picked = [allowed[x.strip().lower()] for x in body.roles
                   if x.strip().lower() in allowed]
         if picked:
@@ -3888,7 +3902,9 @@ def _run_team(body: TeamIn, on_event=None) -> dict:
     finally:
         if tok is not None:
             _tools_mod.REQUEST_MODE.reset(tok)
-    summary = (f"✅ Ekip tamamladı — {len(passes)} rol "
+    tag = "⚖ Tartışma" if (body.preset or "").lower() == "debate" \
+        else "✅ Ekip"
+    summary = (f"{tag} tamamladı — {len(passes)} rol "
                f"({', '.join(p['role'] for p in passes)}). "
                "Tüm turlar sohbete işlendi; son rolün özeti:\n\n")
     return {"ok": True, "conversation_id": conv_id, "passes": passes,
@@ -4204,7 +4220,7 @@ def capabilities():
                            "/checkpoint",
                            "/oku", "/yaz", "/ls", "/calistir", "/site",
                            "/ara", "/modeller", "/model", "/test",
-                           "/pano", "/ekip"],
+                           "/pano", "/ekip", "/tartisma"],
         "media": media.status(),
         "models": {"total": len(models.all()),
                    "enabled": len(models.all(enabled_only=True)),
