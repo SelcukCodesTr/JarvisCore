@@ -158,6 +158,25 @@ class TestQuarantine:
         out = q.decide(rec["id"], approve=False)
         assert out["ok"]
         assert q.get(rec["id"])["verdict"] != "pending"
+        # reddedilen dosya karantinadan silinir
+        assert not __import__("pathlib").Path(rec["path"]).exists()
+
+    def test_approve_keeps_file_marks_verdict(self, tmp_path, journal,
+                                              monkeypatch):
+        import jarviscore.core.quarantine as qmod
+        monkeypatch.setattr(qmod, "QUAR_DIR", tmp_path / "quar")
+        monkeypatch.setattr(qmod, "META_FILE",
+                            tmp_path / "quar" / "_meta.json")
+        src = tmp_path / "temiz.txt"
+        src.write_text("masum", encoding="utf-8")
+        q = Quarantine(journal=journal)
+        rec = q.submit(src)["record"]
+        out = q.decide(rec["id"], approve=True)
+        assert out["ok"]
+        got = q.get(rec["id"])
+        assert got["verdict"] == "approved"
+        # onaylanan dosya silinmez — karantinada kalır, işaretlenir
+        assert __import__("pathlib").Path(rec["path"]).exists()
 
 
 class TestToolDiscovery:

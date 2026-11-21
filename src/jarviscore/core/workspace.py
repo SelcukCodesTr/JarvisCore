@@ -77,6 +77,10 @@ class WorkspaceRegistry:
         return True
 
     def set_mode(self, project_id: str, mode: str) -> bool:
+        # Savunma derinliği: API katmanı enum doğrular ama depo da
+        # geçersiz modu reddetsin (doğrudan çağrılan yollar için).
+        if mode not in ("yasak", "kisitli", "serbest"):
+            return False
         data = self._load()
         p = data["projects"].get(project_id)
         if not p:
