@@ -252,11 +252,13 @@
               display: flex; gap: 6px; cursor: pointer; }
   .file-row:hover { color: var(--text); }
   .mem-row { font-size: 12px; padding: 6px 0; border-bottom: 1px solid var(--border);
-             color: var(--text-dim); }
-  .mem-row b { color: var(--text); font-weight: 600; }
+             color: var(--text-dim); overflow-wrap: anywhere; }
+  .mem-row > span { min-width: 0; }
+  .mem-row b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
   .kv { display: flex; justify-content: space-between; font-size: 13px;
         padding: 5px 0; border-bottom: 1px solid var(--border); gap: 8px; }
-  .kv b { font-weight: 600; text-align: right; word-break: break-all; }
+  .kv b { font-weight: 600; text-align: right;
+          overflow-wrap: break-word; }
   .warn-box { background: rgba(232,160,76,.08); border: 1px solid var(--accent-warm);
               border-radius: 10px; padding: 10px 12px; font-size: 12.5px;
               color: var(--accent-warm); }
@@ -614,6 +616,16 @@
   #cap-modal-ov { position: fixed; inset: 0; background: rgba(0,0,0,.55);
     display: none; align-items: center; justify-content: center; z-index: 200; }
   #cap-modal-ov.open { display: flex; }
+  #fp-ov { position: fixed; inset: 0; background: rgba(0,0,0,.55);
+           display: none; align-items: center; justify-content: center; z-index: 120; }
+  #fp-ov.open { display: flex; }
+  #fp-box { background: var(--bg); border: 1px solid var(--border);
+            border-radius: 10px; padding: 14px; width: min(560px, 92vw);
+            max-height: 80vh; display: flex; flex-direction: column; }
+  #fp-head { display: flex; align-items: center; gap: 8px; }
+  #fp-list .fp-item { padding: 5px 8px; border-radius: 6px; cursor: pointer;
+            font-size: 12.5px; display: flex; gap: 6px; align-items: center; }
+  #fp-list .fp-item:hover { background: var(--bg-2); }
   #cap-modal { width: min(680px, 92vw); max-height: 82vh; display: flex;
     flex-direction: column; background: var(--bg-panel);
     border: 1px solid var(--border); border-radius: 14px; overflow: hidden;
@@ -735,10 +747,10 @@
     <button class="rail-btn" data-sec="modeller" title="Model Yöneticisi">🧠</button>
     <button class="rail-btn" data-sec="medya" title="Medya">🎬</button>
     <button class="rail-btn" data-sec="projeler" title="Projeler">📁</button>
-    <button class="rail-btn" data-sec="dosyalar" title="Dosyalar">🗂</button>
+    <!-- dosyalar rail'den kaldırıldı — 📁 sohbet ekleyicisi kullanılır -->
     <button class="rail-btn" data-sec="ayarlar" title="Ayarlar">⚙</button>
     <button class="rail-btn" data-sec="gunluk" title="Günlük">📜</button>
-    <button class="rail-btn" data-sec="karantina" title="Karantina">🛡</button>
+    <!-- karantina rail'den kaldırıldı — Yetenekler panelinden yönetilir -->
     <button class="rail-btn" data-sec="yetenekler" title="Yetenekler">🧩</button>
     <button class="rail-btn" data-sec="profil" title="Ben & Jarvis">🪪</button>
     <button class="rail-btn" data-sec="bildirimler" title="Bildirimler">🔔<span id="notif-badge" style="display:none;position:absolute;top:2px;right:2px;background:var(--danger);color:#fff;border-radius:8px;font-size:9px;padding:0 4px"></span></button>
@@ -834,6 +846,22 @@
   <button id="cap-modal-more">Daha fazla göster</button>
 </div></div>
 
+<div id="fp-ov"><div id="fp-box">
+  <div id="fp-head">
+    <b>Sohbete dosya ekle</b>
+    <span style="flex:1"></span>
+    <button id="fp-x" title="Kapat">✕</button>
+  </div>
+  <div style="display:flex;gap:6px;margin:8px 0">
+    <input id="fp-path" value="C:\\JarvisCore" spellcheck="false"
+      style="flex:1;font-family:monospace;font-size:12px">
+    <button id="fp-go" style="font-size:12px">Git</button>
+  </div>
+  <div id="fp-list" style="max-height:46vh;overflow-y:auto"></div>
+  <small style="color:var(--text-dim);display:block;margin-top:6px">
+    Tıklanan dosyanın içeriği (≤256KB metin) mesaja eklenir.</small>
+</div></div>
+
 <div id="preview-ov"><div id="preview-box">
   <div id="preview-head">
     <span id="preview-title">Önizleme</span>
@@ -862,7 +890,7 @@ const SECTIONS = {
   chat: () => { closePanel(); $("#input").focus(); },
   sohbetler: renderSohbetler,
   durum: renderDurum, modeller: renderModeller, medya: renderMedya, projeler: renderProjeler,
-  dosyalar: renderDosyalar, ayarlar: renderAyarlar, gunluk: renderGunluk,
+  ayarlar: renderAyarlar, gunluk: renderGunluk,
   karantina: renderKarantina, yetenekler: renderYetenekler,
   profil: renderProfil, bildirimler: renderBildirimler,
   botlar: renderBotlar,
@@ -889,7 +917,7 @@ $("#rail-collapse").onclick = () => {
   else $("#panel").classList.add("open");
 };
 $("#ck-settings").onclick = () => openSection("ayarlar");
-$("#files-btn")?.addEventListener("click", () => openSection("dosyalar"));
+$("#files-btn")?.addEventListener("click", openFilePicker);
 
 // ---------- sohbet oturumları ----------
 let activeConvId = null;
@@ -1437,6 +1465,59 @@ $("#pending-img-x").onclick = () => {
   $("#attach").textContent = "📎";
 };
 
+// ---------- sohbet dosya ekleyici (📁) ----------
+let fpPath = "C:\\JarvisCore";
+async function fpList() {
+  const el = $("#fp-list");
+  el.innerHTML = '<small style="color:var(--text-dim)">Yükleniyor…</small>';
+  try {
+    const r = await api("/api/fs/list?path=" + encodeURIComponent(fpPath));
+    const data = r.data || r;
+    const entries = data.entries || [];
+    $("#fp-path").value = data.path || fpPath;
+    fpPath = data.path || fpPath;
+    el.innerHTML = entries.map(e =>
+      `<div class="fp-item" data-name="${escapeHtml(e.name)}" data-type="${e.type}">
+        <span>${e.type === "dir" ? "📁" : "📄"}</span>
+        <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(e.name)}</span>
+        <small style="color:var(--text-dim)">${e.size != null ? Math.round(e.size/1024)+"K" : ""}</small>
+      </div>`).join("") ||
+      '<small style="color:var(--text-dim)">Klasör boş</small>';
+    el.querySelectorAll(".fp-item").forEach(it => it.onclick = async () => {
+      const name = it.dataset.name;
+      const full = fpPath.replace(/[\\/]+$/, "") + "\\" + name;
+      if (it.dataset.type === "dir") {
+        fpPath = full; fpList(); return;
+      }
+      try {
+        const rr = await api("/api/fs/read?path=" + encodeURIComponent(full));
+        const rd = rr.data || rr;
+        const content = rd.content ?? rd.text ?? "";
+        if (content.length > 256 * 1024) {
+          toast("Dosya 256KB üstü — eklenemedi"); return;
+        }
+        pendingFiles.push({name, content: String(content).slice(0, 20000)});
+        renderPendingFiles();
+        $("#fp-ov").classList.remove("open");
+        toast("📄 " + name + " eklendi");
+      } catch (e) { toast("Okunamadı: " + e); }
+    });
+  } catch (e) { el.innerHTML = "Liste alınamadı: " + e; }
+}
+function openFilePicker() {
+  $("#fp-path").value = fpPath;
+  $("#fp-ov").classList.add("open");
+  fpList();
+}
+$("#fp-x").onclick = () => $("#fp-ov").classList.remove("open");
+$("#fp-ov").addEventListener("click", e => {
+  if (e.target.id === "fp-ov") $("#fp-ov").classList.remove("open");
+});
+$("#fp-go").onclick = () => {
+  fpPath = $("#fp-path").value.trim() || fpPath;
+  fpList();
+};
+
 // ---------- projeler ----------
 let projectsCache = [];
 
@@ -1649,13 +1730,13 @@ async function renderDurum() {
         <div class="kv"><span>Bellekteki model</span><b>${(s.llm.loaded_model || "boş").split(/[\\/]/).pop()}</b></div>
         <div class="kv"><span>Aktif model</span><b>${s.active_model || "yok"}</b></div>
         <div class="kv"><span>RAM</span><b>${s.hardware.ram_gb} GB</b></div>
-        <div class="kv"><span>GPU</span><b>${s.hardware.gpu?.name || "yok"}
-          ${s.hardware.gpu?.vram_gb ? "· " + s.hardware.gpu.vram_gb + " GB VRAM" : ""}</b></div>
+        <div class="kv"><span>GPU</span><b>${s.hardware.gpu?.name
+          ? s.hardware.gpu.name + " (" + s.hardware.gpu.vram_gb + " GB VRAM)"
+          : "tespit edilemedi"}</b></div>
         ${s.media?.vram_free_mb != null ? `<div class="kv"><span>Boş VRAM</span>
           <b>${(s.media.vram_free_mb/1024).toFixed(1)} GB</b></div>` : ""}
         ${s.media?.vram_free_mb != null && s.media.vram_free_mb < 9216
           ? '<div class="readonly-note">⚠ Boş VRAM düşük — ağır işler (video/büyük model) CPU offload ile yavaşlar.</div>' : ""}
-        <div class="kv"><span>GPU</span><b>${s.hardware.gpu.name ? s.hardware.gpu.name + " (" + s.hardware.gpu.vram_gb + " GB)" : "tespit edilemedi"}</b></div>
         <div class="kv"><span>Mod</span><b>${s.mode}</b></div>
       </div>
       <div class="panel-section"><h3>Donanım</h3>
@@ -1714,10 +1795,13 @@ async function draw24h() {
     });
     const total = buckets.reduce((a, b) => a + b.sec + b.pol + b.act, 0);
     const secs = buckets.reduce((a, b) => a + b.sec, 0);
+    const peakH = buckets.indexOf(buckets.reduce((a, b) =>
+      (b.sec + b.pol + b.act) > (a.sec + a.pol + a.act) ? b : a));
     $("#dur-24h-n").innerHTML =
       ` ${total} kayıt` + (secs ? ` · <span style="color:#e06c75">${secs} güvenlik</span>` : "") +
       ` · <span style="color:#e0a050">■</span>politika <span style="color:#6ea8fe">■</span>diğer` +
-      ` · sol=24s önce`;
+      ` · tepe: ${23 - peakH}sa önce` +
+      ` · <span style="opacity:.7">-24s</span>―――――――――――――――――― <span style="opacity:.7">şimdi</span>`;
   } catch (e) {}
 }
 
@@ -1763,6 +1847,14 @@ async function drawGpuHist() {
       (g.external_gpu?.length
         ? ` · <span style="color:#e0a050">${g.external_gpu.length} dış GPU prosesi</span>` : "") +
       (busyN ? ` · <span style="color:#e0a050">${busyN} örnek eşik üstü</span>` : "");
+    // ağır dış prosesler — isimleri göster (auto-pause sebebi)
+    const heavy = (g.external_gpu || []).filter(a => a.mem_mb >= 500);
+    if (heavy.length) {
+      $("#dur-gpu-n").innerHTML += `<br><small style="color:#e0a050">ağır:
+        ${heavy.slice(0, 4).map(a => escapeHtml(a.name) + " (" + a.mem_mb + "MB)").join(", ")}
+        ${heavy.length > 4 ? "…" : ""}</small>`;
+    }
+    $("#dur-gpu-n").title = "nvidia-smi util% geçmişi — 30sn örneklem";
   } catch (e) {}
 }
 
@@ -1834,7 +1926,7 @@ async function renderModeller() {
     // rol-bazlı yönlendirme tablosu
     const CAT = {code: "💻 Kod", deep: "🧠 Derin", vision: "👁 Görsel",
                  light: "⚡ Hafif", default: "🎯 Varsayılan"};
-    const gguf = (md.models || md.items || [])
+    const gguf = (md.inventory || md.models || md.items || [])
       .filter(m => m.backend === "gguf" && m.enabled);
     html += `<div class="panel-section"><h3>Yönlendirme</h3>
       <small style="color:var(--text-dim)">auto_route açıkken niyete göre
@@ -2237,6 +2329,7 @@ function renderDosyalar() {
 
 // ---------- günlük paneli ----------
 let _journalEntries = [];
+let _journalLimit = 150;
 function _journalRow(e) {
   const diff = e.data?.diff;
   const body = diff
@@ -2257,26 +2350,31 @@ async function renderGunluk() {
   const p = $("#panel");
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const j = await api("/api/journal?limit=400");
+    const j = await api(`/api/journal?limit=${_journalLimit}`);
     _journalEntries = j.entries || [];
     const kinds = [...new Set(_journalEntries.map(e => e.kind))].sort();
     const rows = _journalEntries.slice().reverse().map(_journalRow).join("")
       || '<small style="color:var(--text-dim)">Kayıt yok</small>';
+    const moreBtn = _journalEntries.length >= _journalLimit
+      ? `<button id="j-more" style="margin-top:8px;width:100%;font-size:12px">
+           Daha fazla göster (+300)</button>` : "";
     p.innerHTML = `<div class="panel-section"><h3>İşlem Günlüğü</h3>
       <div style="display:flex;gap:6px;margin-bottom:8px">
-        <select id="j-kind" style="flex:1;padding:5px;border-radius:6px;
+        <select id="j-kind" style="flex:1;min-width:0;padding:5px;border-radius:6px;
           border:1px solid var(--border);background:var(--bg);color:var(--text);
           font-size:12px">
           <option value="">tüm türler (${_journalEntries.length})</option>
           ${kinds.map(k => `<option value="${k}">${k} (${_journalEntries.filter(e=>e.kind===k).length})</option>`).join("")}
         </select>
-        <input id="j-q" placeholder="ara…" style="flex:1;padding:5px 8px;
+        <input id="j-q" placeholder="ara…" style="flex:1;min-width:0;padding:5px 8px;
           border-radius:6px;border:1px solid var(--border);
           background:var(--bg);color:var(--text);font-size:12px">
       </div>
-      <div id="journal">${rows}</div></div>`;
+      <div id="journal">${rows}</div>${moreBtn}</div>`;
     $("#j-kind").onchange = _journalFilter;
     $("#j-q").oninput = _journalFilter;
+    const jm = $("#j-more");
+    if (jm) jm.onclick = () => { _journalLimit += 300; renderGunluk(); };
   } catch (e) { p.innerHTML = "Günlük alınamadı: " + e; }
 }
 
@@ -2384,7 +2482,8 @@ async function renderYetenekler() {
         <div class="kv"><span>Politika</span><b>${c.policy.mode} · finans engeli aktif</b></div>
         <div class="kv"><span>Kuyruk</span><b>${c.tasks.running} çalışan · ${c.tasks.queued} sırada
           ${c.tasks.interrupted ? "· ⚠ " + c.tasks.interrupted + " kesik" : ""}</b></div>
-        <div class="kv"><span>Karantina</span><b>${c.quarantine.pending} onay bekliyor / ${c.quarantine.total} toplam</b></div>
+        <div class="kv"><span>Karantina</span><b>${c.quarantine.pending} onay bekliyor / ${c.quarantine.total} toplam
+          <button id="q-manage" style="font-size:10.5px;margin-left:6px">Yönet</button></b></div>
       </div>
       <div class="panel-section"><h3>Araçlar</h3>
         <div style="display:flex;justify-content:space-between;align-items:center">
@@ -2400,6 +2499,10 @@ async function renderYetenekler() {
       <div class="panel-section"><h3>Komutlar</h3>
         <small style="color:var(--text-dim)">${(c.slash_commands||[]).join(" ")}</small></div>
       <div class="panel-section"><h3>Özel Araçlar</h3>
+        <small style="color:var(--text-dim);display:block;margin-bottom:8px">
+        Tekrar ettiğin komutları "custom:" aracı olarak kaydedersin —
+        Jarvis bunları araç gibi çağırır. İstersen sohbette "bunu araç
+        olarak kaydet" de, onayla eklenir.</small>
         <div id="ct-list">${ct.slice(0, 5).map(ctCard).join("") ||
           '<small style="color:var(--text-dim)">Özel araç yok</small>'}</div>
         ${ct.length > 5 ? `<button id="ct-more" style="font-size:11.5px;margin-top:6px">
@@ -2443,6 +2546,8 @@ async function renderYetenekler() {
   // "Tümünü görüntüle" — araçların tam listesi modalda (arama + sayfalama)
   const capAll = $("#cap-all");
   if (capAll) capAll.onclick = openCapModal;
+  const qm = $("#q-manage");
+  if (qm) qm.onclick = () => openSection("karantina");
   // özel araçlar: ilk 5 görünür, gerisi genişletilebilir
   const ctMore = $("#ct-more");
   if (ctMore) ctMore.onclick = () => {
@@ -2468,13 +2573,17 @@ async function renderYetenekler() {
       const el = $("#mcp-list");
       if (!el) return;
       el.innerHTML = (d.servers || []).map(s => `
-        <div class="kv" style="align-items:flex-start">
-          <span>${s.enabled ? "🟢" : "⚪"} <b>${escapeHtml(s.name || s.id)}</b>
-            <br><small style="color:var(--text-dim)">${escapeHtml(s.command)} ${escapeHtml((s.args||[]).join(" "))} · ${s.tools} araç${s.connected ? " · bağlı" : ""}</small></span>
-          <b style="display:flex;gap:6px">
-            <button class="mcp-tgl" data-id="${s.id}" data-en="${s.enabled ? 0 : 1}" style="font-size:10.5px">${s.enabled ? "kapat" : "aç"}</button>
-            <button class="mcp-del" data-id="${s.id}" style="font-size:10.5px">sil</button>
-          </b>
+        <div style="padding:6px 0;border-bottom:1px solid var(--border)">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+            <span>${s.enabled ? "🟢" : "⚪"} <b>${escapeHtml(s.name || s.id)}</b>
+              <small style="color:var(--text-dim)"> · ${s.tools} araç${s.connected ? " · bağlı" : ""}</small></span>
+            <span style="display:flex;gap:6px;flex-shrink:0">
+              <button class="mcp-tgl" data-id="${s.id}" data-en="${s.enabled ? 0 : 1}" style="font-size:10.5px">${s.enabled ? "kapat" : "aç"}</button>
+              <button class="mcp-del" data-id="${s.id}" style="font-size:10.5px">sil</button>
+            </span>
+          </div>
+          <code style="display:block;margin-top:3px;font-size:11px;color:var(--text-dim);
+            white-space:normal;word-break:break-all">${escapeHtml(s.command)} ${escapeHtml((s.args||[]).join(" "))}</code>
         </div>`).join("") ||
         '<small style="color:var(--text-dim)">Kayıtlı MCP sunucusu yok</small>';
       el.querySelectorAll(".mcp-tgl").forEach(b => b.onclick = async () => {
@@ -2489,8 +2598,10 @@ async function renderYetenekler() {
         mcpRender();
       });
       const toolNames = (d.tools || []).map(t => t.name).join(", ");
-      if (toolNames) el.innerHTML += `<div class="kv"><span>Araçlar</span>
-        <b><small>${escapeHtml(toolNames.slice(0, 300))}</small></b></div>`;
+      if (toolNames) el.innerHTML += `<details style="margin-top:6px">
+        <summary style="cursor:pointer;font-size:11px;color:var(--text-dim)">Keşfedilen araçlar (${d.tools.length})</summary>
+        <code style="display:block;margin-top:4px;font-size:11px;color:var(--text-dim);
+          white-space:normal;word-break:break-all">${escapeHtml(toolNames)}</code></details>`;
     } catch (e) {}
   };
   mcpRender();
@@ -2678,11 +2789,16 @@ async function renderBildirimler() {
         <button class="nt-del" data-id="${r.id}"
           style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button>
       </div>`).join("");
-    const notRows = (notif.notifications || []).slice(0, 30).map(n => `
-      <div class="mem-row" style="${n.read ? "opacity:.55" : ""}">
-        <b>${esc(n.title)}</b>
-        <br><small style="color:var(--text-dim)">${esc((n.body||"").slice(0,140))} · ${new Date(n.ts*1000).toLocaleString("tr-TR")}</small>
+    const notLimit = (window._notifLimit = window._notifLimit || 5);
+    const notRows = (notif.notifications || []).slice(0, notLimit).map(n => `
+      <div class="mem-row nt-row" data-nid="${n.id || ""}" style="cursor:pointer;${n.read ? "opacity:.55" : ""}">
+        <b>${n.read ? "" : "🔵 "}${esc(n.title || "Bildirim")}</b>
+        <div class="nt-body" style="display:none;margin-top:4px">
+          <small style="color:var(--text-dim);white-space:pre-wrap">${esc(n.body || "")}</small>
+          <br><small style="color:var(--text-dim)">${new Date(n.ts*1000).toLocaleString("tr-TR")}</small>
+        </div>
       </div>`).join("");
+    const notTotal = (notif.notifications || []).length;
     const upcoming = (rem.special_days || []).filter(e => {
       const d = new Date(e.date); const t = new Date(); t.setHours(0,0,0,0);
       const diff = (d - t) / 86400000;
@@ -2714,6 +2830,7 @@ async function renderBildirimler() {
       <div class="panel-section"><h3>🔔 Son Bildirimler</h3>
         ${notif.unread ? `<button id="nr-read" style="margin-bottom:6px">${notif.unread} okunmamış — tümünü okundu işaretle</button>` : ""}
         ${notRows || '<small style="color:var(--text-dim)">Bildirim yok.</small>'}
+        ${notTotal > notLimit ? `<button id="nt-more" style="margin-top:6px;width:100%;font-size:11.5px">Daha fazlasını göster (${notTotal - notLimit})</button>` : ""}
       </div>
       <div class="panel-section"><h3>📅 Önümüzdeki özel günler (60 gün)</h3>
         ${upcoming || '<small style="color:var(--text-dim)">Yaklaşan gün yok.</small>'}
@@ -2754,6 +2871,17 @@ async function renderBildirimler() {
                 {method: "POST"});
       renderBildirimler();
     });
+    // bildirim satırı: tıkla → içerik açılır/kapanır
+    p.querySelectorAll(".nt-row").forEach(r => r.onclick = () => {
+      const body = r.querySelector(".nt-body");
+      if (body) body.style.display =
+        body.style.display === "none" ? "" : "none";
+    });
+    const nm = $("#nt-more");
+    if (nm) nm.onclick = () => {
+      window._notifLimit = notTotal;
+      renderBildirimler();
+    };
   } catch (e) { p.innerHTML = "Bildirimler alınamadı: " + e; }
 }
 
@@ -3135,6 +3263,17 @@ async function renderAyarlar() {
       yükleme tüm grupları değiştirir ve günlüğe yazılır.</small></div>`;
     p.innerHTML = html;
     applyThemeAndScale();
+    // TTS sesi: piper klasöründeki gerçek .onnx'leri listele
+    try {
+      const ms = await api("/api/media/status");
+      const voices = ms.tts?.voices || [];
+      const sel = p.querySelector('select[data-g="media"][data-k="tts_voice"]');
+      if (sel && voices.length) {
+        const cur = sel.value;
+        sel.innerHTML = voices.map(v =>
+          `<option value="${v}" ${v === cur ? "selected" : ""}>${v}</option>`).join("");
+      }
+    } catch (e) {}
     // sekme görünümü: çip tıklayınca yalnızca o grubu göster
     let setTab = "";
     const applySetTab = () => {
@@ -4321,27 +4460,32 @@ checkVersion();  // açılışta tek seferlik güncelleme denetimi — periyodik
 // olay güdümlü tazeleme — sunucu değişince SSE ile haber verir,
 // istemci yalnızca ilgili açık paneli yeniden çizer (periyodik yok)
 (function () {
-  const KIND2SEC = {journal: "durum", notify: "bildirimler",
+  const KIND2SEC = {journal: "gunluk", notify: "bildirimler",
                     skills: "yetenekler", mcp: "yetenekler",
                     quarantine: "karantina", watch: "durum",
                     model: "modeller", media: "medya"};
+  const AUTO = ["yetenekler", "karantina", "durum", "gunluk",
+                "bildirimler", "modeller", "medya", "sohbetler",
+                "projeler", "profil"];
+  const _deb = {};
   const refresh = sec => {
     if (!sec || !SECTIONS[sec]) return;
-    const st = $("#panel").scrollTop;
-    SECTIONS[sec]();
-    requestAnimationFrame(() => { $("#panel").scrollTop = st; });
+    clearTimeout(_deb[sec]);
+    _deb[sec] = setTimeout(() => {
+      const st = $("#panel").scrollTop;
+      SECTIONS[sec]();
+      requestAnimationFrame(() => { $("#panel").scrollTop = st; });
+    }, 600);
   };
   try {
     const es = new EventSource("/api/events");
     es.onmessage = e => {
       try {
         const ev = JSON.parse(e.data);
-        // herhangi bir olay → açık olan salt-okunur paneli tazele;
-        // ayarlar/formlar ASLA otomatik yenilenmez
-        const AUTO = ["yetenekler", "karantina", "durum", "gunluk",
-                      "bildirimler", "modeller", "medya", "sohbetler",
-                      "projeler", "profil"];
-        if (activeSec && AUTO.includes(activeSec)) refresh(activeSec);
+        // yalnızca ilgili bölüm tazelenir — alakasız olaylar paneli
+        // yeniden çizmez (titreme yükünün kök nedeni buydu)
+        const sec = KIND2SEC[ev.kind] || (ev.kind === "journal" ? "gunluk" : null);
+        if (sec && activeSec === sec && AUTO.includes(sec)) refresh(sec);
       } catch (_) {}
     };
   } catch (_) {}

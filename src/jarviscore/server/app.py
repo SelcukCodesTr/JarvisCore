@@ -1686,7 +1686,24 @@ _TOOL_MAP = {
     "memory_search": lambda t, b: t.memory_search(
         b.query or b.pattern or "", semantic=b.semantic,
         approved=b.approved),
+    "quarantine_file": lambda t, b: _quarantine_tool(b),
 }
+
+
+def _quarantine_tool(b) -> Any:
+    """JarvisCore'un kendi karantinaya alma aracı — şüpheli/üçüncü
+    taraf dosyayı taramaya gönderir; temizse otomatik onaylanır,
+    bulguluysa kullanıcı onayı bekler."""
+    src = b.path or b.pattern or ""
+    if not src:
+        return {"ok": False, "error": "path gerekli"}
+    res = quarantine.submit(src, origin="jarvis-otomatik")
+    if res.get("ok"):
+        rec = res["record"]
+        journal.append("security",
+                       f"Otomatik karantina: {rec['name']} "
+                       f"({rec['verdict']})", data={"id": rec["id"]})
+    return res
 
 
 @app.post("/api/tools/call")
@@ -3380,6 +3397,18 @@ def _chat_impl(body: ChatIn, on_delta=None):
     except Exception:
         pers = "kuru"
     rt_lines.append(_RUH.get(pers, _RUH["kuru"]))
+    # Sesli asistan tonu — tts_persona/tts_style ayarları metin
+    # tarzına da yansır (TTS aynı metni okur; ton uyumu için).
+    try:
+        _tp = settings.get("media", "tts_persona", "")
+        _ts = settings.get("media", "tts_style", "")
+        if _tp or _ts:
+            rt_lines.append(
+                "- Sesli asistan tonu (yanıtların karakteri/üslubu "
+                "bunu yansıtmalı): persona=" + (_tp or "-")
+                + (", stil=" + _ts if _ts else ""))
+    except Exception:
+        pass
     # Kullanıcının özel komut araçları — modelin çağırabilmesi için
     # ad + açıklama listele (custom:<ad>, args=argüman).
     try:

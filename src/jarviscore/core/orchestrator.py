@@ -43,6 +43,10 @@ onay kapısından separately geçer ve hatalı yol riski taşır.
 memory_search (query=arama metni — geçmiş sohbet arşivinde arama;
 "daha önce", "geçen sefer", "hatırladığın" gibi ifadelerde kullan;
 semantic=true verilirse anlam bazlı benzerlik araması yapar).
+quarantine_file (path=dosya — üçüncü taraf/şüpheli kodu karantinaya
+al; temizse otomatik onaylanır, bulguluysa kullanıcı onayına düşer.
+Kullanıcı "bunu güvenli mi kontrol et" dediğinde veya indirilen
+kodu incelemeden çalıştırmak istemediğinde kullan).
 apply_patch (patch=unified diff metni — birden çok dosyada çoklu değişiklik;
 yeni dosya oluşturmaz, mevcut dosyalarda @@ hunks uygular).
 schedule_reminder (ZAMANLANMIŞ OTOMASYON — kullanıcı "her gün/saatinde/

@@ -92,7 +92,12 @@ class MediaService:
             d.name for d in whisper_dir.iterdir()
             if d.is_dir() and (d / "model.bin").exists()) \
             if whisper_dir.exists() else []
-        piper = media_root / "audio" / "piper" / "tr_TR-dfki-medium.onnx"
+        piper_dir = media_root / "audio" / "piper"
+        piper = piper_dir / "tr_TR-dfki-medium.onnx"
+        # Kurulu sesler — settings'teki tts_voice seçici bunları listeler
+        piper_voices = sorted(
+            v.stem for v in piper_dir.glob("*.onnx")) \
+            if piper_dir.exists() else []
         wan = media_root / "video" / "Wan2.2-TI2V-5B-Diffusers"
         wan_ready = (wan / "model_index.json").exists() and not list(
             wan.rglob("*.aria2")) and not list(wan.rglob("*.incomplete"))
@@ -103,8 +108,9 @@ class MediaService:
                     "model": "faster-whisper-large-v3-turbo",
                     "models": stt_models,
                     "path": str(whisper.parent)},
-            "tts": {"ready": piper.exists(),
+            "tts": {"ready": piper.exists() or bool(piper_voices),
                     "engine": "piper", "voice": "tr_TR-dfki-medium",
+                    "voices": piper_voices,
                     "path": str(piper)},
             "video": {"ready": wan_ready,
                       "model": "Wan2.2-TI2V-5B-Diffusers",

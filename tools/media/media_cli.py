@@ -93,6 +93,14 @@ def cmd_tts(args) -> int:
     if not text:
         return _emit(ok=False, error="Metin boş")
     onnx = Path(args.voice) if args.voice else PIPER_ONNX
+    if args.voice and not onnx.is_absolute() and not onnx.exists():
+        # Bare ses adı ("tr_TR-dfki-medium" veya "tr_TR-dfki-medium.onnx")
+        # → piper klasöründe çöz
+        cand = AUDIO_DIR / "piper" / (args.voice
+                                    if args.voice.endswith(".onnx")
+                                    else args.voice + ".onnx")
+        if cand.exists():
+            onnx = cand
     cfg = onnx.with_suffix(onnx.suffix + ".json")
     if not onnx.exists():
         return _emit(ok=False, error=f"Ses modeli yok: {onnx}")

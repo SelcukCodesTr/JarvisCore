@@ -113,13 +113,18 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             "tts_persona", type_="str", default="asistan",
             label="Sesli asistan personası",
             options=["asistan", "arkadaş", "öğretmen", "oyuncu",
-                     "çocuklara anlatır gibi", "resmi danışman"],
-            help_text="Yanıtların karakteri ve üslubu."),
+                     "çocuklara anlatır gibi", "resmi danışman",
+                     "haber spikeri", "film anlatıcısı", "dedektif",
+                     "büyükanne", "robot/android", "neşeli çocuk",
+                     "kıdemli profesör", "enerjik sunucu"],
+            help_text="Yanıtların karakteri ve üslubu — TTS aynı "
+                      "metni okuduğu için sesli tonda da hissedilir."),
         "tts_style": SettingSpec(
             "tts_style", type_="str", default="dogal ve sıcak",
             label="Ses tonu / tarz",
             options=["dogal ve sıcak", "resmi", "enerjik", "sakin",
-                     "oyuncu", "fısıltı"],
+                     "oyuncu", "fısıltı", "derin ve tok", "neşeli",
+                     "dram", "hızlı tempo", "ağırbaşlı"],
             help_text="Sesin duygusal tonu."),
         "tts_auto_speak": SettingSpec(
             "tts_auto_speak", type_="bool", default=False,
