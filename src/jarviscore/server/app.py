@@ -993,6 +993,28 @@ def _fire_reminder(rem: dict) -> None:
     reminders.mark_fired(rem["id"])
 
 
+def _video_done_hook(job: dict) -> None:
+    """Video işi bitince bildirim + toast (media.on_job_done)."""
+    jid = job.get("id", "?")
+    ok = job.get("status") == "done"
+    out = job.get("out") or (job.get("result") or {}).get("out", "")
+    if ok:
+        reminders.notify("🎬 Video hazır",
+                         f"İş {jid} tamamlandı. Çıktı: {out}",
+                         kind="media")
+        _notify.toast("JarvisCore", f"Video hazır: {jid}")
+    else:
+        err = (job.get("result") or {}).get("error", "bilinmeyen")
+        reminders.notify("🎬 Video başarısız",
+                         f"İş {jid}: {err}", kind="media")
+        _notify.toast("JarvisCore", f"Video hatası: {jid}")
+    journal.append("media", f"Video işi bitti ({job.get('status')}): {jid}",
+                   data={"job_id": jid, "ok": ok})
+
+
+media.on_job_done = _video_done_hook
+
+
 def _reminder_loop() -> None:
     """30 sn'de bir vadesi gelen hatırlatıcıları ateşler."""
     while True:

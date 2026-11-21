@@ -42,6 +42,8 @@ class MediaService:
         self._jobs: dict[str, dict[str, Any]] = {}
         self._jobs_lock = threading.Lock()
         self._procs: dict[str, subprocess.Popen] = {}
+        # İş bitince çağrılır (job dict) — app.py bildirim bağlar
+        self.on_job_done = None
 
     # -- altyapı ---------------------------------------------------------
 
@@ -239,6 +241,11 @@ class MediaService:
             job = self._jobs.get(job_id, {})
             job.update({"status": "done" if result.get("ok") else "error",
                         "finished_at": time.time(), "result": result})
+        if self.on_job_done:
+            try:
+                self.on_job_done(dict(job))
+            except Exception:
+                pass
         # Kalıcı kuyruk durumunu senkronla
         tid = job.get("task_id")
         if tid:
