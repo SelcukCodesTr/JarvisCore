@@ -742,6 +742,7 @@
     <button class="rail-btn" data-sec="yetenekler" title="Yetenekler">🧩</button>
     <button class="rail-btn" data-sec="profil" title="Ben & Jarvis">🪪</button>
     <button class="rail-btn" data-sec="bildirimler" title="Bildirimler">🔔<span id="notif-badge" style="display:none;position:absolute;top:2px;right:2px;background:var(--danger);color:#fff;border-radius:8px;font-size:9px;padding:0 4px"></span></button>
+    <button class="rail-btn" data-sec="botlar" title="Botlar & Snapshot'lar">🤖</button>
     <div class="rail-spacer"></div>
     <button class="rail-btn" id="theme-toggle" title="Tema değiştir">🌙</button>
     <button class="rail-btn" id="rail-collapse" title="Paneli gizle">◀</button>
@@ -864,6 +865,7 @@ const SECTIONS = {
   dosyalar: renderDosyalar, ayarlar: renderAyarlar, gunluk: renderGunluk,
   karantina: renderKarantina, yetenekler: renderYetenekler,
   profil: renderProfil, bildirimler: renderBildirimler,
+  botlar: renderBotlar,
 };
 let activeSec = null;
 
@@ -2753,6 +2755,100 @@ async function renderBildirimler() {
       renderBildirimler();
     });
   } catch (e) { p.innerHTML = "Bildirimler alınamadı: " + e; }
+}
+
+// ---------- botlar & snapshot'lar ----------
+async function renderBotlar() {
+  const p = $("#panel");
+  p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
+  try {
+    const [bd, sd] = await Promise.all([api("/api/bots"), api("/api/snapshots")]);
+    const esc = escapeHtml;
+    const botRows = (bd.bots || []).map(b => `
+      <div class="mem-row" style="display:flex;gap:6px;align-items:center">
+        <span style="flex:1">${b.enabled === false ? "⏸" : "🤖"} ${esc(b.name)}
+          <br><small style="color:var(--text-dim)">chat_id: ${esc(b.chat_id || "—")}</small></span>
+        <button class="bt-test" data-id="${b.id}" title="Test mesajı gönder"
+          style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">📨</button>
+        <button class="bt-toggle" data-id="${b.id}" data-en="${b.enabled === false ? 1 : 0}"
+          style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">${b.enabled === false ? "▶" : "⏸"}</button>
+        <button class="bt-del" data-id="${b.id}"
+          style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button>
+      </div>`).join("");
+    const snapRows = (sd.snapshots || []).map(s => `
+      <div class="mem-row" style="display:flex;gap:6px;align-items:center">
+        <span style="flex:1">📸 ${esc(s.name)}
+          <br><small style="color:var(--text-dim)">${new Date((s.created_at || 0) * 1000).toLocaleString("tr-TR")}</small></span>
+        <button class="sn-res" data-id="${s.id}"
+          style="background:none;border:1px solid var(--accent);color:var(--accent);border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px">Geri Yükle</button>
+        <button class="sn-del" data-id="${s.id}"
+          style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button>
+      </div>`).join("");
+    p.innerHTML = `
+      <div class="panel-section"><h3>🤖 Bot Köprüsü (Telegram)</h3>
+        <div class="readonly-note">Bot token'ı BotFather'dan alınır.
+          Webhook'u kurmak için: <code>setWebhook → /api/bot/&lt;token&gt;/update</code></div>
+        <div style="display:flex;gap:6px;margin:8px 0;flex-wrap:wrap">
+          <input id="bt-name" placeholder="ad" style="width:80px">
+          <input id="bt-token" placeholder="bot token" style="flex:2;min-width:140px">
+          <input id="bt-chat" placeholder="chat_id" style="flex:1;min-width:90px">
+          <button id="bt-add" class="btn-primary">Ekle</button>
+        </div>
+        ${botRows || '<small style="color:var(--text-dim)">Kayıtlı bot yok.</small>'}
+      </div>
+      <div class="panel-section"><h3>📸 Durum Snapshot'ları</h3>
+        <div class="readonly-note">Ayarlar + aktif model + politika modu
+          anlık kaydedilir; geri yükleme onay ister.</div>
+        <div style="display:flex;gap:6px;margin:8px 0">
+          <input id="sn-name" placeholder="snapshot adı (opsiyonel)" style="flex:1">
+          <button id="sn-add" class="btn-primary">Şimdi Al</button>
+        </div>
+        ${snapRows || '<small style="color:var(--text-dim)">Snapshot yok.</small>'}
+      </div>`;
+    $("#bt-add").onclick = async () => {
+      const name = $("#bt-name").value.trim() || "bot";
+      const token = $("#bt-token").value.trim();
+      const chat_id = $("#bt-chat").value.trim();
+      if (!token || !chat_id) { toast("Token ve chat_id gerekli"); return; }
+      const r = await api("/api/bots", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({name, token, chat_id})});
+      if (r.ok !== false) { toast("🤖 Bot eklendi"); renderBotlar(); }
+      else toast("Hata: " + JSON.stringify(r.detail || r));
+    };
+    $("#sn-add").onclick = async () => {
+      const r = await api("/api/snapshots", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({name: $("#sn-name").value.trim()})});
+      if (r.ok !== false) { toast("📸 Snapshot alındı"); renderBotlar(); }
+      else toast("Hata: " + JSON.stringify(r.detail || r));
+    };
+    p.querySelectorAll(".bt-del").forEach(b => b.onclick = async () => {
+      await api(`/api/bots/${b.dataset.id}`, {method: "DELETE"});
+      renderBotlar();
+    });
+    p.querySelectorAll(".bt-toggle").forEach(b => b.onclick = async () => {
+      await api(`/api/bots/${b.dataset.id}/toggle?enabled=${b.dataset.en}`,
+                {method: "POST"});
+      renderBotlar();
+    });
+    p.querySelectorAll(".bt-test").forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      const r = await api(`/api/bots/${b.dataset.id}/test`, {method: "POST"});
+      toast(r.ok ? "📨 Test mesajı gönderildi" : "Test başarısız");
+      b.disabled = false;
+    });
+    p.querySelectorAll(".sn-del").forEach(b => b.onclick = async () => {
+      await api(`/api/snapshots/${b.dataset.id}`, {method: "DELETE"});
+      renderBotlar();
+    });
+    p.querySelectorAll(".sn-res").forEach(b => b.onclick = async () => {
+      if (!confirm("Snapshot geri yüklensin mi? Ayarlar, aktif model ve politika modu üzerine yazılır.")) return;
+      const r = await api(`/api/snapshots/${b.dataset.id}/restore`, {method: "POST"});
+      toast(r.ok ? `📸 Geri yüklendi: ${r.restored}` : "Hata");
+      renderBotlar();
+    });
+  } catch (e) { p.innerHTML = "Botlar/snapshot alınamadı: " + e; }
 }
 
 async function updateNotifBadge() {
