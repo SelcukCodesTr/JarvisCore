@@ -235,6 +235,8 @@ class LlamaCppServer:
         self._extra_args: list[str] = []
         self._last_used = 0.0
         self._idle_thread: Any = None
+        import threading
+        self._ensure_lock = threading.Lock()
 
     @staticmethod
     def _find_binary() -> str | None:
@@ -561,6 +563,18 @@ class LlamaCppServer:
     def ensure_model(self, model_path: str, *, n_gpu_layers: int | None = None,
                      ctx_size: int = 8192, extra_args: list[str] | None = None
                      ) -> dict[str, Any]:
+        """ensure_model'in tamamı tek kilit altında — eşzamanlı istekler
+        birbirinin yükleme/sökme işlemini bölebilir (load-kill yarışı)."""
+        with self._ensure_lock:
+            return self._ensure_model_impl(
+                model_path, n_gpu_layers=n_gpu_layers, ctx_size=ctx_size,
+                extra_args=extra_args)
+
+    def _ensure_model_impl(self, model_path: str, *,
+                           n_gpu_layers: int | None = None,
+                           ctx_size: int = 8192,
+                           extra_args: list[str] | None = None
+                           ) -> dict[str, Any]:
         """İstenen model bellekte değilse sunucuyu (yeniden) başlatır.
 
         Aynı model + aynı argümanlarla zaten çalışıyorsa hiçbir şey
@@ -613,6 +627,10 @@ class LlamaCppServer:
                     return {"ok": False, "error":
                             f"Port {self.port}'te farklı model yüklü "
                             f"({loaded}) ve kapatılamadı."}
+        # Artık süreç/race kalıntısı: start() 'zaten çalışıyor' demeden
+        # önce canlı süreci mutlaka kapat.
+        if self.status().get("running"):
+            self.stop()
         return self.start(path, n_gpu_layers=n_gpu_layers,
                           ctx_size=ctx_size, extra_args=extra_args)
 

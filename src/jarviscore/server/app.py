@@ -2461,8 +2461,11 @@ def _chat_impl(body: ChatIn, on_delta=None):
 
     # Niyet yönlendirme: auto_route açıksa ve kullanıcı model seçmediyse
     # mesaj içeriğine göre daha uygun GGUF modelini tercih et.
+    # Kullanıcı /model ile açıkça seçtiyse (active_model.json) seçimine
+    # DOKUNMA — yönlendirme yalnızca otomatik seçimde devreye girer.
     routed_from = None
     if (not body.model and active is not None
+            and not _get_active_id()
             and settings.get("models", "auto_route", False)):
         routed = _route_model(body.message)
         if routed is not None and routed.id != active.id:
