@@ -834,6 +834,7 @@ let activeConvId = null;
 
 async function renderSohbetler() {
   const p = $("#panel");
+  const _scrollKeep = p.scrollTop;   // yeniden çizimde kaydırma korunur
   p.innerHTML = `
     <div class="panel-section"><h3>Sohbetler</h3>
       <div style="display:flex;gap:6px;margin-bottom:8px">
@@ -1036,6 +1037,7 @@ async function renderSohbetler() {
     }
     cs.forEach(c => list.appendChild(rowFor(c)));
   }
+  p.scrollTop = _scrollKeep;
 }
 
 function renderMsgEl(m) {
