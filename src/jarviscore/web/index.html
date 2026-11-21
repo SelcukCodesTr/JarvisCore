@@ -326,6 +326,21 @@
                    background: var(--bg-elev); border-radius: 8px;
                    padding: 8px 10px; margin-top: 8px; }
 
+  #pro-strip { display: none; align-items: center; gap: 8px;
+               padding: 6px 20px; font-size: 12px;
+               background: linear-gradient(90deg,
+                 rgba(110,168,254,.10), transparent);
+               border-bottom: 1px solid var(--border);
+               color: var(--text-dim); cursor: pointer;
+               white-space: nowrap; overflow: hidden; }
+  #pro-strip .pro-ic { flex: none; }
+  #pro-strip #pro-text { flex: 1; min-width: 0;
+                         overflow: hidden; text-overflow: ellipsis; }
+  #pro-strip #pro-x { flex: none; background: none; border: none;
+                      color: var(--text-dim); cursor: pointer;
+                      font-size: 11px; padding: 0 4px; }
+  #pro-strip #pro-x:hover { color: var(--danger, #e06c75); }
+
   @media (max-width: 900px) {
     /* dar pencere: panel tamamen gizlenmez — ray üstünde çekmece olur */
     #panel {
@@ -808,6 +823,10 @@
       <input id="conv-search-q" placeholder="Sohbette ara…" style="flex:1;font-size:12.5px;padding:5px 8px">
       <span id="conv-search-n" style="font-size:11px;color:var(--text-dim);white-space:nowrap"></span>
       <button id="conv-search-x" style="background:none;border:none;cursor:pointer;color:var(--text-dim)">✕</button>
+    </div>
+    <div id="pro-strip" title="Bugünün proaktif özeti — tıkla: tam brifing">
+      <span id="pro-text"></span>
+      <button id="pro-x" title="Bugünlük gizle">✕</button>
     </div>
     <div id="messages">
       <div id="pins-bar" style="display:none"></div>
@@ -4895,6 +4914,36 @@ checkVersion();  // açılışta tek seferlik güncelleme denetimi — periyodik
     };
   } catch (_) {}
 })();
+// Faz 17: proaktif şerit — bugünün programı/onay/yarım görevler.
+// Günde bir kez kapatılabilir; tıklayınca tam brifing (/ozet) gelir.
+async function loadProactive() {
+  try {
+    const r = await api("/api/proactive");
+    const strip = $("#pro-strip"), tx = $("#pro-text");
+    const lines = (r.lines || []).filter(Boolean);
+    const today = new Date().toISOString().slice(0, 10);
+    if (!lines.length || localStorage.getItem("pro-dismiss") === today) {
+      strip.style.display = "none";
+      return;
+    }
+    strip.style.display = "flex";
+    tx.textContent = lines.join("   ·   ");
+  } catch (_) {}
+}
+$("#pro-strip").onclick = (e) => {
+  if (e.target.id === "pro-x") return;
+  $("#input").value = "/ozet";
+  send();
+};
+$("#pro-x").onclick = (e) => {
+  e.stopPropagation();
+  localStorage.setItem("pro-dismiss",
+                       new Date().toISOString().slice(0, 10));
+  $("#pro-strip").style.display = "none";
+};
+loadProactive();
+setInterval(loadProactive, 300000);
+
 setInterval(() => { refreshStatus(); pollNotify(); }, 15000);
 pollNotify();
 setInterval(pollJobs, 20000);
