@@ -1053,6 +1053,22 @@ def watch_scan_now():
     return {"events": _watchfolders.scan()}
 
 
+@app.get("/api/codegraph")
+def codegraph(path: str):
+    """Python bağımlılık grafiği — kök altındaki .py import kenarları."""
+    from jarviscore.core import codegraph as _cg
+    p = Path(path).resolve()
+    action = Action(type=ActionType.READ_LOCAL, path=str(p))
+    d = engine.evaluate(action)
+    if not d.allowed:
+        _journal_decision(action, d)
+        raise HTTPException(403, d.reason)
+    res = _cg.build(p)
+    if not res.get("ok"):
+        raise HTTPException(400, res.get("error", "Grafik kurulamadı"))
+    return res
+
+
 @app.get("/api/notifications")
 def list_notifications(unread: bool = False):
     return {"notifications": reminders.notifications(unread_only=unread),
