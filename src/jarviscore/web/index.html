@@ -713,6 +713,8 @@
   <span id="sb-model">model: —</span>
   <span id="sb-mode"></span>
   <span id="sb-vram"></span>
+  <span id="sb-tps" title="Token üretim hızı"></span>
+  <span id="sb-ram" title="Boş RAM"></span>
   <canvas id="sb-gpu" width="110" height="18"
     title="GPU — fareyle üzerine gel: kullanım/VRAM/sıcaklık"></canvas>
   <span id="sb-jobs"></span>
@@ -2816,6 +2818,22 @@ async function pollGpu() {
   ctx.fillStyle = "rgba(110,168,254,.18)"; ctx.fill();
 }
 pollGpu(); setInterval(pollGpu, 5000);
+
+// telemetri — RAM boş + token/s (5sn)
+async function pollTelemetry() {
+  try {
+    const t = await api("/api/telemetry");
+    const tk = t.tokens || {};
+    $("#sb-tps").textContent = tk.gen_tps != null
+      ? `⚡ ${tk.gen_tps} t/s` : "";
+    const rf = t.ram?.free_gb;
+    $("#sb-ram").textContent = rf != null ? `RAM boş: ${rf} GB` : "";
+    const g = t.gpu || {};
+    if (g.gpu_temp_c != null)
+      $("#sb-ram").title = `GPU ${g.gpu_util_pct}% · ${g.gpu_temp_c}°C`;
+  } catch (e) {}
+}
+pollTelemetry(); setInterval(pollTelemetry, 5000);
 
 // "yeni mesajlara dön" — yukarı kaydırınca belirir.
 // stickBottom: kullanıcı dipteyken akışta otomatik kaydır; yukarı

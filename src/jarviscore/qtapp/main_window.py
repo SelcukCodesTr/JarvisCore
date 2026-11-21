@@ -22,6 +22,7 @@ from PySide6.QtWebEngineCore import QWebEngineSettings
 
 URL = "http://127.0.0.1:8765"
 STATUS_URL = f"{URL}/api/status"
+TELEMETRY_URL = f"{URL}/api/telemetry"
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -101,6 +102,10 @@ class MainWindow(QMainWindow):
         form.addRow("Mod", self._st_mode)
         form.addRow("RAM boş", self._st_ram)
         form.addRow("VRAM boş", self._st_vram)
+        self._st_tps = QLabel("—")
+        self._st_gpu = QLabel("—")
+        form.addRow("Token/s", self._st_tps)
+        form.addRow("GPU", self._st_gpu)
         form.addRow("Yabancı llama", self._st_foreign)
         dock.setWidget(page)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
@@ -130,6 +135,22 @@ class MainWindow(QMainWindow):
         foreign = res.get("foreign_llama") or []
         self._st_foreign.setText(
             "yok" if not foreign else f"{len(foreign)} süreç ⚠")
+        self._refresh_telemetry()
+
+    def _refresh_telemetry(self) -> None:
+        try:
+            with urllib.request.urlopen(TELEMETRY_URL, timeout=3) as r:
+                t = json.loads(r.read().decode("utf-8"))
+        except Exception:
+            return
+        tk = t.get("tokens") or {}
+        tps = tk.get("gen_tps")
+        self._st_tps.setText(f"{tps} t/s" if tps is not None else "—")
+        g = t.get("gpu") or {}
+        if g.get("gpu_temp_c") is not None:
+            self._st_gpu.setText(
+                f"{g.get('gpu_util_pct')}% · {g.get('gpu_temp_c')}°C · "
+                f"VRAM {self._fmt_mb(g.get('vram_used_mb'))}")
 
     def _toggle_devtools(self) -> None:
         from PySide6.QtWebEngineCore import QWebEnginePage

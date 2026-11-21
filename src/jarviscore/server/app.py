@@ -3859,6 +3859,14 @@ def stop_model():
     return llm.stop()
 
 
+@app.get("/api/telemetry")
+def telemetry():
+    """Canlı telemetri: RAM, GPU (VRAM/sıcaklık/kullanım), token hızları."""
+    from jarviscore.core.telemetry import snapshot
+    st = llm.status()
+    return snapshot(llm.base_url if st.get("reachable") else None, st)
+
+
 @app.get("/api/models/manager")
 def models_manager():
     """Model Yöneticisi — her model için VRAM/RAM yerleşim planı.
