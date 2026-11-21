@@ -232,8 +232,10 @@ class LlamaCppServer:
         self.idle_unload_seconds = idle_unload_seconds
         self._proc: subprocess.Popen | None = None
         self._model_path: str | None = None
+        # 0.0 "hiç kullanılmadı" demek — maybe_unload'da devasa idle
+        # hesaplayıp modeli anında atmasın diye şimdiye sabitle
+        self._last_used = time.time()
         self._extra_args: list[str] = []
-        self._last_used = 0.0
         self._idle_thread: Any = None
         import threading
         self._ensure_lock = threading.Lock()

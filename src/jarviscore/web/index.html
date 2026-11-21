@@ -83,7 +83,7 @@
   #panel.open { display: flex; }
   #panel h3 { font-size: 12px; text-transform: uppercase;
               letter-spacing: 1px; color: var(--text-dim); margin-bottom: 8px; }
-  .panel-section { margin-bottom: 18px; }
+  .panel-section { margin-bottom: 18px; overflow-wrap: anywhere; }
 
   /* Ana: sohbet */
   #chat-col { flex: 1; display: flex; flex-direction: column; min-width: 0;
@@ -692,7 +692,6 @@
     <button class="rail-btn" data-sec="dosyalar" title="Dosyalar">🗂</button>
     <button class="rail-btn" data-sec="ayarlar" title="Ayarlar">⚙</button>
     <button class="rail-btn" data-sec="gunluk" title="Günlük">📜</button>
-    <button class="rail-btn" data-sec="terminal" title="Terminal">⌨</button>
     <button class="rail-btn" data-sec="karantina" title="Karantina">🛡</button>
     <button class="rail-btn" data-sec="yetenekler" title="Yetenekler">🧩</button>
     <button class="rail-btn" data-sec="profil" title="Ben & Jarvis">🪪</button>
@@ -743,6 +742,7 @@
       <button id="attach" title="Görsel ekle">📎</button>
       <input type="file" id="file-input" accept="image/*" style="display:none">
       <button id="mic" title="Sesli komut">🎤</button>
+      <button id="files-btn" title="Dosya gezgini">📁</button>
       <button class="primary" id="send">Gönder</button>
     </div>
   </section>
@@ -816,7 +816,6 @@ const SECTIONS = {
   sohbetler: renderSohbetler,
   durum: renderDurum, modeller: renderModeller, medya: renderMedya, projeler: renderProjeler,
   dosyalar: renderDosyalar, ayarlar: renderAyarlar, gunluk: renderGunluk,
-  terminal: renderTerminal,
   karantina: renderKarantina, yetenekler: renderYetenekler,
   profil: renderProfil, bildirimler: renderBildirimler,
 };
@@ -842,6 +841,7 @@ $("#rail-collapse").onclick = () => {
   else $("#panel").classList.add("open");
 };
 $("#ck-settings").onclick = () => openSection("ayarlar");
+$("#files-btn")?.addEventListener("click", () => openSection("dosyalar"));
 
 // ---------- sohbet oturumları ----------
 let activeConvId = null;
@@ -4019,6 +4019,16 @@ function renderTerminal() {
 }
 
 checkVersion();  // açılışta tek seferlik güncelleme denetimi — periyodik yok
+// salt-okunur bölümler kendini tazeler (yetenekler/karantina/durum/günlük/
+// bildirimler) — ayarlar ve formlar kullanıcı yazarken yenilenmez
+setInterval(() => {
+  const AUTO = ["yetenekler", "karantina", "durum", "gunluk", "bildirimler", "modeller"];
+  if (activeSec && AUTO.includes(activeSec)) {
+    const st = $("#panel").scrollTop;
+    SECTIONS[activeSec]();
+    requestAnimationFrame(() => { $("#panel").scrollTop = st; });
+  }
+}, 30000);
 setInterval(() => { refreshStatus(); pollNotify(); }, 15000);
 pollNotify();
 setInterval(pollJobs, 20000);

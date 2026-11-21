@@ -412,7 +412,8 @@ class ReminderStore:
 
     # -- bildirimler (uygulama içi akış) ---------------------------------------
 
-    def notify(self, title: str, body: str, *, kind: str = "info") -> dict:
+    def notify(self, title: str, body: str, *, kind: str = "info",
+               os_toast: bool = True) -> dict:
         with self._lock:
             data = self._load()
             n = {"id": uuid.uuid4().hex[:10], "ts": time.time(),
@@ -421,6 +422,12 @@ class ReminderStore:
             data.setdefault("notifications", []).append(n)
             data["notifications"] = data["notifications"][-300:]
             self._save(data)
+        if os_toast:
+            try:
+                from jarviscore.core import notify as _n
+                _n.toast(title, body)
+            except Exception:
+                pass   # toast hatası bildirimi asla düşürmez
         return n
 
     def notifications(self, *, unread_only: bool = False,
