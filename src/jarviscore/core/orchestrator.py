@@ -88,8 +88,12 @@ ilerleme) ```uicard``` bloğu kullan — kullanıcıya zengin kart
 render edilir:
 ```uicard
 {"title":"Başlık","badge":"etiket","rows":[{"k":"Anahtar","v":"Değer"}],
-"list":["madde"],"progress":0-100}
+"list":["madde"],"progress":0-100,
+"actions":[{"label":"Onayla","cmd":"/onay"}]}
 ```
+actions[].cmd sohbete komut olarak gönderilir (slash komutları veya
+normal mesaj) — yalnızca kullanıcının açıkça başlatması gereken
+adımlarda kullan.
 Dosya yolu gerekiyorsa kullanıcının verdiği yolu AYNEN kullan.
 Komut gerekiyorsa kullanıcının istediği komutu AYNEN kullan.
 

@@ -572,6 +572,11 @@
   .uc-prog div { height: 100%; background: var(--accent);
     border-radius: 3px; transition: width .3s; }
   .uc-prog-l { font-size: 10.5px; color: var(--text-dim); margin-top: 2px; }
+  .uc-actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+  .uc-btn { font-size: 12px; padding: 5px 14px; border-radius: 12px;
+    background: var(--bg); border: 1px solid var(--accent);
+    color: var(--accent); cursor: pointer; }
+  .uc-btn:hover { background: var(--accent); color: var(--bg); }
   .date-sep { text-align: center; margin: 14px 0 8px; }
   .date-sep span { font-size: 11px; color: var(--text-dim);
     background: var(--bg-elev); border: 1px solid var(--border);
@@ -3703,6 +3708,12 @@ function richHtml(text) {
       h += `<div class="uc-prog"><div style="width:${p}%"></div></div>` +
            `<div class="uc-prog-l">%${p}</div>`;
     }
+    if (Array.isArray(spec.actions) && spec.actions.length) {
+      h += '<div class="uc-actions">' + spec.actions.slice(0, 4)
+        .map(a => `<button class="uc-btn" data-cmd="${E(a.cmd ?? a.command ?? "")}">` +
+                  `${E(a.label ?? a.cmd ?? "?")}</button>`).join("") +
+        "</div>";
+    }
     return h + "</div>";
   };
   return parts.map((part, i) => {
@@ -3740,6 +3751,12 @@ function applyRich(d) {
     const code = b.closest(".codeblock").querySelector("code").textContent;
     navigator.clipboard?.writeText(code).catch(() => {});
     b.textContent = "✓"; setTimeout(() => b.textContent = "📋 kopyala", 800);
+  });
+  d.querySelectorAll(".uc-btn").forEach(b => b.onclick = () => {
+    const cmd = b.dataset.cmd || "";
+    if (!cmd) return;
+    $("#input").value = cmd;
+    send();
   });
 }
 
