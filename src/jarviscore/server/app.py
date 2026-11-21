@@ -104,6 +104,11 @@ from jarviscore.core.reminders import (            # noqa: E402
     ReminderStore, special_days, special_label, special_names)
 persona = PersonaStore(DATA / "persona.json")
 tools.on_code_delta = persona.note_code_delta
+from jarviscore.core.embeddings import embedder  # noqa: E402
+_embed_path = settings.get("models", "embed_model",
+                           embedder.model_path)
+if _embed_path:
+    embedder.model_path = str(_embed_path)
 reminders = ReminderStore(DATA / "reminders.json")
 _BOOT_TS = time.time()          # bu oturumun başlangıcı (uptime)
 _LOC_CACHE: dict[str, Any] = {"ts": 0.0, "count": 0}
@@ -857,6 +862,8 @@ def status():
             "foreign_llama": (llm.foreign_llama_servers()
                               if hasattr(llm, "foreign_llama_servers")
                               else []),
+            "embed": embedder.status(),
+            "embedded_msgs": archive.embedded_count(),
         },
         "finance_block": "aktif — istisnasız",
     }
@@ -3206,6 +3213,27 @@ def archive_search(q: str, limit: int = 20,
     """Tüm sohbet geçmişinde tam metin araması (SQLite FTS5)."""
     return {"items": archive.search(q, limit=limit,
                                     conversation_id=conversation_id),
+            "total": archive.count()}
+
+
+@app.get("/api/archive/semantic")
+def archive_semantic(q: str, limit: int = 10,
+                     conversation_id: str | None = None):
+    """Anlamsal arama — bge-m3 embedding ile benzer mesajlar.
+
+    FTS5'ten farklı olarak aynı kelimeler olmasa bile konuyu yakalar
+    ("araba" sorusuna "otomobil" içeren eski mesajı bulabilir).
+    """
+    from jarviscore.core.embeddings import embedder
+    if not embedder.available():
+        raise HTTPException(503, "Embedding modeli kurulu değil "
+                                 "(bge-m3 GGUF)")
+    vecs = embedder.embed([q])
+    if not vecs:
+        raise HTTPException(503, "Embedding servisi yanıt vermiyor")
+    return {"items": archive.semantic_search(
+                vecs[0], limit=limit, conversation_id=conversation_id),
+            "embedded": archive.embedded_count(),
             "total": archive.count()}
 
 

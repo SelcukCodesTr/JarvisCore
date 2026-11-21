@@ -76,6 +76,14 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       "zorla GPU'ya. cpu_moe = MoE uzmanlarını "
                       "her zaman CPU'da tut.",
             options=["auto", "all", "cpu_moe"], restart=True),
+        "embed_model": SettingSpec(
+            "embed_model", type_="str",
+            default=r"E:\JarvisCoreModels\embed\bge-m3-Q4_K_M.gguf",
+            label="Embedding modeli (GGUF)",
+            help_text="Anlamsal bellek araması için bge-m3. Dosya "
+                      "yoksa özellik devre dışı kalır; sohbet "
+                      "modelini etkilemez.",
+            restart=True),
         "auto_route": SettingSpec(
             "auto_route", type_="bool", default=False,
             label="Niyete göre model yönlendir",
