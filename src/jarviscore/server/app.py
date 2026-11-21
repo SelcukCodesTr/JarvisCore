@@ -431,6 +431,33 @@ def _kv_args() -> list[str]:
     return []
 
 
+def _offload_args(model_path: str) -> list[str]:
+    """VRAM offload politikası (ayar: models.gpu_offload).
+
+    auto: model VRAM'in ~%80'ine sığmıyorsa ve MoE ise uzman
+    ağırlıklarını CPU'ya al (--cpu-moe) — dikkat/embedding GPU'da
+    kalır, VRAM dramatik rahatlar, hız kaybı sınırlı.
+    all: her zaman -ngl ile (ayar). cpu_moe: MoE'de her zaman CPU.
+    """
+    mode = str(settings.get("models", "gpu_offload", "auto"))
+    if mode == "all":
+        return []
+    try:
+        moe = LlamaCppServer._gguf_is_moe(str(model_path))
+    except Exception:
+        moe = False
+    if not moe:
+        return []
+    if mode == "cpu_moe":
+        return ["--cpu-moe"]
+    # auto — yalnızca VRAM'e sığmayacaksa devreye gir
+    size = LlamaCppServer._gguf_size_bytes(str(model_path))
+    free = getattr(llm, "_free_vram_mb", lambda: None)()
+    if free is not None and size / 1e6 > free * 0.8:
+        return ["--cpu-moe"]
+    return []
+
+
 def _ctx_fit_warning(rec, ctx_size: int) -> str | None:
     """Bağlam boyutu KV cache'i boş RAM'e sığmıyorsa uyarı metni."""
     try:
@@ -2741,7 +2768,7 @@ def _chat_impl(body: ChatIn, on_delta=None):
                     n_gpu_layers=int(settings.get("models",
                                                  "n_gpu_layers", -1)),
                     ctx_size=int(settings.get("models", "ctx_size", 8192)),
-                    extra_args=(_kv_args()
+                    extra_args=(_kv_args() + _offload_args(model_rec.path)
                                 + _vision_args(model_rec.path)))
             finally:
                 _activity_done("model")
@@ -3717,6 +3744,7 @@ def start_model(body: ModelStartIn):
     result = llm.ensure_model(rec.path, n_gpu_layers=body.n_gpu_layers,
                               ctx_size=body.ctx_size,
                               extra_args=(_kv_args()
+                                          + _offload_args(rec.path)
                                           + _vision_args(rec.path)))
     ctx_warn = _ctx_fit_warning(rec, body.ctx_size)
     journal.append("model", f"Model başlatma: {rec.name}",

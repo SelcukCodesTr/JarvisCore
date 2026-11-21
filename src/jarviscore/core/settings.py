@@ -67,6 +67,15 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             label="GPU katman sayısı",
             help_text="Otomatik = tüm katmanlar GPU'ya.",
             options=[-1, 0, 20, 40, 999]),
+        "gpu_offload": SettingSpec(
+            "gpu_offload", type_="str", default="auto",
+            label="VRAM offload politikası",
+            help_text="auto = model VRAM'e sığıyorsa tamamı GPU'da; "
+                      "sığmıyorsa MoE modellerde uzmanlar CPU'da "
+                      "tutulup VRAM rahatlatılır. all = her şeyi "
+                      "zorla GPU'ya. cpu_moe = MoE uzmanlarını "
+                      "her zaman CPU'da tut.",
+            options=["auto", "all", "cpu_moe"], restart=True),
         "auto_route": SettingSpec(
             "auto_route", type_="bool", default=False,
             label="Niyete göre model yönlendir",

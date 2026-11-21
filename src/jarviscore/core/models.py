@@ -457,9 +457,11 @@ class LlamaCppServer:
                 if f.read(4) != b"GGUF":
                     return 0
                 _ver, n_tensors, n_kv = struct.unpack("<IQQ", f.read(20))
-                want = {"llama.block_count": None,
-                        "llama.attention.head_count_kv": None,
-                        "llama.attention.key_length": None}
+                suffixes = (".block_count", ".head_count_kv",
+                            ".key_length")
+                canon = {".block_count": "llama.block_count",
+                         ".head_count_kv": "llama.attention.head_count_kv",
+                         ".key_length": "llama.attention.key_length"}
                 found = {}
                 for _ in range(min(n_kv, 400)):
                     klen = struct.unpack("<Q", f.read(8))[0]
@@ -468,29 +470,42 @@ class LlamaCppServer:
                     # temel skaler tip boyutları (GGUF tip kodları)
                     sz = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4,
                           7: 1, 10: 8, 11: 8, 12: 8}.get(vtype)
-                    if sz is None:
+                    if sz is None and vtype not in (8, 9):
                         break
-                    if key in want:
-                        if vtype in (4, 5, 6):      # u32/i32/f32
-                            found[key] = struct.unpack(
-                                "<I", f.read(4))[0]
-                        elif vtype in (10, 11, 12):  # u64/i64/f64
-                            found[key] = struct.unpack(
-                                "<Q", f.read(8))[0]
-                        else:
-                            f.read(sz)
+                    # GGUF: 8=STRING (u64+bayt), 9=ARRAY — ikisini de atla
+                    if vtype == 8:
+                        slen = struct.unpack("<Q", f.read(8))[0]
+                        f.seek(min(slen, 1 << 30), 1)
                         continue
-                    # dizi tipleri: u64 uzunluk + elemanlar — atla
-                    if vtype == 8:      # ARRAY
-                        alen = struct.unpack("<Q", f.read(8))[0]
+                    # GGUF ARRAY: önce u32 eleman tipi, sonra u64 adet
+                    # (tersi değil — doğrulandı: etype=8 STRING önce gelir)
+                    if vtype == 9:
                         etype = struct.unpack("<I", f.read(4))[0]
+                        alen = struct.unpack("<Q", f.read(8))[0]
+                        if etype == 8:   # string dizisi — eleman başına
+                            for _s in range(min(alen, 2_000_000)):
+                                sl = struct.unpack("<Q", f.read(8))[0]
+                                f.seek(min(sl, 1 << 30), 1)
+                            continue
                         esz = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4,
                                6: 4, 7: 1, 10: 8, 11: 8, 12: 8}.get(etype)
                         if esz is None or alen > 10_000_000:
                             break
                         f.seek(esz * alen, 1)
-                    else:
-                        f.seek(sz, 1)
+                        continue
+                    hit = next((canon[s] for s in suffixes
+                                if key.endswith(s)), None)
+                    if hit:
+                        if vtype in (4, 5, 6):      # u32/i32/f32
+                            found[hit] = struct.unpack(
+                                "<I", f.read(4))[0]
+                        elif vtype in (10, 11, 12):  # u64/i64/f64
+                            found[hit] = struct.unpack(
+                                "<Q", f.read(8))[0]
+                        else:
+                            f.read(sz)
+                        continue
+                    f.seek(sz, 1)
                 layers = found.get("llama.block_count")
                 kv_h = found.get("llama.attention.head_count_kv")
                 klen_ = found.get("llama.attention.key_length")
@@ -501,6 +516,22 @@ class LlamaCppServer:
             pass
         # Güvenli üst sınır: ~0.6 MB/token (64k ctx → ~38 GB tavan)
         return int(max(ctx_size, 1) * 0.6 * 1024 * 1024)
+
+    @staticmethod
+    def _gguf_is_moe(model_path: str) -> bool:
+        """GGUF header'ında expert_count metadata'sı varsa MoE'dir.
+
+        MoE'lerde ağırlıkların büyük kısmı uzman (expert) katmanlarındadır;
+        --cpu-moe ile bunlar CPU/RAM'de tutulup VRAM dramatik rahatlar.
+        Header'ı parse etmek yerine ilk 4MB'ta byte-araması yapılır —
+        'expert_count' yalnızca metadata'da geçer, tensor adlarında yok.
+        """
+        try:
+            with open(model_path, "rb") as f:
+                head = f.read(4 * 1024 * 1024)
+            return b"expert_count" in head
+        except OSError:
+            return False
 
     def _preflight(self, model_path: str, ctx_size: int,
                    n_gpu_layers: int | None) -> dict[str, Any]:
