@@ -2699,10 +2699,14 @@ def _chat_impl(body: ChatIn, on_delta=None):
         # (id'siz mesajlar tek sohbette toplanır — aksi halde her mesaj
         # ayrı konuşma açar ve model bağlamı kopar).
         conv_id = _resolve_conv_id(body)
+        _prev_sum = ""
         if conv_id:
             history = conversations.history(conv_id)
+            _prev_sum = conversations.get_summary(conv_id)
         else:
             history = _load_session_history()
+        if _prev_sum:
+            mem_ctx = (_prev_sum + "\n" + mem_ctx).strip()
         # Kademeli bağlam yönetimi: %80 → hafif özet, %95 → agresif rebuild
         ctx_limit = int(settings.get("models", "ctx_size", 8192))
         probe = model_messages(body.message, history=history,
@@ -2719,6 +2723,8 @@ def _chat_impl(body: ChatIn, on_delta=None):
             tier, old_sum = "", ""
         if old_sum:
             mem_ctx = (mem_ctx + "\n" + old_sum).strip()
+            if conv_id:
+                conversations.set_summary(conv_id, old_sum)
             journal.append("system",
                            f"Bağlam sıkıştırma ({tier}): %{int(usage*100)} doluluk",
                            data={"conversation_id": body.conversation_id})

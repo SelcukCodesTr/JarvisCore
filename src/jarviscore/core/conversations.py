@@ -144,6 +144,17 @@ class ConversationStore:
             return True
         return False
 
+    def set_summary(self, cid: str, summary: str) -> None:
+        """Bağlam sıkıştırma özetini konuşmaya kalıcı yazar."""
+        c = self.get(cid)
+        if c is not None:
+            c["summary"] = summary
+            self._save()
+
+    def get_summary(self, cid: str) -> str:
+        c = self.get(cid)
+        return str((c or {}).get("summary") or "")
+
     def history(self, cid: str, limit: int = 10) -> list[dict[str, str]]:
         """Son turları model_messages biçimine çevir."""
         c = self.get(cid)
