@@ -306,15 +306,22 @@
                   letter-spacing: 1px; color: var(--accent);
                   margin-bottom: 8px; }
   .set-row { display: flex; align-items: center; justify-content: space-between;
+             flex-wrap: wrap; row-gap: 4px;
              gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--border); }
-  .set-row .sl { flex: 1; }
+  .set-row .sl { flex: 1 1 160px; min-width: 0; }
   .set-row .sl small { display: block; color: var(--text-dim);
                        font-size: 11px; margin-top: 2px; }
   .set-row input[type="text"], .set-row input[type="number"] {
     width: 130px; padding: 6px 8px; font-size: 12.5px;
   }
-  .set-row select { padding: 6px 8px; font-size: 12.5px; }
-  .set-row input[type="checkbox"] { width: 18px; height: 18px; }
+  .set-row select { padding: 6px 8px; font-size: 12.5px;
+                    max-width: 200px; flex: 0 1 200px; min-width: 0; }
+  .set-row textarea { flex: 1 1 260px; min-width: 0; max-width: 100%;
+                      box-sizing: border-box; }
+  .set-row input[type="text"], .set-row input[type="number"] {
+    max-width: 200px; }
+  .set-row input[type="checkbox"] { width: 18px; height: 18px; flex: none; }
+  .set-row .set-reset { flex: none; }
   .set-badge { font-size: 10.5px; color: var(--accent-warm); }
   .readonly-note { font-size: 11.5px; color: var(--text-dim);
                    background: var(--bg-elev); border-radius: 8px;
@@ -3329,7 +3336,7 @@ async function renderAyarlar() {
           ctrl = `<textarea data-g="${grp}" data-k="${sp.key}" rows="${hasObj ? 6 : 3}" ` +
             `data-json="${hasObj ? 1 : 0}" ` +
             `placeholder="${hasObj ? "JSON dizi: [{&quot;ad&quot;:&quot;...&quot;}]" : "Her satıra bir öğe&#10;örn: E:\\Önemli"}" ` +
-            `style="width:100%;font-family:inherit;font-size:12px">${escapeHtml(content)}</textarea>`;
+            `style="flex:1;min-width:0;font-family:inherit;font-size:12px">${escapeHtml(content)}</textarea>`;
         } else {
           ctrl = `<input type="${sp.type === "str" ? "text" : "number"}" ` +
             `data-g="${grp}" data-k="${sp.key}" value="${v ?? ""}" ` +
