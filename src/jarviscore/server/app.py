@@ -4151,7 +4151,7 @@ def capabilities():
                            "/checkpoint",
                            "/oku", "/yaz", "/ls", "/calistir", "/site",
                            "/ara", "/modeller", "/model", "/test",
-                           "/pano"],
+                           "/pano", "/ekip"],
         "media": media.status(),
         "models": {"total": len(models.all()),
                    "enabled": len(models.all(enabled_only=True)),
