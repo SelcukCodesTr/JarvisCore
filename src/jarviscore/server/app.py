@@ -3841,11 +3841,9 @@ TEAM_ROLES = [
 ]
 
 
-@app.post("/api/team")
-def team(body: TeamIn):
-    """Çok-ajanlı sıralı işbirliği (swarm-lite): her rol aynı sohbet
-    içinde sırayla bir tam ajan turu çalıştırır; çıktılar birikimli
-    bağlam olur. Tek model, sıralı — RAM dostu."""
+def _run_team(body: TeamIn, on_event=None) -> dict:
+    """Ekip orkestrasyonu — on_event verilirse pass/delta olayları
+    yayınlanır (SSE için)."""
     task = (body.task or "").strip()
     if not task:
         raise HTTPException(400, "task gerekli")
@@ -3863,13 +3861,21 @@ def team(body: TeamIn):
     tok = _req_mode_token(ChatIn(message=task, project_id=body.project_id))
     try:
         for i, (name, directive) in enumerate(roles):
+            if on_event:
+                on_event({"type": "pass", "role": name,
+                          "i": i + 1, "n": len(roles)})
             prev = (f"\n\nÖnceki rollerin çıktıları:\n{ctx[-4000:]}"
                     if ctx else "")
             msg = (f"[EKİP TURU {i + 1}/{len(roles)} — {name}]\n"
                    f"{directive}\n\nOrtak görev:\n{task}{prev}")
             sub = ChatIn(message=msg, project_id=body.project_id,
                          conversation_id=conv_id)
-            res = _chat_impl(sub)
+
+            def _delta(ch, _n=name):
+                if on_event:
+                    on_event({"type": "delta", "role": _n, "text": ch})
+
+            res = _chat_impl(sub, on_delta=_delta)
             _persist_chat(sub, res)
             reply = res.get("reply") or "(boş yanıt)"
             passes.append({"role": name, "reply": reply[:4000],
@@ -3888,6 +3894,53 @@ def team(body: TeamIn):
     return {"ok": True, "conversation_id": conv_id, "passes": passes,
             "reply": summary + (passes[-1]["reply"] if passes else ""),
             "used": "ekip:" + "+".join(p["role"] for p in passes)}
+
+
+@app.post("/api/team")
+def team(body: TeamIn):
+    """Çok-ajanlı sıralı işbirliği (swarm-lite): her rol aynı sohbet
+    içinde sırayla bir tam ajan turu çalıştırır; çıktılar birikimli
+    bağlam olur. Tek model, sıralı — RAM dostu."""
+    return _run_team(body)
+
+
+@app.post("/api/team/stream")
+def team_stream(body: TeamIn):
+    """Ekip görevini SSE ile akıtır: pass geçişleri + model deltaları.
+
+    Satırlar: {"pass": {...}}, {"delta": "...", "role": "..."},
+    {"done": true, "payload": {...}} — chat/stream ile aynı biçim."""
+    q: queue.Queue = queue.Queue()
+
+    def emit(obj):
+        q.put(json.dumps(obj, ensure_ascii=False))
+
+    emit({"start": True})
+
+    def worker():
+        try:
+            res = _run_team(body, on_event=emit)
+            emit({"done": True, "payload": res})
+        except HTTPException as e:
+            emit({"done": True, "payload": {
+                "reply": f"Ekip hatası: {e.detail}", "ok": False}})
+        except Exception as e:  # noqa: BLE001
+            emit({"done": True, "payload": {
+                "reply": f"Sunucu hatası: {e}", "ok": False}})
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def gen():
+        while True:
+            payload = q.get()
+            yield f"data: {payload}\n\n"
+            try:
+                if json.loads(payload).get("done"):
+                    break
+            except json.JSONDecodeError:
+                continue
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
 
 
 def _rule_reply(message: str, ctx: str) -> str:
