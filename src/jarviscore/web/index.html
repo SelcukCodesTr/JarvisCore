@@ -1773,6 +1773,7 @@ const VERDICT = {
   bilinmiyor:["❓ Bilinmiyor", "var(--text-dim)"],
   dis:      ["—", "var(--text-dim)"],
 };
+let lastBench = null;
 async function renderModeller() {
   const p = $("#panel");
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
@@ -1803,6 +1804,14 @@ async function renderModeller() {
         `<div class="kv"><span>${l}</span><b>${n} model</b>
          <small style="color:var(--text-dim)">${d}</small></div>`).join("")}
     </div>`;
+    if (lastBench?.length) {
+      html += `<div class="panel-section" style="border-left:3px solid #e0a050">
+        <h3 style="margin:0">⚖ Son Kıyaslama</h3>
+        ${lastBench.map(x => `<div class="kv"><span>${escapeHtml(x.name || x.id)}</span><b>${
+          x.ok ? `⚡ ${x.tok_s} tok/s · yükleme ${x.load_s}s` : "❌ " + escapeHtml(x.error || "?")
+        }</b></div>`).join("")}
+      </div>`;
+    }
     for (const m of items) {
       const [label, color] = VERDICT[m.verdict] || VERDICT.bilinmiyor;
       const flags = [
@@ -1817,6 +1826,7 @@ async function renderModeller() {
         ${m.ngl != null && m.ngl >= 0 ? `<div class="kv"><span>Öneri</span><b>-ngl ${m.ngl === -1 ? "tümü" : m.ngl}${m.cpu_moe ? " + --cpu-moe" : ""}</b></div>` : ""}
         ${flags ? `<div class="kv"><span>Durum</span><b>${flags}</b></div>` : ""}
         ${m.backend === "gguf" ? `<button class="mm-load" data-id="${m.id}" style="margin-top:6px;font-size:11.5px">⚡ Belleğe yükle</button>` : ""}
+        ${m.backend === "gguf" && !m.active ? `<button class="mm-bench" data-id="${m.id}" style="margin-top:4px;margin-left:4px;font-size:11.5px" title="Aktif modelle karşılaştır (sırayla yükler, tok/s ölçer)">⚖ Aktifle kıyasla</button>` : ""}
       </div>`;
     }
     // rol-bazlı yönlendirme tablosu
@@ -1853,6 +1863,20 @@ async function renderModeller() {
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({model_id: b.dataset.id})});
         toast(r.ok ? "⚡ Model yüklendi" : "Hata: " + (r.detail || "?"));
+      } catch (e) { toast("Hata: " + e); }
+      renderModeller();
+    });
+    p.querySelectorAll(".mm-bench").forEach(b => b.onclick = async () => {
+      const active = (d.items || []).find(m => m.active);
+      if (!active) { toast("Önce bir model aktif olmalı"); return; }
+      if (!confirm(`"${active.name}" ve "${b.dataset.id}" karşılaştırılsın mı?\n(Sırayla belleğe alınır — birkaç dakika sürebilir)`)) return;
+      b.disabled = true; b.textContent = "⚖ kıyaslanıyor…";
+      try {
+        const r = await api("/api/bench", {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({model_ids: [active.id, b.dataset.id]})});
+        toast("⚖ Kıyaslama bitti");
+        lastBench = r.results || [];
       } catch (e) { toast("Hata: " + e); }
       renderModeller();
     });

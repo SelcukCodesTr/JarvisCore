@@ -4534,6 +4534,77 @@ def stop_model():
     return llm.stop()
 
 
+class BenchIn(BaseModel):
+    model_ids: list[str]
+    max_tokens: int = 96
+
+
+_BENCH_PROMPT = [
+    {"role": "user", "content":
+     "Sadece şu sayıları virgülle yaz, başka hiçbir şey ekleme: "
+     "birden yirmiye kadar Türkçe sayıların İngilizcesi."}]
+
+
+@app.post("/api/bench")
+def bench_models(body: BenchIn):
+    """Karşılaştırmalı model testi: her modeli sırayla belleğe alır,
+    sabit prompt gönderir, süre + token hızını ölçer. Bitince daha
+    önce yüklü modeli geri yükler."""
+    if not 1 <= len(body.model_ids) <= 4:
+        raise HTTPException(400, "1-4 model seçin")
+    import time as _t
+    _lm = getattr(llm, "loaded_model", None)
+    prev_path = _lm() if callable(_lm) else None
+    prev_active = _active_model(prefer_chat=True)
+    results = []
+    for mid in body.model_ids:
+        rec = models.get(mid)
+        if not rec or rec.backend != "gguf":
+            results.append({"id": mid, "ok": False,
+                            "error": "gguf model değil veya yok"})
+            continue
+        if not Path(rec.path).exists():
+            results.append({"id": mid, "ok": False,
+                            "error": "dosya yok"})
+            continue
+        warn = _model_fit_warning(rec)
+        if warn:
+            results.append({"id": mid, "ok": False, "error": warn})
+            continue
+        t0 = _t.time()
+        load = llm.ensure_model(rec.path)
+        if not load.get("ok"):
+            results.append({"id": mid, "ok": False,
+                            "error": load.get("error", "yüklenemedi")})
+            continue
+        load_s = _t.time() - t0
+        t1 = _t.time()
+        r = llm.chat(_BENCH_PROMPT, max_tokens=body.max_tokens,
+                     temperature=0.0)
+        gen_s = _t.time() - t1
+        usage = r.get("usage") or {}
+        ct = usage.get("completion_tokens") or 0
+        results.append({
+            "id": mid, "name": rec.name, "ok": bool(r.get("ok")),
+            "load_s": round(load_s, 1), "gen_s": round(gen_s, 2),
+            "completion_tokens": ct,
+            "tok_s": round(ct / gen_s, 1) if gen_s > 0 and ct else None,
+            "reply": (r.get("reply") or "")[:120],
+            "error": r.get("error")})
+        journal.append("model", f"Benchmark: {rec.name}",
+                       data={"tok_s": results[-1].get("tok_s"),
+                             "load_s": round(load_s, 1)})
+    # önceki modeli geri yükle
+    if prev_path:
+        try:
+            llm.ensure_model(prev_path)
+        except Exception:
+            pass
+    if prev_active:
+        _set_active_id(prev_active.id)
+    return {"results": results}
+
+
 @app.get("/api/telemetry")
 def telemetry():
     """Canlı telemetri: RAM, GPU (VRAM/sıcaklık/kullanım), token hızları."""

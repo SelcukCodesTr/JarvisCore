@@ -162,6 +162,7 @@ def manager_report(models_all: list[ModelRecord], *,
         p = plan_model(rec.path, ctx_size=ctx_size)
         p.update({"id": rec.id, "name": rec.name,
                   "enabled": rec.enabled, "profile": rec.profile,
+                  "backend": "gguf",
                   "active": rec.id == active_id,
                   "loaded": bool(loaded_path) and
                             Path(loaded_path).name == Path(rec.path).name})

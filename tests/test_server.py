@@ -138,3 +138,15 @@ class TestModels:
         })
         # politika onaylı=True ile geçer; dosya olmasa bile kayıt eklenir
         assert r.status_code == 200
+
+
+class TestBench:
+    def test_bench_rejects_too_many(self, client):
+        r = client.post("/api/bench", json={"model_ids": ["a"] * 5})
+        assert r.status_code == 400
+
+    def test_bench_unknown_model_reported(self, client):
+        r = client.post("/api/bench", json={"model_ids": ["yok-boyle"]})
+        assert r.status_code == 200
+        res = r.json()["results"][0]
+        assert res["ok"] is False and "error" in res
