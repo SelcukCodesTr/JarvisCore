@@ -49,6 +49,10 @@ tarihinde hatırlat", "bana X'te bildir", "sabah özet gönder" derse):
 "special":"<özel gün>","action":"video","prompt":"<video açıklaması>"}
 - action=video → zamanlanmış Wan2.2 video üretimi (VRAM gerekir;
   prompt video içeriği). Yalnız kullanıcı açıkça video istediyse kullan.
+- action=agent (type=agent|gorev|task) → vadesinde metin chat
+  akışından geçirilir, sonuç bildirim olarak gelir. Kullanıcı
+  "her sabah X yap", "yarın şunu kontrol et" derse bunu kullan;
+  prompt görevin tam tarifi olsun.
 - briefing = her gün saatinde SON 24 SAATİN ÖZETİNİ bildir.
 - special örnekleri: ramazan bayramı, kurban bayramı, arefe,
   mevlid kandili, berat kandili, kadir gecesi, yılbaşı,

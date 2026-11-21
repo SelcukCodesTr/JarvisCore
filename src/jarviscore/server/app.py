@@ -1159,9 +1159,37 @@ def _fire_chain_action(rem: dict, sched: dict) -> None:
                    data={"reminder_id": rem["id"]})
 
 
+def _fire_agent_action(rem: dict, sched: dict) -> None:
+    """Zamanlanmış ajan görevi — metin chat akışından geçirilir,
+    sonuç bildirim + toast olarak düşer. Model yüklü değilse kural
+    tabanlı yanıt gelir; hata yutulmaz, bildirime yazılır."""
+    prompt = sched.get("prompt") or rem["text"]
+
+    def _go():
+        try:
+            res = _chat_impl(ChatIn(message=f"[Zamanlanmış görev] {prompt}"))
+            reply = (res.get("reply") or "(boş yanıt)")[:800]
+            reminders.notify("🤖 Zamanlanmış ajan", reply, kind="agent")
+            _notify.toast("JarvisCore", "Zamanlanmış görev tamamlandı")
+            journal.append("reminder",
+                           f"Ajan görevi ateşlendi: {prompt[:80]}",
+                           data={"reminder_id": rem["id"], "ok": True})
+        except Exception as e:
+            reminders.notify("🤖 Zamanlanmış ajan", f"Hata: {e}",
+                             kind="agent")
+            journal.append("reminder",
+                           f"Ajan görevi hatası: {prompt[:80]} — {e}",
+                           data={"reminder_id": rem["id"], "ok": False})
+    threading.Thread(target=_go, daemon=True, name="agent-task").start()
+
+
 def _fire_reminder(rem: dict) -> None:
     """Vadesi gelen hatırlatıcıyı ateşler: bildirim + toast + journal."""
     sched = rem.get("schedule") or {}
+    if sched.get("action") == "agent":
+        _fire_agent_action(rem, sched)
+        reminders.mark_fired(rem["id"])
+        return
     if sched.get("action") == "video":
         _fire_video_action(rem, sched)
         reminders.mark_fired(rem["id"])
@@ -1979,6 +2007,25 @@ def _schedule_reminder_intent(intent: dict):
         sched["type"] = "daily"
         sched["action"] = "video"
         sched["prompt"] = str(intent.get("prompt") or text)[:400]
+    elif typ in ("agent", "gorev", "task"):
+        # Zamanlanmış ajan görevi — vadesinde metin chat pipeline'ından
+        # geçer, sonuç bildirim olarak düşer.
+        sched["action"] = "agent"
+        sched["prompt"] = text[:400]
+        if intent.get("date"):
+            sched["type"] = "once"
+            sched["date"] = str(intent["date"])
+        elif intent.get("days"):
+            sched["type"] = "weekly"
+            raw = intent["days"]
+            if isinstance(raw, str):
+                raw = [d.strip() for d in raw.split(",") if d.strip()]
+            try:
+                sched["days"] = sorted({int(d) for d in raw})
+            except (TypeError, ValueError):
+                sched["days"] = [0]
+        else:
+            sched["type"] = "daily"
     elif typ in ("chain", "zincir", "haftalik-ozet"):
         # çok adımlı haftalık brifing; days verilmediyse Pazartesi
         sched["type"] = "weekly"
@@ -1993,7 +2040,7 @@ def _schedule_reminder_intent(intent: dict):
     else:
         return {"reply": f"Bilinmeyen zamanlama türü: {typ}. "
                 "Geçerli: once, daily, weekly, yearly, special, briefing, "
-                "video, chain.",
+                "video, chain, agent.",
                 "backend": "orchestrator"}
 
     spec = {"text": text[:300], "schedule": sched}
