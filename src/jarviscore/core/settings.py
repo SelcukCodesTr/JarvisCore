@@ -402,7 +402,11 @@ class SettingsStore:
                         return None, "Liste JSON biçiminde olmalı"
                 if not isinstance(raw, list):
                     return None, "Liste bekleniyor"
-                val = [str(x) for x in raw]
+                # skalerleri string'e çevir; dict/liste öğeleri
+                # (custom_days, kosullar.rules, ekip.roles) JSON
+                # yapılarını korur
+                val = [x if isinstance(x, (dict, list)) else str(x)
+                       for x in raw]
             else:
                 val = raw
         except (TypeError, ValueError):

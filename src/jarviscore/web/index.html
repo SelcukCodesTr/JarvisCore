@@ -3281,6 +3281,7 @@ async function karar(qid, approve) {
 const GROUP_LABELS = {
   models: "Modeller", media: "Medya", policy: "Güvenlik & Politika",
   ui: "Arayüz", system: "Sistem", paths: "Yollar", chat: "Sohbet",
+  takvim: "Takvim", kosullar: "Koşullar", ekip: "Ekip",
 };
 
 async function renderAyarlar() {
@@ -3319,11 +3320,16 @@ async function renderAyarlar() {
             opts.map(o => `<option value="${o}" ${String(o) === String(v) ? "selected" : ""}>${o}</option>`).join("") +
             `</select>`;
         } else if (sp.type === "list") {
-          // Liste ayarları: her satır bir öğe (JSON bilgisi gerekmez)
+          // Liste ayarları: nesne öğeli listeler JSON olarak,
+          // skaler listeler satır satır düzenlenir
           const items = Array.isArray(v) ? v : [];
-          ctrl = `<textarea data-g="${grp}" data-k="${sp.key}" rows="3" ` +
-            `placeholder="Her satıra bir öğe&#10;örn: E:\\Önemli" ` +
-            `style="width:100%;font-family:inherit;font-size:12px">${escapeHtml(items.join("\n"))}</textarea>`;
+          const hasObj = items.some(x => x && typeof x === "object");
+          const content = hasObj ? JSON.stringify(items, null, 1)
+                                 : items.join("\n");
+          ctrl = `<textarea data-g="${grp}" data-k="${sp.key}" rows="${hasObj ? 6 : 3}" ` +
+            `data-json="${hasObj ? 1 : 0}" ` +
+            `placeholder="${hasObj ? "JSON dizi: [{&quot;ad&quot;:&quot;...&quot;}]" : "Her satıra bir öğe&#10;örn: E:\\Önemli"}" ` +
+            `style="width:100%;font-family:inherit;font-size:12px">${escapeHtml(content)}</textarea>`;
         } else {
           ctrl = `<input type="${sp.type === "str" ? "text" : "number"}" ` +
             `data-g="${grp}" data-k="${sp.key}" value="${v ?? ""}" ` +
@@ -3459,7 +3465,17 @@ async function renderAyarlar() {
           v = /^-?\d+(\.\d+)?$/.test(el.value) && typeof cur === "number"
             ? Number(el.value) : el.value;
         } else if (el.tagName === "TEXTAREA") {
-          v = el.value.split("\n").map(s => s.trim()).filter(Boolean);
+          if (el.dataset.json === "1") {
+            try {
+              const parsed = JSON.parse(el.value);
+              v = Array.isArray(parsed) ? parsed : [parsed];
+            } catch (e) {
+              alert("JSON hatası: " + e.message);
+              return;
+            }
+          } else {
+            v = el.value.split("\n").map(s => s.trim()).filter(Boolean);
+          }
         } else {
           v = el.type === "number" ? Number(el.value) : el.value;
         }
