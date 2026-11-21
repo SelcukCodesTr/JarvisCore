@@ -113,7 +113,10 @@ _embed_path = settings.get("models", "embed_model",
 if _embed_path:
     embedder.model_path = str(_embed_path)
 embedder.start()  # arşiv backfill işçisini başlat
-reminders = ReminderStore(DATA / "reminders.json")
+from jarviscore.core import reminders as _rem_mod  # noqa: E402
+_rem_mod.set_custom_days_source(
+    lambda: settings.get("takvim", "custom_days", []))
+reminders = _rem_mod.ReminderStore(DATA / "reminders.json")
 from jarviscore.core import watchfolders as _watchfolders
 from jarviscore.core import loadwatch as _loadwatch
 from jarviscore.core import clipboard as _clipboard
@@ -1568,7 +1571,71 @@ def _reminder_loop() -> None:
             _loadwatch.update()
         except Exception:
             pass
+        try:
+            _eval_condition_rules()
+        except Exception:
+            pass
         time.sleep(30)
+
+
+_CONDITION_STATE: dict[str, bool] = {}
+
+
+def _rule_metric_value(metric: str, snap: dict) -> float | None:
+    """telemetry snapshot'tan kural metriğini çıkarır."""
+    g = snap.get("gpu") or {}
+    r = snap.get("ram") or {}
+    m = {
+        "gpu_util": g.get("gpu_util_pct"),
+        "gpu_temp": g.get("gpu_temp_c"),
+        "vram_used_gb": (g.get("vram_used_mb") or 0) / 1024
+                        if g.get("vram_used_mb") is not None else None,
+        "vram_used_pct": g.get("vram_used_pct"),
+        "ram_used_pct": r.get("used_pct"),
+        "ram_free_gb": r.get("free_gb"),
+    }
+    try:
+        return float(m.get(metric)) if m.get(metric) is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _eval_condition_rules() -> None:
+    """Ayarlardaki koşul kurallarını telemetriye karşı değerlendirir.
+
+    Her kural {metrik, op, deger, mesaj}; sadece false→true geçişinde
+    bildirim gönderir (spam önleme).
+    """
+    rules = settings.get("kosullar", "rules", []) or []
+    if not rules:
+        _CONDITION_STATE.clear()
+        return
+    from jarviscore.core.telemetry import snapshot as _snap
+    st = llm.status()
+    snap = _snap(llm.base_url if st.get("reachable") else None, st)
+    for i, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            continue
+        val = _rule_metric_value(str(rule.get("metrik") or ""), snap)
+        if val is None:
+            continue
+        try:
+            target = float(rule.get("deger"))
+        except (TypeError, ValueError):
+            continue
+        op = str(rule.get("op") or ">")
+        hit = {">": val > target, ">=": val >= target,
+               "<": val < target, "<=": val <= target,
+               "==": val == target}.get(op, val > target)
+        key = f"{i}:{rule.get('metrik')}:{op}:{target}"
+        was = _CONDITION_STATE.get(key, False)
+        if hit and not was:
+            msg = str(rule.get("mesaj") or
+                      f"{rule.get('metrik')} {op} {target} (şu an {val:g})")
+            reminders.notify("⚙️ Koşul", msg, kind="condition")
+            journal.append("system", f"Condition: {msg}",
+                           data={"rule": rule})
+        _CONDITION_STATE[key] = hit
 
 
 _reminder_thread = threading.Thread(target=_reminder_loop, daemon=True,

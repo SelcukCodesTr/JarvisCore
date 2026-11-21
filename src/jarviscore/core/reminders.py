@@ -110,6 +110,51 @@ def _nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
     return d + timedelta(days=delta + 7 * (n - 1))
 
 
+_CUSTOM_DAYS_FN = None
+
+
+def set_custom_days_source(fn) -> None:
+    """app.py ayar deposundan özel gün listesi sağlayıcısını bağlar."""
+    global _CUSTOM_DAYS_FN
+    _CUSTOM_DAYS_FN = fn
+
+
+def _custom_entries(year: int) -> list[dict[str, Any]]:
+    """Ayar deposundaki kullanıcı-tanımlı günleri bu yıla çevirir.
+
+    Biçim: {"ad": "...", "tarih": "MM-DD" | "YYYY-MM-DD"}.
+    """
+    out: list[dict[str, Any]] = []
+    if _CUSTOM_DAYS_FN is None:
+        return out
+    try:
+        items = _CUSTOM_DAYS_FN() or []
+    except Exception:
+        return out
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        ad, tarih = str(it.get("ad") or "").strip(), str(
+            it.get("tarih") or "").strip()
+        if not ad or not tarih:
+            continue
+        try:
+            parts = [int(x) for x in tarih.replace(".", "-").split("-")]
+            if len(parts) == 3:
+                y_, m_, d_ = parts
+                if y_ != year:
+                    continue
+            elif len(parts) == 2:
+                m_, d_ = parts
+                y_ = year
+            else:
+                continue
+            out.append({"date": date(y_, m_, d_), "name": ad, "kind": "ozel"})
+        except (ValueError, TypeError):
+            continue
+    return out
+
+
 def special_days(year: int) -> list[dict[str, Any]]:
     """Verilen Gregoryen yılın özel günlerini döndürür.
 
@@ -153,6 +198,7 @@ def special_days(year: int) -> list[dict[str, Any]]:
                     suffix = f" ({k + 1}. gün)" if span > 1 else ""
                     out.append({"date": g, "name": f"{name}{suffix}",
                                 "kind": "dini"})
+    out.extend(_custom_entries(year))
     return sorted(out, key=lambda e: e["date"])
 
 
@@ -208,15 +254,30 @@ def special_label(key: str) -> str:
     return _special_lookup().get(key, key)
 
 
+_TR_FOLD = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
+
+
+def _day_slug(name: str) -> str:
+    return name.lower().translate(_TR_FOLD).replace(" ", "_")
+
+
 def next_special_date(special_key: str, after: date) -> date | None:
     """Özel gün anahtarının `after` tarihinden sonraki ilk tarihi."""
     lut = _special_lookup()
     target = lut.get(special_key)
-    if target is None:
+    slug = None
+    if target is None and special_key.startswith("ozel:"):
+        slug = _day_slug(special_key[5:])
+    if target is None and slug is None:
         return None
     for year in (after.year, after.year + 1, after.year + 2):
         for e in special_days(year):
-            if e["name"].startswith(target) and e["date"] > after:
+            if slug is not None:
+                hit = _day_slug(e["name"]) == slug or \
+                    _day_slug(e["name"]).startswith(slug)
+            else:
+                hit = e["name"].startswith(target)
+            if hit and e["date"] > after:
                 return e["date"]
     return None
 

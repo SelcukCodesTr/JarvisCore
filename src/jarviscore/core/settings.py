@@ -243,6 +243,23 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             "journal_keep_days", type_="int", default=30,
             label="Günlük saklama", options=[7, 30, 90, 365]),
     },
+    "takvim": {
+        "custom_days": SettingSpec(
+            "custom_days", type_="list", default=[],
+            label="Özel günler",
+            help_text='JSON liste: [{"ad":"Yıldönümü","tarih":"MM-DD"} '
+                      'yıllık tekrar eder; "YYYY-MM-DD" tek seferlik. '
+                      'Hatırlatmada "ozel:<ad>" olarak kullanılır.'),
+    },
+    "kosullar": {
+        "rules": SettingSpec(
+            "rules", type_="list", default=[],
+            label="Koşul kuralları",
+            help_text='JSON liste: [{"metrik":"gpu_util","op":">","deger":90,'
+                      '"mesaj":"GPU aşırı yüklü"}] — metrikler: gpu_util, '
+                      'gpu_temp, vram_used_gb, ram_used_pct. Sağlanınca '
+                      'bildirim gönderilir (60sn kontrol).'),
+    },
     "paths": {
         "model_roots": SettingSpec(
             "model_roots", type_="list", default=None,
