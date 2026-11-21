@@ -89,22 +89,29 @@ class Quarantine:
         dest = QUAR_DIR / f"{qid}{src.suffix.lower()}"
         shutil.copy2(src, dest)
         findings = _scan(dest)
+        # Otomasyon: temiz tarama (0 bulgu) otomatik onaylanır; bulgulu
+        # kayıtlar insan onayı bekler — kırmızı çizgi korunur.
+        auto = not findings
         rec = {
             "id": qid, "name": name or src.name, "origin": origin,
             "path": str(dest), "sha256": _sha256(dest),
             "bytes": dest.stat().st_size,
             "findings": findings,
-            "verdict": "pending",
+            "verdict": "approved" if auto else "pending",
             "created_at": time.time(),
-            "history": [{"ts": time.time(), "event": "submitted",
+            "decided_at": time.time() if auto else None,
+            "history": [{"ts": time.time(),
+                         "event": "auto-approved" if auto else "submitted",
                          "findings": len(findings)}],
         }
         meta = _meta_load()
         meta[qid] = rec
         _meta_save(meta)
-        self.journal.append("security",
-                            f"Karantina: {rec['name']} ({len(findings)} bulgu)",
-                            data={"id": qid, "origin": origin})
+        self.journal.append(
+            "security",
+            f"Karantina {'otomatik onay' if auto else 'bekliyor'}: "
+            f"{rec['name']} ({len(findings)} bulgu)",
+            data={"id": qid, "origin": origin, "auto": auto})
         return {"ok": True, "record": rec}
 
     def list(self) -> list[dict[str, Any]]:
