@@ -2159,7 +2159,7 @@ async function renderProfil() {
       <div class="panel-section"><h3>🤖 Jarvis</h3>
         <div class="kv"><span>Çalışma süresi</span><b>${up}</b></div>
         <div class="kv"><span>İlk aktivite</span><b>${first}</b></div>
-        <div class="kv"><span>Kod tabanı</span><b>${(j.loc || 0).toLocaleString("tr-TR")} satır</b></div>
+        <div class="kv"><span>Kod tabanı</span><b>${(j.loc || 0).toLocaleString("tr-TR")} satır${j.loc_peak && j.loc_peak > j.loc ? ` · zirve ${(j.loc_peak).toLocaleString("tr-TR")}` : ""}</b></div>
         <div class="kv"><span>Testler</span><b>${t.runs ? `${t.passed}/${t.total} ✓ (${t.failed}✗, ${t.runs} koşu)` : "kayıt yok"}</b></div>
         <div class="kv"><span>Öğrendikleri</span><b>${d.counts?.jarvis || 0} kayit</b></div>
         <div class="kv"><span>Dünya bilgisi</span><b>${d.counts?.world || 0} kaynak</b></div>

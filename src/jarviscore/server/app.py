@@ -117,11 +117,19 @@ def _loc_count() -> int:
         for p in (Path(__file__).resolve().parents[2]).rglob("*"):
             if p.suffix in (".py",) and "__pycache__" not in str(p) \
                     and p.is_file():
-                try:
-                    total += sum(1 for _ in
-                                 p.open(encoding="utf-8", errors="replace"))
-                except OSError:
-                    pass
+                lines = None
+                for _try in range(2):
+                    try:
+                        lines = sum(1 for _ in
+                                    p.open(encoding="utf-8",
+                                           errors="replace"))
+                        break
+                    except OSError:
+                        if _try == 0:
+                            time.sleep(0.05)   # yazım anında kilitli
+                        # ikinci denemede de olmazsa dosya atlanır
+                if lines is not None:
+                    total += lines
         html = Path(__file__).resolve().parents[1] / "web" / "index.html"
         if html.exists():
             total += sum(1 for _ in
@@ -806,6 +814,7 @@ def get_persona(scope: str | None = None):
         journal_first_ts=first_ts,
         test_stats=_test_stats())
     jarvis["loc"] = _loc_count()
+    jarvis["loc_peak"] = persona.note_loc(jarvis["loc"])
     jarvis["name"] = "JarvisCore"
     learned = persona.entries(scope, limit=300)
     return {"jarvis": jarvis,

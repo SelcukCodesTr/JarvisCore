@@ -185,6 +185,16 @@ class PersonaStore:
             pass
         return total
 
+    def note_loc(self, loc: int) -> int:
+        """Kod tabanı zirvesini günceller — sayaç hiç düşmez."""
+        data = self._load()
+        peak = int(data.get("loc_peak") or 0)
+        if loc > peak:
+            data["loc_peak"] = loc
+            self._save(data)
+            peak = loc
+        return peak
+
     def jarvis_stats(self, *, uptime_seconds: float | None = None,
                      journal_first_ts: float | None = None,
                      test_stats: dict | None = None) -> dict[str, Any]:
@@ -196,6 +206,7 @@ class PersonaStore:
             "uptime_seconds": uptime_seconds,
             "first_activity_ts": journal_first_ts or data.get("born_ts"),
             "learned_count": len(entries),
+            "loc_peak": int(data.get("loc_peak") or 0),
             "jarvis_entries": len(j_entries),
             "tools_used": len({e["text"] for e in j_entries
                                if e["kind"] == "tool_used"}),
