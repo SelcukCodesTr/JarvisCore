@@ -180,3 +180,15 @@ class TestTeam:
         assert r.status_code == 200
         roles = [p["role"] for p in r.json()["passes"]]
         assert roles == ["Taraf A", "Taraf B", "Hakem"]
+
+class TestProactive:
+    def test_proactive_endpoint(self, client):
+        r = client.get("/api/proactive")
+        assert r.status_code == 200
+        j = r.json()
+        assert isinstance(j["lines"], list)
+        assert j["count"] == len(j["lines"])
+
+    def test_unfinished_checkpoints_empty(self, client):
+        from jarviscore.server import app as srv
+        assert srv._unfinished_checkpoints(4) == []

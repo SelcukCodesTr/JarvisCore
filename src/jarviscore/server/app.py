@@ -635,9 +635,89 @@ def _temporal_recall(message: str) -> dict | None:
             "backend": "orchestrator"}
 
 
+def _proactive_context() -> list[str]:
+    """Faz 17 — tek taramada toplanan proaktif bağlam satırları.
+
+    Takvim (bugünkü program + özel gün) + hava + bekleyen onaylar +
+    yarım kalan checkpoint görevleri. Brifing ve /api/proactive
+    tarafından kullanılır; tüm kaynaklar bağımsız try/except'te.
+    """
+    lines: list[str] = []
+    today = date.today()
+    # 1) Takvim: bugünkü program
+    try:
+        items = []
+        for r in reminders.list(enabled_only=True):
+            try:
+                nf = reminders.next_fire(r)
+            except Exception:
+                nf = None
+            if nf and nf.date() == today:
+                label = ((r.get("schedule") or {}).get("label")
+                         or r.get("text", ""))[:60]
+                items.append(f"{nf.strftime('%H:%M')} {label}")
+        if items:
+            lines.append("📅 Bugünkü program: " + "; ".join(items[:8]))
+    except Exception:
+        pass
+    # 2) Özel gün
+    try:
+        sp = [e["name"] for e in reminders.special_days(today.year)
+              if e.get("date") == today]
+        if sp:
+            lines.append("🎌 Bugün özel gün: " + ", ".join(sp))
+    except Exception:
+        pass
+    # 3) Hava (şehir ayarlıysa)
+    try:
+        w = _weather_now()
+        if w and not w.startswith("("):
+            lines.append("🌦 " + w[:120])
+    except Exception:
+        pass
+    # 4) Bekleyen onaylar
+    try:
+        n = len(_pending_tools)
+        if n:
+            lines.append(f"🛡 {n} işlem onayınızı bekliyor "
+                         "— `/onay` veya `/reddet`")
+    except Exception:
+        pass
+    # 5) Yarım kalan checkpoint görevleri
+    tasks = _unfinished_checkpoints(4)
+    if tasks:
+        lines.append("⏸ Yarım kalan görevler: "
+                     + " · ".join(tasks)
+                     + " — 'devam et' ile sürdürülebilir")
+    return lines
+
+
+def _unfinished_checkpoints(limit: int = 4) -> list[str]:
+    """Konuşma arşivindeki checkpoint meta'larından yarım görevleri
+    toplar (yeniden eskiye, tekil)."""
+    tasks: list[str] = []
+    seen: set[str] = set()
+    try:
+        for c in reversed(conversations.all_raw()):
+            for m in reversed((c.get("messages") or [])[-30:]):
+                ck = (m.get("meta") or {}).get("checkpoint")
+                if ck:
+                    t = str(ck)[:80]
+                    if t not in seen:
+                        seen.add(t)
+                        tasks.append(t)
+                    break
+            if len(tasks) >= limit:
+                break
+    except Exception:
+        pass
+    return tasks
+
+
 def _brief_reply() -> dict:
-    """Son 24 saatin özeti — günlük brifing (sohbet sayısı, dosya
-    değişiklikleri, politika kararları, medya işleri, hatalar)."""
+    """Son 24 saatin özeti — günlük brifing (proaktif bağlam +
+    sohbet sayısı, dosya değişiklikleri, politika kararları,
+    medya işleri, hatalar)."""
     day_ago = time.time() - 86400
     entries = [e for e in journal.tail(3000) if e.get("ts", 0) > day_ago]
     chats = [e for e in entries if e.get("kind") == "chat"]
@@ -650,7 +730,11 @@ def _brief_reply() -> dict:
               or "başarısız" in str(e.get("summary", "")).lower()
               or "reddedildi" in str(e.get("summary", "")).lower()]
 
-    lines = ["## 📋 Son 24 saat — durum brifingi", ""]
+    lines = ["## 📋 Brifing", ""]
+    pro = _proactive_context()
+    if pro:
+        lines += pro + [""]
+    lines += ["### Son 24 saat", ""]
     lines.append(f"- 💬 Sohbet: **{len(chats)}** mesaj")
     lines.append(f"- 📝 Dosya değişikliği: **{len(changes)}**")
     lines.append(f"- 🛡 Politika kararı: **{len(decisions)}**"
@@ -957,6 +1041,13 @@ def persona_forget(entry_id: str):
 
 
 # ---------- hatırlatıcılar / bildirimler / onay ----------
+
+@app.get("/api/proactive")
+def proactive_context():
+    """Faz 17 — proaktif bağlam: takvim + hava + onay + checkpoint."""
+    lines = _proactive_context()
+    return {"lines": lines, "count": len(lines)}
+
 
 @app.get("/api/reminders")
 def list_reminders():
@@ -1746,6 +1837,10 @@ def _reminder_loop() -> None:
             _maybe_auto_backup()
         except Exception:
             pass
+        try:
+            _maybe_checkpoint_reminder()
+        except Exception:
+            pass
         time.sleep(30)
 
 
@@ -1826,6 +1921,28 @@ def _maybe_auto_backup() -> None:
     reminders.notify("💾 Yedek", f"Otomatik yedek alındı: "
                      f"{res['file']} ({res['files']} dosya)",
                      kind="backup")
+
+
+_LAST_CKPT_NOTIFY = ""
+
+
+def _maybe_checkpoint_reminder() -> None:
+    """Günde bir kez yarım kalan checkpoint görevlerini hatırlatır."""
+    global _LAST_CKPT_NOTIFY
+    tasks = _unfinished_checkpoints(3)
+    if not tasks:
+        _LAST_CKPT_NOTIFY = ""
+        return
+    today = date.today().isoformat()
+    if _LAST_CKPT_NOTIFY == today:
+        return
+    _LAST_CKPT_NOTIFY = today
+    body = ("Şu görevler yarım kalmış: " + " · ".join(tasks)
+            + " — sohbette 'devam et' yazınca sürdürülebilir.")
+    reminders.notify("⏸ Yarım kalan görev", body, kind="checkpoint")
+    _notify.toast("JarvisCore", body[:140])
+    journal.append("system", "Checkpoint hatırlatması gönderildi",
+                   data={"tasks": tasks})
 
 
 _reminder_thread = threading.Thread(target=_reminder_loop, daemon=True,
