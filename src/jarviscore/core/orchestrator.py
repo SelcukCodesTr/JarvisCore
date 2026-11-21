@@ -615,7 +615,8 @@ def model_messages(user_text: str, history: list[dict[str, str]] | None = None,
                    project_root: str | None = None,
                    memory_context: str | None = None,
                    recent_actions: str | None = None,
-                   runtime_context: str | None = None) -> list[dict[str, str]]:
+                   runtime_context: str | None = None,
+                   extra_system: str | None = None) -> list[dict[str, str]]:
     """Sistem talimatı + araç sözleşmesi + konuşma geçmişi + hafıza."""
     sys = ("Sen JarvisCore'sun: kişisel, yerel yapay zekâ çalışma ortamı "
            "içindeki Jarvis asistanısın. Türkçe konuş; kişiliğin ve "
@@ -623,6 +624,8 @@ def model_messages(user_text: str, history: list[dict[str, str]] | None = None,
            " metafor serbest (aşağıdaki RUH MODU bölümüne uy). Dürüstlük "
            "öncelikli: bilmediğini uydurma. Finansal sistemlere erişim "
            "kesinlikle yasaktır. " + TOOL_CONTRACT)
+    if extra_system:
+        sys += "\n\n" + extra_system
     if project_name:
         sys += f"\nAktif proje: {project_name}."
     if project_root:

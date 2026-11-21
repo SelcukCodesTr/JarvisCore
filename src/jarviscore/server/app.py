@@ -41,6 +41,7 @@ from jarviscore.core.quarantine import quarantine                   # noqa: E402
 from jarviscore.core.taskqueue import queue as task_queue           # noqa: E402
 from jarviscore.core.archive import archive                         # noqa: E402
 from jarviscore.core import customtools                             # noqa: E402
+from jarviscore.core.mcp import mcp as _mcp                          # noqa: E402
 from jarviscore.core import tooldiscovery                            # noqa: E402
 from jarviscore.core.scaffold import scaffold_project, starter_tasks  # noqa: E402
 from jarviscore.core.settings import SCHEMA, SettingsStore         # noqa: E402
@@ -279,6 +280,7 @@ class ToolCallIn(BaseModel):
     code: str | None = None
     file_glob: str | None = None
     patch: str | None = None
+    arguments: dict | None = None     # MCP araç argümanları (JSON nesnesi)
     approved: bool = False
     timeout: int = 60
 
@@ -2012,8 +2014,72 @@ def _run_plan(text: str, project_id: str | None = None,
                      "skipped": skipped, "model_steps": model_steps}}
 
 
+def _mcp_text(res: dict) -> str:
+    """MCP tools/call sonucunu okunabilir metne çevirir."""
+    result = res.get("result") or {}
+    content = result.get("content") or []
+    parts = []
+    for c in content:
+        if isinstance(c, dict) and c.get("type") == "text":
+            parts.append(str(c.get("text", "")))
+        elif isinstance(c, dict):
+            parts.append(json.dumps(c, ensure_ascii=False)[:2000])
+    if result.get("isError"):
+        return "MCP hata: " + ("\n".join(parts) or "bilinmeyen")
+    return "\n".join(parts) or json.dumps(result, ensure_ascii=False)[:2000]
+
+
+def _mcp_invoke(name: str, arguments: dict | None,
+                approved: bool) -> "ToolResult":
+    """mcp:<sunucu>:<araç> çağrısını politika kapısından geçirip çalıştırır."""
+    from jarviscore.core.tools import ToolResult
+    parts = name.split(":", 2)
+    if len(parts) != 3:
+        return ToolResult(False, name, {},
+                          {"error": f"Geçersiz MCP adı: {name}"})
+    _pre, sid, tname = parts
+    action = Action(type=ActionType.RUN_COMMAND, command=name,
+                    approved=approved)
+    d, early = tools._gate(action)
+    if early:
+        return early
+    res = _mcp.call(sid, tname, arguments or {})
+    ok = bool(res.get("ok"))
+    journal.append("tool", f"MCP çağrısı: {name}",
+                   data={"server": sid, "tool": tname, "ok": ok})
+    return ToolResult(ok, name, d.to_dict(), {
+        "server": sid, "tool": tname,
+        "text": _mcp_text(res) if ok else res.get("error", "?"),
+        "raw": res})
+
+
+def _mcp_missing(name: str) -> "ToolResult":
+    from jarviscore.core.tools import ToolResult
+    return ToolResult(False, name, {}, {
+        "error": f"MCP aracı bulunamadı: {name} — sunucu kapalı veya "
+                 "araç listesi eski; Ayarlar'dan MCP'yi yenileyin."})
+
+
+def _register_mcp_tools(*, refresh: bool = False) -> int:
+    """Keşfedilen MCP araçlarını _TOOL_MAP'e kaydeder (onay akışı için)."""
+    try:
+        tools_found = _mcp.all_tools(refresh=refresh)
+    except Exception:
+        return 0
+    n = 0
+    for t in tools_found:
+        name = f"mcp:{t['server']}:{t['name']}"
+        if name not in _TOOL_MAP:
+            _TOOL_MAP[name] = (
+                lambda t_, b, n_=name: _mcp_invoke(
+                    n_, b.arguments or {}, b.approved))
+            n += 1
+    return n
+
+
 def _dispatch_intent(intent: dict, project_id: str | None = None):
     """Orkestratör/kural niyetini çalıştırılabilir sonuca çevirir."""
+    global _pending_tools
     tool = intent.get("tool")
 
     if tool == "schedule_reminder":
@@ -2196,6 +2262,37 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
         intent = {**intent, "tool": "run_command", "command": cmd}
         tool = "run_command"
 
+    # mcp:<sunucu>:<araç> — harici MCP sunucusu çağrısı
+    if str(tool).startswith("mcp:"):
+        _register_mcp_tools()
+        args = intent.get("arguments")
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except Exception:
+                args = {"input": args}
+        body = ToolCallIn(
+            tool=str(tool),
+            arguments=args if isinstance(args, dict) else {},
+            approved=bool(intent.get("approved")))
+        if body.tool not in _TOOL_MAP:
+            # Keşif eski olabilir — bir kez zorla tazele
+            _register_mcp_tools(refresh=True)
+        result = (_TOOL_MAP[body.tool](tools, body)
+                  if body.tool in _TOOL_MAP
+                  else _mcp_missing(body.tool))
+        reply_txt = _format_tool_result(result)
+        if result.data.get("pending_approval"):
+            _pending_tools.append(
+                {"tool": body.tool, "arguments": body.arguments,
+                 "_ts": time.time()})
+            _pending_save()
+            reply_txt += (f"\n_(bekleyen onay sayısı: {len(_pending_tools)} — "
+                          "`/onay` onaylar)_")
+        reply = {"reply": reply_txt, "backend": "mcp",
+                 "tool": result.to_dict()}
+        return reply
+
     if tool in _TOOL_MAP:
         kw = {k: v for k, v in intent.items() if k in
               ("path", "content", "command", "pattern", "cwd", "url",
@@ -2203,7 +2300,6 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
                "query", "edits", "code", "file_glob", "patch")}
         body = ToolCallIn(tool=tool, **kw)
         result = _TOOL_MAP[tool](tools, body)
-        global _pending_tools
         reply_txt = _format_tool_result(result)
         if result.data.get("pending_approval"):
             _pending_tools.append({k: v for k, v in kw.items()
@@ -2743,12 +2839,17 @@ def _chat_impl(body: ChatIn, on_delta=None):
                         "seçilmeli.")
     runtime_ctx = "\n".join(rt_lines)
 
+    try:
+        mcp_tools_txt = _mcp.describe_for_prompt()
+    except Exception:
+        mcp_tools_txt = ""
     messages = model_messages(body.message, history=history,
                               project_name=proj_name,
                               project_root=proj_root,
                               memory_context=mem_ctx,
                               recent_actions=recent_actions,
-                              runtime_context=runtime_ctx)
+                              runtime_context=runtime_ctx,
+                              extra_system=mcp_tools_txt or None)
     if prep_note:
         messages.append({"role": "user", "content": prep_note})
 
@@ -3903,6 +4004,75 @@ def set_routing(body: RoutingIn):
     journal.append("model", f"Yönlendirme: {body.category} -> "
                    f"{body.model_id or '(otomatik)'}")
     return {"ok": True, "routes": routing.get()}
+
+
+# ---------- MCP (Model Context Protocol) ----------
+
+@app.get("/api/mcp")
+def mcp_status():
+    """Kayıtlı MCP sunucuları + keşfedilen araçlar."""
+    return {"servers": _mcp.status(), "tools": _mcp.all_tools()}
+
+
+class MCPServerIn(BaseModel):
+    name: str
+    command: str
+    args: list[str] = []
+    env: dict[str, str] = {}
+
+
+@app.post("/api/mcp/servers")
+def mcp_add_server(body: MCPServerIn):
+    rec = _mcp.add_server(name=body.name, command=body.command,
+                          args=body.args, env=body.env)
+    journal.append("system", f"MCP sunucusu eklendi: {rec['name']}")
+    return {"ok": True, "server": rec}
+
+
+@app.delete("/api/mcp/servers/{sid}")
+def mcp_remove_server(sid: str):
+    if not _mcp.remove_server(sid):
+        raise HTTPException(404, "Sunucu bulunamadı")
+    return {"ok": True}
+
+
+class MCPEnableIn(BaseModel):
+    enabled: bool
+
+
+@app.post("/api/mcp/servers/{sid}/enable")
+def mcp_enable_server(sid: str, body: MCPEnableIn):
+    if not _mcp.set_enabled(sid, body.enabled):
+        raise HTTPException(404, "Sunucu bulunamadı")
+    _register_mcp_tools(refresh=True)
+    return {"ok": True}
+
+
+@app.post("/api/mcp/refresh")
+def mcp_refresh():
+    """Tüm sunucuların araç listelerini yeniden keşfeder."""
+    n = _register_mcp_tools(refresh=True)
+    return {"ok": True, "registered": n, "tools": _mcp.all_tools()}
+
+
+class MCPCallIn(BaseModel):
+    server: str
+    tool: str
+    arguments: dict = {}
+
+
+@app.post("/api/mcp/call")
+def mcp_call(body: MCPCallIn):
+    """Doğrudan MCP araç çağrısı (test amaçlı — politika uygulanır)."""
+    action = Action(type=ActionType.RUN_COMMAND,
+                    command=f"mcp:{body.server}:{body.tool}")
+    d = engine.evaluate(action)
+    if not d.allowed:
+        raise HTTPException(403, d.reason)
+    res = _mcp.call(body.server, body.tool, body.arguments)
+    journal.append("tool", f"MCP test çağrısı: {body.server}:{body.tool}",
+                   data={"ok": res.get("ok")})
+    return {"ok": res.get("ok"), "text": _mcp_text(res), "raw": res}
 
 
 # ---------- medya (ses / video) ----------

@@ -2156,6 +2156,18 @@ async function renderYetenekler() {
           <button id="td-go" style="font-size:12.5px">Ara</button>
         </div>
         <div id="td-list"></div>
+      </div>
+      <div class="panel-section"><h3>🔌 MCP Sunucuları</h3>
+        <div id="mcp-list"></div>
+        <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+          <input id="mcp-name" placeholder="Sunucu adı" style="font-size:12.5px">
+          <input id="mcp-cmd" placeholder="Komut (örn: npx, python)" style="font-size:12.5px;font-family:monospace">
+          <input id="mcp-args" placeholder="Argümanlar — boşlukla ayrılmış (örn: -y @modelcontextprotocol/server-filesystem C:\\proje)" style="font-size:12.5px;font-family:monospace">
+          <button id="mcp-add" style="font-size:12.5px">+ MCP sunucusu ekle</button>
+        </div>
+        <small style="color:var(--text-dim);display:block;margin-top:6px">
+        MCP araçları <code>mcp:&lt;sunucu&gt;:&lt;araç&gt;</code> adıyla
+        ajana açılır; her çağrı politika onayından geçer.</small>
       </div>`;
   } catch (e) { p.innerHTML = "Yetenekler alınamadı: " + e; }
   // "Tümünü görüntüle" — araçların tam listesi modalda (arama + sayfalama)
@@ -2178,6 +2190,53 @@ async function renderYetenekler() {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({name, command})});
     renderYetenekler();
+  };
+  // MCP sunucuları
+  const mcpRender = async () => {
+    try {
+      const d = await api("/api/mcp");
+      const el = $("#mcp-list");
+      if (!el) return;
+      el.innerHTML = (d.servers || []).map(s => `
+        <div class="kv" style="align-items:flex-start">
+          <span>${s.enabled ? "🟢" : "⚪"} <b>${escapeHtml(s.name || s.id)}</b>
+            <br><small style="color:var(--text-dim)">${escapeHtml(s.command)} ${escapeHtml((s.args||[]).join(" "))} · ${s.tools} araç${s.connected ? " · bağlı" : ""}</small></span>
+          <b style="display:flex;gap:6px">
+            <button class="mcp-tgl" data-id="${s.id}" data-en="${s.enabled ? 0 : 1}" style="font-size:10.5px">${s.enabled ? "kapat" : "aç"}</button>
+            <button class="mcp-del" data-id="${s.id}" style="font-size:10.5px">sil</button>
+          </b>
+        </div>`).join("") ||
+        '<small style="color:var(--text-dim)">Kayıtlı MCP sunucusu yok</small>';
+      el.querySelectorAll(".mcp-tgl").forEach(b => b.onclick = async () => {
+        await api(`/api/mcp/servers/${b.dataset.id}/enable`, {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({enabled: b.dataset.en === "1"})});
+        mcpRender();
+      });
+      el.querySelectorAll(".mcp-del").forEach(b => b.onclick = async () => {
+        if (!confirm("MCP sunucusu silinsin mi?")) return;
+        await api(`/api/mcp/servers/${b.dataset.id}`, {method: "DELETE"});
+        mcpRender();
+      });
+      const toolNames = (d.tools || []).map(t => t.name).join(", ");
+      if (toolNames) el.innerHTML += `<div class="kv"><span>Araçlar</span>
+        <b><small>${escapeHtml(toolNames.slice(0, 300))}</small></b></div>`;
+    } catch (e) {}
+  };
+  mcpRender();
+  const mcpAdd = $("#mcp-add");
+  if (mcpAdd) mcpAdd.onclick = async () => {
+    const name = $("#mcp-name").value.trim();
+    const command = $("#mcp-cmd").value.trim();
+    const args = $("#mcp-args").value.trim().split(/\s+/).filter(Boolean);
+    if (!name || !command) return;
+    try {
+      await api("/api/mcp/servers", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({name, command, args})});
+      await api("/api/mcp/refresh", {method: "POST"});
+      renderYetenekler();
+    } catch (e) { toast("MCP eklenemedi: " + e); }
   };
   // Araç keşfi
   const tdGo = $("#td-go");
