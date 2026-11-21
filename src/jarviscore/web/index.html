@@ -3717,6 +3717,28 @@ const LIVE_SRC = {
     const p = await api("/api/pending");
     return [["Bekleyen onay", p.count ?? 0]];
   },
+  telemetry: async () => {
+    const t = await api("/api/telemetry");
+    const ram = t.ram || {}, g = t.gpu || {}, llm = t.llm || {};
+    return [["RAM doluluk", ram.used_pct != null ? ram.used_pct + "%" : "—"],
+            ["RAM boş", ram.free_gb != null ? ram.free_gb + " GB" : "—"],
+            ["VRAM", g.vram_used_mb != null && g.vram_total_mb != null
+              ? Math.round(g.vram_used_mb / 1024 * 10) / 10 + " / " +
+                Math.round(g.vram_total_mb / 1024) + " GB" : "—"],
+            ["GPU", g.gpu_util_pct != null ? g.gpu_util_pct + "% · " +
+              (g.gpu_temp_c ?? "?") + "°C" : "—"],
+            ["Model sunucusu", llm.reachable ? "çalışıyor" : "kapalı"]];
+  },
+  tasks: async () => {
+    const t = await api("/api/tasks");
+    const items = t.items || [];
+    const cnt = s => items.filter(i => i.status === s).length;
+    const running = items.filter(i => i.status === "running")
+      .map(i => i.kind || i.id).slice(0, 3).join(", ");
+    return [["Sırada", cnt("queued")], ["Çalışıyor", cnt("running")],
+            ["Biten", cnt("done")], ["Hata", cnt("failed")],
+            ["Aktif işler", running || "—"]];
+  },
 };
 async function updateLiveCards() {
   for (const c of [..._liveCards]) {

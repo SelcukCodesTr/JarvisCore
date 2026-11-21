@@ -91,9 +91,9 @@ render edilir:
 "list":["madde"],"progress":0-100,
 "actions":[{"label":"Onayla","cmd":"/onay"}]}
 ```
-"live":"gpu|status|pending" verilirse kart 5 saniyede bir canlı
-veriyle yenilenir (GPU durumu, sistem durumu, bekleyen onay sayısı)
-— durum panosu tarzı isteklerde kullan.
+"live":"gpu|status|pending|telemetry|tasks" verilirse kart 5
+saniyede bir canlı veriyle yenilenir (GPU, sistem durumu, onay,
+telemetri, görev kuyruğu) — durum panosu tarzı isteklerde kullan.
 actions[].cmd sohbete komut olarak gönderilir (slash komutları veya
 normal mesaj) — yalnızca kullanıcının açıkça başlatması gereken
 adımlarda kullan.
