@@ -3687,6 +3687,66 @@ function addArtifacts(msgEl, artifacts) {
 }
 
 // markdown-lite: ``` bloklarını kopyalanabilir kod kutusuna çevirir
+// uicard canlı veri kaynakları — spec.live alanına göre periyodik yenilenir
+const _uicardSpecs = new Map();
+let _uicardUid = 0;
+const _liveCards = new Set();
+let _liveTimer = null;
+const LIVE_SRC = {
+  gpu: async () => {
+    const g = await api("/api/gpu");
+    const mb = v => v == null ? "—" :
+      (v >= 1024 ? (v / 1024).toFixed(1) + " GB" : v + " MB");
+    return [["GPU Util", g.util != null ? g.util + "%" : "—"],
+            ["Sıcaklık", g.temp_c != null ? g.temp_c + "°C" : "—"],
+            ["VRAM", mb(g.mem_used) + " / " + mb(g.mem_total)],
+            ["Güç", g.power_w != null ? g.power_w + "W" : "—"],
+            ["Dış GPU yükü", (g.external_gpu || []).length + " proses"]];
+  },
+  status: async () => {
+    const s = await api("/api/status");
+    const r = s.resources || {};
+    const mb = v => v == null ? "—" : Math.round(v / 1024) + " GB";
+    return [["Model", s.active_model || "—"],
+            ["Backend", (s.llm || {}).backend || "—"],
+            ["Mod", s.mode || "—"],
+            ["RAM boş", mb(r.ram_free_mb)],
+            ["VRAM boş", mb(r.vram_free_mb)]];
+  },
+  pending: async () => {
+    const p = await api("/api/pending");
+    return [["Bekleyen onay", p.count ?? 0]];
+  },
+};
+async function updateLiveCards() {
+  for (const c of [..._liveCards]) {
+    if (!c.isConnected) { _liveCards.delete(c); continue; }
+    const spec = _uicardSpecs.get(+c.dataset.uid);
+    const fn = spec && LIVE_SRC[spec.live];
+    const box = c.querySelector(".uc-live-rows");
+    if (!fn || !box) continue;
+    try {
+      const rows = await fn();
+      const E = s => String(s ?? "").replace(/[&<>"]/g,
+        ch => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[ch]));
+      box.innerHTML = rows.map(([k, v]) =>
+        `<div class="uc-row"><span>${E(k)}</span><b>${E(v)}</b></div>`
+      ).join("");
+    } catch (e) { /* sessiz — sonraki tick tekrar dener */ }
+  }
+  if (!_liveCards.size && _liveTimer) {
+    clearInterval(_liveTimer); _liveTimer = null;
+  }
+}
+function registerLiveCards(root) {
+  root.querySelectorAll?.(".uicard[data-live]").forEach(c =>
+    _liveCards.add(c));
+  if (_liveCards.size && !_liveTimer) {
+    _liveTimer = setInterval(updateLiveCards, 5000);
+    updateLiveCards();
+  }
+}
+
 function richHtml(text) {
   const esc = s => String(s).replace(/[&<>]/g,
     c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
@@ -3732,22 +3792,29 @@ function richHtml(text) {
     if (!spec || typeof spec !== "object") return null;
     const E = s => String(s ?? "").replace(/[&<>"]/g,
       c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
-    let h = '<div class="uicard">';
+    const live = typeof spec.live === "string" ? spec.live : null;
+    const uid = live ? ++_uicardUid : 0;
+    if (live) _uicardSpecs.set(uid, spec);
+    let h = `<div class="uicard"${live ? ` data-uid="${uid}" data-live="${E(live)}"` : ""}>`;
     if (spec.title) h += `<div class="uc-title">${E(spec.title)}</div>`;
     if (spec.badge) h += `<span class="uc-badge">${E(spec.badge)}</span>`;
-    for (const r of (spec.rows || []).slice(0, 12)) {
-      h += `<div class="uc-row"><span>${E(r.k ?? r.key ?? "")}</span>` +
-           `<b>${E(r.v ?? r.value ?? "")}</b></div>`;
-    }
-    if (Array.isArray(spec.list) && spec.list.length) {
-      h += '<ul class="uc-list">' + spec.list.slice(0, 10)
-        .map(x => `<li>${E(typeof x === "object" ? JSON.stringify(x) : x)}</li>`)
-        .join("") + "</ul>";
-    }
-    if (spec.progress != null) {
-      const p = Math.max(0, Math.min(100, +spec.progress || 0));
-      h += `<div class="uc-prog"><div style="width:${p}%"></div></div>` +
-           `<div class="uc-prog-l">%${p}</div>`;
+    if (live) {
+      h += '<div class="uc-live-rows"><i style="color:var(--text-dim)">canlı veri yükleniyor…</i></div>';
+    } else {
+      for (const r of (spec.rows || []).slice(0, 12)) {
+        h += `<div class="uc-row"><span>${E(r.k ?? r.key ?? "")}</span>` +
+             `<b>${E(r.v ?? r.value ?? "")}</b></div>`;
+      }
+      if (Array.isArray(spec.list) && spec.list.length) {
+        h += '<ul class="uc-list">' + spec.list.slice(0, 10)
+          .map(x => `<li>${E(typeof x === "object" ? JSON.stringify(x) : x)}</li>`)
+          .join("") + "</ul>";
+      }
+      if (spec.progress != null) {
+        const p = Math.max(0, Math.min(100, +spec.progress || 0));
+        h += `<div class="uc-prog"><div style="width:${p}%"></div></div>` +
+             `<div class="uc-prog-l">%${p}</div>`;
+      }
     }
     if (Array.isArray(spec.actions) && spec.actions.length) {
       h += '<div class="uc-actions">' + spec.actions.slice(0, 4)
@@ -3788,6 +3855,7 @@ function applyRich(d) {
     c.classList?.contains("speak-btn") || c.classList?.contains("meta"));
   d.innerHTML = richHtml(d.dataset.full || "");
   keep.forEach(c => d.appendChild(c));
+  registerLiveCards(d);
   d.querySelectorAll(".cb-copy").forEach(b => b.onclick = () => {
     const code = b.closest(".codeblock").querySelector("code").textContent;
     navigator.clipboard?.writeText(code).catch(() => {});
