@@ -1250,6 +1250,7 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
   `data/reports/` altına dosya olarak kaydedilir.
 • `/hatirlat <metin> | <tip> <saat> [ek]` — hatırlatma/otomasyon kur.
 • `/derin <mesaj>` — isteği derin profile sahip modele zorla (Ornith).
+• `/ruh [mod]` — kişilik/mizah modu: kuru, normal, espri, resmi, ruh.
   Tipler: `gunluk`, `haftalik` (ek: gun listesi "0-4" veya "pzt,car"),
   `yillik` (ek: "AA-GG"), `birkez` (ek: "YYYY-MM-DD"),
   `ozel:<gun-adi>` (örn. `ozel:ramazan_bayrami`), `brifing` (günlük özet),
@@ -1379,6 +1380,8 @@ def _tool_reply(msg: str):
         return _report_reply(days)
     if cmd == "/hatirlat":
         return _hatirlat_command(arg)
+    if cmd == "/ruh":
+        return _ruh_command(arg)
     if cmd == "/modeller":
         return _list_models_reply()
     if cmd == "/oku":
@@ -1514,6 +1517,31 @@ def _norm_special(key: str) -> str | None:
     if k in special_names():
         return k
     return _SPECIAL_ALIASES.get(k)
+
+
+def _ruh_command(arg: str):
+    """`/ruh [mod]` — kişilik/mizah modunu göster veya değiştir.
+
+    Modlar: kuru (varsayılan, ince mizah), normal, espri (enerjik),
+    resmi (mesafeli), ruh (tam kişilik).
+    """
+    mods = ["kuru", "normal", "espri", "resmi", "ruh"]
+    cur = settings.get("chat", "personality", "kuru")
+    arg = arg.strip().lower()
+    if not arg:
+        return {"reply": (f"🎭 Ruh modu: **{cur}**\n"
+                          f"Seçenekler: {', '.join(f'`{m}`' for m in mods)}\n"
+                          f"Değiştir: `/ruh <mod>` — örn: `/ruh espri`"),
+                "backend": "arac"}
+    if arg not in mods:
+        return {"reply": (f"Bilinmeyen ruh modu: {arg}\n"
+                          f"Geçerli: {', '.join(mods)}"),
+                "backend": "arac"}
+    settings.update("chat", {"personality": arg})
+    journal.append("system", f"Ruh modu değiştirildi: {cur} → {arg}")
+    return {"reply": f"🎭 Ruh modu **{arg}** olarak ayarlandı — "
+                     f"bundan sonraki yanıtlar bu kişilikte.",
+            "backend": "arac"}
 
 
 def _hatirlat_command(arg: str):
@@ -2326,6 +2354,27 @@ def _chat_impl(body: ChatIn, on_delta=None):
         "cevaplanır; '/ozet', '/rapor', '/hatirlat', '/derin', "
         "'/modeller' komutları mevcut.",
     ]
+    # Ruh modu — kişilik/mizah seviyesi (Ayarlar > chat > personality
+    # veya `/ruh <mod>` komutuyla değişir)
+    _RUH = {
+        "kuru": ("RUH MODU: kuru — ince, hafif espiriler serbest; "
+                 "çoğu zaman ciddi ama bazen iğneleyici espri yaparsın. "
+                 "Abartılı emoji kullanma."),
+        "normal": ("RUH MODU: normal — samimi ve dengeli; gerektiğinde "
+                   "hafif espri, genelde net ve sade."),
+        "espri": ("RUH MODU: espri — enerjik ve esprili; espri, "
+                  "benzetme ve emoji serbest, işi asla savsaklamadan."),
+        "resmi": ("RUH MODU: resmi — mesafeli, profesyonel, kuru "
+                  "mizah bile seyrek."),
+        "ruh": ("RUH MODU: ruh — tam kişilik: karizmatik, bazen "
+                "felsefi iğnelemeler, kuru mizah ustası; uzun görevlerde "
+                "bile kişiliğinden taviz vermez ama asla kabalaşmaz."),
+    }
+    try:
+        pers = settings.get("chat", "personality", "kuru")
+    except Exception:
+        pers = "kuru"
+    rt_lines.append(_RUH.get(pers, _RUH["kuru"]))
     if active is not None:
         rt_lines.insert(0, f"- Aktif model: {active.name} "
                            f"(backend: {active.backend}, "

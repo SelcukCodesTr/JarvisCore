@@ -150,6 +150,14 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       "içlerinde yazma/silme/komut onay ister."),
         # Finans engeli bilinçli olarak burada YOK — değiştirilemez.
     },
+    "chat": {
+        "personality": SettingSpec(
+            "personality", type_="str", default="kuru",
+            label="Ruh modu / kişilik",
+            options=["kuru", "normal", "espri", "resmi", "ruh"],
+            help_text="kuru=ince mizah, normal=dengeli, espri=enerjik "
+                      "mizah, resmi=mesafeli, ruh=tam kişilik"),
+    },
     "ui": {
         "theme": SettingSpec(
             "theme", type_="str", default="dark",
