@@ -109,6 +109,7 @@ _embed_path = settings.get("models", "embed_model",
                            embedder.model_path)
 if _embed_path:
     embedder.model_path = str(_embed_path)
+embedder.start()  # arşiv backfill işçisini başlat
 reminders = ReminderStore(DATA / "reminders.json")
 _BOOT_TS = time.time()          # bu oturumun başlangıcı (uptime)
 _LOC_CACHE: dict[str, Any] = {"ts": 0.0, "count": 0}

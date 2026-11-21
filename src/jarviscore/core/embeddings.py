@@ -91,7 +91,9 @@ class EmbedServer:
         args = [self.binary, "-m", self.model_path,
                 "--host", "127.0.0.1", "--port", str(self.port),
                 "--embeddings", "-c", "8192", "-ngl", "0",
-                "--threads", "4"]
+                "--threads", "4",
+                # ubatch 512'de tek uzun mesaj 500 veriyordu
+                "-b", "4096", "-ub", "4096"]
         self._proc = subprocess.Popen(
             args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -154,6 +156,7 @@ class EmbedServer:
             return []
         with self._lock:
             if not self._ensure():
+                self._log("ensure failed")
                 return None
             body = json.dumps({"input": texts}).encode()
             req = urllib.request.Request(
@@ -165,7 +168,8 @@ class EmbedServer:
                 vecs = [d["embedding"] for d in data.get("data", [])]
                 self._last_used = time.time()
                 return vecs if len(vecs) == len(texts) else None
-            except Exception:
+            except Exception as e:
+                self._log(f"embed http error: {e!r}")
                 return None
 
     # ---------- arka plan işçisi ----------
@@ -180,45 +184,68 @@ class EmbedServer:
         except Exception:
             pass
 
+    def start(self) -> None:
+        """Arka plan işçisini başlat — açılışta bir kez çağrılır;
+        kuyruk boşsa arşivdeki gömülmemiş mesajları yakalar."""
+        if self.available():
+            self._ensure_worker()
+
     def _ensure_worker(self) -> None:
         if self._worker is not None and self._worker.is_alive():
             return
         self._worker = threading.Thread(target=self._work, daemon=True)
         self._worker.start()
 
+    def _log(self, msg: str) -> None:
+        try:
+            log = Path(__file__).resolve().parents[3] / "data" / "embed.log"
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
+        except Exception:
+            pass
+
     def _work(self) -> None:
         """Kuyruktaki + arşivdeki gömülmemiş mesajları işler."""
         from .archive import archive
+        self._log("worker started")
         while True:
-            batch: list[tuple[int, str]] = []
             try:
-                while len(batch) < BATCH:
-                    batch.append(self._q.get_nowait())
-            except queue.Empty:
-                pass
-            if not batch:
-                # Kuyruk boş — arşivde gömülmemiş eski mesajları da yakala
-                try:
-                    batch = archive.pending_embeddings(BATCH)
-                except Exception:
-                    batch = []
-                if not batch:
-                    time.sleep(15)
-                    continue
-            texts = [t for _, t in batch]
-            vecs = self.embed(texts)
-            if vecs is None:
-                # Sunucu açılamadı — mesajları geri koy, bekle
-                for item in batch:
-                    self._q.put(item)
-                time.sleep(30)
-                continue
+                self._work_once(archive)
+            except Exception as e:
+                self._log(f"worker error: {e!r}")
+                time.sleep(10)
+
+    def _work_once(self, archive) -> None:
+        batch: list[tuple[int, str]] = []
+        try:
+            while len(batch) < BATCH:
+                batch.append(self._q.get_nowait())
+        except queue.Empty:
+            pass
+        if not batch:
+            # Kuyruk boş — arşivde gömülmemiş eski mesajları da yakala
             try:
-                for (mid, _), v in zip(batch, vecs):
-                    archive.add_embedding(mid, v)
+                batch = archive.pending_embeddings(BATCH)
             except Exception:
-                pass
-            time.sleep(0.2)
+                batch = []
+            if not batch:
+                time.sleep(15)
+                return
+        texts = [t for _, t in batch]
+        vecs = self.embed(texts)
+        if vecs is None:
+            # Sunucu açılamadı — mesajları geri koy, bekle
+            for item in batch:
+                self._q.put(item)
+            self._log(f"embed failed, requeued {len(batch)}")
+            time.sleep(30)
+            return
+        try:
+            for (mid, _), v in zip(batch, vecs):
+                archive.add_embedding(mid, v)
+        except Exception as e:
+            self._log(f"store error: {e!r}")
+        time.sleep(0.2)
 
 
 embedder = EmbedServer()
