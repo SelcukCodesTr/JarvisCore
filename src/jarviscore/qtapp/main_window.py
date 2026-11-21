@@ -12,7 +12,7 @@ from pathlib import Path
 import json
 import urllib.request
 
-from PySide6.QtCore import QSettings, QTimer, Qt, QUrl
+from PySide6.QtCore import QSettings, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QAction, QIcon, QKeySequence
 from PySide6.QtWidgets import (QApplication, QDockWidget, QFormLayout,
                                QLabel, QMainWindow, QMenu, QStatusBar,
@@ -28,6 +28,8 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class MainWindow(QMainWindow):
+    _quick_reply = Signal(str)
+
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("JarvisCore")
@@ -103,6 +105,8 @@ class MainWindow(QMainWindow):
                 QApplication.style().SP_ComputerIcon)
         self._tray.setIcon(icon)
         menu = QMenu()
+        a_ask = menu.addAction("Hızlı Sor…")
+        a_ask.triggered.connect(self._tray_quick_ask)
         a_show = menu.addAction("Göster")
         a_show.triggered.connect(self._tray_show)
         a_quit = menu.addAction("Çıkış")
@@ -118,6 +122,38 @@ class MainWindow(QMainWindow):
         self.showNormal()
         self.raise_()
         self.activateWindow()
+
+    def _tray_quick_ask(self) -> None:
+        """Tepsiden tek satır soru → /api/chat → yanıtı göster.
+
+        Pencere açmadan çalışır; model meşgulse kısa timeout ile
+        nazikçe vazgeçer."""
+        from PySide6.QtWidgets import QInputDialog, QMessageBox
+        text, ok = QInputDialog.getText(
+            self, "JarvisCore", "Jarvis'e sor:")
+        if not ok or not text.strip():
+            return
+        self._tray.showMessage("JarvisCore", "Düşünüyor…",
+                               QSystemTrayIcon.Information, 3000)
+        import json as _json
+        import urllib.request
+
+        def _worker():
+            try:
+                req = urllib.request.Request(
+                    "http://127.0.0.1:8765/api/chat",
+                    data=_json.dumps({"message": text.strip()}).encode(),
+                    headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=180) as r:
+                    reply = _json.loads(r.read()).get("reply", "")
+                self._quick_reply.emit(reply[:4000] or "(boş yanıt)")
+            except Exception as e:  # noqa: BLE001
+                self._quick_reply.emit(f"Hata: {e}")
+
+        import threading
+        self._quick_reply.connect(
+            lambda t: QMessageBox.information(self, "Jarvis", t))
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _real_quit(self) -> None:
         self._quitting = True

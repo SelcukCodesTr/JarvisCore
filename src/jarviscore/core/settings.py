@@ -242,6 +242,12 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
         "journal_keep_days": SettingSpec(
             "journal_keep_days", type_="int", default=30,
             label="Günlük saklama", options=[7, 30, 90, 365]),
+        "backup_interval_days": SettingSpec(
+            "backup_interval_days", type_="int", default=0,
+            label="Otomatik yedekleme (gün)",
+            options=[0, 1, 7],
+            help_text="0=kapalı. >0 ise data/ bu aralıkta bir "
+                      "data/backups/ altına zip'lenir."),
     },
     "ekip": {
         "roles": SettingSpec(

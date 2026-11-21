@@ -1664,6 +1664,10 @@ def _reminder_loop() -> None:
             _eval_condition_rules()
         except Exception:
             pass
+        try:
+            _maybe_auto_backup()
+        except Exception:
+            pass
         time.sleep(30)
 
 
@@ -1725,6 +1729,25 @@ def _eval_condition_rules() -> None:
             journal.append("system", f"Condition: {msg}",
                            data={"rule": rule})
         _CONDITION_STATE[key] = hit
+
+
+def _maybe_auto_backup() -> None:
+    """system.backup_interval_days > 0 ise periyodik data/ yedeği."""
+    days = int(settings.get("system", "backup_interval_days", 0) or 0)
+    if days <= 0:
+        return
+    _BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    zips = list(_BACKUP_DIR.glob("*.zip"))
+    newest = max((f.stat().st_mtime for f in zips), default=0)
+    if time.time() - newest < days * 86400:
+        return
+    res = _backup_zip(_BACKUP_DIR /
+                      f"auto-{time.strftime('%Y%m%d-%H%M%S')}.zip")
+    journal.append("system", f"Otomatik yedek: {res['file']}",
+                   data={"files": res["files"]})
+    reminders.notify("💾 Yedek", f"Otomatik yedek alındı: "
+                     f"{res['file']} ({res['files']} dosya)",
+                     kind="backup")
 
 
 _reminder_thread = threading.Thread(target=_reminder_loop, daemon=True,
