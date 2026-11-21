@@ -2569,6 +2569,8 @@ def _schedule_reminder_intent(intent: dict):
 
     if typ in ("briefing", "ozet"):
         sched = {"type": "daily", "time": hm, "briefing": True}
+    elif typ in ("hava", "weather"):
+        sched = {"type": "daily", "time": hm, "weather": True}
     elif typ == "once":
         sched["date"] = str(intent.get("date") or "")
         if not re.match(r"^\d{4}-\d{2}-\d{2}", sched["date"]):
