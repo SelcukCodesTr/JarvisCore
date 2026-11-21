@@ -4953,3 +4953,9 @@ _apply_all_settings()
 @app.get("/")
 def index():
     return FileResponse(WEB / "index.html")
+
+
+@app.get("/m")
+def mobile():
+    """Hafif mobil arayüz — telefondan minimal sohbet."""
+    return FileResponse(WEB / "mobile.html")
