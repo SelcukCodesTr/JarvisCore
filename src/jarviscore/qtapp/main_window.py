@@ -9,14 +9,19 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QUrl, Qt
+import json
+import urllib.request
+
+from PySide6.QtCore import QTimer, Qt, QUrl
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QMainWindow, QStatusBar, QToolBar,
-                               QWidget)
+from PySide6.QtWidgets import (QDockWidget, QFormLayout, QLabel,
+                               QMainWindow, QStatusBar, QToolBar,
+                               QVBoxLayout, QWidget)
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWebEngineCore import QWebEngineSettings
 
 URL = "http://127.0.0.1:8765"
+STATUS_URL = f"{URL}/api/status"
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -71,6 +76,60 @@ class MainWindow(QMainWindow):
         self.view.loadStarted.connect(
             lambda: self.statusBar().showMessage("Yükleniyor…"))
         self.view.loadFinished.connect(self._on_loaded)
+
+        # Native sistem paneli — /api/status'u 5sn'de bir yoklar
+        self._build_status_dock()
+        self._status_timer = QTimer(self)
+        self._status_timer.timeout.connect(self._refresh_status)
+        self._status_timer.start(5000)
+        self._refresh_status()
+
+    def _build_status_dock(self) -> None:
+        dock = QDockWidget("Sistem", self)
+        dock.setObjectName("statusDock")
+        self._status_dock = dock
+        page = QWidget()
+        form = QFormLayout(page)
+        self._st_model = QLabel("—")
+        self._st_backend = QLabel("—")
+        self._st_mode = QLabel("—")
+        self._st_ram = QLabel("—")
+        self._st_vram = QLabel("—")
+        self._st_foreign = QLabel("—")
+        form.addRow("Model", self._st_model)
+        form.addRow("Backend", self._st_backend)
+        form.addRow("Mod", self._st_mode)
+        form.addRow("RAM boş", self._st_ram)
+        form.addRow("VRAM boş", self._st_vram)
+        form.addRow("Yabancı llama", self._st_foreign)
+        dock.setWidget(page)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
+
+    @staticmethod
+    def _fmt_mb(mb) -> str:
+        try:
+            return f"{int(mb):,} MB".replace(",", ".")
+        except (TypeError, ValueError):
+            return "—"
+
+    def _refresh_status(self) -> None:
+        try:
+            with urllib.request.urlopen(STATUS_URL, timeout=3) as r:
+                st = json.loads(r.read().decode("utf-8"))
+        except Exception:
+            self._st_backend.setText("sunucuya ulaşılamıyor")
+            return
+        self._st_model.setText(st.get("active_model") or "—")
+        llm = st.get("llm") or {}
+        self._st_backend.setText(
+            f"{llm.get('backend', '?')} · {llm.get('status', '?')}")
+        self._st_mode.setText(st.get("mode", "—"))
+        res = st.get("resources") or {}
+        self._st_ram.setText(self._fmt_mb(res.get("ram_free_mb")))
+        self._st_vram.setText(self._fmt_mb(res.get("vram_free_mb")))
+        foreign = res.get("foreign_llama") or []
+        self._st_foreign.setText(
+            "yok" if not foreign else f"{len(foreign)} süreç ⚠")
 
     def _toggle_devtools(self) -> None:
         from PySide6.QtWebEngineCore import QWebEnginePage
