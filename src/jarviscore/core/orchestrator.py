@@ -26,6 +26,7 @@ Araç çağrısı gerekiyorsa yanıtını YALNIZCA şu blokla bitir:
 ```
 Kullanılabilir araçlar: read_file, write_file, edit_file, list_dir,
 run_command, search_files, fetch_url (web sayfası okuma — yalnızca http/https),
+browser_observe (url=adres — JS'li sayfayı headless render edip metin+element döner; fetch_url yetersizse),
 git (path=repo, sub=status|diff|log|show|branch — salt-okunur),
 web_search (query=arama metni — DuckDuckGo sonuç listesi),
 multi_edit (path + edits=[{old,new,replace_all}] — çoklu değişiklik),
@@ -73,6 +74,10 @@ seçili projenin kök klasörünü kasteder — path alanına proje kökünü ya
 WEB ARAŞTIRMASI: Kullanıcı araştırma/inceleme istiyorsa önce web_search
 ile ilgili sayfaları bul, sonra fetch_url ile en iyi 2-3 kaynağı oku
 (en fazla 4 tur). Bir URL verilmişse doğrudan fetch_url kullan.
+Sayfa JavaScript ile yükleniyorsa veya fetch_url eksik/boş içerik
+döndürürse browser_observe (url=adres) ile headless tarayıcı gözlemi
+yap — sayfa gerçekten render edilir, metin + etkileşimli elementler
+ döner. Yalnızca gözlem; tıklama/form gönderimi bu araçla yapılmaz.
 Yanıtında kaynakların URL'lerini metne "Kaynaklar:" diye YAZMA —
 sistem web_search/fetch_url sonuçlarından kaynak kartlarını kendisi
 gösterir; metinde yalnızca bulguları ve değerlendirmeyi yaz.

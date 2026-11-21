@@ -1308,6 +1308,8 @@ _TOOL_MAP = {
                                                approved=b.approved),
     "fetch_url": lambda t, b: t.fetch_url(b.url or "", approved=b.approved,
                                          timeout=b.timeout),
+    "browser_observe": lambda t, b: t.browser_observe(
+        b.url or "", approved=b.approved, timeout=b.timeout),
     "edit_file": lambda t, b: t.edit_file(b.path or "", b.old or "",
                                         b.new or "",
                                         replace_all=b.replace_all,
@@ -2399,6 +2401,14 @@ def _format_tool_result(result) -> str:
         head = f"🌐 {d.get('title') or d['url']}\n{d['url']}\n\n"
         return head + d["content"][:6000] + (
             "\n\n…(kısaltıldı)" if d.get("truncated") else "")
+    if result.tool == "browser_observe":
+        els = d.get("elements") or []
+        el_txt = "\n".join(f"- {e}" for e in els[:40])
+        return (f"🖥 {d.get('title') or d['url']}\n{d['url']}\n\n"
+                f"{d.get('text','')[:4000]}"
+                + (f"\n\n…(kısaltıldı)" if d.get("text_truncated") else "")
+                + (f"\n\nEtkin elementler ({len(els)}):\n{el_txt}"
+                   if els else ""))
     return "Tamam."
 
 

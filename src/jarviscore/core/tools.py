@@ -535,6 +535,27 @@ class ToolLayer:
         except (OSError, subprocess.TimeoutExpired) as e:
             return ToolResult(False, "git", d.to_dict(), {"error": str(e)})
 
+    def browser_observe(self, url: str, *, approved: bool = False,
+                        timeout: int = 30) -> ToolResult:
+        """Headless tarayıcı ile sayfa gözlemi (JS'li sayfalar için).
+
+        fetch_url statik HTML okur; bu araç Playwright+Edge ile sayfayı
+        gerçekten render eder ve metin + etkileşimli elementleri döner.
+        Yalnızca gözlem — tıklama/form gönderimi YAPILMAZ.
+        """
+        from jarviscore.core import browser
+        action = Action(type=ActionType.NETWORK_READ, url=url,
+                        approved=approved)
+        d, early = self._gate(action)
+        if early:
+            return early
+        res = browser.observe(url, timeout_ms=min(timeout, 60) * 1000)
+        self.journal.append("tool", f"Tarayıcı gözlemi: {url[:120]}",
+                            data={"url": url, "ok": res.get("ok"),
+                                  "title": res.get("title", "")[:120]})
+        return ToolResult(bool(res.get("ok")), "browser_observe",
+                          d.to_dict(), res)
+
     def web_search(self, query: str, *, approved: bool = False,
                    max_results: int = 8) -> ToolResult:
         """DuckDuckGo HTML araması → başlık+URL listesi.
