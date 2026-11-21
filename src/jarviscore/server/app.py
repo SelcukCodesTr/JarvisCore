@@ -841,6 +841,8 @@ class ReminderIn(BaseModel):
     day: int | None = None
     date: str | None = None
     special: str | None = None
+    action: str | None = None      # "video" → medya üretimi tetikler
+    prompt: str | None = None      # video promptu (varsayılan: text)
     enabled: bool = True
 
 
@@ -858,6 +860,10 @@ def add_reminder(body: ReminderIn):
         if not key:
             raise HTTPException(400, f"Bilinmeyen özel gün: {body.special}")
         sched["special"] = key
+    if body.action:
+        sched["action"] = body.action
+    if body.prompt:
+        sched["prompt"] = body.prompt
     try:
         r = reminders.add(body.text, sched, enabled=body.enabled)
     except ValueError as e:
@@ -935,9 +941,38 @@ def _voice_brief(text: str) -> None:
         pass
 
 
+def _fire_video_action(rem: dict, sched: dict) -> None:
+    """Zamanlanmış video üretimi — arka planda başlatır."""
+    prompt = sched.get("prompt") or rem["text"]
+    def _go():
+        try:
+            res = media.generate_video(prompt)
+            jid = res.get("job_id", "?")
+            ok = res.get("ok", False)
+            reminders.notify(
+                "🎬 Zamanlanmış video",
+                (f"Video işi başlatıldı: {jid}" if ok
+                 else f"Video başlatılamadı: {res.get('error', '?')}"),
+                kind="media")
+            _notify.toast("JarvisCore",
+                          f"Zamanlanmış video: {jid}" if ok
+                          else f"Video hatası: {res.get('error','?')}")
+            journal.append("media",
+                           f"Zamanlanmış video: {prompt[:80]}",
+                           data={"job_id": jid, "ok": ok})
+        except Exception as e:
+            reminders.notify("🎬 Zamanlanmış video",
+                             f"Hata: {e}", kind="media")
+    threading.Thread(target=_go, daemon=True).start()
+
+
 def _fire_reminder(rem: dict) -> None:
     """Vadesi gelen hatırlatıcıyı ateşler: bildirim + toast + journal."""
     sched = rem.get("schedule") or {}
+    if sched.get("action") == "video":
+        _fire_video_action(rem, sched)
+        reminders.mark_fired(rem["id"])
+        return
     if sched.get("briefing"):
         try:
             body = _brief_reply().get("reply", rem["text"])[:800]
@@ -1114,6 +1149,7 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
 • `/rapor [gün]` — son N günün (varsayılan 7) markdown aktivite raporu;
   `data/reports/` altına dosya olarak kaydedilir.
 • `/hatirlat <metin> | <tip> <saat> [ek]` — hatırlatma/otomasyon kur.
+• `/derin <mesaj>` — isteği derin profile sahip modele zorla (Ornith).
   Tipler: `gunluk`, `haftalik` (ek: gun listesi "0-4" veya "pzt,car"),
   `yillik` (ek: "AA-GG"), `birkez` (ek: "YYYY-MM-DD"),
   `ozel:<gun-adi>` (örn. `ozel:ramazan_bayrami`), `brifing` (günlük özet).
@@ -1387,7 +1423,7 @@ def _hatirlat_command(arg: str):
         return {"reply": "Zamanlama eksik: `<tip> <saat>` gerekli.",
                 "backend": "arac"}
     typ, hm = parts[0].lower(), parts[1]
-    ek = parts[2] if len(parts) > 2 else ""
+    ek = " ".join(parts[2:]) if len(parts) > 2 else ""
     if not re.match(r"^\d{1,2}:\d{2}$", hm):
         return {"reply": f"Geçersiz saat: {hm} (HH:MM bekleniyor).",
                 "backend": "arac"}
@@ -1426,6 +1462,9 @@ def _hatirlat_command(arg: str):
                       special=typ[5:].replace("_", " "))
     elif typ in ("brifing", "ozet", "briefing"):
         intent.update(type="briefing")
+    elif typ == "video":
+        # zamanlanmış medya üretimi: ek = prompt (yoksa metin)
+        intent.update(type="video", prompt=ek or text)
     elif typ in ("gunluk", "daily"):
         intent["type"] = "daily"
 
@@ -1447,6 +1486,9 @@ def _hatirlat_command(arg: str):
         elif sched_type == "yearly":
             sched = {"type": "yearly", "time": hm,
                      "month": intent.get("month"), "day": intent.get("day")}
+        elif sched_type == "video":
+            sched = {"type": "daily", "time": hm, "action": "video",
+                     "prompt": intent.get("prompt") or text}
         elif sched_type == "special":
             key = _norm_special(intent.get("special", ""))
             if not key:
@@ -1536,9 +1578,13 @@ def _schedule_reminder_intent(intent: dict):
         sched["label"] = special_label(key)
     elif typ == "daily":
         pass
+    elif typ == "video":
+        sched["action"] = "video"
+        sched["prompt"] = str(intent.get("prompt") or text)[:400]
     else:
         return {"reply": f"Bilinmeyen zamanlama türü: {typ}. "
-                "Geçerli: once, daily, weekly, yearly, special, briefing.",
+                "Geçerli: once, daily, weekly, yearly, special, briefing, "
+                "video.",
                 "backend": "orchestrator"}
 
     spec = {"text": text[:300], "schedule": sched}
@@ -1937,6 +1983,22 @@ def _chat_impl(body: ChatIn, on_delta=None):
         p = workspaces.get(body.project_id)
         if p:
             project_ctx = f" [proje: {p['name']}]"
+
+    # `/derin <mesaj>` — bu isteği derin profile sahip GGUF modeline zorla
+    dm = re.match(r"(?i)^/derin\s+(.+)$", body.message.strip(), re.DOTALL)
+    if dm:
+        deep = next((m for m in models.all(enabled_only=True)
+                     if m.backend == "gguf" and m.profile == "derin"),
+                    None)
+        if deep is None:
+            return {"reply": "Envanterde 'derin' profilli GGUF model yok "
+                             "(örn. Ornith-122B).",
+                    "llm": False, "mode": engine.mode.value,
+                    "backend": "orchestrator"}
+        journal.append("model", f"/derin → {deep.name}",
+                       data={"message": dm.group(1)[:120]})
+        body = body.model_copy(update={
+            "message": dm.group(1).strip(), "model": deep.id})
 
     # Slash-komutları araç katmanına gider (model çağrılmaz)
     tool_out = _tool_reply(body.message)

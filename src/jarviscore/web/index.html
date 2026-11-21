@@ -2196,6 +2196,7 @@ async function renderBildirimler() {
       const s = r.schedule || {};
       const t = s.time || "";
       if (s.briefing) return `her gün ${t} — brifing`;
+      if (s.action === "video") return `${t} — 🎬 video: ${(s.prompt || "").slice(0, 50)}`;
       if (s.type === "daily") return `her gün ${t}`;
       if (s.type === "weekly") return `haftalık ${t} · günler: ${(s.days||[]).join(",")}`;
       if (s.type === "yearly") return `her yıl ${s.month}-${s.day} ${t}`;
@@ -2237,6 +2238,7 @@ async function renderBildirimler() {
             <option value="once">Tek sefer</option>
             <option value="special">Özel gün</option>
             <option value="briefing">Brifing</option>
+            <option value="video">🎬 Video</option>
           </select>
           <input id="nr-time" type="time" value="09:00" style="width:80px">
           <input id="nr-extra" placeholder="ek (gün/tarih/özel)" style="flex:1;min-width:110px">
@@ -2266,6 +2268,7 @@ async function renderBildirimler() {
       }
       if (type === "once" && extra) body.date = extra;
       if (type === "special" && extra) body.special = extra;
+      if (type === "video") { body.action = "video"; if (extra) body.prompt = extra; }
       const r = await api("/api/reminders", {method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify(body)});

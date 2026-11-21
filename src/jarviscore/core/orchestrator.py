@@ -45,7 +45,9 @@ tarihinde hatırlat", "bana X'te bildir", "sabah özet gönder" derse):
 {"tool":"schedule_reminder","text":"<hatırlatma metni>",
 "type":"daily|weekly|yearly|once|special|briefing","time":"HH:MM",
 "days":[0-6],"month":M,"day":D,"date":"YYYY-MM-DD",
-"special":"<özel gün>"}
+"special":"<özel gün>","action":"video","prompt":"<video açıklaması>"}
+- action=video → zamanlanmış Wan2.2 video üretimi (VRAM gerekir;
+  prompt video içeriği). Yalnız kullanıcı açıkça video istediyse kullan.
 - briefing = her gün saatinde SON 24 SAATİN ÖZETİNİ bildir.
 - special örnekleri: ramazan bayramı, kurban bayramı, arefe,
   mevlid kandili, berat kandili, kadir gecesi, yılbaşı,
