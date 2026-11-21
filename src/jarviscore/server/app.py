@@ -218,6 +218,7 @@ class ChatIn(BaseModel):
     mode: str | None = None
     model: str | None = None          # envanter model id veya ollama adı
     image_path: str | None = None     # görsel anlama için resim dosyası
+    image_paths: list[str] | None = None  # çoklu görsel (en fazla 4)
     conversation_id: str | None = None  # sohbet oturumu
     no_plan: bool = False             # plan modu içinde çağrıldı (özyineleme koruması)
 
@@ -3261,7 +3262,8 @@ def _chat_impl(body: ChatIn, on_delta=None):
             and not _get_active_id()
             and settings.get("models", "auto_route", False)):
         routed = _route_model(body.message,
-                              has_image=bool(body.image_path))
+                              has_image=bool(body.image_path
+                                             or body.image_paths))
         if routed is not None and routed.id != active.id:
             routed_from = active.name
             active = routed
@@ -3473,23 +3475,31 @@ def _chat_impl(body: ChatIn, on_delta=None):
     if prep_note:
         messages.append({"role": "user", "content": prep_note})
 
-    # Görsel eklendiyse son kullanıcı mesajını çok parçalı içeriğe çevir
-    if body.image_path:
+    # Görsel(ler) eklendiyse son kullanıcı mesajını çok parçalı içeriğe çevir
+    img_paths = []
+    for p in ([body.image_path] if body.image_path else []) + \
+            list(body.image_paths or []):
+        if p and p not in img_paths:
+            img_paths.append(p)
+    img_paths = img_paths[:4]
+    if img_paths:
         import base64
-        img = Path(body.image_path)
-        if not img.exists():
-            raise HTTPException(404, f"Görsel bulunamadı: {body.image_path}")
-        mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-                ".webp": "image/webp", ".gif": "image/gif"}.get(
-            img.suffix.lower(), "image/png")
-        b64 = base64.b64encode(img.read_bytes()).decode()
+        parts = []
+        for ip in img_paths:
+            img = Path(ip)
+            if not img.exists():
+                raise HTTPException(404, f"Görsel bulunamadı: {ip}")
+            mime = {".png": "image/png", ".jpg": "image/jpeg",
+                    ".jpeg": "image/jpeg", ".webp": "image/webp",
+                    ".gif": "image/gif"}.get(img.suffix.lower(),
+                                             "image/png")
+            b64 = base64.b64encode(img.read_bytes()).decode()
+            parts.append({"type": "image_url",
+                          "image_url": {"url": f"data:{mime};base64,{b64}"}})
         for m in reversed(messages):
             if m.get("role") == "user":
-                m["content"] = [
-                    {"type": "text", "text": m["content"]},
-                    {"type": "image_url",
-                     "image_url": {"url": f"data:{mime};base64,{b64}"}},
-                ]
+                m["content"] = ([{"type": "text", "text": m["content"]}]
+                                + parts)
                 break
 
     # Ajan tur ilerlemesini durum satırına yansıt (tüm backend'lerde ortak)
@@ -3506,7 +3516,7 @@ def _chat_impl(body: ChatIn, on_delta=None):
     vision_note = ""
     if active is not None and active.backend == "gguf":
         extra = _vision_args(active.path)
-        if body.image_path and not extra:
+        if img_paths and not extra:
             # Görsel eklendi ama aktif model mmproj'suz — envanterde
             # vision destekli başka model varsa otomatik ona geç.
             alt = next((r for r in models.all(enabled_only=True)
