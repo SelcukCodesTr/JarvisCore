@@ -36,8 +36,8 @@ from jarviscore.core.models import (                             # noqa: E402
 )
 from jarviscore.core.media import MediaService                     # noqa: E402
 from jarviscore.core.orchestrator import (                          # noqa: E402
-    model_messages, normalize_path, parse_model_tool_call, rule_intent,
-    run_agent,
+    devam_note, model_messages, normalize_path, parse_model_tool_call,
+    rule_intent, run_agent, verify_claims,
 )
 from jarviscore.core.quarantine import quarantine                   # noqa: E402
 from jarviscore.core.taskqueue import queue as task_queue           # noqa: E402
@@ -3603,6 +3603,12 @@ def _chat_impl(body: ChatIn, on_delta=None):
         if conv_id:
             history = conversations.history(conv_id)
             _prev_sum = conversations.get_summary(conv_id)
+            # Checkpoint resume: önceki tur araç limitinde yarım
+            # kaldıysa "devam et" kaldığı yerden sürdürülsün.
+            if not prep_note:
+                prep_note = devam_note(
+                    body.message,
+                    (conversations.get(conv_id) or {}).get("messages"))
         else:
             history = _load_session_history()
         if _prev_sum:
@@ -4022,6 +4028,22 @@ def _chat_impl(body: ChatIn, on_delta=None):
         reply = re.sub(r"<think>.*?</think>", "", reply,
                        flags=re.DOTALL).strip()
 
+    # İddia doğrulama (Faz 16): yanıtın işlem iddialarını bu turda
+    # gerçekten çalışan araçlarla çapraz kontrol et; şüphede şeffaf
+    # uyarı notu düş ve journal'a kaydet.
+    try:
+        _vtools = (agent.get("tools") if "agent" in locals() else None) \
+            or used_tools
+        _vwarns = verify_claims(reply, _vtools)
+        if _vwarns:
+            reply += ("\n\n_⚠ Doğrulama notu: " + "; ".join(_vwarns)
+                      + " — bu iddialar araç kaydıyla desteklenmiyor._")
+            journal.append("verify", "İddia doğrulama uyarısı",
+                           data={"warnings": _vwarns,
+                                 "tools": _vtools[:10]})
+    except Exception:
+        pass
+
     journal.append("chat", body.message[:200],
                    data={"project_id": body.project_id, "reply_len": len(reply),
                          "backend": used})
@@ -4047,6 +4069,11 @@ def _chat_impl(body: ChatIn, on_delta=None):
     ctx_used = _est_tokens(messages)
     ctx_limit = int(settings.get("models", "ctx_size", 8192))
     eff_mode = req_mode.value if req_mode else engine.mode.value
+    # Checkpoint: ajan araç turu limitine çarptıysa/erken kapandıysa
+    # görevi işaretle — "devam et" ile resume edilir.
+    _ckpt = bool("agent" in locals() and agent
+                 and (agent.get("limit_reached")
+                      or agent.get("final") is False))
     return {"reply": reply, "llm": llm.status()["reachable"]
             or used.startswith(("llama.cpp", "ollama")),
             "mode": eff_mode, "backend": used,
@@ -4057,7 +4084,9 @@ def _chat_impl(body: ChatIn, on_delta=None):
             "sources": collected_sources[:12],
             "thinking": thinking[:4000] if thinking else "",
             "load_ms": t_load_ms,
-            "tools": agent.get("tools") if "agent" in locals() else None}
+            "tools": agent.get("tools") if "agent" in locals() else None,
+            "checkpoint": _ckpt,
+            "checkpoint_task": body.message[:160] if _ckpt else None}
 
 
 def _req_mode_token(body: ChatIn):
@@ -4083,9 +4112,12 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
         res["conversation_id"] = conv_id
         conversations.append(conv_id, "user", body.message)
         srcs = (res.get("sources") or [])[:12]
+        _meta = {"sources": srcs} if srcs else {}
+        if res.get("checkpoint_task"):
+            _meta["checkpoint"] = res["checkpoint_task"]
         conversations.append(
             conv_id, "assistant", (res.get("reply") or "")[:2000],
-            meta={"sources": srcs} if srcs else None)
+            meta=_meta or None)
         if body.project_id:
             memory.remember(
                 body.project_id, "note",

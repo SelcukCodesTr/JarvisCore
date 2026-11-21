@@ -665,7 +665,10 @@ def model_messages(user_text: str, history: list[dict[str, str]] | None = None,
            "içindeki Jarvis asistanısın. Türkçe konuş; kişiliğin ve "
            "mizahın olabilir — kuru espiriler, iğnelemeler, ara sıra "
            " metafor serbest (aşağıdaki RUH MODU bölümüne uy). Dürüstlük "
-           "öncelikli: bilmediğini uydurma. Finansal sistemlere erişim "
+           "öncelikli: bilmediğini uydurma; emin olmadığın dosya, sayı "
+           "veya sonucu 'doğrulayamadım' diye belirt. Belirsiz ya da "
+           "eksik bilgili istekte tahmin yürütmek yerine tek bir net "
+           "netleştirici soru sor. Finansal sistemlere erişim "
            "kesinlikle yasaktır. " + TOOL_CONTRACT)
     if extra_system:
         sys += "\n\n" + extra_system
@@ -712,7 +715,10 @@ MAX_TOOL_ROUNDS = 3
 # yakalanır ve bir kez düzeltilmesi istenir.
 _FAKE_TOOL_RE = re.compile(
     r"\[çıkış kodu:|\[exit code|Volume in drive|Directory of [A-Za-z]:\\|"
-    r"Could not find|cannot find the (file|path)|File Not Found",
+    r"Could not find|cannot find the (file|path)|File Not Found|"
+    r"cannot find the path|sistem belirtilen dosyayı bulamıyor|"
+    r"1 file\(s\)|kopyaland[ıi]|taşınd[ıi]|işlem tamamland[ıi]|"
+    r"completed successfully",
     re.IGNORECASE)
 
 
@@ -778,3 +784,89 @@ def run_agent(messages: list[dict[str, str]], model_call,
         messages.append({"role": "user",
                          "content": f"ARAÇ SONUCU (araç: {tc.get('tool')}):\n{out}\n\n"
                                     "Devam et veya sonucu kullanıcıya özetle."})
+
+
+# --- Faz 16: iddia doğrulama ---
+# Yanıt tamamlanmış-işlem iddiası taşıyorsa, o turda gerçekten
+# çalıştırılmış değiştirici bir araç olmalı; yoksa uyarı üretilir.
+
+_EFFECT_TOOL_HINTS = (
+    "write", "create", "delete", "remove", "edit", "patch", "apply",
+    "python_exec", "run_command", "git", "forge", "custom", "quarantine",
+    "schedule", "switch_", "add_task", "download", "move", "copy",
+    "save", "install", "send", "rename", "mkdir", "update", "upload",
+    "generate", "synth", "transcri", "video", "set_", "tts",
+)
+
+# 1. tekil kişi geçmiş zaman kalıpları (folded ASCII): "oluşturdum",
+# "yazdım", "kaydettim", "sildim", "yaptım", "ettim" vb.
+# 3. tekil ("yazdı") ve 2. tekil ("yazdın") kasıtlı dışarıda —
+# "senin yazdığın kod" gibi kullanıcıya atıf yapan ifadeler
+# yanlış uyarı üretmesin.
+_CLAIM_RE = re.compile(
+    r"\b\w*(olustur|yaz|kaydet|sil|guncelle|tasi|kopyala|indir|ekle|"
+    r"degistir|uret|hazirla|duzenle|yukle|kur|tamamla|bitir|yap|et)"
+    r"(dum|dim|din|dun|tim|tin|tum|mis)\b",
+    re.IGNORECASE)
+
+_CREATE_CLAIM_RE = re.compile(
+    r"\b\w*(olustur|yaz|kaydet|uret|hazirla|indir|kopyala|ekle)"
+    r"(dum|dim|din|dun|tim|tin|tum|mis)\b", re.IGNORECASE)
+
+_ABS_PATH_RE = re.compile(r"[A-Za-z]:[\\/][^\s`'\"<>()\[\]]+")
+
+
+def _effected(tools: list[str]) -> bool:
+    return any(any(h in t for h in _EFFECT_TOOL_HINTS) for t in tools)
+
+
+def verify_claims(reply: str, tools: list[str] | None) -> list[str]:
+    """Yanıttaki işlem iddialarını gerçek araç çağrılarıyla karşılaştırır.
+
+    Dönen uyarılar kullanıcıya gösterilebilir kısa Türkçe notlardır.
+    """
+    if not reply:
+        return []
+    tools_l = [str(t).lower() for t in (tools or [])]
+    warns: list[str] = []
+    folded = _fold(reply)
+    if _CLAIM_RE.search(folded) and not _effected(tools_l):
+        warns.append("tamamlanmış işlem iddiası var ancak bu turda "
+                     "hiçbir değiştirici araç çalışmadı")
+    # İddia edilen mutlak yol diskte yoksa ayrıca not düş
+    if _CREATE_CLAIM_RE.search(folded):
+        checked = 0
+        for m in _ABS_PATH_RE.finditer(reply):
+            p = m.group(0).rstrip(".,;:!?)").strip()
+            if "://" in p or len(p) < 5:
+                continue
+            checked += 1
+            if checked > 3:
+                break
+            try:
+                if not Path(p).exists():
+                    warns.append(f"iddia edilen dosya diskte yok: `{p}`")
+                    break
+            except OSError:
+                continue
+    return warns
+
+
+def devam_note(message: str, conv_messages: list[dict] | None) -> str:
+    """'devam et' → önceki asistan mesajında checkpoint varsa resume notu."""
+    low = _fold(message).strip(" .!…")
+    if low not in ("devam et", "devam", "devam edin", "continue",
+                   "kaldigin yerden devam et",
+                   "kaldığın yerden devam et"):
+        return ""
+    for m in reversed(conv_messages or []):
+        if m.get("role") != "assistant":
+            continue
+        ck = (m.get("meta") or {}).get("checkpoint")
+        if ck:
+            return ("[Sistem: Önceki görev araç turu limitinde yarım "
+                    f"kaldı — '{str(ck)[:160]}'. Kullanıcı 'devam et' "
+                    "dedi; baştan başlama, eksik kalan adımları "
+                    "tamamla.]")
+        return ""
+    return ""

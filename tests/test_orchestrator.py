@@ -167,3 +167,53 @@ class TestRunAgent:
         out = run_agent([{"role": "user", "content": "x"}], model,
                         lambda t: "sonuç", max_rounds=2)
         assert out["limit_reached"] and out["tool_calls"] == 3
+
+class TestVerifyClaims:
+    def test_claim_without_tools_warns(self):
+        from jarviscore.core.orchestrator import verify_claims
+        w = verify_claims("Dosyayı oluşturdum, C:\\tmp\\x\\rapor.py içindesin.", [])
+        assert any("araç" in x for x in w)
+
+    def test_claim_with_write_tool_ok(self):
+        from jarviscore.core.orchestrator import verify_claims
+        w = verify_claims("Dosyayı oluşturdum.", ["write_file"])
+        assert not any("araç" in x for x in w)
+
+    def test_no_claim_no_warn(self):
+        from jarviscore.core.orchestrator import verify_claims
+        w = verify_claims("Bence hava bugün güzel.", [])
+        assert w == []
+
+    def test_user_attribution_no_false_positive(self):
+        # "senin yazdığın kod" → kullanıcıya atıf, uyarı olmamalı
+        from jarviscore.core.orchestrator import verify_claims
+        w = verify_claims("Senin yazdığın kodda küçük bir hata var.", [])
+        assert not any("araç" in x for x in w)
+
+    def test_missing_path_warns(self):
+        from jarviscore.core.orchestrator import verify_claims
+        w = verify_claims(
+            "Kaydettim: C:\\JarvisCore\\_kesinlikle_yok_boyle_dosya_9x.py", [])
+        assert any("diskte yok" in x for x in w)
+
+
+class TestDevamNote:
+    def test_resume_returns_note(self):
+        from jarviscore.core.orchestrator import devam_note
+        msgs = [{"role": "user", "content": "büyük proje yap"},
+                {"role": "assistant", "content": "kısmi",
+                 "meta": {"checkpoint": "büyük proje yap"}}]
+        n = devam_note("devam et", msgs)
+        assert "yarım" in n and "büyük proje" in n
+
+    def test_no_checkpoint_empty(self):
+        from jarviscore.core.orchestrator import devam_note
+        msgs = [{"role": "assistant", "content": "tamam",
+                 "meta": {"sources": []}}]
+        assert devam_note("devam et", msgs) == ""
+
+    def test_other_message_empty(self):
+        from jarviscore.core.orchestrator import devam_note
+        assert devam_note("hava nasıl", [{"role": "assistant",
+                                          "content": "x",
+                                          "meta": {"checkpoint": "t"}}]) == ""
