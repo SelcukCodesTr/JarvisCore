@@ -555,6 +555,97 @@ def _brief_reply() -> dict:
     return {"reply": "\n".join(lines), "backend": "orchestrator"}
 
 
+def _report_reply(days: int = 7) -> dict:
+    """`/rapor [gün]` — son N günün markdown aktivite raporu.
+
+    data/reports/ altına dosya olarak da yazılır.
+    """
+    days = max(1, min(days, 90))
+    since = time.time() - days * 86400
+    entries = [e for e in journal.tail(60000) if e.get("ts", 0) > since]
+    kinds: dict[str, int] = {}
+    for e in entries:
+        k = e.get("kind", "?")
+        kinds[k] = kinds.get(k, 0) + 1
+
+    # proje bazlı aktivite (journal data.project_id varsa)
+    per_project: dict[str, int] = {}
+    for e in entries:
+        pid = (e.get("data") or {}).get("project_id")
+        if pid:
+            per_project[pid] = per_project.get(pid, 0) + 1
+    proj_names = {p["id"]: p["name"] for p in workspaces.list_projects()}
+
+    # aktif günler (en az 1 kayıt olan günler)
+    day_counts: dict[str, int] = {}
+    for e in entries:
+        d = time.strftime("%Y-%m-%d", time.localtime(e["ts"]))
+        day_counts[d] = day_counts.get(d, 0) + 1
+
+    # test istatistikleri
+    ts = _test_stats()
+    # persona öğrenmeleri
+    p_counts = {"jarvis": len(persona.entries("jarvis")),
+                "user": len(persona.entries("user")),
+                "world": len(persona.entries("world"))}
+
+    since_lbl = time.strftime("%d.%m.%Y",
+                              time.localtime(since))
+    lines = [f"# 📊 JarvisCore Aktivite Raporu — son {days} gün",
+             f"_({since_lbl} → {time.strftime('%d.%m.%Y')})_", ""]
+    lines.append("## Özet")
+    lines.append("")
+    for k in ("chat", "file_change", "policy_decision", "approval",
+              "tool", "media", "model", "reminder", "system"):
+        if kinds.get(k):
+            lines.append(f"- **{k}**: {kinds[k]}")
+    lines.append(f"- **Toplam kayıt**: {len(entries)}")
+    if day_counts:
+        busiest = max(day_counts.items(), key=lambda x: x[1])
+        lines.append(f"- **En yoğun gün**: {busiest[0]} ({busiest[1]} kayıt)")
+        lines.append(f"- **Aktif gün sayısı**: {len(day_counts)}")
+    if ts.get("runs"):
+        lines.append(f"- **Testler**: {ts['passed']}/{ts['total']} geçti "
+                     f"({ts['failed']} hata, {ts['runs']} koşu)")
+    lines.append(f"- **Öğrenilenler**: {sum(p_counts.values())} "
+                 f"(jarvis {p_counts['jarvis']} · sen {p_counts['user']} "
+                 f"· dünya {p_counts['world']})")
+
+    if per_project:
+        lines += ["", "## Proje bazlı aktivite"]
+        for pid, n in sorted(per_project.items(),
+                             key=lambda x: -x[1])[:10]:
+            lines.append(f"- **{proj_names.get(pid, pid[:8])}**: {n} kayıt")
+
+    # günlük dağılım (son 14 gün)
+    lines += ["", "## Günlük aktivite"]
+    for d in sorted(day_counts)[-14:]:
+        bar = "█" * min(20, day_counts[d] // 5)
+        lines.append(f"- `{d}` {day_counts[d]:4d} {bar}")
+
+    # hatalar
+    errors = [e for e in entries
+              if "hata" in str(e.get("summary", "")).lower()
+              or "başarısız" in str(e.get("summary", "")).lower()
+              or "reddedildi" in str(e.get("summary", "")).lower()]
+    if errors:
+        lines += ["", "## ⚠ Dikkat çeken olaylar"]
+        for e in errors[-10:]:
+            when = time.strftime("%d.%m %H:%M",
+                                 time.localtime(e["ts"]))
+            lines.append(f"- `{when}` {e.get('summary', '')[:100]}")
+
+    report = "\n".join(lines)
+    out_dir = DATA / "reports"
+    out_dir.mkdir(exist_ok=True)
+    out_path = out_dir / f"rapor-{time.strftime('%Y-%m-%d')}.md"
+    out_path.write_text(report, encoding="utf-8")
+    journal.append("system", f"Rapor üretildi: {out_path.name}",
+                   data={"days": days, "entries": len(entries)})
+    return {"reply": report + f"\n\n📄 Kaydedildi: `{out_path}`",
+            "backend": "orchestrator"}
+
+
 def _model_status_reply() -> dict:
     """llama-server + aktif model durumunu özetler."""
     st = llm.status()
@@ -1020,6 +1111,8 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
 • `/modeller` — model envanterini listele
 • `/onay` / `/reddet` — onay bekleyen işlemi onayla veya iptal et.
 • `/ozet` — son 24 saatin brifingi (sohbet, dosyalar, kararlar).
+• `/rapor [gün]` — son N günün (varsayılan 7) markdown aktivite raporu;
+  `data/reports/` altına dosya olarak kaydedilir.
 • `/hatirlat <metin> | <tip> <saat> [ek]` — hatırlatma/otomasyon kur.
   Tipler: `gunluk`, `haftalik` (ek: gun listesi "0-4" veya "pzt,car"),
   `yillik` (ek: "AA-GG"), `birkez` (ek: "YYYY-MM-DD"),
@@ -1138,6 +1231,12 @@ def _tool_reply(msg: str):
         return _switch_model(arg)
     if cmd == "/ozet":
         return _brief_reply()
+    if cmd == "/rapor":
+        try:
+            days = int(arg.strip()) if arg.strip() else 7
+        except ValueError:
+            days = 7
+        return _report_reply(days)
     if cmd == "/hatirlat":
         return _hatirlat_command(arg)
     if cmd == "/modeller":
