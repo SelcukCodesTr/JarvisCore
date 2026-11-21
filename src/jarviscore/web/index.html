@@ -552,6 +552,26 @@
   .md-table th { background: var(--bg-elev); color: var(--accent); }
   .md-table tr:nth-child(even) td { background: rgba(255,255,255,.02); }
   .md-table td { overflow-wrap: anywhere; }
+  .uicard { background: var(--bg-elev); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 14px; margin: 8px 0;
+    max-width: 560px; }
+  .uc-title { font-weight: 600; font-size: 13.5px; margin-bottom: 6px; }
+  .uc-badge { display: inline-block; font-size: 10.5px; color: var(--accent);
+    border: 1px solid var(--accent); border-radius: 10px;
+    padding: 1px 8px; margin-left: 8px; vertical-align: middle; }
+  .uc-row { display: flex; justify-content: space-between; gap: 12px;
+    font-size: 12.5px; padding: 3px 0; border-bottom: 1px dashed
+    var(--border); }
+  .uc-row:last-of-type { border-bottom: none; }
+  .uc-row span { color: var(--text-dim); }
+  .uc-row b { font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+  .uc-list { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; }
+  .uc-list li { margin: 2px 0; }
+  .uc-prog { height: 6px; background: var(--bg); border-radius: 3px;
+    margin-top: 8px; overflow: hidden; }
+  .uc-prog div { height: 100%; background: var(--accent);
+    border-radius: 3px; transition: width .3s; }
+  .uc-prog-l { font-size: 10.5px; color: var(--text-dim); margin-top: 2px; }
   .date-sep { text-align: center; margin: 14px 0 8px; }
   .date-sep span { font-size: 11px; color: var(--text-dim);
     background: var(--bg-elev); border: 1px solid var(--border);
@@ -3657,10 +3677,42 @@ function richHtml(text) {
     }
     return out.join("\n");
   };
+  const unesc = s => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+  const uicard = raw => {
+    let spec;
+    try { spec = JSON.parse(unesc(raw.trim())); }
+    catch (e) { return null; }
+    if (!spec || typeof spec !== "object") return null;
+    const E = s => String(s ?? "").replace(/[&<>"]/g,
+      c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+    let h = '<div class="uicard">';
+    if (spec.title) h += `<div class="uc-title">${E(spec.title)}</div>`;
+    if (spec.badge) h += `<span class="uc-badge">${E(spec.badge)}</span>`;
+    for (const r of (spec.rows || []).slice(0, 12)) {
+      h += `<div class="uc-row"><span>${E(r.k ?? r.key ?? "")}</span>` +
+           `<b>${E(r.v ?? r.value ?? "")}</b></div>`;
+    }
+    if (Array.isArray(spec.list) && spec.list.length) {
+      h += '<ul class="uc-list">' + spec.list.slice(0, 10)
+        .map(x => `<li>${E(typeof x === "object" ? JSON.stringify(x) : x)}</li>`)
+        .join("") + "</ul>";
+    }
+    if (spec.progress != null) {
+      const p = Math.max(0, Math.min(100, +spec.progress || 0));
+      h += `<div class="uc-prog"><div style="width:${p}%"></div></div>` +
+           `<div class="uc-prog-l">%${p}</div>`;
+    }
+    return h + "</div>";
+  };
   return parts.map((part, i) => {
     if (i % 2 === 0) return tableify(linkify(part));
     const m = part.match(/```(\w*)\n?([\s\S]*?)```/);
     if (!m) return part;
+    if (m[1] === "uicard") {
+      const card = uicard(m[2]);
+      if (card) return card;
+    }
     const raw = m[2].replace(/\n$/, "");
     const numbered = m[1] === "diff"
       ? raw.split("\n").map(l => {

@@ -83,6 +83,13 @@ kaydedilince custom:<ad> olarak çağrılır ve her çalışma run_command
 onayından geçer. Kullanıcı açıkça istemedikçe forge etme.
 Mevcut dosyada küçük değişiklik için write_file yerine edit_file kullan:
 "old" dosyadaki metnin BİREBİR kopyası olmalı (read_file ile doğrula).
+Yapılandırılmış özet/kart gerektiğinde (durum raporu, karşılaştırma,
+ilerleme) ```uicard``` bloğu kullan — kullanıcıya zengin kart
+render edilir:
+```uicard
+{"title":"Başlık","badge":"etiket","rows":[{"k":"Anahtar","v":"Değer"}],
+"list":["madde"],"progress":0-100}
+```
 Dosya yolu gerekiyorsa kullanıcının verdiği yolu AYNEN kullan.
 Komut gerekiyorsa kullanıcının istediği komutu AYNEN kullan.
 
