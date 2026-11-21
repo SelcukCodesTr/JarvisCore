@@ -294,6 +294,7 @@ class TtsIn(BaseModel):
 class TranscribeIn(BaseModel):
     path: str                       # ses dosyası yolu (wav/mp3/m4a...)
     language: str | None = None     # örn. "tr"; boş = otomatik algıla
+    model: str | None = None        # whisper model dizini (hız/kalite)
 
 
 class VideoIn(BaseModel):
@@ -4149,7 +4150,9 @@ def media_transcribe(body: TranscribeIn):
     p = Path(body.path)
     if not p.exists():
         raise HTTPException(404, f"Ses dosyası bulunamadı: {body.path}")
-    result = media.transcribe(str(p), language=body.language or _stt_lang())
+    result = media.transcribe(
+        str(p), language=body.language or _stt_lang(),
+        **({"model": body.model} if body.model else {}))
     journal.append("media", f"Transkripsiyon: {p.name}",
                    data={"path": str(p), "ok": result.get("ok"),
                          "language": result.get("language")})
@@ -4177,15 +4180,17 @@ async def media_upload_image(file: UploadFile):
 
 
 @app.post("/api/media/transcribe_upload")
-async def media_transcribe_upload(file: UploadFile, language: str | None = None):
+async def media_transcribe_upload(file: UploadFile, language: str | None = None,
+                                  model: str | None = None):
     """Yüklenen ses dosyasını (webm/wav/mp3) metne çevirir."""
     suffix = Path(file.filename or "kayit.webm").suffix or ".webm"
     out_dir = Path(r"E:\JarvisCoreModels\audio\uploads")
     out_dir.mkdir(parents=True, exist_ok=True)
     dest = out_dir / f"up_{int(time.time()*1000)}{suffix}"
     dest.write_bytes(await file.read())
-    res = media.transcribe(str(dest),
-                           language=language or _stt_lang() or "tr")
+    res = media.transcribe(
+        str(dest), language=language or _stt_lang() or "tr",
+        **({"model": model} if model else {}))
     journal.append("media", f"STT yükleme: {file.filename}",
                    data={"ok": res.get("ok"), "bytes": dest.stat().st_size})
     # Ses kaydı yalnızca metne çevrilmek için kullanılır — metin sohbete

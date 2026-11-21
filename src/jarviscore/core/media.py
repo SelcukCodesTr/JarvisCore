@@ -85,7 +85,13 @@ class MediaService:
     def status(self) -> dict[str, Any]:
         """Hafif durum — alt süreç başlatmadan dosya varlığını yoklar."""
         media_root = Path(r"E:\JarvisCoreModels")
-        whisper = media_root / "audio" / "whisper" / "large-v3-turbo" / "model.bin"
+        whisper_dir = media_root / "audio" / "whisper"
+        whisper = whisper_dir / "large-v3-turbo" / "model.bin"
+        # Kurulu whisper varyantları (düşük gecikme için küçük model seçimi)
+        stt_models = sorted(
+            d.name for d in whisper_dir.iterdir()
+            if d.is_dir() and (d / "model.bin").exists()) \
+            if whisper_dir.exists() else []
         piper = media_root / "audio" / "piper" / "tr_TR-dfki-medium.onnx"
         wan = media_root / "video" / "Wan2.2-TI2V-5B-Diffusers"
         wan_ready = (wan / "model_index.json").exists() and not list(
@@ -95,6 +101,7 @@ class MediaService:
             "python": self.python,
             "stt": {"ready": whisper.exists(),
                     "model": "faster-whisper-large-v3-turbo",
+                    "models": stt_models,
                     "path": str(whisper.parent)},
             "tts": {"ready": piper.exists(),
                     "engine": "piper", "voice": "tr_TR-dfki-medium",
@@ -105,12 +112,20 @@ class MediaService:
             "vram_free_mb": self._free_vram_mb(),
         }
 
-    def transcribe(self, audio_path: str, language: str | None = None
-                   ) -> dict[str, Any]:
-        """Ses dosyasını metne çevirir (faster-whisper)."""
+    def transcribe(self, audio_path: str, language: str | None = None,
+                   model: str | None = None) -> dict[str, Any]:
+        """Ses dosyasını metne çevirir (faster-whisper).
+
+        model: whisper model dizin adı (audio/whisper/<ad>) — örn.
+        "small" düşük gecikme için; boş = varsayılan large-v3-turbo.
+        """
         args = ["stt", str(audio_path)]
         if language:
             args += ["--lang", language]
+        if model:
+            args += ["--model",
+                     str(Path(r"E:\JarvisCoreModels") / "audio" /
+                         "whisper" / model)]
         return self._run(args)
 
     def synthesize(self, text: str, out_path: str | None = None,

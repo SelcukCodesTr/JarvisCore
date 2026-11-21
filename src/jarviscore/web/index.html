@@ -1745,6 +1745,10 @@ async function renderMedya() {
     p.innerHTML = `
       <div class="panel-section"><h3>Medya Hazırlığı</h3>
         <div class="kv"><span>STT (whisper)</span><b>${m.stt?.ready ? "✓ hazır" : "—"}</b></div>
+        ${(m.stt?.models || []).length > 1 ? `<div class="kv"><span>STT modeli</span>
+          <b><select id="stt-model" style="font-size:12px">
+            ${m.stt.models.map(x => `<option value="${x}" ${x === localStorage.getItem("jc_stt_model") ? "selected" : ""}>${x}</option>`).join("")}
+          </select></b></div>` : ""}
         <div class="kv"><span>TTS (piper)</span><b>${m.tts?.ready ? "✓ hazır" : "—"}</b></div>
         <div class="kv"><span>Video (wan)</span><b>${m.video?.ready ? "✓ hazır" : "iniyor"}</b></div>
       </div>
@@ -1756,6 +1760,9 @@ async function renderMedya() {
         Restart'ta 'interrupted' işler otomatik yeniden başlar.</small></div>
       <div class="readonly-note">Komutlar: <code>/konus</code>, <code>/dinle</code>,
         <code>/video</code> — ya da doğal dil: "seslendir …", "video oluştur …"</div>`;
+    const sm = $("#stt-model");
+    if (sm) sm.onchange = () =>
+      localStorage.setItem("jc_stt_model", sm.value);
   } catch (e) { p.innerHTML = "Medya durumu alınamadı: " + e; }
 }
 
@@ -3440,7 +3447,9 @@ $("#mic").onclick = async () => {
       const fd = new FormData();
       fd.append("file", blob, "kayit.webm");
       try {
-        const r = await fetch("/api/media/transcribe_upload?language=tr",
+        const sttModel = localStorage.getItem("jc_stt_model");
+        const r = await fetch("/api/media/transcribe_upload?language=tr" +
+          (sttModel ? `&model=${encodeURIComponent(sttModel)}` : ""),
                               {method: "POST", body: fd});
         const j = await r.json();
         if (j.ok && j.text) {
