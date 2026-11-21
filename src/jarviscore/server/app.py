@@ -1537,6 +1537,8 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
   `data/reports/` altına dosya olarak kaydedilir.
 • `/hatirlat <metin> | <tip> <saat> [ek]` — hatırlatma/otomasyon kur.
 • `/derin <mesaj>` — isteği derin profile sahip modele zorla (Ornith).
+• `/test` — proje kökünde `python -m pytest -q` çalıştır.
+• `/checkpoint [klasör]` — git reposunda değişiklikleri commit'le.
 • `/ruh [mod]` — kişilik/mizah modu: kuru, normal, espri, resmi, ruh.
 • `/plan <istek>` — çok adımlı işi alt adımlara bölüp sırayla çalıştır.
   Tipler: `gunluk`, `haftalik` (ek: gun listesi "0-4" veya "pzt,car"),
@@ -1671,7 +1673,7 @@ def _checkpoint_reply(arg: str, project_id: str | None = None):
             "backend": "arac", "tool": result.to_dict()}
 
 
-def _tool_reply(msg: str):
+def _tool_reply(msg: str, project_id: str | None = None):
     """'/komut' önekli mesajları araç katmanına yönlendirir."""
     global _pending_tools
     low = msg.strip().lower()
@@ -1732,6 +1734,15 @@ def _tool_reply(msg: str):
         return out
     if cmd == "/checkpoint":
         return _checkpoint_reply(arg)
+    if cmd == "/test":
+        # Proje kökünde pytest — run_command politika kapısından geçer
+        root = "."
+        if project_id:
+            p = workspaces.get(project_id)
+            if p:
+                root = p["root_path"]
+        return run(tool="run_command",
+                   command="python -m pytest -q", cwd=root)
     if cmd == "/modeller":
         return _list_models_reply()
     if cmd == "/oku":
@@ -2855,7 +2866,7 @@ def _chat_impl(body: ChatIn, on_delta=None):
             "message": dm.group(1).strip(), "model": deep.id})
 
     # Slash-komutları araç katmanına gider (model çağrılmaz)
-    tool_out = _tool_reply(body.message)
+    tool_out = _tool_reply(body.message, body.project_id)
     if tool_out is not None:
         journal.append("chat", body.message[:200],
                        data={"project_id": body.project_id, "backend": "arac"})
@@ -3702,7 +3713,7 @@ def capabilities():
         "slash_commands": ["/yardim", "/konus", "/dinle", "/video",
                            "/checkpoint",
                            "/oku", "/yaz", "/ls", "/calistir", "/site",
-                           "/ara", "/modeller", "/model"],
+                           "/ara", "/modeller", "/model", "/test"],
         "media": media.status(),
         "models": {"total": len(models.all()),
                    "enabled": len(models.all(enabled_only=True)),
