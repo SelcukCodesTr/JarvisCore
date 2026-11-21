@@ -3590,6 +3590,10 @@ def _chat_impl(body: ChatIn, on_delta=None):
             used += f"+{agent['tool_calls']}arac"
         if escalated:
             used += f" ⤴esk:{escalated}"
+        # ikinci göz için akışsız çağrı (stream'u tekrar tetikleme)
+        _review_call = lambda msgs: (
+            lambda r: r["reply"] if r.get("ok")
+            else f"Model hatası: {r.get('error')}")(llm.chat(msgs))
     # 2) Etkin ollama modeli (eski backend — geriye dönük uyumluluk)
     elif active is not None and active.backend == "ollama":
         if not ost["reachable"]:
@@ -3611,6 +3615,8 @@ def _chat_impl(body: ChatIn, on_delta=None):
         reply, used = agent["reply"], f"ollama:{model_name}"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
+        _review_call = lambda msgs: ollama.chat(
+            model_name, msgs).get("message", {}).get("content", "")
     # 3) Zaten çalışan harici llama-server varsa onu kullan
     elif st["reachable"]:
         def _llm_call(msgs):
@@ -3621,9 +3627,39 @@ def _chat_impl(body: ChatIn, on_delta=None):
         reply, used = agent["reply"], "llama.cpp"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
+        _review_call = lambda msgs: (
+            lambda r: r["reply"] if r.get("ok")
+            else f"Model hatası: {r.get('error')}")(llm.chat(msgs))
     else:
         reply = _rule_reply(body.message, project_ctx)
         used = "kural"
+        _review_call = None
+
+    # İkinci göz (review_pass): model yanıtını bir kez eleştirip
+    # gerekirse düzeltilmiş halini üretir — swarm-lite, aynı model.
+    try:
+        if (_review_call is not None
+                and settings.get("chat", "review_pass", False)
+                and not str(reply).startswith(
+                    ("Model hatası", "Model yüklenemedi"))
+                and len(str(reply).strip()) > 3):
+            _activity("llm", "İkinci göz turu")
+            try:
+                rev_msgs = messages + [
+                    {"role": "assistant", "content": reply},
+                    {"role": "user", "content":
+                     "Yukarıdaki yanıtı eleştir: hata, eksik veya "
+                     "belirsizlik varsa düzeltilmiş TAM halini ver; "
+                     "sorun yoksa yalnızca 'OK' yaz."}]
+                rev = str(_review_call(rev_msgs)).strip()
+            finally:
+                _activity_done("llm")
+            if rev and not rev.upper().startswith("OK"):
+                reply = rev
+                journal.append("system",
+                               "İkinci göz turu yanıtı düzeltti")
+    except Exception:
+        pass
 
     if vision_note:
         reply = vision_note + reply

@@ -197,6 +197,12 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
         # Finans engeli bilinçli olarak burada YOK — değiştirilemez.
     },
     "chat": {
+        "review_pass": SettingSpec(
+            "review_pass", type_="bool", default=False,
+            label="İkinci göz (eleştiri turu)",
+            help_text="Her yanıttan sonra model aynı yanıtı bir kez "
+                      "eleştirir/düzeltir — kalite artar, ~2x süre "
+                      "sürer. Yalnızca model yanıtlarında çalışır."),
         "personality": SettingSpec(
             "personality", type_="str", default="kuru",
             label="Ruh modu / kişilik",
