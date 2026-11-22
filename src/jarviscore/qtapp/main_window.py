@@ -1,7 +1,9 @@
 """JarvisCore PySide6 ana penceresi.
 
-Web arayüzünü QWebEngineView'de barındırır; üstte native araç çubuğu,
-altta durum çubuğu. Port doluysa mevcut sunucuya bağlanır.
+Sol navigasyon rayı + QStackedWidget ile native sayfalar; tam web
+arayüzü "Web" sayfasında QWebEngineView olarak gömülü kalır (henüz
+native'e taşınmayan özellikler için). Üstte araç çubuğu, altta durum
+çubuğu + sistem dock'u, tepside hızlı sor/onaylar.
 """
 
 from __future__ import annotations
@@ -16,13 +18,19 @@ from PySide6.QtCore import QSettings, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import (QAction, QIcon, QKeySequence, QPainter,
                            QColor, QPen, QPixmap)
 from PySide6.QtWidgets import (QApplication, QDockWidget, QFormLayout,
-                               QLabel, QMainWindow, QMenu, QStatusBar,
+                               QHBoxLayout, QLabel, QListWidget,
+                               QListWidgetItem, QMainWindow, QMenu,
+                               QStackedWidget, QStatusBar,
                                QSystemTrayIcon, QToolBar, QVBoxLayout,
                                QWidget)
-from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWebEngineCore import QWebEngineSettings
 
-URL = "http://127.0.0.1:8765"
+from jarviscore.qtapp import theme
+from jarviscore.qtapp.pages.chat_page import ChatPage
+from jarviscore.qtapp.pages.journal_page import JournalPage
+from jarviscore.qtapp.pages.models_page import ModelsPage
+from jarviscore.qtapp.pages.status_page import StatusPage
+from jarviscore.qtapp.pages.web_page import WebPage, URL
+
 STATUS_URL = f"{URL}/api/status"
 TELEMETRY_URL = f"{URL}/api/telemetry"
 ROOT = Path(__file__).resolve().parents[3]
@@ -37,13 +45,37 @@ class MainWindow(QMainWindow):
         self.resize(1360, 860)
         self.setMinimumSize(960, 640)
 
-        # Web arayüzü
-        self.view = QWebEngineView()
-        s = self.view.settings()
-        s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
-        s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
-        self.view.load(QUrl(URL))
-        self.setCentralWidget(self.view)
+        # --- merkezi: nav rayı + sayfa yığını --------------------------
+        central = QWidget()
+        central.setObjectName("central")
+        lay = QHBoxLayout(central)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        self.nav = QListWidget()
+        self.nav.setObjectName("nav")
+        self.nav.setFixedWidth(180)
+        lay.addWidget(self.nav)
+
+        self.stack = QStackedWidget()
+        lay.addWidget(self.stack, 1)
+        self.setCentralWidget(central)
+
+        # sayfalar — native önce, web sonda (tam arayüz yedeği)
+        self.pages = {
+            "Sohbet": ChatPage(),
+            "Durum": StatusPage(),
+            "Günlük": JournalPage(),
+            "Modeller": ModelsPage(),
+            "Web": WebPage(),
+        }
+        for name, page in self.pages.items():
+            self.stack.addWidget(page)
+            QListWidgetItem(name, self.nav)
+        self.nav.setCurrentRow(0)
+        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
+        # web sayfasındaki view'i araç eylemleri için sakla
+        self.view = self.pages["Web"].view
 
         # Araç çubuğu — sık kullanılan eylemler
         tb = QToolBar("Gezinme")

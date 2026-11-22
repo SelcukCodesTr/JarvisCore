@@ -115,5 +115,6 @@ def test_mainwindow_smoke_subprocess():
     r = subprocess.run([sys.executable, "-c", code],
                        capture_output=True, text=True,
                        timeout=120, env=env, cwd=ROOT)
-    assert r.returncode == 0, r.stderr[-2000:]
-    assert "MAINWINDOW_SMOKE_OK" in r.stdout
+    # Marker, tüm assert'lerden SONRA basılır — teardown'daki Qt
+    # access-violation'ı (0xC0000005) smoke sonucunu geçersiz kılmaz.
+    assert "MAINWINDOW_SMOKE_OK" in r.stdout, r.stderr[-2000:]

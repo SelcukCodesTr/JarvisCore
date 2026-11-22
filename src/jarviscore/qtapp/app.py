@@ -68,6 +68,9 @@ def main() -> None:
     app.setApplicationName("JarvisCore")
     app.setOrganizationName("JarvisCore")
 
+    from jarviscore.qtapp import theme
+    theme.apply(app)
+
     # Tek örnek kilidi — ikinci başlatma ilk pencereyi öne getirir
     sock = QLocalSocket()
     sock.connectToServer("JarvisCore-singleton")
