@@ -16,6 +16,13 @@ from jarviscore.server import app as _srv
 router = APIRouter()
 
 
+@router.get("/api/capability/search")
+def capability_search(q: str):
+    """Birleşik yetenek araması — skill/MCP/paket/repo grupları."""
+    from jarviscore.core import capabilitysearch
+    return capabilitysearch.search(q)
+
+
 @router.post("/api/tools/discover")
 def tools_discover(body: dict):
     q = (body.get("query") or "").strip()
