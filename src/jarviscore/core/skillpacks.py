@@ -18,6 +18,7 @@ kapısından geçer; skill içeriği hiçbir zaman yetki vermez.
 from __future__ import annotations
 
 import re
+import shutil
 import time
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,12 @@ def _parse_front(text: str) -> dict[str, Any]:
                 out[cur_list] = ([prev] if isinstance(prev, str) and prev
                                  else [])
             out[cur_list].append(line[2:].strip().strip('"'))
+            continue
+        bare = re.match(r"^([A-Za-z_][\w-]*)\s*:\s*$", line)
+        if bare:
+            # 'key:' boş değer → altındaki '- öğe' satırları liste olur
+            cur_list = bare.group(1).lower()
+            out.setdefault(cur_list, [])
             continue
         m = _KV_RE.match(line)
         if not m:
@@ -198,9 +205,63 @@ def install(src: Path, name: str | None = None) -> dict[str, Any]:
     return {"ok": True, "name": slug, "description": pack["description"]}
 
 
+def pack_from_skill(skill: dict[str, Any]) -> dict[str, Any]:
+    """Onaylı skill adayını SKILL.md bilgi paketine dönüştürür.
+
+    Skill = gözlemlenmiş başarılı araç zinciri; paket = pasif talimat.
+    Zincir ve örnek istek pakete gömülür; araçlar yine politika
+    kapısından geçer.
+    """
+    tools = [str(t) for t in (skill.get("tools") or [])][:8]
+    if not tools:
+        raise ValueError("skill'de araç zinciri yok")
+    base = _fold(str(skill.get("key") or skill.get("id") or "skill"))
+    slug = re.sub(r"[^a-z0-9_-]+", "-", base).strip("-")[:40] \
+        or "skill"
+    slug = f"skill-{slug}"
+    example = str(skill.get("example_message") or "")[:160]
+    hits = int(skill.get("hits") or 0)
+    desc = (f"Tekrarlanan başarılı araç zinciri ({' → '.join(tools)}; "
+            f"{hits} kez gözlendi)")
+    # tetikleyiciler: örnek isteğin anlamlı ilk kelimeleri + araç adları
+    trig_words = [w for w in re.findall(r"[a-zçğıöşüâ]{4,}",
+                                      _fold(example))][:6]
+    triggers = sorted(set(trig_words + [t.split(":")[-1] for t in tools]))
+    lines = [
+        "---",
+        f"name: {slug}",
+        f"description: {desc}",
+        "triggers:",
+    ]
+    lines += [f"- {t}" for t in triggers[:12]]
+    lines += [
+        "---",
+        "",
+        "# Tekrarlanan araç zinciri (otomatik paket)",
+        "",
+        f"Bu görev tipi daha önce şu araç sırasıyla başarıyla "
+        f"çözüldü: {' → '.join(f'`{t}`' for t in tools)}.",
+        "",
+        f"Örnek istek: _{example}_" if example else "",
+        "",
+        "Kullanıcı benzer bir istek yaptığında aynı araçları "
+        "kullanmayı düşün; zinciri değiştirmeden uygulama. "
+        "Her araç çağrısı yine onay politikasından geçer.",
+        "",
+    ]
+    text = "\n".join(l for l in lines if l is not None)
+    dest = PACKS_DIR / slug
+    if dest.exists():
+        shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "SKILL.md").write_text(text, encoding="utf-8")
+    list_packs(refresh=True)
+    return {"ok": True, "name": slug, "tools": tools,
+            "description": desc}
+
+
 def remove(name: str) -> bool:
     """Paket kaldırır (yalnızca data/skillpacks altı)."""
-    import shutil
     d = (PACKS_DIR / name).resolve()
     if PACKS_DIR.resolve() not in d.parents or not d.is_dir():
         return False

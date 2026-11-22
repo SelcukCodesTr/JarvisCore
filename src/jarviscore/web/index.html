@@ -2766,7 +2766,8 @@ async function renderYetenekler() {
               <button class="sk-ok" data-id="${s.id}" style="font-size:10.5px">onayla</button>
               <button class="sk-no" data-id="${s.id}" style="font-size:10.5px">reddet</button>` : ""}
             ${s.status === "approved" ? `
-              <button class="sk-run" data-id="${s.id}" style="font-size:10.5px">▶ çalıştır</button>` : ""}
+              <button class="sk-run" data-id="${s.id}" style="font-size:10.5px">▶ çalıştır</button>
+              <button class="sk-pkg" data-id="${s.id}" style="font-size:10.5px" title="SKILL.md paketine dönüştür">paketle</button>` : ""}
           </b>
         </div>`).join("") ||
         '<small style="color:var(--text-dim)">Henüz skill adayı yok</small>';
@@ -2790,6 +2791,14 @@ async function renderYetenekler() {
             toast("Skill ipucu yüklendi — gönderince aynı zincir tekrarlanır");
           }
         } catch (e) { toast("Skill çalıştırılamadı: " + e); }
+      });
+      el.querySelectorAll(".sk-pkg").forEach(b => b.onclick = async () => {
+        try {
+          const r = await api(`/api/skills/${b.dataset.id}/export`,
+                              {method: "POST"});
+          toast(`Paket kuruldu: ${r.name} — Yetenekler → Skill Paketleri'nde görünür`);
+          packsRender();
+        } catch (e) { toast("Paketlenemedi: " + e); }
       });
     } catch (e) {}
   };

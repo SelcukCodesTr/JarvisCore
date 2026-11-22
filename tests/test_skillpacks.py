@@ -66,3 +66,20 @@ class TestSkillpacks:
     def test_remove_path_traversal_safe(self, packs_dir):
         assert skillpacks.remove("..") is False
         assert skillpacks.remove("../../etc") is False
+
+    def test_pack_from_skill(self, packs_dir):
+        skill = {"id": "abc123", "key": "read_file|list_dir",
+                 "tools": ["read_file", "list_dir"], "hits": 3,
+                 "example_message": "src klasorundeki dosyalari listele",
+                 "status": "approved"}
+        res = skillpacks.pack_from_skill(skill)
+        assert res["ok"] and res["name"].startswith("skill-")
+        pk = skillpacks.match("dosyalari listele")
+        assert pk is not None
+        txt = (packs_dir / res["name"] / "SKILL.md").read_text(
+            encoding="utf-8")
+        assert "read_file" in txt and "araç" in txt.lower() or "arac" in txt
+
+    def test_pack_from_skill_requires_tools(self, packs_dir):
+        with pytest.raises(ValueError):
+            skillpacks.pack_from_skill({"tools": [], "id": "x"})

@@ -5649,6 +5649,21 @@ def skills_invoke(sid: str):
     return {"ok": True, **inv}
 
 
+@app.post("/api/skills/{sid}/export")
+def skills_export(sid: str):
+    """Onaylı skill adayını SKILL.md bilgi paketine dönüştürür."""
+    rec = _skills.get(sid)
+    if rec is None or rec.get("status") != "approved":
+        raise HTTPException(404, "Skill yok veya onaylı değil")
+    try:
+        res = skillpacks.pack_from_skill(rec)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    journal.append("system", f"Skill paketlendi: {res['name']}",
+                   data={"skill_id": sid, "pack": res["name"]})
+    return res
+
+
 # ---------- skillpacks (SKILL.md bilgi paketleri — Faz 20) ----------
 
 @app.get("/api/skillpacks")
