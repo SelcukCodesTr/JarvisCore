@@ -411,6 +411,13 @@ def rule_intent(message: str) -> dict[str, Any] | None:
         if q:
             return {"tool": "web_search", "query": q}
 
+    # otonomi/otomasyon istekleri — "otonom kur", "otonom modu aç",
+    # "kendini yönet" → modele bırakma; deterministik durum+kurulum raporu
+    if re.search(r"\botonom\w*\b|\botomasyon\w*\b", low) and re.search(
+            r"\b(kur\w*|ac\w*|baslat\w*|etkin|mod\w*|ayar\w*|durum\w*|"
+            r"yap\w*|olustur\w*|kurulumu|anlat|goster|soyle)\b", low):
+        return {"tool": "autonomy_status"}
+
     # ayar/bilgi soruları — "context limit nerede", "bağlam kaç",
     # "ayarlar ne", "süreyi nereden görürüm" → modele sormadan cevapla
     if re.search(r"\b(context|baglam|token|sinir|limit|ayar\w*|ozet)\b", low) \

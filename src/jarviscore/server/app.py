@@ -3264,6 +3264,42 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
         return {"reply": f"✅ Görev eklendi: {t['title']}",
                 "backend": "orchestrator"}
 
+    if tool == "autonomy_status":
+        # Aktif otonomi envanteri — deterministik, model halüsinasyonu yok
+        try:
+            rems = reminders.list()
+            agent_rems = [r for r in rems
+                          if (r.get("schedule") or {}).get("action") == "agent"]
+            daily = [r for r in rems
+                     if (r.get("schedule") or {}).get("type") == "daily"]
+            watches = _watchfolders.list_watches()
+            bdays = int(settings.get("system", "backup_interval_days", 0)
+                        or 0)
+            packs = len(skillpacks.list_packs())
+            pend = len(_pending_tools)
+            lines = [
+                "**Otonomi Durumu**\n",
+                f"- 🤖 Zamanlanmış ajan görevleri: **{len(agent_rems)}**"
+                + ("" if agent_rems else " — `/hatirlat <metin> | "
+                   "gorev/gunluk <saat>` ile kurulur"),
+                f"- 📅 Günlük hatırlatmalar: **{len(daily)}**",
+                f"- 📁 İzlenen klasörler: **{len(watches)}**"
+                + ("" if watches else " — `/api/watch` ile eklenir"),
+                f"- 💾 Otomatik yedekleme: **{'açık (' + str(bdays) + ' günde bir)' if bdays else 'kapalı'}**",
+                f"- 📦 Skill paketleri: **{packs}**",
+                f"- 🛡 Bekleyen onay: **{pend}**",
+                "\n**Eklenebilecekler:** periyodik ajan raporu "
+                "(`/hatirlat ... | agent`), klasör izleme + kod taraması, "
+                "otomatik yedekleme (Ayarlar → Sistem), skill paketleri "
+                "(Yetenekler paneli). Onay gerektiren işler her zaman "
+                "senin onayından geçer — tam otonomi bilinçli olarak "
+                "kapalı.",
+            ]
+            return {"reply": "\n".join(lines), "backend": "orchestrator"}
+        except Exception as e:
+            return {"reply": f"Otonomi durumu okunamadı: {e}",
+                    "backend": "orchestrator"}
+
     if tool == "model_status":
         return _model_status_reply()
 

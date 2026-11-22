@@ -323,3 +323,21 @@ class TestDevamNote:
                         lambda tc: "dosya iÃ§eriÄŸi: 7 satÄ±r")
         assert res["tool_outputs"] == [
             {"tool": "read_file", "text": "dosya iÃ§eriÄŸi: 7 satÄ±r"}]
+
+
+class TestAutonomyIntent:
+    def test_otonom_kur(self):
+        assert rule_intent("otonom kur") == {"tool": "autonomy_status"}
+
+    def test_otonom_modu_ac(self):
+        assert rule_intent("otonom modu ac") == {"tool": "autonomy_status"}
+
+    def test_otonomasi_goster(self):
+        assert rule_intent("otonomasi goster") == {"tool": "autonomy_status"}
+
+    def test_otomasyon_ayarla(self):
+        assert rule_intent("otomasyon ayarla") == {"tool": "autonomy_status"}
+
+    def test_otonom_olmayan_kacmaz(self):
+        # "otomatik" otonom değil — model'e bırakılmalı
+        assert rule_intent("otomatik yedekleme ac") is None
