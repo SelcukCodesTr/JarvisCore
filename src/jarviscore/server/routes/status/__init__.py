@@ -1,0 +1,228 @@
+"""Çekirdek endpoint'ler — status, persona, proaktif, codegraph,
+self-improve, brief, gpu, politika modu/değerlendirme."""
+
+from __future__ import annotations
+
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
+
+from jarviscore.server import app as _srv
+from jarviscore.server.app import ActionIn, ModeIn  # noqa: F401 — şema tipleri
+
+router = APIRouter()
+
+
+# --- Durum / persona / proaktif -------------------------------------------------
+
+@router.get("/api/status")
+def status():
+    active = _srv._active_model(prefer_chat=True)
+    # llama.cpp ve Ollama probları birbirini beklemeden paralel çalışır —
+    # ikisi de kapalıyken ~8sn süren seri timeout'lar ~3sn'ye iner.
+    probe: dict = {}
+
+    def _probe(name, fn):
+        try:
+            probe[name] = fn()
+        except Exception:
+            probe[name] = None
+
+    t1 = threading.Thread(target=_probe, args=("llm", _srv.llm.status),
+                          daemon=True)
+    t2 = threading.Thread(target=_probe, args=("ollama", _srv.ollama.status),
+                          daemon=True)
+    t1.start(); t2.start()
+    t1.join(timeout=8); t2.join(timeout=8)
+    llm_st = probe.get("llm") or {"reachable": False, "running": False}
+    oll_st = probe.get("ollama") or {"reachable": False,
+                                   "installed": bool(_srv.ollama.exe)}
+    return {
+        "name": "JarvisCore",
+        "version": "0.1.0",
+        "mode": _srv.engine.mode.value,
+        "llm": llm_st,
+        "ollama": oll_st,
+        "media": _srv.media.status(),
+        "active_model": (active.name if active else None),
+        "hardware": _srv.HardwareProbe.report(),
+        "resources": {
+            "ram_free_mb": getattr(_srv.llm, "_free_ram_mb", lambda: None)(),
+            "vram_free_mb": getattr(_srv.llm, "_free_vram_mb", lambda: None)(),
+            "llama_managed": llm_st.get("managed"),
+            # Bizim başlatmadığımız llama-server'lar — RAM/VRAM yiyen
+            # orphan süreçleri görünür kılar (tespit, otomatik öldürme yok)
+            "foreign_llama": (_srv.llm.foreign_llama_servers()
+                              if hasattr(_srv.llm, "foreign_llama_servers")
+                              else []),
+            "embed": _srv.embedder.status(),
+            "embedded_msgs": _srv.archive.embedded_count(),
+            "gpu": {"busy": _srv._loadwatch.is_busy(),
+                    "util": _srv._loadwatch.status().get("util"),
+                    "temp_c": _srv._loadwatch.status().get("temp_c")},
+        },
+        "finance_block": "aktif — istisnasız",
+    }
+
+
+@router.get("/api/persona")
+def get_persona(scope: str | None = None):
+    """Jarvis benlik + kullanıcı profili + öğrenilenler."""
+    first_ts = None
+    try:
+        first = _srv.journal.tail(5000)
+        if first:
+            first_ts = first[0].get("ts")
+    except Exception:
+        pass
+    jarvis = _srv.persona.jarvis_stats(
+        uptime_seconds=time.time() - _srv._BOOT_TS,
+        journal_first_ts=first_ts,
+        test_stats=_srv._test_stats())
+    jarvis["loc"] = _srv._loc_count()
+    jarvis["loc_peak"] = _srv.persona.note_loc(jarvis["loc"])
+    jarvis["name"] = "JarvisCore"
+    learned = _srv.persona.entries(scope, limit=300)
+    return {"jarvis": jarvis,
+            "user": _srv.persona.user_profile(),
+            "learned": learned,
+            "counts": {"jarvis": len(_srv.persona.entries("jarvis")),
+                       "user": len(_srv.persona.entries("user")),
+                       "world": len(_srv.persona.entries("world"))}}
+
+
+@router.delete("/api/persona/{entry_id}")
+def persona_forget(entry_id: str):
+    if not _srv.persona.forget(entry_id):
+        raise HTTPException(404, "Kayıt bulunamadı")
+    _srv.journal.append("system", f"Persona kaydı silindi: {entry_id}")
+    return {"ok": True}
+
+
+@router.get("/api/proactive")
+def proactive_context():
+    """Faz 17 — proaktif bağlam: takvim + hava + onay + checkpoint."""
+    items = _srv._proactive_items()
+    return {"lines": [i["text"] for i in items],
+            "items": items, "count": len(items)}
+
+
+# --- Kod grafiği -----------------------------------------------------------------
+
+@router.get("/api/codegraph")
+def codegraph(path: str):
+    """Python bağımlılık grafiği — kök altındaki .py import kenarları."""
+    from jarviscore.core import codegraph as _cg
+    p = Path(path).resolve()
+    action = _srv.Action(type=_srv.ActionType.READ_LOCAL, path=str(p))
+    d = _srv.engine.evaluate(action)
+    if not d.allowed:
+        _srv._journal_decision(action, d)
+        raise HTTPException(403, d.reason)
+    res = _cg.build(p)
+    if not res.get("ok"):
+        raise HTTPException(400, res.get("error", "Grafik kurulamadı"))
+    return res
+
+
+# --- Self-improve / brifing / gpu -------------------------------------------------
+
+@router.get("/api/self-improve")
+def self_improve_history(limit: int = 5):
+    """Kayıtlı self-improve önerilerinin geçmişi (journal'dan)."""
+    out = []
+    try:
+        for e in reversed(_srv.journal.tail(5000)):
+            if e.get("kind") != "system":
+                continue
+            if "self-improve" not in str(e.get("summary", "")).lower():
+                continue
+            sugs = (e.get("data") or {}).get("suggestions") or []
+            out.append({"ts": e.get("ts", 0),
+                        "when": time.strftime(
+                            "%d.%m %H:%M",
+                            time.localtime(e.get("ts", 0))),
+                        "suggestions": [str(s) for s in sugs]})
+            if len(out) >= limit:
+                break
+    except Exception:
+        pass
+    return {"items": out}
+
+
+_BRIEF_CACHE: dict = {"ts": 0.0, "reply": ""}
+_BRIEF_TTL = 600  # sn — brifing hesabı journal taraması yapar, sık poll'e karşı
+
+
+@router.get("/api/brief")
+def brief():
+    """Günlük brifing — açılışta proaktif banner için."""
+    try:
+        if time.time() - _BRIEF_CACHE["ts"] < _BRIEF_TTL \
+                and _BRIEF_CACHE["reply"]:
+            return {"reply": _BRIEF_CACHE["reply"],
+                    "date": time.strftime("%Y-%m-%d"), "cached": True}
+        reply = _srv._brief_reply().get("reply", "")
+        _BRIEF_CACHE["ts"], _BRIEF_CACHE["reply"] = time.time(), reply
+        return {"reply": reply, "date": time.strftime("%Y-%m-%d")}
+    except Exception as e:
+        return {"reply": "", "date": time.strftime("%Y-%m-%d"),
+                "error": str(e)}
+
+
+@router.get("/api/gpu")
+def gpu_stats():
+    """Canlı GPU istatistiği — nvidia-smi ile (varsa)."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi",
+             "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        ).stdout.strip()
+        u, mu, mt, t = [x.strip() for x in out.split(",")]
+        return {"ok": True, "util_pct": int(u), "mem_used_mb": int(mu),
+                "mem_total_mb": int(mt), "temp_c": int(t)}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:200]}
+
+
+# --- Politika ---------------------------------------------------------------------
+
+@router.get("/api/policy/mode")
+def get_mode():
+    return {"mode": _srv.engine.mode.value}
+
+
+@router.post("/api/policy/mode")
+def set_mode(body: ModeIn):
+    try:
+        m = _srv._mode_enum(body.mode)
+    except ValueError:
+        raise HTTPException(400, f"Geçersiz mod: {body.mode}")
+    _srv.engine.set_mode(m)
+    # kalıcılaştır — aksi halde yeniden başlatmada varsayılana döner
+    _srv.settings.update("policy", {"mode": m.value})
+    if body.project_id:
+        _srv.workspaces.set_mode(body.project_id, m.value)
+    _srv.journal.append("system", f"Yetki modu değiştirildi: {m.value}",
+                        data={"mode": m.value, "project_id": body.project_id})
+    return {"mode": m.value}
+
+
+@router.post("/api/policy/evaluate")
+def evaluate(body: ActionIn):
+    try:
+        atype = _srv.ActionType(body.type)
+    except ValueError:
+        raise HTTPException(400, f"Geçersiz eylem türü: {body.type}")
+    action = _srv.Action(type=atype, path=body.path, url=body.url,
+                         command=body.command, detail=body.detail,
+                         approved=body.approved)
+    decision = _srv.engine.evaluate(action)
+    _srv._journal_decision(action, decision)
+    return decision.to_dict()

@@ -1013,99 +1013,7 @@ def _ollama_model_name(rec) -> str:
     return rec.runtime_ref[len("ollama://"):]
 
 
-@app.get("/api/status")
-def status():
-    active = _active_model(prefer_chat=True)
-    # llama.cpp ve Ollama probları birbirini beklemeden paralel çalışır —
-    # ikisi de kapalıyken ~8sn süren seri timeout'lar ~3sn'ye iner.
-    probe: dict = {}
-
-    def _probe(name, fn):
-        try:
-            probe[name] = fn()
-        except Exception:
-            probe[name] = None
-
-    t1 = threading.Thread(target=_probe, args=("llm", llm.status),
-                          daemon=True)
-    t2 = threading.Thread(target=_probe, args=("ollama", ollama.status),
-                          daemon=True)
-    t1.start(); t2.start()
-    t1.join(timeout=8); t2.join(timeout=8)
-    llm_st = probe.get("llm") or {"reachable": False, "running": False}
-    oll_st = probe.get("ollama") or {"reachable": False,
-                                   "installed": bool(ollama.exe)}
-    return {
-        "name": "JarvisCore",
-        "version": "0.1.0",
-        "mode": engine.mode.value,
-        "llm": llm_st,
-        "ollama": oll_st,
-        "media": media.status(),
-        "active_model": (active.name if active else None),
-        "hardware": HardwareProbe.report(),
-        "resources": {
-            "ram_free_mb": getattr(llm, "_free_ram_mb", lambda: None)(),
-            "vram_free_mb": getattr(llm, "_free_vram_mb", lambda: None)(),
-            "llama_managed": llm_st.get("managed"),
-            # Bizim başlatmadığımız llama-server'lar — RAM/VRAM yiyen
-            # orphan süreçleri görünür kılar (tespit, otomatik öldürme yok)
-            "foreign_llama": (llm.foreign_llama_servers()
-                              if hasattr(llm, "foreign_llama_servers")
-                              else []),
-            "embed": embedder.status(),
-            "embedded_msgs": archive.embedded_count(),
-            "gpu": {"busy": _loadwatch.is_busy(),
-                    "util": _loadwatch.status().get("util"),
-                    "temp_c": _loadwatch.status().get("temp_c")},
-        },
-        "finance_block": "aktif — istisnasız",
-    }
-
-
-@app.get("/api/persona")
-def get_persona(scope: str | None = None):
-    """Jarvis benlik + kullanıcı profili + öğrenilenler."""
-    first_ts = None
-    try:
-        first = journal.tail(5000)
-        if first:
-            first_ts = first[0].get("ts")
-    except Exception:
-        pass
-    jarvis = persona.jarvis_stats(
-        uptime_seconds=time.time() - _BOOT_TS,
-        journal_first_ts=first_ts,
-        test_stats=_test_stats())
-    jarvis["loc"] = _loc_count()
-    jarvis["loc_peak"] = persona.note_loc(jarvis["loc"])
-    jarvis["name"] = "JarvisCore"
-    learned = persona.entries(scope, limit=300)
-    return {"jarvis": jarvis,
-            "user": persona.user_profile(),
-            "learned": learned,
-            "counts": {"jarvis": len(persona.entries("jarvis")),
-                       "user": len(persona.entries("user")),
-                       "world": len(persona.entries("world"))}}
-
-
-@app.delete("/api/persona/{entry_id}")
-def persona_forget(entry_id: str):
-    if not persona.forget(entry_id):
-        raise HTTPException(404, "Kayıt bulunamadı")
-    journal.append("system", f"Persona kaydı silindi: {entry_id}")
-    return {"ok": True}
-
-
 # ---------- hatırlatıcılar / bildirimler / onay ----------
-
-@app.get("/api/proactive")
-def proactive_context():
-    """Faz 17 — proaktif bağlam: takvim + hava + onay + checkpoint."""
-    items = _proactive_items()
-    return {"lines": [i["text"] for i in items],
-            "items": items, "count": len(items)}
-
 
 # ---------- hatırlatmalar + bildirimler routes/reminders.py'de ----------
 from jarviscore.server.routes import reminders as _rem_routes  # noqa: E402
@@ -1166,22 +1074,6 @@ app.include_router(_appr_routes.router)
 # ---------- arayuz endpoint'leri routes/ui'da ----------
 from jarviscore.server.routes import ui as _ui_routes  # noqa: E402
 app.include_router(_ui_routes.router)
-
-
-@app.get("/api/codegraph")
-def codegraph(path: str):
-    """Python bağımlılık grafiği — kök altındaki .py import kenarları."""
-    from jarviscore.core import codegraph as _cg
-    p = Path(path).resolve()
-    action = Action(type=ActionType.READ_LOCAL, path=str(p))
-    d = engine.evaluate(action)
-    if not d.allowed:
-        _journal_decision(action, d)
-        raise HTTPException(403, d.reason)
-    res = _cg.build(p)
-    if not res.get("ok"):
-        raise HTTPException(400, res.get("error", "Grafik kurulamadı"))
-    return res
 
 
 # ---------- bildirimler routes/reminders.py'de ----------
@@ -1736,105 +1628,9 @@ except Exception:
     pass  # tkinter yoksa/GUI kapalıysa pano dinleyicisi sessizce kapalı
 
 
-@app.get("/api/self-improve")
-def self_improve_history(limit: int = 5):
-    """Kayıtlı self-improve önerilerinin geçmişi (journal'dan)."""
-    out = []
-    try:
-        for e in reversed(journal.tail(5000)):
-            if e.get("kind") != "system":
-                continue
-            if "self-improve" not in str(e.get("summary", "")).lower():
-                continue
-            sugs = (e.get("data") or {}).get("suggestions") or []
-            out.append({"ts": e.get("ts", 0),
-                        "when": time.strftime(
-                            "%d.%m %H:%M",
-                            time.localtime(e.get("ts", 0))),
-                        "suggestions": [str(s) for s in sugs]})
-            if len(out) >= limit:
-                break
-    except Exception:
-        pass
-    return {"items": out}
-
-
-_BRIEF_CACHE: dict = {"ts": 0.0, "reply": ""}
-_BRIEF_TTL = 600  # sn — brifing hesabı journal taraması yapar, sık poll'e karşı
-
-
-@app.get("/api/brief")
-def brief():
-    """Günlük brifing — açılışta proaktif banner için."""
-    try:
-        if time.time() - _BRIEF_CACHE["ts"] < _BRIEF_TTL \
-                and _BRIEF_CACHE["reply"]:
-            return {"reply": _BRIEF_CACHE["reply"],
-                    "date": time.strftime("%Y-%m-%d"), "cached": True}
-        reply = _brief_reply().get("reply", "")
-        _BRIEF_CACHE["ts"], _BRIEF_CACHE["reply"] = time.time(), reply
-        return {"reply": reply, "date": time.strftime("%Y-%m-%d")}
-    except Exception as e:
-        return {"reply": "", "date": time.strftime("%Y-%m-%d"),
-                "error": str(e)}
-
-
-@app.get("/api/gpu")
-def gpu_stats():
-    """Canlı GPU istatistiği — nvidia-smi ile (varsa)."""
-    try:
-        out = subprocess.run(
-            ["nvidia-smi",
-             "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
-             "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=5,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        ).stdout.strip()
-        u, mu, mt, t = [x.strip() for x in out.split(",")]
-        return {"ok": True, "util_pct": int(u), "mem_used_mb": int(mu),
-                "mem_total_mb": int(mt), "temp_c": int(t)}
-    except Exception as e:
-        return {"ok": False, "error": str(e)[:200]}
-
-
-@app.get("/api/policy/mode")
-def get_mode():
-    return {"mode": engine.mode.value}
-
-
-@app.post("/api/policy/mode")
-def set_mode(body: ModeIn):
-    try:
-        m = _mode_enum(body.mode)
-    except ValueError:
-        raise HTTPException(400, f"Geçersiz mod: {body.mode}")
-    engine.set_mode(m)
-    # kalıcılaştır — aksi halde yeniden başlatmada varsayılana döner
-    settings.update("policy", {"mode": m.value})
-    if body.project_id:
-        workspaces.set_mode(body.project_id, m.value)
-    journal.append("system", f"Yetki modu değiştirildi: {m.value}",
-                   data={"mode": m.value, "project_id": body.project_id})
-    return {"mode": m.value}
-
-
 def _mode_enum(value: str):
     from jarviscore.policy.model import PermissionMode
     return PermissionMode(value)
-
-
-@app.post("/api/policy/evaluate")
-def evaluate(body: ActionIn):
-    try:
-        atype = ActionType(body.type)
-    except ValueError:
-        raise HTTPException(400, f"Geçersiz eylem türü: {body.type}")
-    action = Action(type=atype, path=body.path, url=body.url,
-                    command=body.command, detail=body.detail,
-                    approved=body.approved)
-    decision = engine.evaluate(action)
-    _journal_decision(action, decision)
-    return decision.to_dict()
 
 
 # ---------- araçlar ----------
@@ -1939,6 +1735,10 @@ def mobile():
     """Hafif mobil arayüz — telefondan minimal sohbet."""
     return FileResponse(WEB / "mobile.html",
                         headers={"Cache-Control": "no-cache"})
+
+# ---------- cekirdek endpoint'ler routes/status'da ----------
+from jarviscore.server.routes import status as _status_routes  # noqa: E402
+app.include_router(_status_routes.router)
 
 # ---------- sohbet routes/chat'de ----------
 from jarviscore.server.routes import chat as _chat_routes  # noqa: E402
