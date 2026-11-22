@@ -24,8 +24,13 @@ def client(tmp_path, monkeypatch):
     from jarviscore.core.persona import PersonaStore
     # monkeypatch.setattr kullan — test sonrası srv.* eski haline döner
     # (doğrudan atama diğer test dosyalarını kirletir)
-    monkeypatch.setattr(srv, "journal",
-                        Journal(tmp_path / "journal.jsonl"))
+    j = Journal(tmp_path / "journal.jsonl")
+    monkeypatch.setattr(srv, "journal", j)
+    # ToolLayer ve Quarantine import anında gerçek journal'a bağlanır —
+    # srv.journal'ı yamamak yetmez, iç referansları da çevirmek gerekir
+    # (yoksa dosya/araç işlemleri testlerde gerçek journal.jsonl'a yazar)
+    monkeypatch.setattr(srv.tools, "journal", j)
+    monkeypatch.setattr(srv.quarantine, "journal", j)
     monkeypatch.setattr(srv, "memory",
                         MemoryStore(tmp_path / "memory.json"))
     monkeypatch.setattr(srv, "workspaces",

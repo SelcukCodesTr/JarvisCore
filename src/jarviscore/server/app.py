@@ -2378,7 +2378,7 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
 • `/video <prompt>` — metinden kısa video üretimini başlat (Wan2.2)
 • `/model <ad>` — aktif modeli değiştir. Ör: `/model ornith`
 • `/modeller` — model envanterini listele
-• `/onay` / `/reddet` — onay bekleyen işlemi onayla veya iptal et.
+• `/onay` / `/onay-tum` / `/reddet` — onay bekleyen işlemleri onayla veya iptal et.
 • `/ozet` — son 24 saatin brifingi (sohbet, dosyalar, kararlar).
 • `/rapor [gün]` — son N günün (varsayılan 7) markdown aktivite raporu;
   `data/reports/` altına dosya olarak kaydedilir.
@@ -2543,7 +2543,8 @@ def _tool_reply(msg: str, project_id: str | None = None):
     if low in ("/yardim", "/help", "yardim", "help", "?"):
         return {"reply": _HELP_TEXT, "backend": "arac"}
 
-    if low in ("/onay", "/approve", "onay"):
+    if low in ("/onay", "/approve", "/onay-tum", "/onay-tumu",
+               "/onayla", "/approve-all", "onay"):
         return {"reply": _approve_pending(), "backend": "arac"}
     if low in ("/reddet", "/deny", "reddet"):
         return {"reply": _reject_pending(), "backend": "arac"}
@@ -4964,7 +4965,7 @@ def capabilities():
                           "enabled": t.get("enabled", True)}
                          for t in ct],
         "slash_commands": ["/yardim", "/konus", "/dinle", "/video",
-                           "/checkpoint",
+                           "/checkpoint", "/onay", "/onay-tum", "/reddet",
                            "/oku", "/yaz", "/ls", "/calistir", "/site",
                            "/ara", "/modeller", "/model", "/test",
                            "/pano", "/ekip", "/tartisma", "/araştır"],
