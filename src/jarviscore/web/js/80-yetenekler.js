@@ -86,7 +86,7 @@ async function renderYetenekler() {
         bağlama girer. Pasiftirler; araçlar yine onaydan geçer.</small>
         <div id="packs-list"></div>
         <div style="margin-top:8px;display:flex;gap:6px">
-          <input id="pack-path" placeholder="SKILL.md veya klasör yolu"
+          <input id="pack-path" placeholder="SKILL.md veya klasör yolu (paket adı değil)"
             style="flex:1;min-width:0;font-size:12px">
           <button id="pack-add" style="font-size:12px;flex:none">Kur</button>
         </div>
@@ -262,12 +262,16 @@ async function renderYetenekler() {
     const path = $("#pack-path").value.trim();
     if (!path) return;
     try {
-      await api("/api/skillpacks/install", {method: "POST",
+      const r = await api("/api/skillpacks/install", {method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({path})});
-      $("#pack-path").value = "";
-      toast("Paket kuruldu");
-      packsRender();
+      if (r && r.ok) {
+        $("#pack-path").value = "";
+        toast("Paket kuruldu: " + r.name);
+        packsRender();
+      } else {
+        toast("Kurulamadı: " + ((r && (r.detail || r.error)) || "bilinmeyen hata"));
+      }
     } catch (e) { toast("Kurulamadı: " + e); }
   };
   // Self-improve öneri geçmişi

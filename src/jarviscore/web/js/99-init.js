@@ -120,10 +120,11 @@ document.addEventListener("contextmenu", e => {
         const path = prompt("SKILL.md veya klasör yolu:", "");
         if (!path) return;
         try {
-          await api("/api/skillpacks/install", {method: "POST",
+          const r = await api("/api/skillpacks/install", {method: "POST",
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify({path})});
-          toast("Paket kuruldu"); renderYetenekler();
+          if (r && r.ok) { toast("Paket kuruldu: " + r.name); renderYetenekler(); }
+          else toast("Kurulamadı: " + ((r && (r.detail || r.error)) || "bilinmeyen hata"));
         } catch (err) { toast("Kurulamadı: " + err); }
       }},
       {sep: true},
