@@ -134,8 +134,12 @@ class MainWindow(QMainWindow):
         self._tray.setToolTip("JarvisCore")
         icon = self.windowIcon()
         if icon.isNull():
-            icon = QApplication.style().standardIcon(
-                QApplication.style().SP_ComputerIcon)
+            from PySide6.QtWidgets import QStyle
+            try:
+                icon = QApplication.style().standardIcon(
+                    QStyle.StandardPixmap.SP_ComputerIcon)
+            except Exception:
+                icon = QIcon()
         self._base_icon = icon
         self._tray.setIcon(icon)
         menu = QMenu()

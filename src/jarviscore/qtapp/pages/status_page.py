@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMessageBox,
                                QPushButton, QVBoxLayout, QWidget)
@@ -126,6 +126,7 @@ class StatusPage(QWidget):
         QMetaObject.invokeMethod(self, "_render_pending",
                                  _Qt.QueuedConnection)
 
+    @Slot()
     def _render_pending(self):
         items = getattr(self, "_pending_data", [])
         self.pending_list.clear()
@@ -151,6 +152,7 @@ class StatusPage(QWidget):
         QMetaObject.invokeMethod(self, "_render_proactive",
                                  _Qt.QueuedConnection)
 
+    @Slot()
     def _render_proactive(self):
         items = getattr(self, "_pro_data", [])
         self.pro_list.clear()

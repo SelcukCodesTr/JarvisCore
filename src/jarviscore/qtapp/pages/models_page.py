@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QPushButton,
                                QVBoxLayout, QWidget)
@@ -69,6 +69,7 @@ class ModelsPage(QWidget):
         # veri thread'de kalmasın diye attribute'a ata
         self._pending = data
 
+    @Slot()
     def _render(self):
         data = getattr(self, "_pending", None)
         if data is None:

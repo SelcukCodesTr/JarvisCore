@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QVBoxLayout,
                                QWidget)
@@ -63,6 +63,7 @@ class JournalPage(QWidget):
         QMetaObject.invokeMethod(self, "_render_rows",
                                  _Qt.QueuedConnection)
 
+    @Slot()
     def _render_rows(self):
         self.listw.clear()
         for e in reversed(self._rows[-500:]):
