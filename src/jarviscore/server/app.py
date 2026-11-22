@@ -1112,35 +1112,9 @@ from jarviscore.server.routes import reminders as _rem_routes  # noqa: E402
 app.include_router(_rem_routes.router)
 
 
-# ---------- sıcak klasörler (watch folders) ----------
-
-class WatchIn(BaseModel):
-    path: str
-    pattern: str = "*"
-    recursive: bool = True
-
-
-@app.get("/api/gpu")
-def gpu_status():
-    """GPU yük/gözlem durumu — auto-pause kararı + sıcaklık/geçmiş."""
-    st = _loadwatch.status()
-    return {"busy": st.get("busy"), "util": st.get("util"),
-            "mem_used": st.get("mem_used"), "mem_total": st.get("mem_total"),
-            "temp_c": st.get("temp_c"), "power_w": st.get("power_w"),
-            "external_gpu": st.get("external_gpu") or [],
-            "ts": st.get("ts"), "error": st.get("error"),
-            "history": _loadwatch.history(60)}
-
-
-@app.get("/api/clipboard")
-def clipboard_history(limit: int = 20):
-    return {"items": _clipboard.history(min(limit, 100)),
-            "status": _clipboard.status()}
-
-
-@app.post("/api/clipboard/clear")
-def clipboard_clear():
-    return {"ok": True, "cleared": _clipboard.clear()}
+# ---------- sistem endpoint'leri routes/system.py'de ----------
+from jarviscore.server.routes import system as _sys_routes  # noqa: E402
+app.include_router(_sys_routes.router)
 
 
 # ---------- bot köprüsü (Telegram webhook) ----------
@@ -1418,42 +1392,6 @@ def events_stream():
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",
                                       "X-Accel-Buffering": "no"})
-
-
-@app.get("/api/watch")
-def watch_list():
-    return {"watches": _watchfolders.list_watches()}
-
-
-@app.post("/api/watch")
-def watch_add(body: WatchIn):
-    res = _watchfolders.add(body.path, pattern=body.pattern,
-                            recursive=body.recursive)
-    if not res.get("ok"):
-        raise HTTPException(400, res.get("error", "Eklenemedi"))
-    journal.append("system", f"Watch folder: {body.path}",
-                   data={"watch_id": res["watch"]["id"]})
-    return res
-
-
-@app.delete("/api/watch/{wid}")
-def watch_remove(wid: str):
-    if not _watchfolders.remove(wid):
-        raise HTTPException(404, "İzleme kaydı yok")
-    return {"ok": True}
-
-
-@app.post("/api/watch/{wid}/toggle")
-def watch_toggle(wid: str, enabled: bool = True):
-    if not _watchfolders.set_enabled(wid, enabled):
-        raise HTTPException(404, "İzleme kaydı yok")
-    return {"ok": True}
-
-
-@app.get("/api/watch/scan")
-def watch_scan_now():
-    """Anında tara — scheduler'ı beklemeden yeni dosyaları getir."""
-    return {"events": _watchfolders.scan()}
 
 
 @app.get("/api/codegraph")
@@ -5294,24 +5232,7 @@ def project_cockpit(pid: str):
     }
 
 
-# ---------- günlük ----------
-
-@app.get("/api/journal")
-def get_journal(limit: int = 100):
-    return {"entries": journal.tail(limit)}
-
-
-class FeedbackIn(BaseModel):
-    text: str
-    detail: str = ""
-
-
-@app.post("/api/feedback")
-def feedback(body: FeedbackIn):
-    """Mesaj beğen/beğenme geri bildirimi — günlüğe 'feedback' kaydı düşer."""
-    journal.append("feedback", body.text[:300],
-                   data={"detail": body.detail[:500]})
-    return {"ok": True}
+# ---------- günlük routes/system.py'de ----------
 
 
 # ---------- modeller ----------
@@ -6069,19 +5990,7 @@ def preview_file(path: str):
     return FileResponse(p)
 
 
-# ---------- canlı işlem durumu ----------
-
-
-@app.get("/api/activity")
-def activity():
-    """Süren arka plan işlemlerini döner (arayüz canlı durum çubuğu)."""
-    now = time.time()
-    with _ACTIVITY_LOCK:
-        stale = [k for k, v in _ACTIVITIES.items() if now - v["ts"] > 300]
-        for k in stale:
-            _ACTIVITIES.pop(k, None)
-        return {"items": [{"key": k, "text": v["text"]}
-                          for k, v in _ACTIVITIES.items()]}
+# ---------- canlı işlem durumu routes/system.py'de ----------
 
 
 # ---------- dosya gezgini (politika kapılı) ----------
