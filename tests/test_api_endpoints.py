@@ -47,6 +47,14 @@ def client(tmp_path, monkeypatch):
     from jarviscore.core.mcp import mcp as _mcp
     monkeypatch.setattr(_routing, "path", tmp_path / "routing.json")
     monkeypatch.setattr(_mcp, "path", tmp_path / "mcp_servers.json")
+    from jarviscore.core import watchfolders as _wf
+    from jarviscore.core import tooldiscovery as _td
+    from jarviscore.core import quarantine as _q
+    monkeypatch.setattr(_wf, "STORE", tmp_path / "watch_folders.json")
+    monkeypatch.setattr(_td, "STORE", tmp_path / "tool_candidates.json")
+    monkeypatch.setattr(_q, "QUAR_DIR", tmp_path / "quarantine")
+    monkeypatch.setattr(_q, "META_FILE",
+                        tmp_path / "quarantine" / "_meta.json")
 
     from jarviscore.core import customtools, skills, skillpacks
     from jarviscore.core import botbridge as _bots
@@ -500,3 +508,126 @@ class TestMiscWriteAPI:
                        cwd=repo, check=True)
         r = client.post("/api/git/checkpoint", json={"repo": str(repo)})
         assert r.status_code in (200, 400)
+
+
+class TestQuarantineAPI:
+    def test_submit_decide_flow(self, client, tmp_path):
+        f = tmp_path / "kotu.exe"
+        f.write_bytes(b"MZ fake")
+        r = client.post("/api/quarantine",
+                        json={"path": str(f), "name": "kotu.exe"})
+        assert r.status_code == 200
+        qid = r.json().get("record", {}).get("id")
+        assert qid
+        assert client.post("/api/quarantine",
+                           json={"path": str(tmp_path / "yok.bin")}
+                           ).status_code == 400
+        assert client.post("/api/quarantine/yok/decision",
+                           json={"approve": False}).status_code == 404
+        r2 = client.post(f"/api/quarantine/{qid}/decision",
+                         json={"approve": False})
+        assert r2.status_code == 200
+
+
+class TestPendingAndPolicyAPI:
+    def test_pending_empty_404(self, client):
+        assert client.post("/api/pending/0/approve").status_code == 404
+        assert client.post("/api/pending/0/reject").status_code == 404
+
+    def test_policy_mode_roundtrip(self, client):
+        import jarviscore.server.app as srv
+        old = srv.engine.mode.value
+        try:
+            assert client.get("/api/policy/mode").status_code == 200
+            assert client.post("/api/policy/mode",
+                               json={"mode": "bozuk"}).status_code == 400
+            r = client.post("/api/policy/mode",
+                            json={"mode": "serbest"})
+            assert r.status_code == 200
+        finally:
+            srv.engine.set_mode(srv._mode_enum(old))
+
+    def test_clipboard_clear(self, client):
+        assert client.post("/api/clipboard/clear").status_code == 200
+
+
+class TestWatchAndToolsAPI:
+    def test_watch_toggle_scan(self, client, tmp_path):
+        w = tmp_path / "w"
+        w.mkdir()
+        r = client.post("/api/watch",
+                        json={"path": str(w)})
+        assert r.status_code == 200
+        wid = r.json()["watch"]["id"]
+        assert client.post(f"/api/watch/{wid}/toggle",
+                           params={"enabled": False}).status_code == 200
+        assert client.post("/api/watch/yok/toggle").status_code == 404
+        assert client.get("/api/watch/scan").status_code == 200
+
+    def test_custom_tool_lifecycle(self, client):
+        r = client.post("/api/custom-tools", json={
+            "name": "t1", "command": "echo {args}"})
+        assert r.status_code == 200
+        tid = r.json()["tool"]["id"]
+        assert client.post(f"/api/custom-tools/{tid}/toggle",
+                           json={"enabled": False}).status_code == 200
+        assert client.post(f"/api/custom-tools/{tid}/run",
+                           json={"args": "x"}).status_code == 400
+        assert client.post("/api/custom-tools/yok/run",
+                           json={}).status_code == 404
+        assert client.delete(f"/api/custom-tools/{tid}").status_code == 200
+
+    def test_candidate_decision_404(self, client):
+        assert client.post("/api/tools/candidates/yok/decision",
+                           json={"approve": True}).status_code == 404
+        assert client.delete("/api/tools/candidates/yok"
+                             ).status_code == 404
+
+    def test_skills_missing_404(self, client):
+        assert client.post("/api/skills/yok/status",
+                           json={"status": "approved"}).status_code == 404
+        assert client.post("/api/skills/yok/invoke").status_code == 404
+        assert client.post("/api/skills/yok/export").status_code == 404
+
+
+class TestTasksAndModelsAPI:
+    def test_tasks_invalid_and_cancel(self, client):
+        assert client.post("/api/tasks", json={}).status_code == 400
+        assert client.post("/api/tasks",
+                           json={"kind": "bozuk"}).status_code == 400
+        assert client.post("/api/tasks/{tid}/cancel"
+                           .format(tid="yok")).status_code == 404
+
+    def test_models_start_stop(self, client):
+        assert client.post("/api/models/start",
+                           json={"model_id": "yok"}).status_code == 404
+        assert client.post("/api/models/stop").status_code == 200
+        assert client.post("/api/mcp/call", json={
+            "server": "yok", "tool": "t"}).status_code in (200, 403, 404)
+        assert client.post("/api/mcp/servers/yok/enable",
+                           json={"enabled": True}).status_code == 404
+
+
+class TestMiscAPI2:
+    def test_archive_search_notifications_media(self, client):
+        assert client.get("/api/archive/search",
+                          params={"q": "x"}).status_code == 200
+        r = client.get("/api/notifications", params={"unread": "true"})
+        assert r.status_code == 200
+        assert "unread" in r.json()
+        assert client.get("/api/media/jobs").status_code == 200
+        assert client.get("/api/media/outputs").status_code == 200
+
+    def test_conv_message_edit(self, client):
+        import jarviscore.server.app as srv
+        c = client.post("/api/conversations",
+                        json={"title": "t"}).json()["conversation"]
+        cid = c["id"]
+        srv.conversations.append(cid, "user", "merhaba")
+        r = client.patch(f"/api/conversations/{cid}/messages/0",
+                         json={"content": "düzeltilmiş"})
+        assert r.status_code == 200
+        assert client.patch(f"/api/conversations/{cid}/messages/99",
+                            json={"content": "x"}).status_code == 404
+        assert client.patch("/api/conversations/yok/messages/0",
+                            json={"content": "x"}).status_code == 404
