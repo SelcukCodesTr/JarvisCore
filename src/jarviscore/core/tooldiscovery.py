@@ -64,6 +64,12 @@ _NON_TOOL_HINTS = (
     "cheat sheet", "interview", "roadmap", "tutorial",
     "public-apis", "freecodecamp", "ossu", "system-design-primer",
     "book-of-secret", "the-book-of",
+    # eğitim/öğrenci projeleri — araç değil, kurs ödevi/example repo
+    "bootcamp", "kamp", "egitim", "eğitim", "kurs", "course",
+    "homework", "odev", "ödev", "assignment", "bitirme", "stajyer",
+    "intern", "frontend-101", "backend-101", "101-egitimi",
+    "web-sitesi", "web sitesi", "website", "portfolio", "portfolyo",
+    "kodluyoruz", "tobeto", "patika", "reactcamp", "campus",
 )
 _TOOL_HINTS = re.compile(
     r"\b(cli|mcp|tool|command[- ]line|utilit\w+|plugin|extension|sdk)\b",
@@ -165,6 +171,48 @@ def _pypi(query: str) -> list[dict[str, Any]]:
         "stars": None,
         "install_hint": f"pipx run {info['name']}  ya da  python -m {info['name']}",
     }]
+
+
+def add_repo(full_name: str) -> dict[str, Any] | None:
+    """Belirli bir GitHub reposunu doğrudan aday yapar (arama yapmaz).
+
+    'owner/name' formatı bekler; repo GitHub API'den doğrulanır.
+    """
+    fn = (full_name or "").strip().strip("/")
+    if not re.match(r"^[\w.-]+/[\w.-]+$", fn):
+        return None
+    raw = _get(f"https://api.github.com/repos/{fn}", timeout=15)
+    if not raw:
+        return None
+    try:
+        it = json.loads(raw)
+    except Exception:
+        return None
+    if it.get("archived") or it.get("disabled"):
+        return None
+    c = {
+        "id": f"gh-{it.get('id', fn)}", "source": "github",
+        "name": it["full_name"],
+        "description": (it.get("description") or "")[:200],
+        "url": it["html_url"],
+        "stars": it.get("stargazers_count", 0),
+        "language": it.get("language") or "",
+        "pushed_at": it.get("pushed_at") or "",
+        "install_hint": _install_hint(it),
+        "score": 0, "status": "pending", "created_at": time.time(),
+        "query": f"repo:{fn}",
+    }
+    c["score"] = _score(c)
+    store = _load()
+    existing = {x["id"]: x for x in store}
+    if c["id"] in existing:
+        # mevcut adayın statüsünü koru, veriyi tazele
+        old = existing[c["id"]]
+        c["status"] = old.get("status", "pending")
+        c["created_at"] = old.get("created_at", c["created_at"])
+        store = [x for x in store if x["id"] != c["id"]]
+    _save(store + [c])
+    return c
 
 
 def discover(query: str, *, limit: int = 6) -> list[dict[str, Any]]:

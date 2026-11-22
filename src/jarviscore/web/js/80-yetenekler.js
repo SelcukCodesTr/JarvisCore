@@ -408,10 +408,12 @@ async function renderYetenekler() {
     const sendToDiscovery = async (name, btn) => {
       btn.disabled = true; btn.textContent = "…";
       try {
-        await api("/api/tools/discover", {method: "POST",
+        const r = await api("/api/tools/discover", {method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({query: name})});
-        toast("Keşif adaylarına gönderildi — Araçlar sekmesinden onayla");
+          body: JSON.stringify({repo: name})});
+        const err = apiErr(r);
+        if (err) { toast("Eklenemedi: " + err); btn.disabled = false; btn.textContent = "Keşfe gönder"; return; }
+        toast("Aday eklendi — Araçlar sekmesinden onayla");
         btn.textContent = "✓";
       } catch (e) { toast("Gönderilemedi: " + e); btn.disabled = false; btn.textContent = "Keşfe gönder"; }
     };

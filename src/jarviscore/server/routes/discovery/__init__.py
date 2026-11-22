@@ -26,8 +26,17 @@ def capability_search(q: str):
 @router.post("/api/tools/discover")
 def tools_discover(body: dict):
     q = (body.get("query") or "").strip()
+    repo = (body.get("repo") or "").strip()
+    if repo:
+        # belirli repo'yu doğrudan aday yap — isimle yeniden arama yapma
+        c = tooldiscovery.add_repo(repo)
+        if c is None:
+            raise HTTPException(400, "Repo bulunamadı veya geçersiz")
+        _srv.journal.append("system", f"Araç adayı eklendi: {c['name']}",
+                            data={"id": c["id"], "source": "github"})
+        return {"items": [c], "count": 1}
     if not q:
-        raise HTTPException(400, "query gerekli")
+        raise HTTPException(400, "query veya repo gerekli")
     cands = tooldiscovery.discover(q)
     _srv.journal.append("system", f"Araç keşfi: '{q}' → {len(cands)} aday",
                         data={"query": q})
