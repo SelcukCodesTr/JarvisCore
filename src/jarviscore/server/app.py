@@ -1161,6 +1161,10 @@ def add_reminder(body: ReminderIn):
     return {"ok": True, "reminder": r}
 
 
+_REM_SCHED_KEYS = {"type", "time", "days", "month", "day", "date",
+                   "special", "action", "prompt", "weather"}
+
+
 @app.put("/api/reminders/{rid}")
 def update_reminder(rid: str, body: ReminderIn):
     sched = {"type": body.type, "time": body.time}
@@ -1179,8 +1183,15 @@ def update_reminder(rid: str, body: ReminderIn):
         sched["action"] = body.action
     if body.prompt:
         sched["prompt"] = body.prompt
-    if body.weather:
+    if body.weather or body.type == "weather":
+        sched["type"] = "daily"
         sched["weather"] = True
+    # formun yönetmediği anahtarları (briefing vb.) mevcut programdan koru
+    cur = next((x for x in reminders.list() if x.get("id") == rid), None)
+    if cur:
+        for k, v in (cur.get("schedule") or {}).items():
+            if k not in _REM_SCHED_KEYS:
+                sched[k] = v
     try:
         r = reminders.update(rid, text=body.text, schedule=sched,
                              enabled=body.enabled)

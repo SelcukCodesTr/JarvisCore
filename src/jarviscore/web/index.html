@@ -765,6 +765,18 @@
   .land-btn.primary { background: var(--accent); border-color: var(--accent);
     color: #fff; font-weight: 600; }
   .land-hint { margin-top: 22px; font-size: 12px; color: var(--text-dim); }
+  /* sağ tık bağlam menüsü */
+  #ctx-menu { position: fixed; z-index: 400; min-width: 170px;
+    background: var(--bg-panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 4px; box-shadow: 0 10px 34px rgba(0,0,0,.5);
+    display: none; }
+  #ctx-menu.open { display: block; }
+  #ctx-menu .ctx-item { display: flex; gap: 8px; align-items: center;
+    padding: 7px 10px; border-radius: 7px; font-size: 12.5px; cursor: pointer;
+    color: var(--text); }
+  #ctx-menu .ctx-item:hover { background: var(--bg-2); }
+  #ctx-menu .ctx-item.danger { color: #e06c75; }
+  #ctx-menu .ctx-sep { height: 1px; background: var(--border); margin: 4px 6px; }
 </style>
 </head>
 <body>
@@ -931,6 +943,7 @@
 </div></div>
 
 <div id="toast-stack"></div>
+<div id="ctx-menu"></div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -2616,6 +2629,7 @@ async function renderYetenekler() {
   try {
     const c = await api("/api/capabilities");
     const ct = (await api("/api/custom-tools")).items || [];
+    window._ctMap = {}; ct.forEach(t => { window._ctMap[t.id] = t; });
     const m = c.media || {};
     const toolChips = (c.tools || []).map(t =>
       `<span class="chip">${t}</span>`).join(" ");
@@ -2734,8 +2748,9 @@ async function renderYetenekler() {
       const d = await api("/api/mcp");
       const el = $("#mcp-list");
       if (!el) return;
+      window._mcpMap = {}; (d.servers || []).forEach(s => { window._mcpMap[s.id] = s; });
       el.innerHTML = (d.servers || []).map(s => `
-        <div style="padding:6px 0;border-bottom:1px solid var(--border)">
+        <div data-mcp="${s.id}" style="padding:6px 0;border-bottom:1px solid var(--border)">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
             <span>${s.enabled ? "🟢" : "⚪"} <b>${escapeHtml(s.name || s.id)}</b>
               <small style="color:var(--text-dim)"> · ${s.tools} araç${s.connected ? " · bağlı" : ""}</small></span>
@@ -2787,10 +2802,11 @@ async function renderYetenekler() {
       const d = await api("/api/skills");
       const el = $("#skills-list");
       if (!el) return;
+      window._skillsMap = {}; (d.skills || []).forEach(s => { window._skillsMap[s.id] = s; });
       const badge = {candidate: "🟡 aday", approved: "✅ aktif",
                      watching: "👁 izleniyor", rejected: "🚫"};
       el.innerHTML = (d.skills || []).map(s => `
-        <div class="kv" style="align-items:flex-start">
+        <div class="kv" data-sk="${s.id}" style="align-items:flex-start">
           <span>${badge[s.status] || s.status} <b>${escapeHtml((s.tools||[]).join(" → "))}</b>
             <br><small style="color:var(--text-dim)">${s.hits} tekrar · ${escapeHtml((s.example_message||"").slice(0,80))}</small></span>
           <b style="display:flex;gap:6px">
@@ -2841,8 +2857,9 @@ async function renderYetenekler() {
       const d = await api("/api/skillpacks");
       const el = $("#packs-list");
       if (!el) return;
+      window._packsMap = {}; (d.packs || []).forEach(pk => { window._packsMap[pk.name] = pk; });
       el.innerHTML = (d.packs || []).map(pk => `
-        <div class="kv" style="align-items:flex-start">
+        <div class="kv" data-pk="${escapeHtml(pk.name)}" style="align-items:flex-start">
           <span>📦 <b>${escapeHtml(pk.name)}</b>
             <br><small style="color:var(--text-dim)">
             ${escapeHtml((pk.description||"").slice(0,90))}
@@ -2910,7 +2927,7 @@ async function renderYetenekler() {
 }
 // özel araç kartı — liste ve "daha fazla" bölümü ortak kullanır
 function ctCard(t) {
-  return `<div class="proj-item" style="flex-direction:column;align-items:stretch;gap:3px">
+  return `<div class="proj-item" data-ct="${t.id}" style="flex-direction:column;align-items:stretch;gap:3px">
     <div style="display:flex;justify-content:space-between;align-items:center">
       <b style="font-size:12.5px">${escapeHtml(t.name)}
         ${t.enabled ? "" : " <small style='color:var(--text-dim)'>(kapalı)</small>"}</b>
@@ -2990,6 +3007,7 @@ async function renderProfil() {
 // ---------- bildirimler: hatırlatmalar + bildirim akışı ----------
 async function renderBildirimler() {
   const p = $("#panel");
+  window._editRid = null;
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
     const [rem, notif] = await Promise.all([
@@ -3008,8 +3026,10 @@ async function renderBildirimler() {
       if (s.type === "special") return `${s.label || s.special} ${t} (özel gün)`;
       return JSON.stringify(s);
     };
+    window._remMap = {};
+    (rem.reminders || []).forEach(r => { window._remMap[r.id] = r; });
     const remRows = (rem.reminders || []).map(r => `
-      <div class="mem-row" style="display:flex;gap:6px;align-items:center">
+      <div class="mem-row" data-rid="${r.id}" style="display:flex;gap:6px;align-items:center">
         <span style="flex:1">${r.enabled === false ? "⏸" : "⏰"} ${esc(r.text)}
           <br><small style="color:var(--text-dim)">${esc(schDesc(r))} · sonraki: ${r.next_fire ? new Date(r.next_fire).toLocaleString("tr-TR") : "—"}</small></span>
         <button class="nt-toggle" data-id="${r.id}" data-en="${r.enabled === false ? 1 : 0}"
@@ -3069,7 +3089,9 @@ async function renderBildirimler() {
       if (!text) return;
       const type = $("#nr-type").value, time = $("#nr-time").value;
       const extra = $("#nr-extra").value.trim();
-      const body = {text, type, time, enabled: true};
+      const editId = window._editRid || null;
+      const body = {text, type, time,
+        enabled: editId ? (window._remMap[editId]?.enabled !== false) : true};
       if (type === "weekly" && extra) {
         body.days = extra.split(/[,\s]+/).map(t =>
           ({"pzt":0,"sal":1,"çar":2,"car":2,"per":3,"cum":4,"cts":5,"paz":6}[t.toLowerCase()] ?? parseInt(t))).filter(n => !isNaN(n));
@@ -3080,10 +3102,17 @@ async function renderBildirimler() {
       if (type === "once" && extra) body.date = extra;
       if (type === "special" && extra) body.special = extra;
       if (type === "video") { body.action = "video"; if (extra) body.prompt = extra; }
-      const r = await api("/api/reminders", {method: "POST",
+      const url = editId ? `/api/reminders/${editId}` : "/api/reminders";
+      const r = await api(url, {method: editId ? "PUT" : "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify(body)});
-      if (r.ok) { toast("⏰ Hatırlatma eklendi"); renderBildirimler(); }
+      if (r.ok) {
+        toast(editId ? "✏️ Hatırlatma güncellendi" : "⏰ Hatırlatma eklendi");
+        window._editRid = null;
+        const b = $("#nr-add"); b.textContent = "Ekle"; delete b.dataset.edit;
+        $("#nr-text").value = ""; $("#nr-extra").value = "";
+        renderBildirimler();
+      }
       else toast("Hata: " + JSON.stringify(r.detail || r));
     };
     const rd = $("#nr-read");
@@ -3100,6 +3129,29 @@ async function renderBildirimler() {
                 {method: "POST"});
       renderBildirimler();
     });
+    // sağ tık: düzenle / aç-kapat / sil
+    p.querySelectorAll(".mem-row[data-rid]").forEach(row =>
+      row.addEventListener("contextmenu", e => {
+        e.preventDefault();
+        const r = window._remMap[row.dataset.rid];
+        if (!r) return;
+        ctxMenu(e.clientX, e.clientY, [
+          {icon: "✏️", label: "Düzenle", fn: () => remEdit(r)},
+          {icon: r.enabled === false ? "▶" : "⏸",
+           label: r.enabled === false ? "Aç" : "Kapat",
+           fn: async () => {
+             await api(`/api/reminders/${r.id}/toggle?enabled=${r.enabled === false ? 1 : 0}`, {method: "POST"});
+             renderBildirimler();
+           }},
+          {sep: true},
+          {icon: "🗑", label: "Sil", danger: true, fn: async () => {
+            if (confirm(`"${r.text}" silinsin mi?`)) {
+              await api(`/api/reminders/${r.id}`, {method: "DELETE"});
+              renderBildirimler();
+            }
+          }},
+        ]);
+      }));
     // bildirim satırı: tıkla → içerik açılır/kapanır
     p.querySelectorAll(".nt-row").forEach(r => r.onclick = () => {
       const body = r.querySelector(".nt-body");
@@ -3112,6 +3164,46 @@ async function renderBildirimler() {
       renderBildirimler();
     };
   } catch (e) { p.innerHTML = "Bildirimler alınamadı: " + e; }
+}
+
+// hatırlatma düzenleme — üstteki ekleme formunu doldurur, Kaydet PUT yapar
+function remEdit(r) {
+  window._editRid = r.id;
+  const s = r.schedule || {};
+  $("#nr-text").value = r.text || "";
+  let type = s.type || "daily";
+  if (s.briefing) type = "briefing";
+  else if (s.weather) type = "weather";
+  else if (s.action === "video") type = "video";
+  $("#nr-type").value = type;
+  $("#nr-time").value = s.time || "09:00";
+  let extra = "";
+  if (s.days && s.days.length) extra = s.days.join(",");
+  else if (s.month && s.day) extra = `${s.month}-${s.day}`;
+  else if (s.date) extra = s.date;
+  else if (s.special) extra = s.label || s.special;
+  else if (s.prompt) extra = s.prompt;
+  $("#nr-extra").value = extra;
+  const b = $("#nr-add");
+  b.textContent = "Kaydet"; b.dataset.edit = "1";
+  $("#nr-text").scrollIntoView({behavior: "smooth", block: "center"});
+  $("#nr-text").focus();
+  toast("✏️ Düzenleme modu — alanları değiştirip <b>Kaydet</b>'e bas");
+}
+
+// genel detay modalı — sağ tık "Detaylar" için
+function detailModal(title, html) {
+  hideCtxMenu();
+  const ov = document.createElement("div");
+  ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);" +
+    "display:flex;align-items:center;justify-content:center;z-index:500";
+  ov.innerHTML = `<div style="background:var(--bg-panel);border:1px solid var(--border);border-radius:12px;padding:16px;width:min(520px,92vw);max-height:80vh;overflow:auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <b style="font-size:14px">${escapeHtml(title)}</b>
+      <button class="dm-x" style="background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:16px">✕</button></div>
+    <div style="font-size:12.5px;line-height:1.55">${html}</div></div>`;
+  document.body.appendChild(ov);
+  ov.onclick = e => { if (e.target === ov || e.target.classList.contains("dm-x")) ov.remove(); };
 }
 
 // ---------- botlar & snapshot'lar ----------
@@ -3743,6 +3835,175 @@ setInterval(() => {
   const d = new Date();
   $("#sb-clock").textContent = d.toLocaleTimeString("tr-TR", {hour: "2-digit", minute: "2-digit"});
 }, 1000);
+
+// sağ tık bağlam menüsü — items: [{icon,label,fn,danger,sep}]
+function ctxMenu(x, y, items) {
+  hideCtxMenu();
+  const m = document.getElementById("ctx-menu");
+  m.innerHTML = items.map((it, i) => it.sep
+    ? '<div class="ctx-sep"></div>'
+    : `<div class="ctx-item${it.danger ? " danger" : ""}" data-i="${i}">
+        ${it.icon ? `<span>${it.icon}</span>` : ""}<span>${escapeHtml(it.label)}</span></div>`).join("");
+  m.querySelectorAll(".ctx-item").forEach(el => el.onclick = () => {
+    hideCtxMenu();
+    const it = items[+el.dataset.i];
+    if (it && it.fn) it.fn();
+  });
+  m.classList.add("open");
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(x, innerWidth - r.width - 8) + "px";
+  m.style.top = Math.min(y, innerHeight - r.height - 8) + "px";
+}
+function hideCtxMenu() {
+  const m = document.getElementById("ctx-menu");
+  if (m) m.classList.remove("open");
+}
+document.addEventListener("click", hideCtxMenu);
+document.addEventListener("contextmenu", e => {
+  if (!e.target.closest("#ctx-menu")) hideCtxMenu();
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") hideCtxMenu(); });
+
+// yetenekler sağ tık menüleri — veri haritaları render sırasında dolar
+function capSkillMenu(s) {
+  const items = [
+    {icon: "📄", label: "Detaylar", fn: () => detailModal("Skill detayı",
+      `<div class="kv"><span>Durum</span><b>${escapeHtml(s.status || "?")}</b></div>
+       <div class="kv"><span>Araçlar</span><b>${escapeHtml((s.tools || []).join(" → ") || "—")}</b></div>
+       <div class="kv"><span>Tekrar</span><b>${s.hits ?? "?"}</b></div>
+       <div class="kv"><span>Örnek mesaj</span><b>${escapeHtml((s.example_message || "—").slice(0, 200))}</b></div>
+       <div class="kv"><span>Oluşturulma</span><b>${s.created_at ? new Date(s.created_at * 1000).toLocaleString("tr-TR") : "—"}</b></div>
+       <div class="kv"><span>Son görülme</span><b>${s.last_seen ? new Date(s.last_seen * 1000).toLocaleString("tr-TR") : "—"}</b></div>`)},
+  ];
+  if (s.status === "candidate") {
+    items.push({icon: "✅", label: "Onayla / Kur", fn: async () => {
+      await api(`/api/skills/${s.id}/status`, {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({status: "approved"})});
+      renderYetenekler();
+    }});
+    items.push({icon: "🚫", label: "Reddet", fn: async () => {
+      await api(`/api/skills/${s.id}/status`, {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({status: "rejected"})});
+      renderYetenekler();
+    }});
+  }
+  if (s.status === "approved") {
+    items.push({icon: "▶", label: "Çalıştır", fn: async () => {
+      try {
+        const inv = await api(`/api/skills/${s.id}/invoke`, {method: "POST"});
+        if (inv.message) {
+          $("#chat-input").value = inv.message;
+          toast("Skill ipucu yüklendi — gönderince aynı zincir tekrarlanır");
+        }
+      } catch (e) { toast("Skill çalıştırılamadı: " + e); }
+    }});
+    items.push({icon: "📦", label: "Pakete dönüştür", fn: async () => {
+      try {
+        const r = await api(`/api/skills/${s.id}/export`, {method: "POST"});
+        toast(`Paket kuruldu: ${r.name}`);
+        renderYetenekler();
+      } catch (e) { toast("Paketlenemedi: " + e); }
+    }});
+  }
+  return items;
+}
+
+document.addEventListener("contextmenu", e => {
+  const pk = e.target.closest("#packs-list [data-pk]");
+  if (pk && window._packsMap) {
+    const p = window._packsMap[pk.dataset.pk];
+    if (!p) return;
+    e.preventDefault();
+    ctxMenu(e.clientX, e.clientY, [
+      {icon: "📄", label: "Detaylar", fn: () => detailModal("Skill paketi",
+        `<div class="kv"><span>Ad</span><b>${escapeHtml(p.name)}</b></div>
+         <div class="kv"><span>Açıklama</span><b>${escapeHtml(p.description || "—")}</b></div>
+         <div class="kv"><span>Tetikleyiciler</span><b>${escapeHtml((p.triggers || []).join(", ") || "—")}</b></div>`)},
+      {icon: "⬇", label: "SKILL.md yolundan kur…", fn: async () => {
+        const path = prompt("SKILL.md veya klasör yolu:", "");
+        if (!path) return;
+        try {
+          await api("/api/skillpacks/install", {method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({path})});
+          toast("Paket kuruldu"); renderYetenekler();
+        } catch (err) { toast("Kurulamadı: " + err); }
+      }},
+      {sep: true},
+      {icon: "🗑", label: "Sil", danger: true, fn: async () => {
+        if (confirm(`"${p.name}" paketi silinsin mi?`)) {
+          await api(`/api/skillpacks/${encodeURIComponent(p.name)}`, {method: "DELETE"});
+          renderYetenekler();
+        }
+      }},
+    ]);
+    return;
+  }
+  const sk = e.target.closest("#skills-list [data-sk]");
+  if (sk && window._skillsMap) {
+    const s = window._skillsMap[sk.dataset.sk];
+    if (!s) return;
+    e.preventDefault();
+    ctxMenu(e.clientX, e.clientY, capSkillMenu(s));
+    return;
+  }
+  const ct = e.target.closest("#ct-list [data-ct], #ct-rest [data-ct]");
+  if (ct && window._ctMap) {
+    const t = window._ctMap[ct.dataset.ct];
+    if (!t) return;
+    e.preventDefault();
+    ctxMenu(e.clientX, e.clientY, [
+      {icon: "📄", label: "Detaylar", fn: () => detailModal("Özel araç",
+        `<div class="kv"><span>Ad</span><b>${escapeHtml(t.name)}</b></div>
+         <div class="kv"><span>Durum</span><b>${t.enabled ? "açık" : "kapalı"}</b></div>
+         <div class="kv"><span>Komut</span><b><code>${escapeHtml(t.command || "")}</code></b></div>
+         ${t.description ? `<div class="kv"><span>Açıklama</span><b>${escapeHtml(t.description)}</b></div>` : ""}`)},
+      {icon: "▶", label: "Test et / Çalıştır", fn: () => ctTest(t.id)},
+      {icon: t.enabled ? "⏸" : "▶", label: t.enabled ? "Kapat" : "Aç",
+       fn: () => ctToggle(t.id, !t.enabled)},
+      {sep: true},
+      {icon: "🗑", label: "Sil", danger: true, fn: () => {
+        if (confirm(`"${t.name}" aracı silinsin mi?`)) ctDel(t.id);
+      }},
+    ]);
+    return;
+  }
+  const mc = e.target.closest("#mcp-list [data-mcp]");
+  if (mc && window._mcpMap) {
+    const s = window._mcpMap[mc.dataset.mcp];
+    if (!s) return;
+    e.preventDefault();
+    ctxMenu(e.clientX, e.clientY, [
+      {icon: "📄", label: "Detaylar", fn: () => detailModal("MCP sunucusu",
+        `<div class="kv"><span>Ad</span><b>${escapeHtml(s.name || s.id)}</b></div>
+         <div class="kv"><span>Durum</span><b>${s.enabled ? "açık" : "kapalı"}${s.connected ? " · bağlı" : ""}</b></div>
+         <div class="kv"><span>Araç sayısı</span><b>${s.tools ?? "?"}</b></div>
+         <div class="kv"><span>Komut</span><b><code>${escapeHtml(s.command || "")} ${(s.args || []).map(escapeHtml).join(" ")}</code></b></div>`)},
+      {icon: s.enabled ? "⏸" : "▶", label: s.enabled ? "Kapat" : "Aç", fn: async () => {
+        await api(`/api/mcp/servers/${s.id}/enable`, {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({enabled: !s.enabled})});
+        renderYetenekler();
+      }},
+      {icon: "🔧", label: "Onar / Yeniden keşfet", fn: async () => {
+        try {
+          await api("/api/mcp/refresh", {method: "POST"});
+          toast("MCP araçları yeniden keşfedildi"); renderYetenekler();
+        } catch (err) { toast("Yenileme başarısız: " + err); }
+      }},
+      {sep: true},
+      {icon: "🗑", label: "Sil", danger: true, fn: async () => {
+        if (confirm(`"${s.name || s.id}" MCP sunucusu silinsin mi?`)) {
+          await api(`/api/mcp/servers/${s.id}`, {method: "DELETE"});
+          renderYetenekler();
+        }
+      }},
+    ]);
+    return;
+  }
+});
 
 // uygulama içi toast — #toast-stack'te birikir, tıklayınca kapanır
 let toastHistory = [];
