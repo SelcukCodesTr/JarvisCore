@@ -978,19 +978,38 @@ def _ollama_model_name(rec) -> str:
 @app.get("/api/status")
 def status():
     active = _active_model(prefer_chat=True)
+    # llama.cpp ve Ollama probları birbirini beklemeden paralel çalışır —
+    # ikisi de kapalıyken ~8sn süren seri timeout'lar ~3sn'ye iner.
+    probe: dict = {}
+
+    def _probe(name, fn):
+        try:
+            probe[name] = fn()
+        except Exception:
+            probe[name] = None
+
+    t1 = threading.Thread(target=_probe, args=("llm", llm.status),
+                          daemon=True)
+    t2 = threading.Thread(target=_probe, args=("ollama", ollama.status),
+                          daemon=True)
+    t1.start(); t2.start()
+    t1.join(timeout=8); t2.join(timeout=8)
+    llm_st = probe.get("llm") or {"reachable": False, "running": False}
+    oll_st = probe.get("ollama") or {"reachable": False,
+                                   "installed": bool(ollama.exe)}
     return {
         "name": "JarvisCore",
         "version": "0.1.0",
         "mode": engine.mode.value,
-        "llm": llm.status(),
-        "ollama": ollama.status(),
+        "llm": llm_st,
+        "ollama": oll_st,
         "media": media.status(),
         "active_model": (active.name if active else None),
         "hardware": HardwareProbe.report(),
         "resources": {
             "ram_free_mb": getattr(llm, "_free_ram_mb", lambda: None)(),
             "vram_free_mb": getattr(llm, "_free_vram_mb", lambda: None)(),
-            "llama_managed": llm.status().get("managed"),
+            "llama_managed": llm_st.get("managed"),
             # Bizim başlatmadığımız llama-server'lar — RAM/VRAM yiyen
             # orphan süreçleri görünür kılar (tespit, otomatik öldürme yok)
             "foreign_llama": (llm.foreign_llama_servers()

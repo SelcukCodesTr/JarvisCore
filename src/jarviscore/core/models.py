@@ -285,7 +285,9 @@ class LlamaCppServer:
         except Exception:
             pass
         running = self._proc is not None and self._proc.poll() is None
-        remote = self._remote_model() if not running else None
+        # Uzak model adı yalnızca sunucu gerçekten erişilebilirse sorulur —
+        # kapalıyken /props timeout'u status()'u ~2-4sn yavaşlatıyordu.
+        remote = self._remote_model() if (reachable and not running) else None
         return {
             "running": running,
             "reachable": reachable,
@@ -893,7 +895,8 @@ class OllamaServer:
 
     def status(self) -> dict[str, Any]:
         tags = self._get("/api/tags")
-        ps = self._get("/api/ps")
+        # Sunucu kapalıysa /api/ps'yi de sorma — ikinci timeout'u atla.
+        ps = self._get("/api/ps") if tags is not None else None
         return {
             "installed": bool(self.exe),
             "reachable": tags is not None,
