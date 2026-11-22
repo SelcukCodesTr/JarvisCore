@@ -16,10 +16,14 @@ def client(tmp_path, monkeypatch):
     from jarviscore.core.memory import MemoryStore
     from jarviscore.core.models import ModelInventory
     from jarviscore.core.workspace import WorkspaceRegistry
-    srv.journal = Journal(tmp_path / "journal.jsonl")
-    srv.memory = MemoryStore(tmp_path / "memory.json")
-    srv.workspaces = WorkspaceRegistry(tmp_path / "workspaces.json")
-    srv.models = ModelInventory(tmp_path / "models.json")
+    monkeypatch.setattr(srv, "journal",
+                        Journal(tmp_path / "journal.jsonl"))
+    monkeypatch.setattr(srv, "memory",
+                        MemoryStore(tmp_path / "memory.json"))
+    monkeypatch.setattr(srv, "workspaces",
+                        WorkspaceRegistry(tmp_path / "workspaces.json"))
+    monkeypatch.setattr(srv, "models",
+                        ModelInventory(tmp_path / "models.json"))
 
     # Gerçek llama-server/Ollama portlarına bağlanma — testler izole olsun
     class _Dead:
@@ -47,8 +51,8 @@ def client(tmp_path, monkeypatch):
         def stop(self):
             return {"ok": True, "stopped": False}
 
-    srv.llm = _Dead()
-    srv.ollama = _Dead()
+    monkeypatch.setattr(srv, "llm", _Dead())
+    monkeypatch.setattr(srv, "ollama", _Dead())
     return TestClient(app)
 
 
