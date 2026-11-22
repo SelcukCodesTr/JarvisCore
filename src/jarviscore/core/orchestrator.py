@@ -741,6 +741,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
     raw = ""
     fake_retry = False
     tool_names: list[str] = []
+    tool_outputs: list[dict[str, str]] = []
     while True:
         if on_event:
             on_event({"type": "llm", "round": rounds + 1,
@@ -761,21 +762,26 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "bilgi sorusuna metinle cevap ver."})
                 continue
             return {"reply": raw, "tool_calls": rounds, "final": True,
-                    "tools": tool_names}
+                    "tools": tool_names, "tool_outputs": tool_outputs}
         if rounds >= max_rounds:
             # limit doldu: son çağrıyı yine de çalıştırıp özetle
             name = str(tc.get("tool") or "")
             if name and name not in tool_names:
                 tool_names.append(name)
             out = dispatch(tc)
+            tool_outputs.append({"tool": str(tc.get("tool") or ""),
+                                 "text": str(out)[:800]})
             pre = raw.split("```tool")[0].strip()
             return {"reply": (pre + "\n\n" if pre else "") + out,
                     "tool_calls": rounds + 1, "final": False,
-                    "limit_reached": True, "tools": tool_names}
+                    "limit_reached": True, "tools": tool_names,
+                    "tool_outputs": tool_outputs}
         name = str(tc.get("tool") or "")
         if name and name not in tool_names:
             tool_names.append(name)
         out = dispatch(tc)
+        tool_outputs.append({"tool": str(tc.get("tool") or ""),
+                             "text": str(out)[:800]})
         rounds += 1
         if on_event:
             on_event({"type": "tool_done", "tool": tc.get("tool"),
@@ -850,8 +856,66 @@ def _effected(tools: list[str]) -> bool:
     return any(any(h in t for h in _EFFECT_TOOL_HINTS) for t in tools)
 
 
+# Sayısal/ölçüm iddiaları: "42 satır", "3 dosya", "12 test geçti" gibi.
+# Yalnızca iş-ürünü birimleri sayılır — "%90", "5 dk" gibi genel
+# ifadeler yanlış pozitif üretmesin diye dışarıda bırakılır.
+_NUM_CLAIM_RE = re.compile(
+    r"(\d[\d.,]*)\s*(satir|dosya|test|karakter|kelime|kayit|adim|tane)"
+    r"\b", re.IGNORECASE)
+
+
+def _num_variants(s: str) -> set[str]:
+    """'1.234' → {'1.234','1234'} gibi biçim toleranslı sayı kümesi."""
+    s = s.strip().rstrip(".,;")
+    out = {s}
+    stripped = re.sub(r"[.,\s]", "", s)
+    if stripped != s:
+        out.add(stripped)
+    return {v for v in out if v}
+
+
+def _numeric_claim_warnings(reply: str,
+                            tool_outputs: list[dict] | None) -> list[str]:
+    """'N satır/dosya/test…' iddialarını araç çıktı metinleriyle karşılar.
+
+    Araç çıktısı yoksa sayı doğrulanamaz → yine de not düşülür
+    (belirsizlik disiplini). Çıktı varken sayı hiç geçmiyorsa
+    'doğrulanamadı' uyarısı üretilir; 'yanlış' denmez, sadece
+    kanıt bulunamadığı söylenir.
+    """
+    folded = _fold(reply)
+    claims = _NUM_CLAIM_RE.findall(folded)
+    if not claims:
+        return []
+    # Aynı sayının birden çok birimle tekrarını tekilleştir
+    seen: set[tuple[str, str]] = set()
+    uniq: list[tuple[str, str]] = []
+    for num, unit in claims:
+        key = (re.sub(r"[.,\s]", "", num), unit)
+        if key not in seen:
+            seen.add(key)
+            uniq.append((num, unit))
+    hay = " ".join(str(o.get("text", "")) for o in (tool_outputs or []))
+    hay_fold = _fold(hay)
+    bad: list[str] = []
+    for num, unit in uniq[:4]:
+        ok = False
+        for v in _num_variants(num):
+            if re.search(r"(?<!\d)" + re.escape(v) + r"(?!\d)",
+                         hay_fold):
+                ok = True
+                break
+        if not ok:
+            bad.append(f"{num} {unit}")
+    if not bad:
+        return []
+    return ["sayısal iddia(lar) bu turun araç çıktılarında "
+            f"doğrulanamadı: {', '.join(bad[:3])}"]
+
+
 def verify_claims(reply: str, tools: list[str] | None,
-                  base_dir: str | None = None) -> list[str]:
+                  base_dir: str | None = None,
+                  tool_outputs: list[dict] | None = None) -> list[str]:
     """Yanıttaki işlem iddialarını gerçek araç çağrılarıyla karşılaştırır.
 
     Dönen uyarılar kullanıcıya gösterilebilir kısa Türkçe notlardır.
@@ -873,6 +937,7 @@ def verify_claims(reply: str, tools: list[str] | None,
                     break
             except OSError:
                 continue
+    warns += _numeric_claim_warnings(reply, tool_outputs)
     return warns
 
 

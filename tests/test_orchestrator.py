@@ -234,3 +234,47 @@ class TestDevamNote:
         from jarviscore.core.orchestrator import verify_claims
         w = verify_claims("Komut `{get_weather}` çalıştırdım.", [])
         assert not any("diskte yok" in x for x in w)
+
+    def test_numeric_claim_found_in_output(self):
+        from jarviscore.core.orchestrator import verify_claims
+        outs = [{"tool": "read_file",
+                 "text": "toplam 42 satır, 3 fonksiyon"}]
+        w = verify_claims("Dosyada 42 satır var.", ["read_file"],
+                          tool_outputs=outs)
+        assert not any("doğrulanamadı" in x for x in w)
+
+    def test_numeric_claim_missing_warns(self):
+        from jarviscore.core.orchestrator import verify_claims
+        outs = [{"tool": "list_dir", "text": "3 öğe listelendi"}]
+        w = verify_claims("Testler geçti: 57 test.", ["run_command"],
+                          tool_outputs=outs)
+        assert any("57 test" in x and "doğrulanamadı" in x for x in w)
+
+    def test_numeric_claim_no_tools_warns(self):
+        from jarviscore.core.orchestrator import verify_claims
+        w = verify_claims("Proje 128 dosya içeriyor.", [])
+        assert any("128 dosya" in x for x in w)
+
+    def test_numeric_boundary_no_false_match(self):
+        from jarviscore.core.orchestrator import verify_claims
+        outs = [{"tool": "read_file", "text": "420 satır bulundu"}]
+        w = verify_claims("Dosya 42 satır.", ["read_file"],
+                          tool_outputs=outs)
+        assert any("42 satir" in x or "42 satır" in x for x in w)
+
+    def test_numeric_no_unit_no_warn(self):
+        from jarviscore.core.orchestrator import verify_claims
+        w = verify_claims("Python 3.13 çıktı, %20 daha hızlı.", [])
+        assert not any("doğrulanamadı" in x for x in w)
+
+    def test_run_agent_collects_tool_outputs(self):
+        from jarviscore.core.orchestrator import run_agent
+        calls = iter([
+            '```tool\n{"tool":"read_file","path":"x.txt"}\n```',
+            "Tamam, dosya 7 satır.",
+        ])
+        res = run_agent([{"role": "user", "content": "oku"}],
+                        lambda m: next(calls),
+                        lambda tc: "dosya içeriği: 7 satır")
+        assert res["tool_outputs"] == [
+            {"tool": "read_file", "text": "dosya içeriği: 7 satır"}]

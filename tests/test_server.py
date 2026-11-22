@@ -189,8 +189,12 @@ class TestProactive:
         assert isinstance(j["lines"], list)
         assert j["count"] == len(j["lines"])
 
-    def test_unfinished_checkpoints_empty(self, client):
+    def test_unfinished_checkpoints_empty(self, client, monkeypatch):
         from jarviscore.server import app as srv
+        # Canlı arşivde kullanıcı checkpoint'i olabilir — testi
+        # deterministik tutmak için arşivi boşalt.
+        monkeypatch.setattr(srv.conversations, "all_raw",
+                            lambda: [])
         assert srv._unfinished_checkpoints(4) == []
 
 class TestResearchQuery:
