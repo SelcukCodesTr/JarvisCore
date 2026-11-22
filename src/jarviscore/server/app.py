@@ -4511,9 +4511,24 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
         _meta = {"sources": srcs} if srcs else {}
         if res.get("checkpoint_task"):
             _meta["checkpoint"] = res["checkpoint_task"]
-        conversations.append(
-            conv_id, "assistant", (res.get("reply") or "")[:2000],
-            meta=_meta or None)
+        reply = (res.get("reply") or "")[:2000]
+        # Tekrar koruması: model aynı yanıtı (özellikle aynı uicard'ı)
+        # üst üste üretirse arşive not düşülür — kullanıcıya canlı
+        # yanıtta bir şey eklenmez, sadece geçmiş işaretlenir.
+        try:
+            conv = conversations.get(conv_id) or {}
+            msgs = conv.get("messages") or []
+            last_a = next((m.get("content", "") for m in
+                           reversed(msgs)
+                           if m.get("role") == "assistant"), "")
+            if reply.strip() and reply.strip() == last_a.strip():
+                reply += ("\n\n⚠ _Not: Bu yanıt bir öncekiyle aynı — "
+                          "model tekrar etti._")
+                _meta["repeated"] = True
+        except Exception:
+            pass
+        conversations.append(conv_id, "assistant", reply,
+                              meta=_meta or None)
         if body.project_id:
             memory.remember(
                 body.project_id, "note",

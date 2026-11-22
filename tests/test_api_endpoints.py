@@ -765,3 +765,31 @@ class TestWatchCodeScan:
         entries = srv.journal.tail(20)
         assert any("Watch taram" in e.get("summary", "")
                    for e in entries)
+
+class TestReplyRepeatGuard:
+    def test_identical_reply_flagged(self, client):
+        import jarviscore.server.app as srv
+        from jarviscore.server.app import ChatIn
+        body = ChatIn(message="merhaba", conversation_id=None)
+        res1 = {"reply": "Ayni yanit", "conversation_id": None}
+        srv._persist_chat(body, res1)
+        cid = res1["conversation_id"]
+        res2 = {"reply": "Ayni yanit", "conversation_id": cid}
+        srv._persist_chat(body, res2)
+        msgs = srv.conversations.get(cid)["messages"]
+        last = msgs[-1]
+        assert "⚠" in last["content"]
+        assert last.get("meta", {}).get("repeated") is True
+
+    def test_different_reply_not_flagged(self, client):
+        import jarviscore.server.app as srv
+        from jarviscore.server.app import ChatIn
+        body = ChatIn(message="merhaba", conversation_id=None)
+        res1 = {"reply": "Birinci", "conversation_id": None}
+        srv._persist_chat(body, res1)
+        cid = res1["conversation_id"]
+        res2 = {"reply": "Farkli yanit", "conversation_id": cid}
+        srv._persist_chat(body, res2)
+        last = srv.conversations.get(cid)["messages"][-1]
+        assert "⚠" not in last["content"]
+        assert "repeated" not in (last.get("meta") or {})
