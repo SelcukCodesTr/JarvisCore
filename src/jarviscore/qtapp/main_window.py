@@ -14,7 +14,7 @@ from pathlib import Path
 import json
 import urllib.request
 
-from PySide6.QtCore import (QObject, QSettings, QTimer, Qt, QUrl,
+from PySide6.QtCore import (QObject, QSettings, QTimer, Qt,
                             Signal)
 from PySide6.QtGui import (QAction, QIcon, QKeySequence, QPainter,
                            QColor, QPen, QPixmap)
@@ -50,6 +50,26 @@ class _NetBus(QObject):
 _NET = _NetBus()
 
 
+def _letter_icon(sym: str, color: str) -> QIcon:
+    """Nav için küçük renkli simge — emoji glyph'i QIcon'a çevrilemez,
+    onun yerine renkli kare + sembol metni çizilir."""
+    pm = QPixmap(22, 22)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QColor(color))
+    p.setPen(Qt.NoPen)
+    p.drawRoundedRect(1, 1, 20, 20, 6, 6)
+    p.setPen(QColor("white"))
+    f = p.font()
+    f.setPixelSize(12)
+    f.setBold(True)
+    p.setFont(f)
+    p.drawText(pm.rect(), Qt.AlignCenter, sym)
+    p.end()
+    return QIcon(pm)
+
+
 class MainWindow(QMainWindow):
     _quick_reply = Signal(str)
 
@@ -66,17 +86,33 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
+        # sol kolon: başlık + nav rayı (tek QStackedWidget yüzeyi —
+        # webview artık nav'da yok; tam arayüz gerektiğinde menüden)
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(0)
+        hdr = QLabel("  ◈ JARVIS")
+        hdr.setStyleSheet(
+            f"font-size: 17px; font-weight: 800; color: #7c6cff;"
+            f" padding: 14px 10px 10px;")
+        ll.addWidget(hdr)
         self.nav = QListWidget()
         self.nav.setObjectName("nav")
-        self.nav.setFixedWidth(180)
-        lay.addWidget(self.nav)
+        self.nav.setFrameShape(QListWidget.NoFrame)
+        ll.addWidget(self.nav, 1)
+        ver = QLabel("  core 0.1 · local")
+        ver.setObjectName("dim")
+        ver.setStyleSheet("padding: 8px 10px; font-size: 10px;")
+        ll.addWidget(ver)
+        lay.addWidget(left)
 
         self.stack = QStackedWidget()
         lay.addWidget(self.stack, 1)
         self.setCentralWidget(central)
 
-        # sayfalar — native önce; Web sayfası lazy (QtWebEngine ağır,
-        # yalnızca sekmeye ilk geçişte oluşturulur)
+        # sayfalar — tamamı native; ağır webview nav'dan kaldırıldı
+        # (modül duruyor, menu→"Tam arayüz" ile açılabilir)
         self.pages = {
             "Sohbet": ChatPage(),
             "Durum": StatusPage(),
@@ -86,18 +122,21 @@ class MainWindow(QMainWindow):
             "Günlük": JournalPage(),
             "Modeller": ModelsPage(),
         }
-        for name, page in self.pages.items():
+        icons = {"Sohbet": ("S", "#7c6cff"), "Durum": ("D", "#4ec9a0"),
+                 "Projeler": ("P", "#56b6c2"), "Hatırlatmalar": ("H", "#e6b450"),
+                 "Yetenekler": ("Y", "#c678dd"), "Günlük": ("G", "#8b91a7"),
+                 "Modeller": ("M", "#e06c75")}
+        self._nav_index = {}
+        for i, (name, page) in enumerate(self.pages.items()):
             self.stack.addWidget(page)
-            QListWidgetItem(name, self.nav)
-        self._web_index = len(self.pages)
-        QListWidgetItem("Web", self.nav)
-        # Web için şimdilik boş bir tutucu — sayfa ilk geçişte kurulur
-        self._web_placeholder = QWidget()
-        self.stack.addWidget(self._web_placeholder)
-        self._web_page = None
+            sym, color = icons.get(name, ("•", "#8b91a7"))
+            it = QListWidgetItem(name)
+            it.setIcon(_letter_icon(sym, color))
+            self.nav.addItem(it)
+            self._nav_index[name] = i
         self.nav.setCurrentRow(0)
-        self.nav.currentRowChanged.connect(self._on_nav)
-        # web sayfasındaki view lazy property — ilk erişimde kurulur
+        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
+        self._web_page = None
         self._web_view_ref = None
 
         # Araç çubuğu — sık kullanılan eylemler
@@ -106,10 +145,11 @@ class MainWindow(QMainWindow):
         self.addToolBar(tb)
         act_reload = QAction("Yenile", self)
         act_reload.setShortcut(QKeySequence("Ctrl+R"))
-        act_reload.triggered.connect(self._web_reload)
+        act_reload.triggered.connect(self._refresh_current)
         tb.addAction(act_reload)
-        act_home = QAction("Ana sayfa", self)
-        act_home.triggered.connect(lambda: self.view.load(QUrl(URL)))
+        act_home = QAction("Sohbete dön", self)
+        act_home.triggered.connect(
+            lambda: self.nav.setCurrentRow(self._nav_index["Sohbet"]))
         tb.addAction(act_home)
 
         # Menü — Dosya / Görünüm / Yardım
@@ -121,10 +161,9 @@ class MainWindow(QMainWindow):
         m_file.addAction(a_quit)
 
         m_view = mb.addMenu("&Görünüm")
-        a_dev = QAction("Geliştirici araçları", self)
-        a_dev.setShortcut(QKeySequence("F12"))
-        a_dev.triggered.connect(self._toggle_devtools)
-        m_view.addAction(a_dev)
+        a_web = QAction("Tam web arayüzü (eski)", self)
+        a_web.triggered.connect(self._open_legacy_web)
+        m_view.addAction(a_web)
 
         m_help = mb.addMenu("&Yardım")
         a_help = QAction("JarvisCore hakkında", self)
@@ -146,44 +185,29 @@ class MainWindow(QMainWindow):
         self._build_tray()
         self._restore_geometry()
 
-    # -- lazy web sayfası --------------------------------------------------
+    # -- sayfa yenileme / eski web arayüzü ---------------------------------
 
-    @property
-    def view(self):
-        """QWebEngineView — ilk erişimde WebPage oluşturulur."""
-        self._ensure_web()
-        return self._web_view_ref
+    def _refresh_current(self) -> None:
+        """Ctrl+R — aktif native sayfayı tazeler."""
+        w = self.stack.currentWidget()
+        fn = getattr(w, "refresh", None)
+        if callable(fn):
+            fn()
+            self.statusBar().showMessage("Yenilendi")
+        else:
+            self.statusBar().showMessage("Bu sayfa yenilenemez")
 
-    def _web_reload(self) -> None:
-        """Ctrl+R — Web sekmesine geç + yenile (lazy sayfayı kurar)."""
-        self._ensure_web()
-        self.nav.setCurrentRow(self._web_index)
-        self.view.reload()
-
-    def _on_nav(self, row: int) -> None:
-        if row == self._web_index:
-            self._ensure_web()
-        self.stack.setCurrentIndex(row)
-
-    def _ensure_web(self) -> None:
-        if self._web_page is not None:
-            return
-        # QtWebEngine import'u ağır — yalnızca gerçekten gerektiğinde
+    def _open_legacy_web(self) -> None:
+        """Eski tam web arayüzünü ayrı pencerede açar (geçiş dönemi)."""
+        from PySide6.QtWidgets import QDialog
         from jarviscore.qtapp.pages.web_page import WebPage
-        page = WebPage(self)
-        self._web_page = page
-        self._web_view_ref = page.view
-        # placeholder'ı gerçek sayfayla değiştir
-        idx = self.stack.indexOf(self._web_placeholder)
-        self.stack.removeWidget(self._web_placeholder)
-        self._web_placeholder.deleteLater()
-        self.stack.insertWidget(idx, page)
-        self.stack.setCurrentIndex(idx)
-        # yükleme durumu bağlantıları (bir kez)
-        v = page.view
-        v.loadStarted.connect(
-            lambda: self.statusBar().showMessage("Yükleniyor…"))
-        v.loadFinished.connect(self._on_loaded)
+        dlg = QDialog(self)
+        dlg.setWindowTitle("JarvisCore — Web arayüzü")
+        dlg.resize(1200, 800)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(WebPage(dlg))
+        dlg.exec()
 
     # -- tepsi / pencere durumu -------------------------------------------
 
@@ -425,7 +449,11 @@ class MainWindow(QMainWindow):
             self._apply_telemetry(tel)
 
     def _apply_pending(self, n: int) -> None:
-        """Tepsi menüsü + tooltip'e bekleyen onay sayısını yansıtır."""
+        """Tepsi + nav 'Durum' satırına onay sayacını yansıtır."""
+        idx = self._nav_index.get("Durum")
+        if idx is not None:
+            it = self.nav.item(idx)
+            it.setText(f"Durum  ({n})" if n else "Durum")
         if getattr(self, "_a_pending", None) is not None:
             self._a_pending.setText(
                 f"Onay Bekleyenler ({n})" if n else "Onay Bekleyenler")
@@ -478,19 +506,6 @@ class MainWindow(QMainWindow):
     def _refresh_telemetry(self) -> None:
         """Geriye dönük uyumluluk — artık _refresh_status üzerinden."""
         self._refresh_status()
-
-    def _toggle_devtools(self) -> None:
-        from PySide6.QtWebEngineCore import QWebEnginePage
-        try:
-            self.view.page().triggerAction(
-                QWebEnginePage.WebAction.OpenDevTools)
-        except Exception:
-            self.statusBar().showMessage(
-                "Geliştirici araçları kullanılamıyor")
-
-    def _on_loaded(self, ok: bool) -> None:
-        self.statusBar().showMessage(
-            "Hazır — " + ("bağlantı OK" if ok else "bağlantı hatası"))
 
     def _about(self) -> None:
         from PySide6.QtWidgets import QMessageBox

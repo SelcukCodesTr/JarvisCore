@@ -22,6 +22,23 @@ def _card(title: str) -> tuple[QFrame, QVBoxLayout]:
     return f, v
 
 
+def _backup_label(settings_data) -> str:
+    """/api/settings → system.backup_interval_days → etiket."""
+    try:
+        if isinstance(settings_data, dict):
+            days = ((settings_data.get("settings") or settings_data)
+                    .get("system", {}) or {}).get("backup_interval_days")
+            if days is None:  # düz yapı ihtimali
+                days = (settings_data.get("system") or {}).get(
+                    "backup_interval_days")
+            if days:
+                return f"açık ({days}g)"
+            return "kapalı"
+    except Exception:
+        pass
+    return "—"
+
+
 class StatusPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -52,6 +69,24 @@ class StatusPage(QWidget):
             self.cards[key] = lbl
             top.addWidget(f)
         root.addLayout(top)
+
+        # ikinci sıra: otonomi envanteri
+        top2 = QHBoxLayout()
+        top2.setSpacing(12)
+        self.cards2 = {}
+        for key, title in (("reminders", "Hatırlatmalar"),
+                           ("watches", "İzlenen klasör"),
+                           ("backup", "Otomatik yedek"),
+                           ("pending", "Onay bekleyen"),
+                           ("packs", "Skill paketi"),
+                           ("proactive", "Proaktif öğe")):
+            f, v = _card(title)
+            lbl = QLabel("—")
+            lbl.setObjectName("dim")
+            v.addWidget(lbl)
+            self.cards2[key] = lbl
+            top2.addWidget(f)
+        root.addLayout(top2)
 
         # orta: onaylar + proaktif
         mid = QHBoxLayout()
@@ -89,6 +124,19 @@ class StatusPage(QWidget):
             tel = api.get("/api/telemetry")
         except Exception:
             return
+        # otonomi envanteri — hata alırsa "—" kalır
+        extra = {}
+        for key, path in (("reminders", "/api/reminders"),
+                          ("watches", "/api/watch"),
+                          ("backup", "/api/backups"),
+                          ("pending", "/api/pending"),
+                          ("packs", "/api/skillpacks"),
+                          ("proactive", "/api/proactive"),
+                          ("settings", "/api/settings")):
+            try:
+                extra[key] = api.get(path)
+            except Exception:
+                extra[key] = None
         def fmt_mb(mb):
             try:
                 return f"{int(mb):,} MB".replace(",", ".")
@@ -112,10 +160,36 @@ class StatusPage(QWidget):
         g = tel.get("gpu") or {}
         vals["gpu"] = (f"{g.get('gpu_util_pct')}% · {g.get('gpu_temp_c')}°C"
                        if g.get("gpu_temp_c") is not None else "—")
+        # otonomi envanteri değerleri
+        def _cnt(d, *keys):
+            if d is None:
+                return "—"
+            if isinstance(d, list):
+                return str(len(d))
+            for k in keys:
+                v = d.get(k)
+                if isinstance(v, list):
+                    return str(len(v))
+            return "—"
+        vals2 = {
+            "reminders": _cnt(extra.get("reminders"), "reminders"),
+            "watches": _cnt(extra.get("watches"), "watches"),
+            "backup": _backup_label(extra.get("settings")),
+            "pending": _cnt(extra.get("pending"), "pending")
+                       if extra.get("pending") is not None else "0",
+            "packs": _cnt(extra.get("packs"), "packs", "items"),
+            "proactive": _cnt(extra.get("proactive"), "items", "cards"),
+        }
         for k, v in vals.items():
             lbl = self.cards[k]
             # GUI thread'e güvenli geçiş
             from PySide6.QtCore import QMetaObject, Qt as _Qt, Q_ARG, Q_RETURN_ARG
+            QMetaObject.invokeMethod(
+                lbl, "setText", _Qt.QueuedConnection,
+                Q_ARG("QString", str(v)))
+        for k, v in vals2.items():
+            lbl = self.cards2[k]
+            from PySide6.QtCore import QMetaObject, Qt as _Qt, Q_ARG
             QMetaObject.invokeMethod(
                 lbl, "setText", _Qt.QueuedConnection,
                 Q_ARG("QString", str(v)))

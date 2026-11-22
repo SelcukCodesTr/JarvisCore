@@ -7,6 +7,7 @@ thread'de; model yanıtı /api/chat üzerinden (stream sonraki faz).
 from __future__ import annotations
 
 import html
+import json
 import re
 import threading
 
@@ -59,6 +60,7 @@ class _Bus(QObject):
     """Worker thread → GUI thread köprüsü (queued connection)."""
     done = QSignal(int, object)      # (call_id, result)
     failed = QSignal(int, str)       # (call_id, hata)
+    delta = QSignal(int, str)        # (call_id, streaming parça)
 
 
 _BUS = _Bus()
@@ -86,6 +88,50 @@ class ChatWorker(threading.Thread):
             _BUS.failed.emit(self.cid, str(e))
 
 
+class StreamWorker(threading.Thread):
+    """POST /api/chat/stream — SSE `data:` satırlarını okur.
+
+    Her {"delta": "..."} → _BUS.delta; {"done":..., "payload":{...}}
+    → _BUS.done. Bağlantı koparsa failed."""
+
+    def __init__(self, path: str, payload: dict, cid: int):
+        super().__init__(daemon=True)
+        self._path, self._payload, self.cid = path, payload, cid
+
+    def run(self):
+        import http.client
+        try:
+            body = json.dumps(self._payload).encode("utf-8")
+            conn = http.client.HTTPConnection("127.0.0.1", 8765,
+                                              timeout=600)
+            conn.request("POST", self._path, body=body,
+                         headers={"Content-Type": "application/json"})
+            r = conn.getresponse()
+            buf = b""
+            while True:
+                chunk = r.read1(4096) if hasattr(r, "read1") else r.read(4096)
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    line = line.strip()
+                    if not line.startswith(b"data:"):
+                        continue
+                    try:
+                        obj = json.loads(line[5:].strip())
+                    except Exception:
+                        continue
+                    if "delta" in obj:
+                        _BUS.delta.emit(self.cid, obj["delta"])
+                    elif obj.get("done"):
+                        _BUS.done.emit(self.cid, obj.get("payload") or {})
+                        return
+            _BUS.failed.emit(self.cid, "akış beklenmedik şekilde bitti")
+        except Exception as e:  # noqa: BLE001
+            _BUS.failed.emit(self.cid, str(e))
+
+
 class ChatPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -94,8 +140,14 @@ class ChatPage(QWidget):
         self._handlers = {}   # call_id -> (on_done, on_fail)
         _BUS.done.connect(self._dispatch_done)
         _BUS.failed.connect(self._dispatch_fail)
+        _BUS.delta.connect(self._dispatch_delta)
         self._build()
         self.refresh_convs()
+
+    def _dispatch_delta(self, cid: int, text: str):
+        h = self._handlers.get(cid)
+        if h and h[2]:
+            h[2](text)
 
     def _dispatch_done(self, cid: int, result):
         h = self._handlers.pop(cid, None)
@@ -107,10 +159,16 @@ class ChatPage(QWidget):
         if h and h[1]:
             h[1](err)
 
-    def _spawn(self, fn, on_done=None, on_fail=None, *a, **kw):
+    def _spawn(self, fn, on_done=None, on_fail=None, on_delta=None,
+               *a, **kw):
         cid = _new_id()
-        self._handlers[cid] = (on_done, on_fail)
+        self._handlers[cid] = (on_done, on_fail, on_delta)
         ChatWorker(fn, *a, cid=cid, **kw).start()
+
+    def _stream(self, payload: dict, on_done, on_fail, on_delta):
+        cid = _new_id()
+        self._handlers[cid] = (on_done, on_fail, on_delta)
+        StreamWorker("/api/chat/stream", payload, cid).start()
 
     # -- kurulum ---------------------------------------------------------
     def _build(self):
@@ -281,29 +339,49 @@ class ChatPage(QWidget):
         if placeholder:
             self.view.setHtml(f"<style>{CHAT_CSS}</style>")
         self._append_html(_render_msg("user", text))
+        # asistan baloncuğunu aç — deltalar içine akar, done'da
+        # tüm geçmiş temiz render ile yenilenir
+        self._append_html('<div class="msg assistant">')
         payload = {"message": text}
         if self.conv_id:
             payload["conversation_id"] = self.conv_id
-        self._spawn(lambda: api.post("/api/chat", payload, timeout=600),
-                    on_done=self._on_reply, on_fail=self._on_fail)
+        self._stream_open = True
+        self._stream(payload, on_done=self._on_reply,
+                     on_fail=self._on_fail, on_delta=self._on_delta)
+
+    def _on_delta(self, text: str):
+        """SSE parçası —Escape + <br>; final render done'da yapılır."""
+        frag = html.escape(text).replace("\n", "<br>")
+        self._append_html(frag)
+        self._scroll_bottom()
 
     def _on_reply(self, data):
         self._busy = False
+        self._stream_open = False
         self.send_btn.setEnabled(True)
         reply = data.get("reply", "(boş yanıt)")
         backend = data.get("backend", "model")
-        elapsed = data.get("elapsed_s") or data.get("elapsed") or ""
+        ems = data.get("elapsed_ms")
+        elapsed = (data.get("elapsed_s") or data.get("elapsed")
+                   or (f"{ems / 1000:.0f}" if ems else ""))
         meta = f"{backend}" + (f" · {elapsed}s" if elapsed else "")
-        self._append_html(_render_msg("assistant", reply, meta))
+        # streaming metni yerine temiz render — geçmişi sunucudan tazele
         cid = data.get("conversation_id")
-        if cid and cid != self.conv_id:
+        if cid:
             self.conv_id = cid
+            self._load_messages(cid)
+        else:
+            self._append_html(_render_msg("assistant", reply, meta))
+        if cid and cid != getattr(self, "_last_conv", None):
+            self._last_conv = cid
             self.refresh_convs()
         self._set_status("hazır")
 
     def _on_fail(self, err):
         self._busy = False
+        self._stream_open = False
         self.send_btn.setEnabled(True)
+        self._append_html("</div>")  # açık baloncuğu kapat
         self._append_html(_render_msg(
             "assistant", f"⚠ İstek başarısız: {err}"))
         self._set_status("hata")
