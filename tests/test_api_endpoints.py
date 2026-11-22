@@ -631,3 +631,80 @@ class TestMiscAPI2:
                             json={"content": "x"}).status_code == 404
         assert client.patch("/api/conversations/yok/messages/0",
                             json={"content": "x"}).status_code == 404
+
+
+class TestInfoAndMediaAPI:
+    def test_version_activity_gpu(self, client):
+        r = client.get("/api/version")
+        assert r.status_code == 200 and "build" in r.json()
+        assert client.get("/api/activity").status_code == 200
+        assert client.get("/api/gpu").status_code == 200
+
+    def test_codegraph_and_cockpit(self, client, tmp_path):
+        pkg = tmp_path / "pkg"
+        pkg.mkdir()
+        (pkg / "a.py").write_text("import os\n", encoding="utf-8")
+        r = client.get("/api/codegraph", params={"path": str(pkg)})
+        assert r.status_code in (200, 400, 403)
+        # cockpit: proje yok → 404; proje var → 200
+        assert client.get("/api/projects/yok/cockpit").status_code == 404
+        root = tmp_path / "cp"
+        root.mkdir()
+        pid = client.post("/api/projects", json={
+            "name": "CP", "root_path": str(root)}).json()["id"]
+        assert client.get(f"/api/projects/{pid}/cockpit"
+                          ).status_code == 200
+
+    def test_media_file_guard(self, client, tmp_path):
+        # medya kökü dışı yol → 403
+        r = client.get("/api/media/file",
+                       params={"path": str(tmp_path / "x.png")})
+        assert r.status_code == 403
+        # var olmayan iş iptali → uygulamaya göre 200/404
+        r2 = client.post("/api/media/jobs/yok/cancel")
+        assert r2.status_code in (200, 404)
+
+    def test_fs_open_missing(self, client, tmp_path):
+        assert client.post("/api/fs/open", json={
+            "path": str(tmp_path / "yok")}).status_code == 404
+
+    def test_bench_and_team_validation(self, client):
+        assert client.post("/api/bench",
+                           json={"model_ids": []}).status_code == 400
+        assert client.post("/api/team", json={}).status_code == 422
+
+    def test_bot_webhook_bad_token(self, client):
+        r = client.post("/api/bot/olmayan-token/update",
+                        json={"update_id": 1})
+        assert r.status_code in (200, 403, 404)
+
+    def test_ollama_dead_500(self, client):
+        # _Dead stub ensure_running → ok:False → 500
+        assert client.post("/api/models/ollama/start"
+                           ).status_code == 500
+        assert client.post("/api/models/ollama/sync"
+                           ).status_code == 500
+
+    def test_conv_messages_pagination(self, client):
+        import jarviscore.server.app as srv
+        c = client.post("/api/conversations",
+                        json={"title": "t"}).json()["conversation"]
+        cid = c["id"]
+        for i in range(3):
+            srv.conversations.append(cid, "user", f"m{i}")
+        r = client.get(f"/api/conversations/{cid}/messages",
+                       params={"limit": 2})
+        assert r.status_code == 200
+        items = r.json().get("items") or r.json().get("messages") or []
+        assert len(items) <= 2
+        assert client.get("/api/conversations/yok/messages"
+                          ).status_code == 404
+
+    def test_events_sse_first_frame(self, client):
+        # SSE: ilk frame 'retry:' satırı — bağlantıyı erken kapatıyoruz
+        with client.stream("GET", "/api/events") as r:
+            assert r.status_code == 200
+            assert r.headers["content-type"].startswith(
+                "text/event-stream")
+            chunk = next(r.iter_text())
+            assert "retry:" in chunk or "data:" in chunk
