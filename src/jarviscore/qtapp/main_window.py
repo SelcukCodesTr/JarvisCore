@@ -61,21 +61,27 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.stack, 1)
         self.setCentralWidget(central)
 
-        # sayfalar — native önce, web sonda (tam arayüz yedeği)
+        # sayfalar — native önce; Web sayfası lazy (QtWebEngine ağır,
+        # yalnızca sekmeye ilk geçişte oluşturulur)
         self.pages = {
             "Sohbet": ChatPage(),
             "Durum": StatusPage(),
             "Günlük": JournalPage(),
             "Modeller": ModelsPage(),
-            "Web": WebPage(),
         }
         for name, page in self.pages.items():
             self.stack.addWidget(page)
             QListWidgetItem(name, self.nav)
+        self._web_index = len(self.pages)
+        QListWidgetItem("Web", self.nav)
+        # Web için şimdilik boş bir tutucu — sayfa ilk geçişte kurulur
+        self._web_placeholder = QWidget()
+        self.stack.addWidget(self._web_placeholder)
+        self._web_page = None
         self.nav.setCurrentRow(0)
-        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
-        # web sayfasındaki view'i araç eylemleri için sakla
-        self.view = self.pages["Web"].view
+        self.nav.currentRowChanged.connect(self._on_nav)
+        # web sayfasındaki view lazy property — ilk erişimde kurulur
+        self._web_view_ref = None
 
         # Araç çubuğu — sık kullanılan eylemler
         tb = QToolBar("Gezinme")
@@ -83,7 +89,7 @@ class MainWindow(QMainWindow):
         self.addToolBar(tb)
         act_reload = QAction("Yenile", self)
         act_reload.setShortcut(QKeySequence("Ctrl+R"))
-        act_reload.triggered.connect(self.view.reload)
+        act_reload.triggered.connect(self._web_reload)
         tb.addAction(act_reload)
         act_home = QAction("Ana sayfa", self)
         act_home.triggered.connect(lambda: self.view.load(QUrl(URL)))
@@ -108,11 +114,8 @@ class MainWindow(QMainWindow):
         a_help.triggered.connect(self._about)
         m_help.addAction(a_help)
 
-        # Durum çubuğu — sayfa yükleme durumu
-        self.statusBar().showMessage("JarvisCore başlatılıyor…")
-        self.view.loadStarted.connect(
-            lambda: self.statusBar().showMessage("Yükleniyor…"))
-        self.view.loadFinished.connect(self._on_loaded)
+        # Durum çubuğu — sayfa yükleme durumu (web lazy; bağlantılar
+        # _ensure_web içinde kurulur)
 
         # Native sistem paneli — /api/status'u 5sn'de bir yoklar
         self._build_status_dock()
@@ -124,6 +127,43 @@ class MainWindow(QMainWindow):
         # Sistem tepsisi + pencere durum kalıcılığı
         self._build_tray()
         self._restore_geometry()
+
+    # -- lazy web sayfası --------------------------------------------------
+
+    @property
+    def view(self):
+        """QWebEngineView — ilk erişimde WebPage oluşturulur."""
+        self._ensure_web()
+        return self._web_view_ref
+
+    def _web_reload(self) -> None:
+        """Ctrl+R — Web sekmesine geç + yenile (lazy sayfayı kurar)."""
+        self._ensure_web()
+        self.nav.setCurrentRow(self._web_index)
+        self.view.reload()
+
+    def _on_nav(self, row: int) -> None:
+        if row == self._web_index:
+            self._ensure_web()
+        self.stack.setCurrentIndex(row)
+
+    def _ensure_web(self) -> None:
+        if self._web_page is not None:
+            return
+        page = WebPage(self)
+        self._web_page = page
+        self._web_view_ref = page.view
+        # placeholder'ı gerçek sayfayla değiştir
+        idx = self.stack.indexOf(self._web_placeholder)
+        self.stack.removeWidget(self._web_placeholder)
+        self._web_placeholder.deleteLater()
+        self.stack.insertWidget(idx, page)
+        self.stack.setCurrentIndex(idx)
+        # yükleme durumu bağlantıları (bir kez)
+        v = page.view
+        v.loadStarted.connect(
+            lambda: self.statusBar().showMessage("Yükleniyor…"))
+        v.loadFinished.connect(self._on_loaded)
 
     # -- tepsi / pencere durumu -------------------------------------------
 
