@@ -814,13 +814,44 @@ _CREATE_CLAIM_RE = re.compile(
     r"(dum|dim|din|dun|tim|tin|tum|mis)\b", re.IGNORECASE)
 
 _ABS_PATH_RE = re.compile(r"[A-Za-z]:[\\/][^\s`'\"<>()\[\]]+")
+# Backtick içindeki göreli yollar: `src/app.py`, `proje\\dosya.txt`
+_BACKTICK_RE = re.compile(r"`([^`\n]{4,140})`")
+_PATHISH_RE = re.compile(
+    r"[\\/]|\.(py|txt|md|json|js|ts|html|css|bat|yml|yaml|toml|ini|"
+    r"cfg|log|csv|xml|png|jpg|mp4|zip|db|sqlite)$", re.IGNORECASE)
+
+
+def _candidate_paths(reply: str, base_dir: str | None) -> list[str]:
+    """Yanıttan doğrulanabilir dosya yolu adayları çıkarır."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for m in _ABS_PATH_RE.finditer(reply):
+        p = m.group(0).rstrip(".,;:!?)").strip()
+        if "://" in p or len(p) < 5:
+            continue
+        out.append(p)
+        seen.add(p.lower())
+    for m in _BACKTICK_RE.finditer(reply):
+        p = m.group(1).strip()
+        # url, komut, kod parçası gibi şeyleri ele
+        if (not _PATHISH_RE.search(p) or "://" in p or " " in p
+                or p.startswith(("{", "[", "$"))):
+            continue
+        full = p if re.match(r"^([A-Za-z]:[\\/]|\\\\)", p) \
+            else str(Path(base_dir or ".") / p)
+        key = full.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(full)
+    return out[:4]
 
 
 def _effected(tools: list[str]) -> bool:
     return any(any(h in t for h in _EFFECT_TOOL_HINTS) for t in tools)
 
 
-def verify_claims(reply: str, tools: list[str] | None) -> list[str]:
+def verify_claims(reply: str, tools: list[str] | None,
+                  base_dir: str | None = None) -> list[str]:
     """Yanıttaki işlem iddialarını gerçek araç çağrılarıyla karşılaştırır.
 
     Dönen uyarılar kullanıcıya gösterilebilir kısa Türkçe notlardır.
@@ -833,16 +864,9 @@ def verify_claims(reply: str, tools: list[str] | None) -> list[str]:
     if _CLAIM_RE.search(folded) and not _effected(tools_l):
         warns.append("tamamlanmış işlem iddiası var ancak bu turda "
                      "hiçbir değiştirici araç çalışmadı")
-    # İddia edilen mutlak yol diskte yoksa ayrıca not düş
+    # İddia edilen yol diskte yoksa ayrıca not düş
     if _CREATE_CLAIM_RE.search(folded):
-        checked = 0
-        for m in _ABS_PATH_RE.finditer(reply):
-            p = m.group(0).rstrip(".,;:!?)").strip()
-            if "://" in p or len(p) < 5:
-                continue
-            checked += 1
-            if checked > 3:
-                break
+        for p in _candidate_paths(reply, base_dir):
             try:
                 if not Path(p).exists():
                     warns.append(f"iddia edilen dosya diskte yok: `{p}`")

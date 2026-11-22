@@ -217,3 +217,20 @@ class TestDevamNote:
         assert devam_note("hava nasıl", [{"role": "assistant",
                                           "content": "x",
                                           "meta": {"checkpoint": "t"}}]) == ""
+
+    def test_relative_missing_path_warns(self, tmp_path):
+        from jarviscore.core.orchestrator import verify_claims
+        w = verify_claims("Kaydettim: `yok_boyle_dosya_9x.txt`", [],
+                          base_dir=str(tmp_path))
+        assert any("diskte yok" in x for x in w)
+
+    def test_relative_existing_path_ok(self, tmp_path):
+        (tmp_path / "var.txt").write_text("x", encoding="utf-8")
+        from jarviscore.core.orchestrator import verify_claims
+        w = verify_claims("Kaydettim: `var.txt`", [], base_dir=str(tmp_path))
+        assert not any("diskte yok" in x for x in w)
+
+    def test_backtick_nonpath_ignored(self):
+        from jarviscore.core.orchestrator import verify_claims
+        w = verify_claims("Komut `{get_weather}` çalıştırdım.", [])
+        assert not any("diskte yok" in x for x in w)

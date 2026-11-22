@@ -4173,7 +4173,7 @@ def _chat_impl(body: ChatIn, on_delta=None):
     try:
         _vtools = (agent.get("tools") if "agent" in locals() else None) \
             or used_tools
-        _vwarns = verify_claims(reply, _vtools)
+        _vwarns = verify_claims(reply, _vtools, base_dir=proj_root)
         if _vwarns:
             reply += ("\n\n_⚠ Doğrulama notu: " + "; ".join(_vwarns)
                       + " — bu iddialar araç kaydıyla desteklenmiyor._")
