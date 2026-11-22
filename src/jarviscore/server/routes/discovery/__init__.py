@@ -270,6 +270,19 @@ def capability_install(body: dict):
     raise HTTPException(400, f"Bilinmeyen tip: {t}")
 
 
+@router.get("/api/capability/readme")
+def capability_readme(repo: str):
+    """GitHub reposunun README'sini döner (kurulum talimatı için)."""
+    fn = (repo or "").strip().strip("/")
+    if not re.match(r"^[\w.-]+/[\w.-]+$", fn):
+        raise HTTPException(400, "Geçersiz repo")
+    c = {"source": "github", "url": f"https://github.com/{fn}"}
+    res = tooldiscovery.fetch_readme(c)
+    if not res.get("ok"):
+        raise HTTPException(404, res.get("error", "README bulunamadı"))
+    return res
+
+
 @router.get("/api/tools/candidates/{cid}/readme")
 def candidate_readme(cid: str):
     """Adayın README önizlemesi (inceleme için)."""

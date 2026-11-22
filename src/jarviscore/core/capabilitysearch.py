@@ -232,6 +232,63 @@ def _repo_items(repos: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _installed_marks() -> dict[str, Any]:
+    """Kurulu/pending durumlarını tek seferde toplar — sonuçlara rozet."""
+    marks: dict[str, Any] = {"packs": [], "mcp": set(), "cand": {}}
+    try:
+        from jarviscore.core import skillpacks
+        for p in skillpacks.list_packs():
+            marks["packs"].append({
+                "name": p["name"],
+                "source": (p.get("source") or "").split("@")[0],
+            })
+    except Exception:
+        pass
+    try:
+        from jarviscore.core.mcp import mcp as _mcp
+        for s in _mcp.status():
+            marks["mcp"].add((s.get("name") or s.get("id") or "").lower())
+    except Exception:
+        pass
+    try:
+        for c in tooldiscovery.list_candidates():
+            marks["cand"][(c.get("name") or "").lower()] = {
+                "status": c.get("status"),
+                "installed": bool(c.get("installed")),
+            }
+    except Exception:
+        pass
+    return marks
+
+
+def _mark(item: dict[str, Any], key: str,
+          marks: dict[str, Any]) -> dict[str, Any]:
+    """Sonuç öğesine 'installed'/'candidate' durumu ekler."""
+    name = (item.get("name") or "").lower()
+    if key == "skill":
+        repo = name
+        for p in marks["packs"]:
+            src = (p.get("source") or "").lower()
+            if src and (src == repo or src.startswith(repo + "/")
+                        or repo.endswith("/" + src)):
+                item["installed"] = True
+                item["pack_name"] = p["name"]
+                break
+            # paket adı repo son parçasıyla eşleşebilir
+            if p["name"] == repo.rsplit("/", 1)[-1]:
+                item["installed"] = True
+                item["pack_name"] = p["name"]
+                break
+    elif key == "mcp":
+        item["installed"] = name in marks["mcp"]
+    else:
+        c = marks["cand"].get(name)
+        if c:
+            item["candidate_status"] = c["status"]
+            item["installed"] = c["installed"] or c["status"] == "approved"
+    return item
+
+
 def search(query: str) -> dict[str, Any]:
     """Tek sorgu → gruplanmış yetenek sonuçları."""
     q = (query or "").strip()
@@ -274,4 +331,9 @@ def search(query: str) -> dict[str, Any]:
         groups["package"] = pkgs
     if repo_items:
         groups["repo"] = repo_items
+
+    marks = _installed_marks()
+    for key, items in groups.items():
+        for it in items:
+            _mark(it, key, marks)
     return {"query": q, "groups": groups, "errors": errors}

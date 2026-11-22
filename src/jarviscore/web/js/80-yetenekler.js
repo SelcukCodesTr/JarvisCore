@@ -416,7 +416,7 @@ async function renderYetenekler() {
           if (!items.length) continue;
           html += `<div style="margin:8px 0 2px"><b style="font-size:11.5px;color:var(--accent)">${label}</b></div>`;
           html += items.map((it, idx) => {
-            let meta = "";
+            let meta = "", durum = "";
             if (key === "skill") {
               meta = `★${it.stars ?? 0} · ${it.kind}${it.alt_paths?.length ? " · +" + it.alt_paths.length + " dosya" : ""}`;
             } else if (key === "mcp") {
@@ -426,9 +426,19 @@ async function renderYetenekler() {
             } else {
               meta = `★${it.stars ?? 0}${it.language ? " · " + escapeHtml(it.language) : ""}`;
             }
-            const kurulabilir = !(key === "mcp" && it.remote_url && !it.install_hint);
-            const actions = kurulabilir
-              ? `<button class="cap-act" data-g="${key}" data-i="${idx}" style="font-size:10.5px">Kur</button>` : "";
+            // kurulum durumu rozeti
+            if (it.installed) durum = ' <span style="color:var(--ok,#4c4)">✓ kurulu</span>';
+            else if (it.candidate_status === "approved") durum = ' <span style="color:var(--ok,#4c4)">✓ aday onaylı</span>';
+            else if (it.candidate_status === "rejected") durum = ' <span style="color:var(--danger)">✗ reddedildi</span>';
+            else if (it.candidate_status === "pending") durum = ' <span style="color:var(--warning,#c90)">⏳ aday bekliyor</span>';
+            meta += durum;
+            const kurulabilir = !(key === "mcp" && it.remote_url && !it.install_hint)
+                             && !it.installed;
+            let actions = "";
+            if (kurulabilir)
+              actions += `<button class="cap-act" data-g="${key}" data-i="${idx}" style="font-size:10.5px">Kur</button>`;
+            if (key === "repo")
+              actions += `<button class="cap-readme" data-r="${escapeHtml(it.name)}" title="README / kurulum talimatı" style="font-size:10.5px">📄</button>`;
             return row(it.name, it.description, meta, actions, it.url);
           }).join("");
         }
@@ -438,6 +448,26 @@ async function renderYetenekler() {
         window._capHtml = html;
         box.querySelectorAll(".cap-act").forEach(b => b.onclick = () =>
           capInstall(b.dataset.g, +b.dataset.i, b));
+        // README görüntüleyici — repo satırının altına açılır
+        box.querySelectorAll(".cap-readme").forEach(b => b.onclick = async () => {
+          const repo = b.dataset.r;
+          const kv = b.closest(".kv");
+          let pre = kv && kv.nextElementSibling;
+          if (pre && pre.classList.contains("cap-readme-pre")) {
+            pre.remove(); return;
+          }
+          const loading = document.createElement("div");
+          loading.className = "cap-readme-pre";
+          loading.style.cssText = "font-size:11px;max-height:220px;overflow:auto;background:var(--bg2,#111);padding:8px;margin:2px 0 8px;border-radius:6px;white-space:pre-wrap";
+          loading.textContent = "README yükleniyor…";
+          kv.after(loading);
+          try {
+            const d = await api("/api/capability/readme?repo=" + encodeURIComponent(repo));
+            loading.textContent = (d.text || "").slice(0, 6000) || "(boş)";
+          } catch (e) {
+            loading.textContent = "README alınamadı: " + e;
+          }
+        });
       } catch (e) { box.innerHTML = "Arama başarısız: " + e; }
     };
     capGo.onclick = doCapSearch;

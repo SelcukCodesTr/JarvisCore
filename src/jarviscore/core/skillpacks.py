@@ -109,10 +109,18 @@ def _read_pack(d: Path) -> dict[str, Any] | None:
     trig = meta.get("triggers") or meta.get("trigger") or []
     if isinstance(trig, str):
         trig = [t.strip() for t in trig.split(",") if t.strip()]
-    return {"name": name, "dir": d.name, "description": desc,
-            "enabled": not (d / ".disabled").exists(),
-            "triggers": [str(t) for t in trig],
-            "body": body.strip()[:4000]}
+    out = {"name": name, "dir": d.name, "description": desc,
+           "enabled": not (d / ".disabled").exists(),
+           "triggers": [str(t) for t in trig],
+           "body": body.strip()[:4000]}
+    try:
+        src_f = d / "source.txt"
+        if src_f.exists():
+            out["source"] = src_f.read_text(
+                encoding="utf-8").strip()[:200]
+    except OSError:
+        pass
+    return out
 
 
 def list_packs(refresh: bool = False) -> list[dict[str, Any]]:
@@ -307,6 +315,11 @@ def install_from_github(ref: str) -> dict[str, Any]:
     dest = PACKS_DIR / slug
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "SKILL.md").write_text(text, encoding="utf-8")
+    try:
+        (dest / "source.txt").write_text(f"{repo}@{branch}",
+                                         encoding="utf-8")
+    except OSError:
+        pass
     list_packs(refresh=True)
     return {"ok": True, "name": slug, "source": f"{repo}@{branch}",
             "path": md_path}
