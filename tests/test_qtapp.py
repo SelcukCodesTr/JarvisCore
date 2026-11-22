@@ -1,15 +1,21 @@
-"""qtapp masaüstü kabuğu testleri — offscreen Qt ile.
+"""qtapp masaüstü kabuğu testleri.
 
-Ağır parçalar (QWebEngineView, pencere yaşam döngüsü) kapsam dışı;
-saf yardımcılar ve rozet ikonu doğrulanır.
+Not: MainWindow örneği QtWebEngine içerir — offscreen'de interpreter
+kapanışında access violation üretir. Bu yüzden pencere testleri ayrı
+bir alt-süreçte `os._exit(0)` ile koşturulur (Qt teardown atlanır);
+süreç çökmesi test sürecini etkilemez.
 """
 import os
 import socket
-import threading
+import subprocess
+import sys
+import textwrap
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def test_fmt_mb():
@@ -42,7 +48,7 @@ def test_port_open_and_wait(monkeypatch):
         srv.close()
     # Kapalı porta yönlendir → kısa timeout'ta False
     monkeypatch.setattr(qtapp, "HOST", "127.0.0.1")
-    monkeypatch.setattr(qtapp, "PORT", port)  # az önce kapattığımız port
+    monkeypatch.setattr(qtapp, "PORT", port)
     assert _wait_server(timeout=0.3) is False
 
 
@@ -63,6 +69,46 @@ def test_badge_icon(qapp):
     icon = MainWindow._badge_icon(stub, 7)
     assert isinstance(icon, QIcon)
     assert not icon.isNull()
-    # 99+ taşmasın diye min(n,99)
-    icon2 = MainWindow._badge_icon(stub, 250)
+    icon2 = MainWindow._badge_icon(stub, 250)  # min(n,99) taşmaz
     assert isinstance(icon2, QIcon)
+
+
+_MAINWINDOW_SMOKE = textwrap.dedent("""
+    import os, sys
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    sys.path.insert(0, {src!r})
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import QSettings
+    import tempfile
+    app = QApplication([])
+    from jarviscore.qtapp.main_window import MainWindow
+    ini = os.path.join(tempfile.mkdtemp(), "qt.ini")
+    MainWindow._settings = lambda self: QSettings(
+        ini, QSettings.Format.IniFormat)
+    w = MainWindow()
+    icon = w._badge_icon(5)
+    assert not icon.isNull()
+    assert w._status_dock is not None
+    geo = w.saveGeometry()
+    assert geo and len(geo) > 0
+    w.resize(1000, 700)
+    w._settings().setValue("geometry", w.saveGeometry())
+    w._restore_geometry()
+    assert w.width() > 0
+    print("MAINWINDOW_SMOKE_OK")
+    sys.stdout.flush()
+    os._exit(0)   # Qt teardown crash'ini atla
+""")
+
+
+def test_mainwindow_smoke_subprocess():
+    """MainWindow'un ayağa kalktığını alt-süreçte doğrular."""
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONPATH"] = os.path.join(ROOT, "src")
+    code = _MAINWINDOW_SMOKE.format(src=os.path.join(ROOT, "src"))
+    r = subprocess.run([sys.executable, "-c", code],
+                       capture_output=True, text=True,
+                       timeout=120, env=env, cwd=ROOT)
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert "MAINWINDOW_SMOKE_OK" in r.stdout
