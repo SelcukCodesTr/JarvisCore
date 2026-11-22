@@ -1,6 +1,6 @@
 # Ozel / buyuk veriler (ASLA repoya girmez)
 data/
-models/
+/models/
 runtime/
 out/
 *.gguf
