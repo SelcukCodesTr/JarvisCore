@@ -636,18 +636,14 @@ def _temporal_recall(message: str) -> dict | None:
             "backend": "orchestrator"}
 
 
-def _proactive_context() -> list[str]:
-    """Faz 17 — tek taramada toplanan proaktif bağlam satırları.
-
-    Takvim (bugünkü program + özel gün) + hava + bekleyen onaylar +
-    yarım kalan checkpoint görevleri. Brifing ve /api/proactive
-    tarafından kullanılır; tüm kaynaklar bağımsız try/except'te.
-    """
-    lines: list[str] = []
+def _proactive_items() -> list[dict]:
+    """Yapılandırılmış proaktif satırlar — UI aksiyonları için
+    'action' alanı taşır (brief/pending/resume)."""
+    items: list[dict] = []
     today = date.today()
     # 1) Takvim: bugünkü program
     try:
-        items = []
+        prog = []
         for r in reminders.list(enabled_only=True):
             try:
                 nf = reminders.next_fire(r)
@@ -656,9 +652,11 @@ def _proactive_context() -> list[str]:
             if nf and nf.date() == today:
                 label = ((r.get("schedule") or {}).get("label")
                          or r.get("text", ""))[:60]
-                items.append(f"{nf.strftime('%H:%M')} {label}")
-        if items:
-            lines.append("📅 Bugünkü program: " + "; ".join(items[:8]))
+                prog.append(f"{nf.strftime('%H:%M')} {label}")
+        if prog:
+            items.append({"text": "📅 Bugünkü program: "
+                                   + "; ".join(prog[:8]),
+                          "action": "brief"})
     except Exception:
         pass
     # 2) Özel gün
@@ -666,31 +664,45 @@ def _proactive_context() -> list[str]:
         sp = [e["name"] for e in reminders.special_days(today.year)
               if e.get("date") == today]
         if sp:
-            lines.append("🎌 Bugün özel gün: " + ", ".join(sp))
+            items.append({"text": "🎌 Bugün özel gün: "
+                                   + ", ".join(sp),
+                          "action": "brief"})
     except Exception:
         pass
     # 3) Hava (şehir ayarlıysa)
     try:
         w = _weather_now()
         if w and not w.startswith("("):
-            lines.append("🌦 " + w[:120])
+            items.append({"text": "🌦 " + w[:120], "action": "brief"})
     except Exception:
         pass
     # 4) Bekleyen onaylar
     try:
         n = len(_pending_tools)
         if n:
-            lines.append(f"🛡 {n} işlem onayınızı bekliyor "
-                         "— `/onay` veya `/reddet`")
+            items.append({"text": f"🛡 {n} işlem onayınızı bekliyor "
+                                  "— `/onay` veya `/reddet`",
+                          "action": "pending"})
     except Exception:
         pass
     # 5) Yarım kalan checkpoint görevleri
     tasks = _unfinished_checkpoints(4)
     if tasks:
-        lines.append("⏸ Yarım kalan görevler: "
-                     + " · ".join(tasks)
-                     + " — 'devam et' ile sürdürülebilir")
-    return lines
+        items.append({"text": "⏸ Yarım kalan görevler: "
+                              + " · ".join(tasks)
+                              + " — 'devam et' ile sürdürülebilir",
+                      "action": "resume"})
+    return items
+
+
+def _proactive_context() -> list[str]:
+    """Faz 17 — tek taramada toplanan proaktif bağlam satırları.
+
+    Takvim (bugünkü program + özel gün) + hava + bekleyen onaylar +
+    yarım kalan checkpoint görevleri. Brifing ve /api/proactive
+    tarafından kullanılır; tüm kaynaklar bağımsız try/except'te.
+    """
+    return [i["text"] for i in _proactive_items()]
 
 
 def _unfinished_checkpoints(limit: int = 4) -> list[str]:
@@ -1089,8 +1101,9 @@ def persona_forget(entry_id: str):
 @app.get("/api/proactive")
 def proactive_context():
     """Faz 17 — proaktif bağlam: takvim + hava + onay + checkpoint."""
-    lines = _proactive_context()
-    return {"lines": lines, "count": len(lines)}
+    items = _proactive_items()
+    return {"lines": [i["text"] for i in items],
+            "items": items, "count": len(items)}
 
 
 @app.get("/api/reminders")
@@ -2101,6 +2114,29 @@ try:
     _clipboard.start()
 except Exception:
     pass  # tkinter yoksa/GUI kapalıysa pano dinleyicisi sessizce kapalı
+
+
+@app.get("/api/self-improve")
+def self_improve_history(limit: int = 5):
+    """Kayıtlı self-improve önerilerinin geçmişi (journal'dan)."""
+    out = []
+    try:
+        for e in reversed(journal.tail(5000)):
+            if e.get("kind") != "system":
+                continue
+            if "self-improve" not in str(e.get("summary", "")).lower():
+                continue
+            sugs = (e.get("data") or {}).get("suggestions") or []
+            out.append({"ts": e.get("ts", 0),
+                        "when": time.strftime(
+                            "%d.%m %H:%M",
+                            time.localtime(e.get("ts", 0))),
+                        "suggestions": [str(s) for s in sugs]})
+            if len(out) >= limit:
+                break
+    except Exception:
+        pass
+    return {"items": out}
 
 
 @app.get("/api/brief")
@@ -4350,6 +4386,26 @@ def _chat_impl(body: ChatIn, on_delta=None):
             journal.append("verify", "İddia doğrulama uyarısı",
                            data={"warnings": _vwarns,
                                  "tools": _vtools[:10]})
+    except Exception:
+        pass
+
+    # Kaynak atfı denetimi (A2): araştırma modunda web aracı kaynak
+    # topladıysa yanıt en az bir kaynağa atıf yapmalı — 'kaynak', URL
+    # ya da kaynak domain'i geçmeli; yoksa şeffaf not düşülür.
+    try:
+        if research_mode and collected_sources:
+            low_r = reply.lower()
+            cited = ("kaynak" in low_r or "source" in low_r
+                     or "http" in low_r or any(
+                         (s.get("url") or "").split("/")[2]
+                         .replace("www.", "") in low_r
+                         for s in collected_sources[:8] if s.get("url")))
+            if not cited:
+                reply += ("\n\n_⚠ Doğrulama notu: araçlar kaynak topladı "
+                          "ancak yanıt kaynak göstermedi — bulgular "
+                          "doğrulanmadan kullanılamaz._")
+                journal.append("verify", "Kaynak atfı eksik",
+                               data={"sources": len(collected_sources)})
     except Exception:
         pass
 

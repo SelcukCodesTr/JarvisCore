@@ -266,3 +266,12 @@ class TestSelfImprove:
     def test_scan_empty_when_clean(self, client):
         from jarviscore.server import app as srv
         assert srv._self_improve_scan() == []
+
+    def test_history_endpoint(self, client):
+        from jarviscore.server import app as srv
+        srv.journal.append("system", "Self-improve önerisi üretildi",
+                           data={"suggestions": ["timeout → parçala"]})
+        r = client.get("/api/self-improve")
+        assert r.status_code == 200
+        items = r.json()["items"]
+        assert items and "parçala" in items[0]["suggestions"][0]

@@ -48,6 +48,12 @@ class ConversationStore:
                     ("id", "title", "project_id", "created_at",
                      "updated_at") if k in c}
             item["message_count"] = len(c.get("messages", []))
+            # yarım kalan görev rozeti — son asistan mesajında
+            # checkpoint meta'sı varsa True
+            item["has_checkpoint"] = any(
+                (m.get("meta") or {}).get("checkpoint")
+                for m in reversed(c.get("messages", [])[-10:])
+                if m.get("role") == "assistant")
             out.append(item)
         out.sort(key=lambda c: c.get("updated_at", 0), reverse=True)
         return out
