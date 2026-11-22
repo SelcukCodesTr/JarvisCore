@@ -2158,7 +2158,9 @@ def gpu_stats():
             ["nvidia-smi",
              "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
              "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=5).stdout.strip()
+            capture_output=True, text=True, timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        ).stdout.strip()
         u, mu, mt, t = [x.strip() for x in out.split(",")]
         return {"ok": True, "util_pct": int(u), "mem_used_mb": int(mu),
                 "mem_total_mb": int(mt), "temp_c": int(t)}
@@ -5130,7 +5132,9 @@ def _install_candidate(c: dict) -> None:
                 try:
                     r = subprocess.run(
                         [sys.executable, "-m", "pipx", "--version"],
-                        capture_output=True, timeout=30)
+                        capture_output=True, timeout=30,
+                        creationflags=getattr(
+                            subprocess, "CREATE_NO_WINDOW", 0))
                     return r.returncode == 0
                 except Exception:
                     return False
@@ -5138,7 +5142,9 @@ def _install_candidate(c: dict) -> None:
                 note("pipx bulunamadı — pip --user ile kuruluyor")
                 r = subprocess.run(
                     [sys.executable, "-m", "pip", "install", "--user",
-                     "pipx"], capture_output=True, text=True, timeout=300)
+                     "pipx"], capture_output=True, text=True, timeout=300,
+                    creationflags=getattr(
+                        subprocess, "CREATE_NO_WINDOW", 0))
                 if r.returncode != 0 or not _pipx_ok():
                     return finish(False, error="pipx kurulamadı: "
                                      + (r.stderr or "")[-200:])
@@ -5151,12 +5157,16 @@ def _install_candidate(c: dict) -> None:
             note(f"pipx install {spec}")
             r = subprocess.run([sys.executable, "-m", "pipx", "install",
                                 spec], capture_output=True, text=True,
-                               timeout=600)
+                               timeout=600,
+                               creationflags=getattr(
+                                   subprocess, "CREATE_NO_WINDOW", 0))
             if r.returncode != 0 and spec != pkg:
                 note(f"pipx install {pkg} (PyPI adıyla)")
                 r = subprocess.run([sys.executable, "-m", "pipx", "install",
                                     pkg], capture_output=True, text=True,
-                                   timeout=600)
+                                   timeout=600,
+                                   creationflags=getattr(
+                                       subprocess, "CREATE_NO_WINDOW", 0))
             if r.returncode != 0:
                 return finish(False, error="pipx install başarısız: "
                                  + ((r.stderr or r.stdout or "")[-200:]))
@@ -5164,7 +5174,9 @@ def _install_candidate(c: dict) -> None:
             # doğrula: pipx run --version dene
             v = subprocess.run([sys.executable, "-m", "pipx", "run", pkg,
                                 "--version"],
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=60,
+                               creationflags=getattr(
+                                   subprocess, "CREATE_NO_WINDOW", 0))
             if v.returncode != 0:
                 return finish(False, command=command,
                               error="kuruldu ama --version doğrulaması "

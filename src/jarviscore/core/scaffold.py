@@ -97,7 +97,8 @@ def scaffold_project(tools: ToolLayer, root: str, name: str,
         try:
             proc = subprocess.run(
                 ["git", "init"], cwd=str(root_path),
-                capture_output=True, text=True, timeout=30)
+                capture_output=True, text=True, timeout=30,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             report["git_init"] = proc.returncode == 0
             if proc.returncode != 0:
                 report["errors"].append(f"git init: {proc.stderr.strip()}")

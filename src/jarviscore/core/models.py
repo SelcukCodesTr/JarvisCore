@@ -194,7 +194,8 @@ class HardwareProbe:
             out = subprocess.run(
                 ["nvidia-smi", "--query-gpu=name,memory.total",
                  "--format=csv,noheader,nounits"],
-                capture_output=True, text=True, timeout=10)
+                capture_output=True, text=True, timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if out.returncode == 0 and out.stdout.strip():
                 name, mem = out.stdout.strip().splitlines()[0].split(",")[:2]
                 gpu = {"name": name.strip(), "vram_gb": round(int(mem.strip()) / 1024, 1),

@@ -47,7 +47,8 @@ def toast(title: str, body: str, timeout: int = 15) -> bool:
         r = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive",
              "-ExecutionPolicy", "Bypass", "-Command", ps],
-            capture_output=True, timeout=timeout)
+            capture_output=True, timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return r.returncode == 0
     except Exception:
         return False
