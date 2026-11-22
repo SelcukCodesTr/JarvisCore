@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time as _time
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
@@ -13,6 +14,30 @@ from jarviscore.server import app as _srv
 
 router = APIRouter()
 
+# llm/ollama status() ağ problarına gider (~2sn) — kısa TTL cache.
+# Obje kimliği saklanır: monkeypatch/test'te srv.llm değişirse cache ıskalar.
+_STATUS_TTL = 8.0
+_status_cache: dict = {}
+_MGR_TTL = 10.0
+_mgr_cache: dict = {"t": 0.0, "data": None}
+
+
+def _cached_status(name: str):
+    obj = getattr(_srv, name)
+    ent = _status_cache.get(name)
+    now = _time.time()
+    if ent and ent[0] is obj and now - ent[1] < _STATUS_TTL:
+        return ent[2]
+    val = obj.status()
+    _status_cache[name] = (obj, now, val)
+    return val
+
+
+def _invalidate_caches():
+    _status_cache.clear()
+    _mgr_cache["t"] = 0.0
+    _mgr_cache["data"] = None
+
 
 @router.get("/api/models")
 def list_models():
@@ -21,8 +46,8 @@ def list_models():
         "model_roots": _srv.MODEL_ROOTS,
         "scanned": [r.to_dict() for r in
                     _srv.models.scan_roots(_srv.MODEL_ROOTS)],
-        "llm": _srv.llm.status(),
-        "ollama": _srv.ollama.status(),
+        "llm": _cached_status("llm"),
+        "ollama": _cached_status("ollama"),
         "active_model": (_srv._active_model(prefer_chat=True).name
                          if _srv._active_model(prefer_chat=True)
                          else None),
@@ -32,6 +57,7 @@ def list_models():
 
 @router.post("/api/models/ollama/start")
 def ollama_start():
+    _invalidate_caches()
     result = _srv.ollama.ensure_running(wait=30.0)
     _srv.journal.append("model", "Ollama çalışma zamanı başlatma isteği",
                         data=result)
@@ -42,6 +68,7 @@ def ollama_start():
 
 @router.post("/api/models/ollama/sync")
 def ollama_sync():
+    _invalidate_caches()
     """Ollama'daki modelleri envantere öneri olarak ekler."""
     st = _srv.ollama.status()
     if not st["reachable"]:
@@ -58,6 +85,7 @@ def ollama_sync():
 
 @router.post("/api/models/add")
 def add_model(body: _srv.ModelAddIn):
+    _invalidate_caches()
     # docs/06: ekleme her zaman onay kapısından geçer
     action = Action(type=ActionType.MODEL_MANAGE,
                     detail=f"add {body.name}", approved=True)
@@ -78,6 +106,7 @@ def add_model(body: _srv.ModelAddIn):
 
 @router.post("/api/models/{mid}/enable")
 def enable_model(mid: str, enabled: bool = True):
+    _invalidate_caches()
     action = Action(type=ActionType.MODEL_MANAGE,
                     detail=f"{'enable' if enabled else 'disable'} {mid}",
                     approved=True)
@@ -97,6 +126,7 @@ class ModelActiveIn(BaseModel):
 
 @router.post("/api/models/active")
 def set_active_model(body: ModelActiveIn):
+    _invalidate_caches()
     """Aktif modeli değiştirir (envanter kaydı + active_model.json)."""
     rec = _srv.models.get(body.model_id)
     if not rec:
@@ -117,6 +147,7 @@ def set_active_model(body: ModelActiveIn):
 
 @router.post("/api/models/{mid}/profile")
 def set_model_profile(mid: str, profile: str = "dengeli"):
+    _invalidate_caches()
     """Modelin performans profilini ayarla (hizli|dengeli|derin|izole)."""
     if profile not in ("hizli", "dengeli", "derin", "izole"):
         raise HTTPException(400, "Geçersiz profil")
@@ -134,6 +165,7 @@ def set_model_profile(mid: str, profile: str = "dengeli"):
 
 @router.post("/api/models/{mid}/unload")
 def unload_model(mid: str):
+    _invalidate_caches()
     """Modeli bellekten boşalt (llama-server kapat / ollama keep_alive=0)."""
     rec = _srv.models.get(mid)
     if not rec:
@@ -152,6 +184,7 @@ def unload_model(mid: str):
 
 @router.post("/api/models/start")
 def start_model(body: _srv.ModelStartIn):
+    _invalidate_caches()
     rec = _srv.models.get(body.model_id)
     if not rec:
         raise HTTPException(404, "Model bulunamadı")
@@ -197,6 +230,7 @@ def start_model(body: _srv.ModelStartIn):
 
 @router.post("/api/models/stop")
 def stop_model():
+    _invalidate_caches()
     return _srv.llm.stop()
 
 
@@ -213,6 +247,7 @@ _BENCH_PROMPT = [
 
 @router.post("/api/bench")
 def bench_models(body: BenchIn):
+    _invalidate_caches()
     """Karşılaştırmalı model testi: her modeli sırayla belleğe alır,
     sabit prompt gönderir, süre + token hızını ölçer."""
     if not 1 <= len(body.model_ids) <= 4:
@@ -280,13 +315,19 @@ def telemetry():
 @router.get("/api/models/manager")
 def models_manager():
     """Model Yöneticisi — her model için VRAM/RAM yerleşim planı."""
+    now = _time.time()
+    if _mgr_cache["data"] is not None and now - _mgr_cache["t"] < _MGR_TTL:
+        return _mgr_cache["data"]
     from jarviscore.core.model_manager import manager_report
     active = _srv._active_model(prefer_chat=True)
-    return manager_report(
+    data = manager_report(
         _srv.models.all(),
         ctx_size=int(_srv.settings.get("models", "ctx_size", 8192)),
         active_id=active.id if active else None,
         loaded_path=_srv.llm.loaded_model())
+    _mgr_cache["t"] = now
+    _mgr_cache["data"] = data
+    return data
 
 
 @router.get("/api/routing")
