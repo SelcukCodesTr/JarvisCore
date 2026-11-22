@@ -1,0 +1,519 @@
+// JarvisCore web arayuzu — index.html'den bolunen modul.
+// Klasik script: ust seviye let/const/fonksiyonlar dosyalar
+// arasinda global kapsamda paylasilir; yukleme sirasi onemli.
+
+async function renderYetenekler() {
+  const p = $("#panel");
+  p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
+  try {
+    const c = await api("/api/capabilities");
+    const ct = (await api("/api/custom-tools")).items || [];
+    window._ctMap = {}; ct.forEach(t => { window._ctMap[t.id] = t; });
+    const m = c.media || {};
+    const toolChips = (c.tools || []).map(t =>
+      `<span class="chip">${t}</span>`).join(" ");
+    p.innerHTML = `
+      <div class="panel-section"><h3>Yetenekler</h3>
+        <div class="kv"><span>Araçlar</span><b>${(c.tools||[]).length} builtin + ${(c.custom_tools||[]).length} özel</b></div>
+        <div class="kv"><span>Modeller</span><b>${c.models.enabled}/${c.models.total} aktif
+          ${c.models.active ? "· " + escapeHtml(c.models.active) : ""}</b></div>
+        <div class="kv"><span>Politika</span><b>${c.policy.mode} · finans engeli aktif</b></div>
+        <div class="kv"><span>Kuyruk</span><b>${c.tasks.running} çalışan · ${c.tasks.queued} sırada
+          ${c.tasks.interrupted ? "· ⚠ " + c.tasks.interrupted + " kesik" : ""}</b></div>
+        <div class="kv"><span>Karantina</span><b>${c.quarantine.pending} onay bekliyor / ${c.quarantine.total} toplam
+          <button id="q-manage" style="font-size:10.5px;margin-left:6px">Yönet</button></b></div>
+      </div>
+      <div class="panel-section"><h3>Araçlar</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <small style="color:var(--text-dim)">${(c.tools||[]).length} builtin + ${(c.custom_tools||[]).length} özel + adaylar</small>
+          <button id="cap-all" style="font-size:11.5px">Tümünü görüntüle ⤢</button>
+        </div>
+        <div>${toolChips}</div></div>
+      <div class="panel-section"><h3>Medya</h3>
+        <div class="kv"><span>STT (whisper)</span><b>${m.stt?.ready ? "✓" : "—"}</b></div>
+        <div class="kv"><span>TTS (piper)</span><b>${m.tts?.ready ? "✓" : "—"}</b></div>
+        <div class="kv"><span>Video (Wan2.2)</span><b>${m.video?.ready ? "✓" : "—"}</b></div>
+      </div>
+      <div class="panel-section"><h3>Komutlar</h3>
+        <small style="color:var(--text-dim)">${(c.slash_commands||[]).join(" ")}</small></div>
+      <div class="panel-section"><h3>Özel Araçlar</h3>
+        <small style="color:var(--text-dim);display:block;margin-bottom:8px">
+        Tekrar ettiğin komutları "custom:" aracı olarak kaydedersin —
+        Jarvis bunları araç gibi çağırır. İstersen sohbette "bunu araç
+        olarak kaydet" de, onayla eklenir.</small>
+        <div id="ct-list">${ct.slice(0, 5).map(ctCard).join("") ||
+          '<small style="color:var(--text-dim)">Özel araç yok</small>'}</div>
+        ${ct.length > 5 ? `<button id="ct-more" style="font-size:11.5px;margin-top:6px">
+          +${ct.length - 5} araç daha göster</button>
+          <div id="ct-rest" style="display:none">${ct.slice(5).map(ctCard).join("")}</div>` : ""}
+        <div style="margin-top:10px;display:flex;flex-direction:column;gap:6px">
+          <input id="ct-name" placeholder="Araç adı (örn: disk-temizle)" style="font-size:12.5px">
+          <input id="ct-cmd" placeholder="Komut şablonu — {args} argüman yerine geçer" style="font-size:12.5px;font-family:monospace">
+          <button id="ct-add" style="font-size:12.5px">+ Araç ekle</button>
+        </div>
+        <small style="color:var(--text-dim);display:block;margin-top:6px">
+        Her çalıştırma politika motorundan geçer — riskli komutlar onay ister.
+        {args} yerine çalıştırırken verilen argüman yazılır.</small>
+      </div>
+      <div class="panel-section"><h3>🔍 Araç Keşfi</h3>
+        <div style="display:flex;gap:6px;margin-bottom:8px">
+          <input id="td-q" placeholder="Ne arıyorsun? (örn: pdf, git, medya)" style="flex:1;font-size:12.5px">
+          <button id="td-go" style="font-size:12.5px">Ara</button>
+        </div>
+        <div id="td-list"></div>
+      </div>
+      <div class="panel-section"><h3>🔌 MCP Sunucuları</h3>
+        <div id="mcp-list"></div>
+        <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+          <input id="mcp-name" placeholder="Sunucu adı" style="font-size:12.5px">
+          <input id="mcp-cmd" placeholder="Komut (örn: npx, python)" style="font-size:12.5px;font-family:monospace">
+          <input id="mcp-args" placeholder="Argümanlar — boşlukla ayrılmış (örn: -y @modelcontextprotocol/server-filesystem C:\\proje)" style="font-size:12.5px;font-family:monospace">
+          <button id="mcp-add" style="font-size:12.5px">+ MCP sunucusu ekle</button>
+        </div>
+        <small style="color:var(--text-dim);display:block;margin-top:6px">
+        MCP araçları <code>mcp:&lt;sunucu&gt;:&lt;araç&gt;</code> adıyla
+        ajana açılır; her çağrı politika onayından geçer.</small>
+      </div>
+      <div class="panel-section"><h3>⭐ Skill Adayları</h3>
+        <div id="skills-list"></div>
+        <small style="color:var(--text-dim);display:block;margin-top:6px">
+        Aynı araç zinciri 2+ kez başarıyla tekrarlanırsa aday olur;
+        onaylanan skill tek tıkla yeniden çalıştırılır.</small>
+      </div>
+      <div class="panel-section"><h3>📦 Skill Paketleri</h3>
+        <small style="color:var(--text-dim);display:block;margin-bottom:8px">
+        SKILL.md bilgi paketleri — eşleşen görevde talimatları
+        bağlama girer. Pasiftirler; araçlar yine onaydan geçer.</small>
+        <div id="packs-list"></div>
+        <div style="margin-top:8px;display:flex;gap:6px">
+          <input id="pack-path" placeholder="SKILL.md veya klasör yolu"
+            style="flex:1;min-width:0;font-size:12px">
+          <button id="pack-add" style="font-size:12px;flex:none">Kur</button>
+        </div>
+      </div>
+      <div class="panel-section"><h3>🔧 Self-improve Önerileri</h3>
+        <div id="selfimp-list"></div>
+        <small style="color:var(--text-dim);display:block;margin-top:6px">
+        Tekrarlayan hatalardan üretilen öneriler — sadece bildirilir,
+        asla otomatik uygulanmaz.</small>
+      </div>`;
+  } catch (e) { p.innerHTML = "Yetenekler alınamadı: " + e; }
+  // "Tümünü görüntüle" — araçların tam listesi modalda (arama + sayfalama)
+  const capAll = $("#cap-all");
+  if (capAll) capAll.onclick = openCapModal;
+  const qm = $("#q-manage");
+  if (qm) qm.onclick = () => openSection("karantina");
+  // özel araçlar: ilk 5 görünür, gerisi genişletilebilir
+  const ctMore = $("#ct-more");
+  if (ctMore) ctMore.onclick = () => {
+    const r = $("#ct-rest");
+    const open = r.style.display === "none";
+    r.style.display = open ? "" : "none";
+    ctMore.textContent = open ? "− gizle" : `+${ct.length - 5} araç daha göster`;
+  };
+  const addBtn = $("#ct-add");
+  if (addBtn) addBtn.onclick = async () => {
+    const name = $("#ct-name").value.trim();
+    const command = $("#ct-cmd").value.trim();
+    if (!name || !command) return;
+    await api("/api/custom-tools", {method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({name, command})});
+    renderYetenekler();
+  };
+  // MCP sunucuları
+  const mcpRender = async () => {
+    try {
+      const d = await api("/api/mcp");
+      const el = $("#mcp-list");
+      if (!el) return;
+      window._mcpMap = {}; (d.servers || []).forEach(s => { window._mcpMap[s.id] = s; });
+      el.innerHTML = (d.servers || []).map(s => `
+        <div data-mcp="${s.id}" style="padding:6px 0;border-bottom:1px solid var(--border)">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+            <span>${s.enabled ? "🟢" : "⚪"} <b>${escapeHtml(s.name || s.id)}</b>
+              <small style="color:var(--text-dim)"> · ${s.tools} araç${s.connected ? " · bağlı" : ""}</small></span>
+            <span style="display:flex;gap:6px;flex-shrink:0">
+              <button class="mcp-tgl" data-id="${s.id}" data-en="${s.enabled ? 0 : 1}" style="font-size:10.5px">${s.enabled ? "kapat" : "aç"}</button>
+              <button class="mcp-del" data-id="${s.id}" style="font-size:10.5px">sil</button>
+            </span>
+          </div>
+          <code style="display:block;margin-top:3px;font-size:11px;color:var(--text-dim);
+            white-space:normal;word-break:break-all">${escapeHtml(s.command)} ${escapeHtml((s.args||[]).join(" "))}</code>
+        </div>`).join("") ||
+        '<small style="color:var(--text-dim)">Kayıtlı MCP sunucusu yok</small>';
+      el.querySelectorAll(".mcp-tgl").forEach(b => b.onclick = async () => {
+        await api(`/api/mcp/servers/${b.dataset.id}/enable`, {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({enabled: b.dataset.en === "1"})});
+        mcpRender();
+      });
+      el.querySelectorAll(".mcp-del").forEach(b => b.onclick = async () => {
+        if (!confirm("MCP sunucusu silinsin mi?")) return;
+        await api(`/api/mcp/servers/${b.dataset.id}`, {method: "DELETE"});
+        mcpRender();
+      });
+      const toolNames = (d.tools || []).map(t => t.name).join(", ");
+      if (toolNames) el.innerHTML += `<details style="margin-top:6px">
+        <summary style="cursor:pointer;font-size:11px;color:var(--text-dim)">Keşfedilen araçlar (${d.tools.length})</summary>
+        <code style="display:block;margin-top:4px;font-size:11px;color:var(--text-dim);
+          white-space:normal;word-break:break-all">${escapeHtml(toolNames)}</code></details>`;
+    } catch (e) {}
+  };
+  mcpRender();
+  const mcpAdd = $("#mcp-add");
+  if (mcpAdd) mcpAdd.onclick = async () => {
+    const name = $("#mcp-name").value.trim();
+    const command = $("#mcp-cmd").value.trim();
+    const args = $("#mcp-args").value.trim().split(/\s+/).filter(Boolean);
+    if (!name || !command) return;
+    try {
+      await api("/api/mcp/servers", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({name, command, args})});
+      await api("/api/mcp/refresh", {method: "POST"});
+      renderYetenekler();
+    } catch (e) { toast("MCP eklenemedi: " + e); }
+  };
+  // Skill adayları
+  const skillsRender = async () => {
+    try {
+      const d = await api("/api/skills");
+      const el = $("#skills-list");
+      if (!el) return;
+      window._skillsMap = {}; (d.skills || []).forEach(s => { window._skillsMap[s.id] = s; });
+      const badge = {candidate: "🟡 aday", approved: "✅ aktif",
+                     watching: "👁 izleniyor", rejected: "🚫"};
+      el.innerHTML = (d.skills || []).map(s => `
+        <div class="kv" data-sk="${s.id}" style="align-items:flex-start">
+          <span>${badge[s.status] || s.status} <b>${escapeHtml((s.tools||[]).join(" → "))}</b>
+            <br><small style="color:var(--text-dim)">${s.hits} tekrar · ${escapeHtml((s.example_message||"").slice(0,80))}</small></span>
+          <b style="display:flex;gap:6px">
+            ${s.status === "candidate" ? `
+              <button class="sk-ok" data-id="${s.id}" style="font-size:10.5px">onayla</button>
+              <button class="sk-no" data-id="${s.id}" style="font-size:10.5px">reddet</button>` : ""}
+            ${s.status === "approved" ? `
+              <button class="sk-run" data-id="${s.id}" style="font-size:10.5px">▶ çalıştır</button>
+              <button class="sk-pkg" data-id="${s.id}" style="font-size:10.5px" title="SKILL.md paketine dönüştür">paketle</button>` : ""}
+          </b>
+        </div>`).join("") ||
+        '<small style="color:var(--text-dim)">Henüz skill adayı yok</small>';
+      el.querySelectorAll(".sk-ok").forEach(b => b.onclick = async () => {
+        await api(`/api/skills/${b.dataset.id}/status`, {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({status: "approved"})});
+        skillsRender();
+      });
+      el.querySelectorAll(".sk-no").forEach(b => b.onclick = async () => {
+        await api(`/api/skills/${b.dataset.id}/status`, {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({status: "rejected"})});
+        skillsRender();
+      });
+      el.querySelectorAll(".sk-run").forEach(b => b.onclick = async () => {
+        try {
+          const inv = await api(`/api/skills/${b.dataset.id}/invoke`, {method: "POST"});
+          if (inv.message) {
+            $("#chat-input").value = inv.message;
+            toast("Skill ipucu yüklendi — gönderince aynı zincir tekrarlanır");
+          }
+        } catch (e) { toast("Skill çalıştırılamadı: " + e); }
+      });
+      el.querySelectorAll(".sk-pkg").forEach(b => b.onclick = async () => {
+        try {
+          const r = await api(`/api/skills/${b.dataset.id}/export`,
+                              {method: "POST"});
+          toast(`Paket kuruldu: ${r.name} — Yetenekler → Skill Paketleri'nde görünür`);
+          packsRender();
+        } catch (e) { toast("Paketlenemedi: " + e); }
+      });
+    } catch (e) {}
+  };
+  skillsRender();
+  // Skill paketleri (SKILL.md)
+  const packsRender = async () => {
+    try {
+      const d = await api("/api/skillpacks");
+      const el = $("#packs-list");
+      if (!el) return;
+      window._packsMap = {}; (d.packs || []).forEach(pk => { window._packsMap[pk.name] = pk; });
+      el.innerHTML = (d.packs || []).map(pk => `
+        <div class="kv" data-pk="${escapeHtml(pk.name)}" style="align-items:flex-start">
+          <span>📦 <b>${escapeHtml(pk.name)}</b>
+            <br><small style="color:var(--text-dim)">
+            ${escapeHtml((pk.description||"").slice(0,90))}
+            ${pk.triggers?.length ? " · " + escapeHtml(pk.triggers.join(", ")) : ""}
+            </small></span>
+          <b><button class="pk-del" data-n="${escapeHtml(pk.name)}"
+            style="font-size:10.5px">sil</button></b>
+        </div>`).join("") ||
+        '<small style="color:var(--text-dim)">Paket yok</small>';
+      el.querySelectorAll(".pk-del").forEach(b => b.onclick = async () => {
+        if (!confirm(`"${b.dataset.n}" paketi silinsin mi?`)) return;
+        await api(`/api/skillpacks/${encodeURIComponent(b.dataset.n)}`,
+                  {method: "DELETE"});
+        packsRender();
+      });
+    } catch (e) {}
+  };
+  packsRender();
+  const packAdd = $("#pack-add");
+  if (packAdd) packAdd.onclick = async () => {
+    const path = $("#pack-path").value.trim();
+    if (!path) return;
+    try {
+      await api("/api/skillpacks/install", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({path})});
+      $("#pack-path").value = "";
+      toast("Paket kuruldu");
+      packsRender();
+    } catch (e) { toast("Kurulamadı: " + e); }
+  };
+  // Self-improve öneri geçmişi
+  (async () => {
+    try {
+      const d = await api("/api/self-improve");
+      const el = $("#selfimp-list");
+      if (!el) return;
+      el.innerHTML = (d.items || []).map(it => `
+        <div style="padding:6px 0;border-bottom:1px solid var(--border)">
+          <small style="color:var(--text-dim)">${escapeHtml(it.when)}</small>
+          <ul style="margin:4px 0 0;padding-left:16px">
+            ${(it.suggestions||[]).map(s =>
+              `<li style="font-size:12px">${escapeHtml(s)}</li>`).join("")}
+          </ul>
+        </div>`).join("") ||
+        '<small style="color:var(--text-dim)">Henüz öneri yok</small>';
+    } catch (e) {}
+  })();
+  // Araç keşfi
+  const tdGo = $("#td-go");
+  if (tdGo) {
+    const doSearch = async () => {
+      const q = $("#td-q").value.trim();
+      if (!q) return;
+      $("#td-list").innerHTML = '<small style="color:var(--text-dim)">Aranıyor…</small>';
+      const r = await api("/api/tools/discover", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({query: q})});
+      renderCandidates();
+    };
+    tdGo.onclick = doSearch;
+    $("#td-q").addEventListener("keydown", e => { if (e.key === "Enter") doSearch(); });
+    renderCandidates();
+  }
+}
+// özel araç kartı — liste ve "daha fazla" bölümü ortak kullanır
+function ctCard(t) {
+  return `<div class="proj-item" data-ct="${t.id}" style="flex-direction:column;align-items:stretch;gap:3px">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <b style="font-size:12.5px">${escapeHtml(t.name)}
+        ${t.enabled ? "" : " <small style='color:var(--text-dim)'>(kapalı)</small>"}</b>
+      <span>
+        <button style="padding:1px 8px;font-size:11px" title="Test et — argümanlarla çalıştır"
+          onclick="ctTest('${t.id}')">▶</button>
+        <button style="padding:1px 8px;font-size:11px" onclick="ctToggle('${t.id}',${!t.enabled})">${t.enabled?"kapat":"aç"}</button>
+        <button style="padding:1px 8px;font-size:11px" onclick="ctDel('${t.id}')">✕</button>
+      </span></div>
+    <small style="color:var(--text-dim);font-family:monospace">${escapeHtml(t.command)}</small>
+    ${t.description ? `<small style="color:var(--text-dim)">${escapeHtml(t.description)}</small>` : ""}
+    <pre id="ct-out-${t.id}" style="display:none;max-height:180px;overflow:auto;font-size:11px;background:var(--bg-2);padding:8px;border-radius:6px;white-space:pre-wrap;margin:4px 0 0"></pre>
+  </div>`;
+}
+// ---------- profil: Jarvis benliği + kullanıcı profili ----------
+async function renderCandidates() {
+  const el = $("#td-list");
+  if (!el) return;
+  const d = await api("/api/tools/candidates?status=pending");
+  const items = (d.items || []).sort((a, b) => (b.score || 0) - (a.score || 0));
+  // benzer adaylar: aynı arama sorgusundan gelenleri grupla
+  const groups = new Map();
+  for (const c of items) {
+    const k = c.query || "(genel)";
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(c);
+  }
+  const pushedTxt = p => {
+    if (!p) return "";
+    const days = Math.floor((Date.now() - new Date(p).getTime()) / 864e5);
+    return days < 30 ? " · 🟢 aktif" : days < 180 ? " · 🟡 " + days + "g" : " · 🔴 eski";
+  };
+  const card = c =>
+    `<div class="proj-item" style="flex-direction:column;align-items:stretch;gap:3px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <b style="font-size:12.5px">${escapeHtml(c.name)}
+          <small style="color:var(--text-dim)">[${c.source}${c.stars?" · ★"+c.stars:""}${c.language?" · "+escapeHtml(c.language):""}${pushedTxt(c.pushed_at)} · skor ${c.score||0}]</small></b>
+        <span>
+          <button style="padding:1px 8px;font-size:11px" title="README önizle"
+            onclick="candReadme('${c.id}')">📄</button>
+          <button class="primary" style="padding:1px 10px;font-size:11px" onclick="candDecide('${c.id}',true)">Onayla</button>
+          <button style="padding:1px 10px;font-size:11px" onclick="candDecide('${c.id}',false)">Reddet</button>
+        </span></div>
+      <small style="color:var(--text-dim)">${escapeHtml(c.description||"")}</small>
+      <small style="font-family:monospace;color:var(--accent)">${escapeHtml(c.install_hint||c.url)}</small>
+      <div id="rd-${c.id}" style="display:none;margin-top:4px">
+        <pre style="max-height:220px;overflow:auto;font-size:11px;background:var(--bg-2);padding:8px;border-radius:6px;white-space:pre-wrap">yükleniyor…</pre>
+      </div>
+    </div>`;
+  const multi = groups.size > 1;
+  el.innerHTML = [...groups.entries()].map(([q, cs]) =>
+    (multi ? `<div style="font-size:11px;color:var(--text-dim);margin:8px 0 3px;font-weight:600">🔍 "${escapeHtml(q)}" (${cs.length})</div>` : "") +
+    cs.map(card).join("")
+  ).join("") || '<small style="color:var(--text-dim)">Arama yapınca adaylar burada listelenir</small>';
+}
+// ---------- yetenekler modalı ----------
+let capItems = [], capShown = 20;
+async function openCapModal() {
+  try {
+    const c = await api("/api/capabilities");
+    const ct = (await api("/api/custom-tools")).items || [];
+    let cand = [];
+    try { cand = (await api("/api/tools/candidates?status=pending")).items || []; }
+    catch (e) {}
+    capItems = [];
+    for (const t of (c.tools || []))
+      capItems.push({icon: "🔧", title: t, desc: "Yerleşik politika-kapılı araç", tag: "araç"});
+    for (const t of ct)
+      capItems.push({icon: "🛠", title: t.name,
+        desc: (t.description ? t.description + " — " : "") + (t.command || ""),
+        tag: t.enabled ? "özel" : "özel·kapalı"});
+    for (const t of cand)
+      capItems.push({icon: "🔍", title: t.name,
+        desc: (t.description || "") + " " + (t.install_hint || ""),
+        tag: "aday·" + (t.source || "?") + (t.score ? " ·★" + t.score : "")});
+    for (const cm of (c.slash_commands || []))
+      capItems.push({icon: "⌨", title: cm, desc: "Slash komutu", tag: "komut"});
+    const m = c.media || {};
+    for (const [k, lbl] of [["stt", "Ses tanıma (Whisper)"],
+                            ["tts", "Ses sentezi (Piper)"],
+                            ["video", "Video üretimi (Wan2.2)"]])
+      capItems.push({icon: "🎬", title: lbl,
+        desc: m[k]?.ready ? "hazır" : "kurulum gerekli", tag: "medya"});
+    capShown = 20;
+    $("#cap-modal-q").value = "";
+    renderCapModal("");
+    $("#cap-modal-ov").classList.add("open");
+    $("#cap-modal-q").focus();
+  } catch (e) { toast("Yetenekler alınamadı: " + e); }
+}
+function renderCapModal(f) {
+  const q = (f || "").toLowerCase();
+  const shown = capItems.filter(it =>
+    !q || (it.title + " " + it.desc + " " + it.tag).toLowerCase().includes(q));
+  const slice = shown.slice(0, capShown);
+  $("#cap-modal-list").innerHTML = slice.map(it =>
+    `<div class="cap-item"><span class="ci-ic">${it.icon}</span>
+      <div class="ci-b"><div class="ci-t">${escapeHtml(it.title)}</div>
+      <div class="ci-d" title="${escapeHtml(it.desc || "")}">${escapeHtml(it.desc || "")}</div></div>
+      <span class="ci-tag">${escapeHtml(it.tag)}</span></div>`).join("")
+    || '<div style="color:var(--text-dim);text-align:center;padding:30px 0">Eşleşme yok</div>';
+  const more = $("#cap-modal-more");
+  more.style.display = shown.length > capShown ? "" : "none";
+  more.textContent = `Daha fazla göster (${shown.length - capShown} kaldı)`;
+}
+async function candReadme(id) {
+  const box = document.getElementById("rd-" + id);
+  if (!box) return;
+  if (box.style.display !== "none") { box.style.display = "none"; return; }
+  box.style.display = "block";
+  const pre = box.querySelector("pre");
+  try {
+    const r = await api(`/api/tools/candidates/${id}/readme`);
+    pre.textContent = r.ok ? r.text : ("README alınamadı: " + (r.error || "?"));
+  } catch (e) { pre.textContent = "Hata: " + e; }
+}
+async function candDecide(id, approve) {
+  await api(`/api/tools/candidates/${id}/decision`, {method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({approve})});
+  renderCandidates();
+}
+async function ctToggle(id, enabled) {
+  await api(`/api/custom-tools/${id}/toggle`, {method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({enabled})});
+  renderYetenekler();
+}
+async function ctDel(id) {
+  await api(`/api/custom-tools/${id}`, {method: "DELETE"});
+  renderYetenekler();
+}
+async function ctTest(id) {
+  const out = document.getElementById("ct-out-" + id);
+  if (!out) return;
+  if (out.style.display !== "none") { out.style.display = "none"; return; }
+  out.style.display = "block";
+  const args = prompt("Test argümanları ({args} yerine geçer):", "") || "";
+  out.textContent = "çalışıyor…";
+  const run = approved => api(`/api/custom-tools/${id}/run`, {method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({args, approved})});
+  let r = await run(false);
+  let d = r.data || r;
+  if (d?.pending_approval) {
+    if (confirm("Onay gerekiyor:\n" + (d.reason || "") +
+                "\n\nYine de çalıştırılsın mı?")) {
+      r = await run(true); d = r.data || r;
+    }
+  }
+  const dd = d?.data || d;
+  out.textContent = d?.ok === false
+    ? "✗ " + (dd?.error || d?.reason || JSON.stringify(dd).slice(0, 300))
+    : "✓ çıkış " + (dd?.returncode ?? "?") + "\n" +
+      (dd?.output || JSON.stringify(dd).slice(0, 800));
+}
+
+async function karar(qid, approve) {
+  await api(`/api/quarantine/${qid}/decision`, {method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({approve})});
+  renderKarantina();
+}
+
+// ---------- ayarlar ----------
+function capSkillMenu(s) {
+  const items = [
+    {icon: "📄", label: "Detaylar", fn: () => detailModal("Skill detayı",
+      `<div class="kv"><span>Durum</span><b>${escapeHtml(s.status || "?")}</b></div>
+       <div class="kv"><span>Araçlar</span><b>${escapeHtml((s.tools || []).join(" → ") || "—")}</b></div>
+       <div class="kv"><span>Tekrar</span><b>${s.hits ?? "?"}</b></div>
+       <div class="kv"><span>Örnek mesaj</span><b>${escapeHtml((s.example_message || "—").slice(0, 200))}</b></div>
+       <div class="kv"><span>Oluşturulma</span><b>${s.created_at ? new Date(s.created_at * 1000).toLocaleString("tr-TR") : "—"}</b></div>
+       <div class="kv"><span>Son görülme</span><b>${s.last_seen ? new Date(s.last_seen * 1000).toLocaleString("tr-TR") : "—"}</b></div>`)},
+  ];
+  if (s.status === "candidate") {
+    items.push({icon: "✅", label: "Onayla / Kur", fn: async () => {
+      await api(`/api/skills/${s.id}/status`, {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({status: "approved"})});
+      renderYetenekler();
+    }});
+    items.push({icon: "🚫", label: "Reddet", fn: async () => {
+      await api(`/api/skills/${s.id}/status`, {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({status: "rejected"})});
+      renderYetenekler();
+    }});
+  }
+  if (s.status === "approved") {
+    items.push({icon: "▶", label: "Çalıştır", fn: async () => {
+      try {
+        const inv = await api(`/api/skills/${s.id}/invoke`, {method: "POST"});
+        if (inv.message) {
+          $("#chat-input").value = inv.message;
+          toast("Skill ipucu yüklendi — gönderince aynı zincir tekrarlanır");
+        }
+      } catch (e) { toast("Skill çalıştırılamadı: " + e); }
+    }});
+    items.push({icon: "📦", label: "Pakete dönüştür", fn: async () => {
+      try {
+        const r = await api(`/api/skills/${s.id}/export`, {method: "POST"});
+        toast(`Paket kuruldu: ${r.name}`);
+        renderYetenekler();
+      } catch (e) { toast("Paketlenemedi: " + e); }
+    }});
+  }
+  return items;
+}
+

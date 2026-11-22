@@ -1,0 +1,263 @@
+// JarvisCore web arayuzu — index.html'den bolunen modul.
+// Klasik script: ust seviye let/const/fonksiyonlar dosyalar
+// arasinda global kapsamda paylasilir; yukleme sirasi onemli.
+
+async function renderDurum() {
+  const p = $("#panel");
+  p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
+  try {
+    const s = await api("/api/status");
+    const m = s.media || {};
+    const mark = ok => ok ? "✓ hazır" : "—";
+    p.innerHTML = `
+      <div class="panel-section"><h3>Canlı Durum</h3>
+        <div class="kv"><span>Model sunucusu</span><b>${s.llm.reachable ? "çalışıyor" : "kapalı"}</b></div>
+        <div class="kv"><span>Bellekteki model</span><b>${(s.llm.loaded_model || "boş").split(/[\\/]/).pop()}</b></div>
+        <div class="kv"><span>Aktif model</span><b>${s.active_model || "yok"}</b></div>
+        <div class="kv"><span>RAM</span><b>${s.hardware.ram_gb} GB</b></div>
+        <div class="kv"><span>GPU</span><b>${s.hardware.gpu?.name
+          ? s.hardware.gpu.name + " (" + s.hardware.gpu.vram_gb + " GB VRAM)"
+          : "tespit edilemedi"}</b></div>
+        ${s.media?.vram_free_mb != null ? `<div class="kv"><span>Boş VRAM</span>
+          <b>${(s.media.vram_free_mb/1024).toFixed(1)} GB</b></div>` : ""}
+        ${s.media?.vram_free_mb != null && s.media.vram_free_mb < 9216
+          ? '<div class="readonly-note">⚠ Boş VRAM düşük — ağır işler (video/büyük model) CPU offload ile yavaşlar.</div>' : ""}
+        <div class="kv"><span>Mod</span><b>${s.mode}</b></div>
+      </div>
+      <div class="panel-section"><h3>Donanım</h3>
+        <div class="kv"><span>CPU</span><b>${s.hardware.cpu || "?"}</b></div>
+      </div>
+      <div class="panel-section"><h3>🎯 Bugün — proaktif</h3>
+        <div id="dur-pro" style="font-size:12px;color:var(--text-dim)">
+          yükleniyor…</div>
+      </div>
+      <div class="panel-section"><h3>Son 24 saat — olaylar</h3>
+        <canvas id="dur-24h" width="300" height="64" style="width:100%"
+          title="Saatlik günlük kayıt sayısı"></canvas>
+        <small id="dur-24h-n" style="color:var(--text-dim)"></small>
+      </div>
+      <div class="panel-section"><h3>GPU yükü — son örnekler</h3>
+        <canvas id="dur-gpu" width="300" height="72" style="width:100%"
+          title="nvidia-smi util% geçmişi (30sn örnek)"></canvas>
+        <small id="dur-gpu-n" style="color:var(--text-dim)"></small>
+      </div>`;
+    draw24h();
+    drawGpuHist();
+    loadDurPro();
+  } catch (e) { p.innerHTML = "Durum alınamadı: " + e; }
+}
+
+async function loadDurPro() {
+  const el = $("#dur-pro");
+  if (!el) return;
+  try {
+    const r = await api("/api/proactive");
+    const items = r.items || (r.lines || []).map(t => ({text: t}));
+    el.innerHTML = items.length
+      ? items.map((it, i) => `
+          <div class="pro-item" data-i="${i}" title="${it.action === "pending" ? "Tüm onayları onayla" : it.action === "resume" ? "Yarım görevler — Sohbetler paneli" : "Tam brifing (/ozet)"}"
+            style="padding:3px 0;cursor:pointer;border-radius:4px">
+            ${escapeHtml(it.text)}
+            ${it.action ? `<span style="color:var(--accent);font-size:10px"> →</span>` : ""}
+          </div>`).join("")
+      : '<span style="color:var(--text-dim)">Şu an proaktif not yok.</span>';
+    el.querySelectorAll(".pro-item").forEach(d => d.onclick = () => {
+      const it = items[+d.dataset.i];
+      if (it.action === "pending") {
+        if (confirm("Tüm bekleyen işlemler onaylansın mı?"))
+          api("/api/approve", {method: "POST"}).then(loadDurPro);
+      } else if (it.action === "resume") {
+        openSection("sohbetler");
+      } else {
+        $("#input").value = "/ozet"; send();
+      }
+    });
+  } catch (_) {
+    el.textContent = "proaktif bağlam alınamadı";
+  }
+}
+
+async function draw24h() {
+  const cv = $("#dur-24h");
+  if (!cv) return;
+  try {
+    const j = await api("/api/journal?limit=800");
+    const now = Date.now() / 1000;
+    // saat başına kategori sayıları: güvenlik / politika / diğer
+    const cats = ["sec", "pol", "act"];
+    const col = {sec: "#e06c75", pol: "#e0a050", act: "#6ea8fe"};
+    const buckets = Array.from({length: 24}, () => ({sec: 0, pol: 0, act: 0}));
+    const catOf = k => k === "security" ? "sec"
+      : k === "policy_decision" ? "pol" : "act";
+    for (const e of (j.entries || [])) {
+      const h = Math.floor((now - e.ts) / 3600);
+      if (h >= 0 && h < 24) buckets[23 - h][catOf(e.kind)]++;
+    }
+    const max = Math.max(...buckets.map(b => b.sec + b.pol + b.act), 1);
+    const ctx = cv.getContext("2d");
+    const w = cv.width, h = cv.height, bw = w / 24;
+    ctx.clearRect(0, 0, w, h);
+    buckets.forEach((b, i) => {
+      const tot = b.sec + b.pol + b.act;
+      if (!tot) {
+        ctx.fillStyle = "var(--bg-elev, #333)";
+        ctx.fillRect(i * bw + 1, h - 4, bw - 2, 2);
+        return;
+      }
+      // alttan üste: act → pol → sec
+      let y = h - 2;
+      for (const c of ["act", "pol", "sec"]) {
+        const seg = (b[c] / max) * (h - 6);
+        ctx.fillStyle = col[c];
+        ctx.fillRect(i * bw + 1, y - seg, bw - 2, seg);
+        y -= seg;
+      }
+    });
+    const total = buckets.reduce((a, b) => a + b.sec + b.pol + b.act, 0);
+    const secs = buckets.reduce((a, b) => a + b.sec, 0);
+    const peakH = buckets.indexOf(buckets.reduce((a, b) =>
+      (b.sec + b.pol + b.act) > (a.sec + a.pol + a.act) ? b : a));
+    $("#dur-24h-n").innerHTML =
+      ` ${total} kayıt` + (secs ? ` · <span style="color:#e06c75">${secs} güvenlik</span>` : "") +
+      ` · <span style="color:#e0a050">■</span>politika <span style="color:#6ea8fe">■</span>diğer` +
+      ` · tepe: ${23 - peakH}sa önce` +
+      ` · <span style="opacity:.7">-24s</span>―――――――――――――――――― <span style="opacity:.7">şimdi</span>`;
+  } catch (e) {}
+}
+
+async function drawGpuHist() {
+  const cv = $("#dur-gpu");
+  if (!cv) return;
+  try {
+    const g = await api("/api/gpu");
+    const hist = (g.history || []).filter(p => p.util != null);
+    const ctx = cv.getContext("2d");
+    const w = cv.width, h = cv.height;
+    ctx.clearRect(0, 0, w, h);
+    if (!hist.length) {
+      $("#dur-gpu-n").textContent = "örnek yok — izleyici 30sn'de bir dolar";
+      return;
+    }
+    const util = hist.map(p => p.util);
+    const busyN = util.filter(u => u >= 85).length;
+    ctx.strokeStyle = "#6ea8fe"; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    util.forEach((u, i) => {
+      const x = (i / Math.max(util.length - 1, 1)) * (w - 4) + 2;
+      const y = h - 4 - (u / 100) * (h - 10);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.stroke();
+    // %85 auto-pause eşiği
+    const ty = h - 4 - 0.85 * (h - 10);
+    ctx.strokeStyle = "rgba(224,96,117,.5)"; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(0, ty); ctx.lineTo(w, ty); ctx.stroke();
+    ctx.setLineDash([]);
+    const last = hist[hist.length - 1];
+    const avg = Math.round(util.reduce((a, b) => a + b, 0) / util.length);
+    const peak = Math.max(...util);
+    const temps = hist.map(p => p.temp_c).filter(t => t != null);
+    const avgT = temps.length
+      ? Math.round(temps.reduce((a, b) => a + b, 0) / temps.length) : null;
+    $("#dur-gpu-n").innerHTML =
+      ` son: %${last.util} · ${last.temp_c ?? "?"}°C · ` +
+      `${g.busy ? '<span style="color:#e06c75">⏸ meşgul</span>' : "boşta"}` +
+      ` · ort %${avg} / zirve %${peak}` +
+      (avgT ? ` · ort ${avgT}°C` : "") +
+      (g.external_gpu?.length
+        ? ` · <span style="color:#e0a050">${g.external_gpu.length} dış GPU prosesi</span>` : "") +
+      (busyN ? ` · <span style="color:#e0a050">${busyN} örnek eşik üstü</span>` : "");
+    // ağır dış prosesler — isimleri göster (auto-pause sebebi)
+    const heavy = (g.external_gpu || []).filter(a => a.mem_mb >= 500);
+    if (heavy.length) {
+      $("#dur-gpu-n").innerHTML += `<br><small style="color:#e0a050">ağır:
+        ${heavy.slice(0, 4).map(a => escapeHtml(a.name) + " (" + a.mem_mb + "MB)").join(", ")}
+        ${heavy.length > 4 ? "…" : ""}</small>`;
+    }
+    $("#dur-gpu-n").title = "nvidia-smi util% geçmişi — 30sn örneklem";
+  } catch (e) {}
+}
+
+// ---------- model yöneticisi ----------
+async function refreshStatus() {
+  try {
+    const s = await api("/api/status");
+    $("#st-llm") && ($("#st-llm").textContent = s.llm.reachable ? "çalışıyor" : "kapalı");
+    $("#dot-llm").className = "dot " + (s.llm.reachable ? "on" : "off");
+    const lm = s.llm.loaded_model || "";
+    $("#mode-label").textContent = s.mode;
+    const ms = $("#mode-select");
+    if (ms && ms.value !== s.mode && [...ms.options].some(o => o.value === s.mode))
+      ms.value = s.mode;
+    // durum çubuğu
+    $("#sb-model").textContent = "model: " + (s.active_model || "yok");
+    $("#sb-mode").textContent = "mod: " + s.mode;
+    const vf = s.media?.vram_free_mb;
+    $("#sb-vram").textContent = vf != null
+      ? `VRAM boş: ${Math.round(vf / 1024 * 10) / 10} GB` : "";
+    $("#sb-vram").style.color = vf != null && vf < 9216 ? "var(--accent-warm)" : "";
+  } catch (e) {}
+}
+// GPU canlı grafiği — son ~5 dk VRAM doluluk örnekleri
+const gpuHist = [];
+async function pollGpu() {
+  const cv = $("#sb-gpu");
+  if (!cv) return;
+  const ctx = cv.getContext("2d");
+  try {
+    const g = await api("/api/gpu");
+    if (!g.ok) { cv.title = "GPU: " + (g.error || "yok"); return; }
+    const pct = g.mem_total_mb ? g.mem_used_mb / g.mem_total_mb : 0;
+    gpuHist.push(pct);
+    if (gpuHist.length > 60) gpuHist.shift();
+    cv.title = `GPU ${g.util_pct}% · VRAM ${(g.mem_used_mb/1024).toFixed(1)}/${(g.mem_total_mb/1024).toFixed(0)} GB · ${g.temp_c}°C`;
+  } catch (e) { return; }
+  const w = cv.width, h = cv.height;
+  ctx.clearRect(0, 0, w, h);
+  const n = gpuHist.length;
+  if (n < 2) return;
+  ctx.beginPath();
+  gpuHist.forEach((v, i) => {
+    const x = i / (n - 1) * w, y = h - 1 - v * (h - 2);
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  });
+  ctx.strokeStyle = "var(--accent, #6ea8fe)";
+  ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+  ctx.fillStyle = "rgba(110,168,254,.18)"; ctx.fill();
+}
+async function pollTelemetry() {
+  try {
+    const t = await api("/api/telemetry");
+    const tk = t.tokens || {};
+    $("#sb-tps").textContent = tk.gen_tps != null
+      ? `⚡ ${tk.gen_tps} t/s` : "";
+    const rf = t.ram?.free_gb;
+    $("#sb-ram").textContent = rf != null ? `RAM boş: ${rf} GB` : "";
+    const g = t.gpu || {};
+    if (g.gpu_temp_c != null)
+      $("#sb-ram").title = `GPU ${g.gpu_util_pct}% · ${g.gpu_temp_c}°C`;
+  } catch (e) {}
+}
+let actTimer = null;
+function startActivityWatch() {
+  stopActivityWatch();
+  actTimer = setInterval(async () => {
+    try {
+      const r = await api("/api/activity");
+      const bar = $("#activity-bar");
+      if (r.items && r.items.length) {
+        bar.classList.add("show");
+        bar.innerHTML = r.items.map(i => "⚙ " + i.text).join("<br>");
+      } else {
+        bar.classList.remove("show");
+      }
+    } catch (e) {}
+  }, 1000);
+}
+function stopActivityWatch() {
+  if (actTimer) { clearInterval(actTimer); actTimer = null; }
+  $("#activity-bar").classList.remove("show");
+}
+
+// ---------- artifact kartları ----------

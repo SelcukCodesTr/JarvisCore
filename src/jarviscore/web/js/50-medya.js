@@ -1,0 +1,278 @@
+// JarvisCore web arayuzu — index.html'den bolunen modul.
+// Klasik script: ust seviye let/const/fonksiyonlar dosyalar
+// arasinda global kapsamda paylasilir; yukleme sirasi onemli.
+
+async function renderMedya() {
+  const p = $("#panel");
+  p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
+  try {
+    const m = await api("/api/media/status");
+    const jobs = (await api("/api/media/jobs")).jobs || {};
+    const fmtDur = s => s == null ? "" :
+      s < 60 ? Math.round(s) + "sn" :
+      s < 3600 ? Math.floor(s / 60) + "dk " + Math.round(s % 60) + "sn" :
+      Math.floor(s / 3600) + "sa " + Math.floor(s % 3600 / 60) + "dk";
+    const now = Date.now() / 1000;
+    const jobRows = Object.values(jobs).slice(-5).reverse().map(j => {
+      const dur = j.finished_at ? fmtDur(j.finished_at - j.started_at)
+              : j.started_at ? fmtDur(now - j.started_at) : "";
+      const outDir = (j.out || "").replace(/[\\/][^\\/]*$/, "");
+      return `<div class="kv"><span>${(j.prompt || j.id || "").slice(0, 40)}</span>
+       <b>${j.status}${dur ? " · " + dur : ""}
+         ${outDir ? ` <button style="padding:1px 8px;font-size:11px" title="Klasörü aç" onclick="fsOpen(decodeURIComponent('${encodeURIComponent(outDir)}'))">📂</button>` : ""}
+         ${j.status === "running" || j.status === "queued"
+           ? ` <button style="padding:1px 8px;font-size:11px" onclick="mediaJobCancel('${j.id}')">iptal</button>` : ""}</b></div>`;
+    }).join("") || '<div style="text-align:center;color:var(--text-dim);padding:14px 0">🎬<br><small>İş yok</small></div>';
+    // son promptlar — tıklayınca composer'a "video oluştur …" olarak düşer
+    const recentPrompts = [...new Set(Object.values(jobs)
+      .map(j => j.prompt).filter(Boolean))].slice(0, 5);
+    const promptChips = recentPrompts.map(pr =>
+      `<button class="pal-item" style="display:inline-block;margin:2px 4px 2px 0;padding:2px 10px;font-size:11px"
+        title="${escapeHtml(pr.slice(0, 120))}"
+        onclick="$('#input').value='video oluştur ${escapeHtml(pr.slice(0, 300)).replace(/'/g, "\\'")}';$('#input').focus()">🎬 ${escapeHtml(pr.slice(0, 34))}${pr.length > 34 ? "…" : ""}</button>`).join("");
+    // Kalıcı kuyruk — restart'a dayanıklı işler
+    const tq = (await api("/api/tasks")).items || [];
+    const live = tq.filter(t => ["queued","running","interrupted"].includes(t.status));
+    const tqRows = live.slice(0,8).map(t =>
+      `<div class="kv"><span>${t.kind} · ${t.id}</span>
+       <b>${t.status}${t.status === "queued" ?
+         ` <button style="padding:1px 8px;font-size:11px" onclick="taskCancel('${t.id}')">iptal</button>` : ""}</b></div>`).join("")
+      || '<small style="color:var(--text-dim)">Kuyruk boş</small>';
+    // Üretilen medya çıktıları (galeri)
+    const outs = (await api("/api/media/outputs")).items || [];
+    const kindIcon = {mp4: "🎬", webm: "🎬", mp3: "🔊", wav: "🔊",
+                      png: "🖼", jpg: "🖼", jpeg: "🖼", webp: "🖼"};
+    const outRows = outs.slice(0, 10).map(o => {
+      const icon = kindIcon[o.kind] || "📄";
+      const when = new Date(o.mtime * 1000).toLocaleDateString("tr-TR");
+      const size = o.size > 1048576 ? (o.size / 1048576).toFixed(1) + " MB"
+                 : Math.round(o.size / 1024) + " KB";
+      const preview = ["mp4", "webm", "mp3", "wav"].includes(o.kind)
+        ? `<a href="${fileUrl(o.path)}" target="_blank" style="font-size:11px">oynat ↗</a>` : "";
+      const dir = (o.path || "").replace(/[\\/][^\\/]*$/, "");
+      const openBtn = dir
+        ? ` <button style="padding:0 6px;font-size:11px" title="Klasörü aç"
+             onclick="fsOpen(decodeURIComponent('${encodeURIComponent(dir)}'))">📂</button>` : "";
+      return `<div class="kv"><span>${icon} ${o.name}</span>
+        <b>${size} · ${when} ${preview}${openBtn}</b></div>`;
+    }).join("") || '<small style="color:var(--text-dim)">Çıktı yok</small>';
+    p.innerHTML = `
+      <div class="panel-section"><h3>Medya Hazırlığı</h3>
+        <div class="kv"><span>STT (whisper)</span><b>${m.stt?.ready ? "✓ hazır" : "—"}</b></div>
+        <div class="kv"><span>STT modeli</span>
+          <b><select id="stt-model" style="font-size:12px">
+            ${(m.stt?.models || []).map(x => `<option value="${x}" ${x === localStorage.getItem("jc_stt_model") ? "selected" : ""}>${x}</option>`).join("")}
+            <option value="large-v3" ${localStorage.getItem("jc_stt_model") === "large-v3" ? "selected" : ""}>large-v3 ★ kalite (ilk kullanımda iner)</option>
+          </select></b></div>
+        <div class="kv"><span>TTS (piper)</span><b>${m.tts?.ready ? "✓ hazır" : "—"}</b></div>
+        <div class="kv"><span>Video (wan)</span><b>${m.video?.ready ? "✓ hazır" : "iniyor"}</b></div>
+      </div>
+      <div class="panel-section"><h3>Video işleri</h3>${jobRows}
+        ${promptChips ? `<div style="margin-top:6px">${promptChips}</div>` : ""}</div>
+      <div class="panel-section"><h3>Çıktılar</h3>${outRows}</div>
+      <div class="panel-section"><h3>Kalıcı kuyruk</h3>${tqRows}
+        <small style="color:var(--text-dim);display:block;margin-top:6px">
+        Restart'ta 'interrupted' işler otomatik yeniden başlar.</small></div>
+      <div class="readonly-note">Komutlar: <code>/konus</code>, <code>/dinle</code>,
+        <code>/video</code> — ya da doğal dil: "seslendir …", "video oluştur …"</div>`;
+    const sm = $("#stt-model");
+    if (sm) sm.onchange = () =>
+      localStorage.setItem("jc_stt_model", sm.value);
+  } catch (e) { p.innerHTML = "Medya durumu alınamadı: " + e; }
+}
+
+async function taskCancel(tid) {
+  await api(`/api/tasks/${tid}/cancel`, {method: "POST"});
+  renderMedya();
+}
+
+async function mediaJobCancel(jid) {
+  await api(`/api/media/jobs/${jid}/cancel`, {method: "POST"});
+  renderMedya();
+}
+
+let knownJobs = {};
+async function pollJobs() {
+  try {
+    const j = await api("/api/media/jobs");
+    const jobs = j.jobs || {};
+    const osNotify = appSettings?.ui?.os_notifications;
+    const osOk = osNotify && "Notification" in window && Notification.permission === "granted";
+    for (const [id, job] of Object.entries(jobs)) {
+      const prev = knownJobs[id];
+      if (prev === "running" && (job.status === "done" || job.status === "error")) {
+        if (appSettings?.ui?.notifications !== false)
+          toast(`<b>🎬 Video ${job.status === "done" ? "hazır" : "hata"}</b><br>
+            <small>${(job.prompt || "").slice(0, 90)}</small>`);
+        if (osOk) {
+          new Notification("JarvisCore — video " + job.status,
+            {body: (job.prompt || "").slice(0, 80)});
+        }
+      }
+    }
+    knownJobs = Object.fromEntries(Object.entries(jobs).map(([k, v]) => [k, v.status]));
+    const running = Object.values(jobs).filter(j => j.status === "running").length;
+    const queued = Object.values(jobs).filter(j => j.status === "queued").length;
+    $("#sb-jobs").textContent = (running || queued)
+      ? `işler: ${running} çalışıyor${queued ? ", " + queued + " sırada" : ""}` : "";
+  } catch (e) {}
+}
+
+function videoJobCard(jobId) {
+  const card = document.createElement("div");
+  card.className = "job-card";
+  card.innerHTML = `<div>🎬 Video üretiliyor… <span class="jp">başlatılıyor</span></div>` +
+    `<div class="bar"><i></i></div>`;
+  const bar = card.querySelector(".bar i");
+  const poll = setInterval(async () => {
+    try {
+      const j = await api("/api/media/video/" + jobId);
+      const pct = j.total ? Math.round(100 * (j.step || 0) / j.total) : null;
+      card.querySelector(".jp").textContent =
+        j.status === "done" ? "✓ tamamlandı" :
+        j.status === "error" ? "✗ " + (j.result?.error || "hata") :
+        pct != null ? `adım ${j.step}/${j.total} (%${pct})` : "çalışıyor…";
+      bar.style.width = (pct || (j.status === "done" ? 100 : 0)) + "%";
+      if (j.status === "done" || j.status === "error") {
+        clearInterval(poll);
+        if (j.status === "done" && j.result?.path) {
+          const v = document.createElement("video");
+          v.controls = true; v.src = fileUrl(j.result.path);
+          card.appendChild(v);
+        }
+      }
+    } catch (e) {}
+  }, 4000);
+  return card;
+}
+
+function openPreview(path) {
+  const ov = $("#preview-ov");
+  const url = "/api/preview?path=" + encodeURIComponent(path);
+  $("#preview-frame").src = url;
+  $("#preview-open").href = url;
+  $("#preview-title").textContent = path;
+  ov.classList.add("open");
+}
+function addArtifacts(msgEl, artifacts) {
+  for (const a of artifacts || []) {
+    const wrap = document.createElement("div");
+    wrap.className = "artifact";
+    if (a.type === "audio" && a.path) {
+      const au = document.createElement("audio");
+      au.controls = true; au.src = fileUrl(a.path);
+      wrap.appendChild(au);
+    } else if (a.type === "video_job" && a.job_id) {
+      wrap.appendChild(videoJobCard(a.job_id));
+    } else if (a.type === "preview" && a.path) {
+      const btn = document.createElement("button");
+      btn.className = "preview-btn";
+      btn.textContent = "🖥 Önizle: " + a.path.split(/[\\/]/).pop();
+      btn.onclick = () => openPreview(a.path);
+      wrap.appendChild(btn);
+    }
+    msgEl.appendChild(wrap);
+  }
+}
+
+// markdown-lite: ``` bloklarını kopyalanabilir kod kutusuna çevirir
+// uicard canlı veri kaynakları — spec.live alanına göre periyodik yenilenir
+const _uicardSpecs = new Map();
+let _uicardUid = 0;
+const _liveCards = new Set();
+let _liveTimer = null;
+const LIVE_SRC = {
+  gpu: async () => {
+    const g = await api("/api/gpu");
+    const mb = v => v == null ? "—" :
+      (v >= 1024 ? (v / 1024).toFixed(1) + " GB" : v + " MB");
+    return [["GPU Util", g.util != null ? g.util + "%" : "—"],
+            ["Sıcaklık", g.temp_c != null ? g.temp_c + "°C" : "—"],
+            ["VRAM", mb(g.mem_used) + " / " + mb(g.mem_total)],
+            ["Güç", g.power_w != null ? g.power_w + "W" : "—"],
+            ["Dış GPU yükü", (g.external_gpu || []).length + " proses"]];
+  },
+  status: async () => {
+    const s = await api("/api/status");
+    const r = s.resources || {};
+    const mb = v => v == null ? "—" : Math.round(v / 1024) + " GB";
+    return [["Model", s.active_model || "—"],
+            ["Backend", (s.llm || {}).backend || "—"],
+            ["Mod", s.mode || "—"],
+            ["RAM boş", mb(r.ram_free_mb)],
+            ["VRAM boş", mb(r.vram_free_mb)]];
+  },
+  pending: async () => {
+    const p = await api("/api/pending");
+    return [["Bekleyen onay", p.count ?? 0]];
+  },
+  telemetry: async () => {
+    const t = await api("/api/telemetry");
+    const ram = t.ram || {}, g = t.gpu || {}, llm = t.llm || {};
+    return [["RAM doluluk", ram.used_pct != null ? ram.used_pct + "%" : "—"],
+            ["RAM boş", ram.free_gb != null ? ram.free_gb + " GB" : "—"],
+            ["VRAM", g.vram_used_mb != null && g.vram_total_mb != null
+              ? Math.round(g.vram_used_mb / 1024 * 10) / 10 + " / " +
+                Math.round(g.vram_total_mb / 1024) + " GB" : "—"],
+            ["GPU", g.gpu_util_pct != null ? g.gpu_util_pct + "% · " +
+              (g.gpu_temp_c ?? "?") + "°C" : "—"],
+            ["Model sunucusu", llm.reachable ? "çalışıyor" : "kapalı"]];
+  },
+  tasks: async () => {
+    const t = await api("/api/tasks");
+    const items = t.items || [];
+    const cnt = s => items.filter(i => i.status === s).length;
+    const running = items.filter(i => i.status === "running")
+      .map(i => i.kind || i.id).slice(0, 3).join(", ");
+    return [["Sırada", cnt("queued")], ["Çalışıyor", cnt("running")],
+            ["Biten", cnt("done")], ["Hata", cnt("failed")],
+            ["Aktif işler", running || "—"]];
+  },
+  journal: async () => {
+    const j = await api("/api/journal?limit=200");
+    const es = (j.entries || []).slice(-5).reverse();
+    if (!es.length) return [["Kayıt", "henüz yok"]];
+    const fmt = ts => new Date(ts * 1000)
+      .toLocaleTimeString("tr-TR", {hour: "2-digit", minute: "2-digit"});
+    return es.map(e => [fmt(e.ts), (e.summary || e.kind || "").slice(0, 42)]);
+  },
+  media: async () => {
+    const j = await api("/api/media/jobs");
+    const jobs = Object.values(j.jobs || {});
+    const act = jobs.filter(x => !["done", "failed", "error"].includes(
+      (x.status || x.state || "").toLowerCase()));
+    const last = jobs[jobs.length - 1];
+    return [["Aktif iş", act.length],
+            ["Son iş", last ? (last.status || last.state || "?") : "—"],
+            ["Çıktı klasörü", j.out_dir || "—"]];
+  },
+};
+async function updateLiveCards() {
+  for (const c of [..._liveCards]) {
+    if (!c.isConnected) { _liveCards.delete(c); continue; }
+    const spec = _uicardSpecs.get(+c.dataset.uid);
+    const fn = spec && LIVE_SRC[spec.live];
+    const box = c.querySelector(".uc-live-rows");
+    if (!fn || !box) continue;
+    try {
+      const rows = await fn();
+      const E = s => String(s ?? "").replace(/[&<>"]/g,
+        ch => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[ch]));
+      box.innerHTML = rows.map(([k, v]) =>
+        `<div class="uc-row"><span>${E(k)}</span><b>${E(v)}</b></div>`
+      ).join("");
+    } catch (e) { /* sessiz — sonraki tick tekrar dener */ }
+  }
+  if (!_liveCards.size && _liveTimer) {
+    clearInterval(_liveTimer); _liveTimer = null;
+  }
+}
+function registerLiveCards(root) {
+  root.querySelectorAll?.(".uicard[data-live]").forEach(c =>
+    _liveCards.add(c));
+  if (_liveCards.size && !_liveTimer) {
+    _liveTimer = setInterval(updateLiveCards, 5000);
+    updateLiveCards();
+  }
+}
+

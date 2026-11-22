@@ -1,0 +1,1148 @@
+// JarvisCore web arayuzu — index.html'den bolunen modul.
+// Klasik script: ust seviye let/const/fonksiyonlar dosyalar
+// arasinda global kapsamda paylasilir; yukleme sirasi onemli.
+
+let activeConvId = null;
+
+async function renderSohbetler() {
+  const p = $("#panel");
+  const _scrollKeep = p.scrollTop;   // yeniden çizimde kaydırma korunur
+  p.innerHTML = `
+    <div class="panel-section"><h3>Sohbetler</h3>
+      <div style="display:flex;gap:6px;margin-bottom:8px">
+        <button id="conv-export" style="flex:1;font-size:11.5px" title="Tüm sohbetleri JSON olarak indir">⤓ Dışa aktar</button>
+        <button id="conv-import" style="flex:1;font-size:11.5px" title="JSON yedeğinden içe aktar">⤒ İçe aktar</button>
+        <input type="file" id="conv-import-file" accept=".json" style="display:none">
+      </div>
+      <input id="arch-q" placeholder="Geçmişte ara…" style="width:100%;margin-bottom:4px;font-size:12.5px">
+      <label style="font-size:11px;color:var(--text-dim);display:flex;gap:5px;align-items:center;margin-bottom:6px">
+        <input type="checkbox" id="arch-sem"> anlamsal arama (bge-m3)</label>
+      <div id="arch-results"></div>
+      <div id="conv-list" style="margin-top:8px"></div>
+      <input id="conv-filter" placeholder="Sohbet ara (başlık)…"
+        style="width:100%;margin-top:6px;font-size:12px;padding:5px 8px;
+        border-radius:6px;border:1px solid var(--border);
+        background:var(--bg);color:var(--text)">
+      <button id="conv-new" style="margin-top:8px; width:100%; font-size:12.5px">+ Yeni sohbet</button>
+    </div>`;
+  $("#conv-export").onclick = async () => {
+    const d = await api("/api/conversations-export");
+    const blob = new Blob([JSON.stringify(d, null, 1)], {type: "application/json"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "jarvis-sohbetler-" + new Date().toISOString().slice(0,10) + ".json";
+    a.click(); URL.revokeObjectURL(a.href);
+    toast("⤓ " + (d.items || []).length + " sohbet dışa aktarıldı");
+  };
+  $("#conv-import").onclick = () => $("#conv-import-file").click();
+  $("#conv-import-file").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const d = JSON.parse(await f.text());
+      const r = await api("/api/conversations-import", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({items: d.items || d})});
+      toast(r.ok ? `⤒ ${r.imported} sohbet içe aktarıldı` : "İçe aktarma başarısız");
+      renderSohbetler();
+    } catch (err) { toast("Geçersiz dosya: " + err); }
+    e.target.value = "";
+  };
+  // SQLite FTS5 arşiv araması — tüm sohbet geçmişinde tam metin
+  let archTimer = null;
+  $("#arch-q").addEventListener("input", e => {
+    clearTimeout(archTimer);
+    const q = e.target.value.trim();
+    if (q.length < 3) { $("#arch-results").innerHTML = ""; return; }
+    archTimer = setTimeout(async () => {
+      try {
+        const sem = $("#arch-sem")?.checked;
+        const url = sem ? "/api/archive/semantic" : "/api/archive/search";
+        const r = await api(`${url}?q=${encodeURIComponent(q)}&limit=8`);
+        const items = r.items || r.results || [];
+        $("#arch-results").innerHTML = (r.items || []).map(m =>
+          `<div class="proj-item" style="flex-direction:column;align-items:stretch;gap:2px"
+             onclick="archOpen('${m.conversation_id}')">
+            <small style="color:var(--accent)">${escapeHtml((m.content||"").slice(0,90))}…</small>
+            <small style="color:var(--text-dim)">${m.role} · ${new Date(m.ts*1000).toLocaleDateString("tr-TR")}</small>
+          </div>`).join("") || '<small style="color:var(--text-dim)">Sonuç yok</small>';
+      } catch (e) { /* sessiz */ }
+    }, 350);
+  });
+  $("#conv-new").onclick = async () => {
+    const r = await api("/api/conversations", {method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({project_id: $("#project-select").value || null})});
+    if (r.conversation) { activeConvId = r.conversation.id; renderSohbetler(); }
+  };
+  const [d, prj] = await Promise.all([
+    api("/api/conversations"), api("/api/projects")]);
+  const projName = id => (prj.projects || []).find(x => x.id === id)?.name || "Projesiz";
+  const list = $("#conv-list");
+  if (!d.items?.length) {
+    list.innerHTML = '<div style="text-align:center;color:var(--text-dim);padding:20px 0">🗨<br><small>Henüz sohbet yok — ilk mesajını yaz</small></div>';
+    return;
+  }
+  // çoklu seçim modu
+  const selMode = localStorage.getItem("jc_conv_select") === "1";
+  const selSet = new Set(JSON.parse(localStorage.getItem("jc_conv_sel") || "[]"));
+  if (selMode) {
+    const bar = document.createElement("div");
+    bar.style.cssText = "display:flex;gap:6px;margin-bottom:6px";
+    bar.innerHTML = `<button id="sel-all" style="flex:1;font-size:11px">Tümünü seç</button>
+      <button id="sel-del" style="flex:1;font-size:11px;color:var(--danger,#e06c75)">Seçilenleri sil (${selSet.size})</button>
+      <button id="sel-off" style="font-size:11px">✕</button>`;
+    list.appendChild(bar);
+    $("#sel-all").onclick = () => {
+      d.items.forEach(c => selSet.add(c.id));
+      localStorage.setItem("jc_conv_sel", JSON.stringify([...selSet]));
+      renderSohbetler();
+    };
+    $("#sel-del").onclick = async () => {
+      if (!selSet.size || !confirm(`${selSet.size} sohbet silinsin mi?`)) return;
+      for (const id of selSet)
+        await api(`/api/conversations/${id}`, {method: "DELETE"});
+      if (selSet.has(activeConvId)) { activeConvId = null; messages.innerHTML = ""; }
+      localStorage.setItem("jc_conv_sel", "[]");
+      renderSohbetler();
+    };
+    $("#sel-off").onclick = () => {
+      localStorage.setItem("jc_conv_select", "0");
+      localStorage.setItem("jc_conv_sel", "[]");
+      renderSohbetler();
+    };
+  } else {
+    const mb = document.createElement("button");
+    mb.textContent = "☑ Çoklu seçim";
+    mb.style.cssText = "width:100%;font-size:11px;margin-bottom:6px;opacity:.8";
+    mb.onclick = () => { localStorage.setItem("jc_conv_select", "1");
+      localStorage.setItem("jc_conv_sel", "[]"); renderSohbetler(); };
+    list.appendChild(mb);
+  }
+  const convPins = JSON.parse(localStorage.getItem("jc_conv_pins") || "[]");
+  const items = [...d.items].sort((a, b) =>
+    (convPins.includes(b.id) - convPins.includes(a.id)) ||
+    (b.updated_at || 0) - (a.updated_at || 0));
+  // proje bazlı gruplama — birden çok proje varsa başlık göster
+  const groups = new Map();
+  for (const c of items) {
+    const k = c.project_id || "";
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(c);
+  }
+  const showGroups = groups.size > 1;
+  const rowFor = c => {
+    const row = document.createElement("div");
+    row.className = "proj-item" + (c.id === activeConvId ? " active" : "");
+    row.style.cssText = "display:flex;align-items:center;gap:8px";
+    row.dataset.ctitle = (c.title || "").toLowerCase();
+    if (selMode) {
+      const cb = document.createElement("input");
+      cb.type = "checkbox"; cb.checked = selSet.has(c.id);
+      cb.onclick = e => { e.stopPropagation();
+        cb.checked ? selSet.add(c.id) : selSet.delete(c.id);
+        localStorage.setItem("jc_conv_sel", JSON.stringify([...selSet]));
+        renderSohbetler(); };
+      row.appendChild(cb);
+    }
+    const pinned = convPins.includes(c.id);
+    const pin = document.createElement("button");
+    pin.textContent = pinned ? "📌" : "▫";
+    pin.title = "Sabitle / kaldır";
+    pin.style.cssText = "background:none;border:none;cursor:pointer;font-size:12px;color:var(--text-dim)";
+    pin.onclick = async (e) => { e.stopPropagation();
+      const arr = JSON.parse(localStorage.getItem("jc_conv_pins") || "[]");
+      const i = arr.indexOf(c.id);
+      if (i >= 0) arr.splice(i, 1); else arr.push(c.id);
+      localStorage.setItem("jc_conv_pins", JSON.stringify(arr));
+      renderSohbetler();
+    };
+    row.appendChild(pin);
+    const titleEl = document.createElement("span");
+    titleEl.style.cssText = "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:text";
+    titleEl.title = "Yeniden adlandırmak için çift tıkla (Enter: kaydet, Esc: vazgeç)";
+    titleEl.textContent = c.title;
+    titleEl.ondblclick = (e) => { e.stopPropagation();
+      const inp = document.createElement("input");
+      inp.value = c.title;
+      inp.style.cssText = "flex:1;font-size:12.5px;padding:2px 6px";
+      titleEl.replaceWith(inp); inp.focus(); inp.select();
+      const commit = save => {
+        const t = inp.value.trim();
+        if (save && t && t !== c.title) {
+          api(`/api/conversations/${c.id}`, {method: "PATCH",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({title: t})}).then(renderSohbetler);
+        } else renderSohbetler();
+      };
+      inp.onkeydown = ev => {
+        if (ev.key === "Enter") commit(true);
+        else if (ev.key === "Escape") commit(false);
+        ev.stopPropagation();
+      };
+      inp.onblur = () => commit(false);
+    };
+    row.appendChild(titleEl);
+    if (c.has_checkpoint) {
+      const ck = document.createElement("span");
+      ck.textContent = "⏸";
+      ck.title = "Yarım görev — tıkla: sohbeti aç ve 'devam et' hazırla";
+      ck.style.cssText = "cursor:pointer;font-size:12px;flex:none";
+      ck.onclick = (e) => { e.stopPropagation();
+        activeConvId = c.id; openConversation(c.id);
+        setTimeout(() => { const i = $("#input");
+          if (i) { i.value = "devam et"; i.focus(); } }, 300); };
+      row.appendChild(ck);
+    }
+    const cnt = document.createElement("small");
+    cnt.textContent = `${c.message_count || 0} · ${new Date(c.updated_at*1000).toLocaleDateString("tr-TR")}`;
+    row.appendChild(cnt);
+    row.onclick = () => {
+      if (selMode) {
+        selSet.has(c.id) ? selSet.delete(c.id) : selSet.add(c.id);
+        localStorage.setItem("jc_conv_sel", JSON.stringify([...selSet]));
+        renderSohbetler(); return;
+      }
+      activeConvId = c.id; openConversation(c.id);
+    };
+    const del = document.createElement("button");
+    del.textContent = "✕"; del.title = "Sil";
+    del.style.cssText = "background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:12px";
+    del.onclick = async (e) => { e.stopPropagation();
+      if (!confirm(`"${c.title}" silinsin mi? Bu işlem geri alınamaz.`)) return;
+      await api(`/api/conversations/${c.id}`, {method: "DELETE"});
+      if (activeConvId === c.id) { activeConvId = null; messages.innerHTML = ""; }
+      renderSohbetler(); };
+    row.appendChild(del);
+    return row;
+  };
+  // gruplu render: proje başına başlık
+  for (const [pid, cs] of groups) {
+    if (showGroups) {
+      const h = document.createElement("div");
+      h.style.cssText = "font-size:11px;color:var(--text-dim);margin:10px 0 4px;font-weight:600";
+      h.textContent = (pid ? projName(pid) : "Projesiz") + ` (${cs.length})`;
+      list.appendChild(h);
+    }
+    cs.forEach(c => list.appendChild(rowFor(c)));
+  }
+  // başlık filtresi — DOM'da gizle/göster, yeniden çizim yok
+  const cf = $("#conv-filter");
+  if (cf) cf.oninput = () => {
+    const q = cf.value.trim().toLowerCase();
+    list.querySelectorAll(".proj-item").forEach(r =>
+      r.style.display = !q || r.dataset.ctitle.includes(q) ? "" : "none");
+  };
+  p.scrollTop = _scrollKeep;
+}
+
+function renderMsgEl(m) {
+  if (m.role !== "user" && m.role !== "assistant") return null;
+  addDateSep(m.ts || Date.now() / 1000);
+  const el = addMsg(m.content, m.role === "user" ? "user" : "bot",
+                    undefined, m.ts);
+  if (m.role === "assistant") {
+    applyRich(el);
+    if (m.meta?.sources?.length) attachSources(el, m.meta.sources);
+  }
+  return el;
+}
+
+// ---------- kaynak gösterimi ----------
+function domainOf(u) {
+  try { return new URL(u).hostname.replace(/^www\./, ""); }
+  catch (e) { return u || ""; }
+}
+function attachSources(el, sources) {
+  if (!sources?.length) return;
+  const bar = document.createElement("div");
+  bar.className = "src-bar";
+  bar.innerHTML = `<span class="src-label">📚 ${sources.length} kaynak</span>` +
+    sources.map((s, i) =>
+      `<button class="src-chip" data-i="${i}" title="${escapeHtml(s.url)}">` +
+      `${i + 1} · ${escapeHtml((s.title || domainOf(s.url) || "").slice(0, 42))}</button>`
+    ).join("");
+  el.appendChild(bar);
+  bar.querySelectorAll(".src-chip").forEach(b =>
+    b.onclick = () => openSourcesPanel(sources, +b.dataset.i));
+}
+function openSourcesPanel(sources, focus) {
+  const list = $("#sources-list");
+  list.innerHTML = sources.map((s, i) => {
+    const url = escapeHtml(s.url || "");
+    return `<div class="src-card${i === focus ? " focus" : ""}">
+      <div class="src-card-t"><a href="${url}" target="_blank" rel="noopener">${escapeHtml(s.title || s.url || "kaynak")}</a></div>
+      <div class="src-card-u">${escapeHtml(domainOf(s.url))} ·
+        <a href="${url}" target="_blank" rel="noopener">${escapeHtml((s.url || "").slice(0, 90))}</a></div>
+      ${s.snippet ? `<div class="src-card-s">${escapeHtml(s.snippet)}</div>` : ""}
+    </div>`;
+  }).join("");
+  $("#sources-panel").classList.add("open");
+  const f = list.querySelector(".src-card.focus");
+  if (f) f.scrollIntoView({block: "nearest"});
+}
+async function openConversation(cid) {
+  activeConvId = cid;
+  const page = await api(`/api/conversations/${cid}/messages?limit=50`);
+  messages.innerHTML = "";
+  convHasMore = !!page.has_more;
+  convOldestTs = page.items?.length ? page.items[0].ts : null;
+  if (convHasMore) {
+    const b = document.createElement("button");
+    b.id = "older-btn";
+    b.textContent = "↑ Daha eski mesajlar";
+    b.style.cssText = "align-self:center;font-size:11.5px;padding:5px 14px;" +
+      "border-radius:12px;background:var(--bg-elev);border:1px solid var(--border);" +
+      "color:var(--text-dim);cursor:pointer";
+    b.onclick = loadOlderMessages;
+    messages.appendChild(b);
+  }
+  for (const m of (page.items || [])) renderMsgEl(m);
+  renderPins();
+  closePanel();
+}
+
+let convHasMore = false, convOldestTs = null;
+async function loadOlderMessages() {
+  if (!activeConvId || !convHasMore) return;
+  const before = messages.scrollHeight;
+  const page = await api(`/api/conversations/${activeConvId}/messages` +
+    `?before=${convOldestTs}&limit=50`);
+  const btn = $("#older-btn");
+  const frag = document.createDocumentFragment();
+  const scrollBefore = messages.scrollHeight;
+  for (const m of (page.items || [])) {
+    // renderMsgEl #messages sonuna ekler; sonra başa taşı
+    renderMsgEl(m);
+    const el = messages.lastElementChild;
+    const sep = el.previousElementSibling;
+    if (sep && sep.classList?.contains("date-sep")) frag.appendChild(sep);
+    frag.appendChild(el);
+  }
+  if (btn) btn.replaceWith(frag);
+  else {
+    const afterPins = $("#pins-bar")?.nextSibling || messages.firstChild;
+    messages.insertBefore(frag, afterPins);
+  }
+  messages.scrollTop += messages.scrollHeight - scrollBefore;
+  convHasMore = !!page.has_more;
+  convOldestTs = page.items?.length ? page.items[0].ts : convOldestTs;
+  if (convHasMore) {
+    const b = document.createElement("button");
+    b.id = "older-btn";
+    b.textContent = "↑ Daha eski mesajlar";
+    b.style.cssText = $("#older-btn")?.style.cssText ||
+      "align-self:center;font-size:11.5px;padding:5px 14px;border-radius:12px;" +
+      "background:var(--bg-elev);border:1px solid var(--border);color:var(--text-dim);cursor:pointer";
+    b.onclick = loadOlderMessages;
+    const afterPins = $("#pins-bar")?.nextSibling || messages.firstChild;
+    messages.insertBefore(b, afterPins);
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g,
+    ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+}
+
+// ---------- sohbet ----------
+function fileUrl(path) {
+  return "/api/media/file?path=" + encodeURIComponent(path);
+}
+
+async function speakText(btn, text) {
+  if (btn) { btn.classList.add("loading"); btn.textContent = "…"; }
+  try {
+    const r = await api("/api/media/tts", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({text: text.slice(0, 2000)}),
+    });
+    if (r.ok && r.path) {
+      const a = new Audio(fileUrl(r.path));
+      a.play();
+    }
+  } catch (e) {}
+  if (btn) { btn.classList.remove("loading"); btn.textContent = "🔊"; }
+}
+
+function addMsg(text, who, imgPath, ts) {
+  const d = document.createElement("div");
+  d.className = "msg " + who;
+  d.dataset.full = text;
+  const txt = document.createElement("span");
+  txt.className = "msg-text";
+  txt.textContent = text;
+  d.appendChild(txt);
+  const acts = document.createElement("div");
+  acts.className = "acts";
+  const cp = document.createElement("button");
+  cp.textContent = "📋"; cp.title = "Kopyala";
+  cp.onclick = () => {
+    navigator.clipboard?.writeText(d.dataset.full || "").catch(() => {});
+    cp.textContent = "✓"; setTimeout(() => cp.textContent = "📋", 800);
+  };
+  acts.appendChild(cp);
+  const pin = document.createElement("button");
+  pin.textContent = isPinned(text) ? "📌" : "▫";
+  pin.title = "Sabitle / sabitlemeyi kaldır";
+  pin.onclick = () => togglePin(d);
+  acts.appendChild(pin);
+  if (who === "bot") {
+    const rg = document.createElement("button");
+    rg.textContent = "↻"; rg.title = "Yeniden üret";
+    rg.onclick = () => {
+      if (lastUserMsg) { $("#input").value = lastUserMsg; send(); }
+    };
+    acts.appendChild(rg);
+    for (const [sym, ok] of [["👍", true], ["👎", false]]) {
+      const fb = document.createElement("button");
+      fb.textContent = sym; fb.title = ok ? "Beğendim" : "Beğenmedim";
+      fb.onclick = () => {
+        api("/api/feedback", {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({text: (ok ? "👍 " : "👎 ") + (d.dataset.full || "").slice(0, 200),
+                                detail: "conv=" + (activeConvId || "")})});
+        fb.textContent = "✓"; setTimeout(() => fb.textContent = sym, 900);
+      };
+      acts.appendChild(fb);
+    }
+  } else {
+    const ed = document.createElement("button");
+    ed.textContent = "✎"; ed.title = "Yerinde düzenle (Enter: kaydet, Esc: vazgeç)";
+    ed.onclick = () => {
+      const span = d.querySelector(".msg-text");
+      if (!span) return;
+      const ta = document.createElement("textarea");
+      ta.className = "msg-edit";
+      ta.value = d.dataset.full;
+      span.replaceWith(ta);
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+      const finish = async (save) => {
+        const v = ta.value.trim();
+        const ns = document.createElement("span");
+        ns.className = "msg-text";
+        ns.textContent = d.dataset.full;
+        ta.replaceWith(ns);
+        if (save && v && v !== d.dataset.full && activeConvId) {
+          const idx = [...messages.querySelectorAll(".msg")].indexOf(d);
+          if (idx >= 0) {
+            await api(`/api/conversations/${activeConvId}/messages/${idx}`, {
+              method: "PATCH",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({content: v})});
+            d.dataset.full = v;
+            ns.textContent = v;
+            toast("✎ Mesaj güncellendi");
+          }
+        }
+      };
+      ta.onkeydown = ev => {
+        if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); finish(true); }
+        else if (ev.key === "Escape") finish(false);
+        ev.stopPropagation();
+      };
+      ta.onblur = () => finish(false);
+    };
+    acts.appendChild(ed);
+    const br = document.createElement("button");
+    br.textContent = "⑂"; br.title = "Buradan yeni sohbete dallan";
+    br.onclick = async () => {
+      const msgs = [...messages.querySelectorAll(".msg")]
+        .filter(m => m.dataset.full !== undefined);
+      const idx = msgs.indexOf(d);
+      if (idx < 0 || !activeConvId) return;
+      const r = await api(`/api/conversations/${activeConvId}/branch`, {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({up_to: idx + 1})});
+      if (r.conversation) {
+        activeConvId = r.conversation.id;
+        toast("⑂ Yeni dal: " + r.conversation.title);
+        openConversation(r.conversation.id);
+        renderSohbetler();
+      }
+    };
+    acts.appendChild(br);
+  }
+  d.appendChild(acts);
+  if (imgPath && (appSettings?.ui?.show_thumbnails !== false)) {
+    const img = document.createElement("img");
+    img.className = "thumb"; img.src = fileUrl(imgPath);
+    img.title = "Büyütmek için tıkla";
+    img.onclick = () => window.open(fileUrl(imgPath), "_blank");
+    d.appendChild(img);
+  }
+  if (who === "bot" && text.trim()) {
+    const b = document.createElement("button");
+    b.className = "speak-btn"; b.textContent = "🔊"; b.title = "Seslendir";
+    b.onclick = () => speakText(b, text);
+    const meta = d.querySelector(".meta");
+    if (meta) meta.appendChild(b); else d.appendChild(b);
+  }
+  if (isPinned(text)) d.classList.add("pinned");
+  const tm = document.createElement("span");
+  tm.className = "msg-time";
+  tm.textContent = new Date((ts || Date.now() / 1000) * 1000)
+    .toLocaleTimeString("tr-TR", {hour: "2-digit", minute: "2-digit"});
+  d.appendChild(tm);
+  messages.appendChild(d);
+  messages.scrollTop = messages.scrollHeight;
+  return d;
+}
+
+// ---------- görsel ekleme + thumbnail ----------
+let pendingImages = [];
+function renderPendingImages() {
+  const el = $("#pending-img");
+  el.innerHTML = "";
+  pendingImages.forEach((im, i) => {
+    const chip = document.createElement("span");
+    chip.className = "pimg-chip";
+    chip.title = im.name;
+    const img = document.createElement("img");
+    img.src = fileUrl(im.path);
+    const x = document.createElement("b");
+    x.textContent = "✕";
+    x.onclick = () => {
+      pendingImages.splice(i, 1);
+      renderPendingImages();
+      if (!pendingImages.length) {
+        el.classList.remove("show");
+        $("#attach").textContent = "📎";
+      }
+    };
+    chip.append(img, x);
+    el.appendChild(chip);
+  });
+  el.classList.toggle("show", pendingImages.length > 0);
+  if (pendingImages.length) $("#attach").textContent = "🖼️";
+}
+async function uploadImageFile(f) {
+  const fd = new FormData();
+  fd.append("file", f);
+  $("#attach").textContent = "⏳";
+  try {
+    const r = await fetch("/api/media/upload_image", {method: "POST", body: fd});
+    const j = await r.json();
+    if (j.ok) {
+      pendingImages.push({path: j.path, name: f.name});
+      renderPendingImages();
+    } else {
+      addMsg("Görsel yüklenemedi: " + (j.detail || "?"), "bot");
+      $("#attach").textContent = "📎";
+    }
+  } catch (err) {
+    addMsg("Yükleme hatası: " + err, "bot");
+    $("#attach").textContent = "📎";
+  }
+}
+const chatCol = $("#chat-col");
+let pendingFiles = [];
+function renderPendingFiles() {
+  const el = $("#pending-files");
+  el.innerHTML = pendingFiles.map((f, i) =>
+    `<span class="file-chip">📄 ${escapeHtml(f.name)}
+     <b data-i="${i}" class="file-x">✕</b></span>`).join("");
+  el.querySelectorAll(".file-x").forEach(b => b.onclick = () => {
+    pendingFiles.splice(+b.dataset.i, 1); renderPendingFiles();
+  });
+}
+// pending-img-x kaldırıldı — chip'lerin kendi ✕'i var
+
+// ---------- sohbet dosya ekleyici (📁) ----------
+let fpPath = "C:\\JarvisCore";
+async function fpList() {
+  const el = $("#fp-list");
+  el.innerHTML = '<small style="color:var(--text-dim)">Yükleniyor…</small>';
+  try {
+    const r = await api("/api/fs/list?path=" + encodeURIComponent(fpPath));
+    const data = r.data || r;
+    const entries = data.entries || [];
+    $("#fp-path").value = data.path || fpPath;
+    fpPath = data.path || fpPath;
+    el.innerHTML = entries.map(e =>
+      `<div class="fp-item" data-name="${escapeHtml(e.name)}" data-type="${e.type}">
+        <span>${e.type === "dir" ? "📁" : "📄"}</span>
+        <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(e.name)}</span>
+        <small style="color:var(--text-dim)">${e.size != null ? Math.round(e.size/1024)+"K" : ""}</small>
+      </div>`).join("") ||
+      '<small style="color:var(--text-dim)">Klasör boş</small>';
+    el.querySelectorAll(".fp-item").forEach(it => it.onclick = async () => {
+      const name = it.dataset.name;
+      const full = fpPath.replace(/[\\/]+$/, "") + "\\" + name;
+      if (it.dataset.type === "dir") {
+        fpPath = full; fpList(); return;
+      }
+      // video → kareleri çıkarıp görsel ek olarak kuyruğa al
+      if (/\.(mp4|mkv|avi|mov|webm|m4v|wmv)$/i.test(name)) {
+        try {
+          const rr = await api("/api/media/video_frames", {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({path: full, count: 4})});
+          const fr = rr.frames || [];
+          if (!fr.length) { toast("Kare üretilemedi"); return; }
+          fr.forEach(p => pendingImages.push({path: p, name: name + " karesi"}));
+          renderPendingImages();
+          $("#fp-ov").classList.remove("open");
+          toast(`🎬 ${fr.length} kare eklendi — gönderince vision model analiz eder`);
+        } catch (e) { toast("Video karesi alınamadı: " + e); }
+        return;
+      }
+      // görsel → doğrudan görsel eki olarak ekle
+      if (/\.(png|jpe?g|webp|gif)$/i.test(name)) {
+        pendingImages.push({path: full, name});
+        renderPendingImages();
+        $("#fp-ov").classList.remove("open");
+        toast("🖼 " + name + " eklendi");
+        return;
+      }
+      try {
+        const rr = await api("/api/fs/read?path=" + encodeURIComponent(full));
+        const rd = rr.data || rr;
+        const content = rd.content ?? rd.text ?? "";
+        if (content.length > 256 * 1024) {
+          toast("Dosya 256KB üstü — eklenemedi"); return;
+        }
+        pendingFiles.push({name, content: String(content).slice(0, 20000)});
+        renderPendingFiles();
+        $("#fp-ov").classList.remove("open");
+        toast("📄 " + name + " eklendi");
+      } catch (e) { toast("Okunamadı: " + e); }
+    });
+  } catch (e) { el.innerHTML = "Liste alınamadı: " + e; }
+}
+function openFilePicker() {
+  $("#fp-path").value = fpPath;
+  $("#fp-ov").classList.add("open");
+  fpList();
+}
+function richHtml(text) {
+  const esc = s => String(s).replace(/[&<>]/g,
+    c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
+  // kod bloklarını ayır — içlerindeki URL'ler linklenmesin
+  const parts = esc(text).split(/(```[\s\S]*?```)/g);
+  const linkify = t => t.replace(/(https?:\/\/[^\s<>"')\]]+)/g,
+    '<a href="$1" target="_blank" rel="noopener">$1</a>');
+  // markdown pipe tabloları → sıralanabilir HTML tablo
+  const tableify = t => {
+    const lines = t.split("\n");
+    const out = [];
+    let i = 0;
+    while (i < lines.length) {
+      const isRow = l => /^\s*\|.*\|\s*$/.test(l);
+      const isSep = l => /^\s*\|[\s\-:|]+\|\s*$/.test(l) && l.includes("-");
+      if (isRow(lines[i]) && i + 1 < lines.length && isSep(lines[i + 1])) {
+        const cells = r => r.trim().replace(/^\||\|$/g, "")
+          .split("|").map(c => c.trim());
+        const head = cells(lines[i]);
+        out.push('<table class="md-table"><thead><tr>' +
+          head.map(c => "<th>" + linkify(c) + "</th>").join("") +
+          "</tr></thead><tbody>");
+        i += 2;
+        while (i < lines.length && isRow(lines[i])) {
+          out.push("<tr>" + cells(lines[i])
+            .map(c => "<td>" + linkify(c) + "</td>").join("") + "</tr>");
+          i++;
+        }
+        out.push("</tbody></table>");
+      } else {
+        out.push(lines[i]);
+        i++;
+      }
+    }
+    return out.join("\n");
+  };
+  const unesc = s => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+  const uicard = raw => {
+    let spec;
+    try { spec = JSON.parse(unesc(raw.trim())); }
+    catch (e) { return null; }
+    if (!spec || typeof spec !== "object") return null;
+    const E = s => String(s ?? "").replace(/[&<>"]/g,
+      c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+    const live = typeof spec.live === "string" ? spec.live : null;
+    const uid = live ? ++_uicardUid : 0;
+    if (live) _uicardSpecs.set(uid, spec);
+    let h = `<div class="uicard"${live ? ` data-uid="${uid}" data-live="${E(live)}"` : ""}>`;
+    if (spec.title) h += `<div class="uc-title">${E(spec.title)}</div>`;
+    if (spec.badge) h += `<span class="uc-badge">${E(spec.badge)}</span>`;
+    if (live) {
+      h += '<div class="uc-live-rows"><i style="color:var(--text-dim)">canlı veri yükleniyor…</i></div>';
+    } else {
+      for (const r of (spec.rows || []).slice(0, 12)) {
+        h += `<div class="uc-row"><span>${E(r.k ?? r.key ?? "")}</span>` +
+             `<b>${E(r.v ?? r.value ?? "")}</b></div>`;
+      }
+      if (Array.isArray(spec.list) && spec.list.length) {
+        h += '<ul class="uc-list">' + spec.list.slice(0, 10)
+          .map(x => `<li>${E(typeof x === "object" ? JSON.stringify(x) : x)}</li>`)
+          .join("") + "</ul>";
+      }
+      if (spec.progress != null) {
+        const p = Math.max(0, Math.min(100, +spec.progress || 0));
+        h += `<div class="uc-prog"><div style="width:${p}%"></div></div>` +
+             `<div class="uc-prog-l">%${p}</div>`;
+      }
+      if (spec.table && Array.isArray(spec.table.rows)) {
+        const head = spec.table.head || spec.table.rows[0] || [];
+        const body = spec.table.head ? spec.table.rows : spec.table.rows.slice(1);
+        h += '<table class="uc-table"><thead><tr>' +
+          (head || []).map(c => `<th>${E(c)}</th>`).join("") +
+          '</tr></thead><tbody>' +
+          body.slice(0, 12).map(r =>
+            '<tr>' + (r || []).map(c => `<td>${E(c)}</td>`).join("") +
+            '</tr>').join("") + '</tbody></table>';
+      }
+    }
+    if (Array.isArray(spec.actions) && spec.actions.length) {
+      h += '<div class="uc-actions">' + spec.actions.slice(0, 4)
+        .map((a, i) => {
+          const cmd = a.cmd ?? a.command ?? "";
+          const api = a.api ?? "";
+          return `<button class="uc-btn" data-cmd="${E(cmd)}" ` +
+                 `data-api="${E(api)}">${E(a.label ?? cmd ?? api ?? "?")}</button>`;
+        }).join("") + "</div>";
+    }
+    return h + "</div>";
+  };
+  return parts.map((part, i) => {
+    if (i % 2 === 0) return tableify(linkify(part));
+    const m = part.match(/```(\w*)\n?([\s\S]*?)```/);
+    if (!m) return part;
+    if (m[1] === "uicard") {
+      const card = uicard(m[2]);
+      if (card) return card;
+    }
+    const raw = m[2].replace(/\n$/, "");
+    const numbered = m[1] === "diff"
+      ? raw.split("\n").map(l => {
+          const cls = l.startsWith("+") && !l.startsWith("+++") ? "dl-add"
+            : l.startsWith("-") && !l.startsWith("---") ? "dl-del"
+            : l.startsWith("@@") ? "dl-hunk" : "";
+          return '<span class="cl ' + cls + '">' + (l || " ") + '</span>';
+        }).join("\n")
+      : raw.split("\n").length > 5
+      ? raw.split("\n").map(l => '<span class="cl">' + (l || " ") + '</span>').join("\n")
+      : raw;
+    return '<pre class="codeblock"><div class="cb-head">' +
+      '<span>' + (m[1] || "kod") + '</span>' +
+      '<button class="cb-copy" type="button">📋 kopyala</button></div>' +
+      '<code>' + numbered + '</code></pre>';
+  }).join("");
+}
+function applyRich(d) {
+  const keep = [...d.children].filter(c =>
+    c.classList?.contains("acts") || c.classList?.contains("msg-time") ||
+    c.classList?.contains("speak-btn") || c.classList?.contains("meta"));
+  d.innerHTML = richHtml(d.dataset.full || "");
+  keep.forEach(c => d.appendChild(c));
+  registerLiveCards(d);
+  d.querySelectorAll(".cb-copy").forEach(b => b.onclick = () => {
+    const code = b.closest(".codeblock").querySelector("code").textContent;
+    navigator.clipboard?.writeText(code).catch(() => {});
+    b.textContent = "✓"; setTimeout(() => b.textContent = "📋 kopyala", 800);
+  });
+  d.querySelectorAll(".uc-btn").forEach(b => b.onclick = async () => {
+    const cmd = b.dataset.cmd || "";
+    const apiPath = b.dataset.api || "";
+    if (apiPath) {
+      // doğrudan API çağrısı (onay gibi) — mesaj göndermeden
+      b.disabled = true;
+      try {
+        const r = await api(apiPath, {method: "POST"});
+        toast("✓ " + (r.reply || "Tamam"));
+      } catch (e) { toast("Hata: " + e); b.disabled = false; }
+      return;
+    }
+    if (!cmd) return;
+    $("#input").value = cmd;
+    send();
+  });
+}
+
+// ---------- sabitlenen mesajlar + tarih ayraçları ----------
+let pinnedMsgs = {};
+const pinKey = () => activeConvId || "genel";
+function isPinned(text) {
+  return (pinnedMsgs[pinKey()] || []).includes(text);
+}
+function togglePin(el) {
+  const k = pinKey(), text = el.dataset.full || "";
+  pinnedMsgs[k] = pinnedMsgs[k] || [];
+  const i = pinnedMsgs[k].indexOf(text);
+  if (i >= 0) { pinnedMsgs[k].splice(i, 1); el.classList.remove("pinned"); }
+  else { pinnedMsgs[k].push(text); el.classList.add("pinned"); }
+  localStorage.setItem("jc-pins", JSON.stringify(pinnedMsgs));
+  renderPins();
+}
+function renderPins() {
+  const bar = $("#pins-bar");
+  const items = pinnedMsgs[pinKey()] || [];
+  bar.style.display = items.length ? "flex" : "none";
+  bar.innerHTML = items.map(t =>
+    `<span class="pin-chip" title="${escapeHtml(t.slice(0, 200))}">📌 ${escapeHtml(t.slice(0, 40))}${t.length > 40 ? "…" : ""}</span>`).join("");
+  bar.querySelectorAll(".pin-chip").forEach((c, i) => c.onclick = () => {
+    const el = [...messages.querySelectorAll(".msg")]
+      .find(m => m.dataset.full === items[i]);
+    if (el) { el.scrollIntoView({behavior: "smooth", block: "center"});
+      el.style.outline = "2px solid var(--accent-warm)";
+      setTimeout(() => el.style.outline = "", 1500); }
+  });
+}
+function dateLabel(ts) {
+  const d = new Date(ts * 1000), now = new Date();
+  const same = x => x.toDateString() === d.toDateString();
+  if (same(now)) return "Bugün";
+  const y = new Date(now); y.setDate(y.getDate() - 1);
+  if (same(y)) return "Dün";
+  return d.toLocaleDateString("tr-TR",
+    {day: "numeric", month: "long", year: "numeric"});
+}
+function addDateSep(ts) {
+  const lbl = dateLabel(ts);
+  const seps = messages.querySelectorAll(".date-sep");
+  const last = seps[seps.length - 1];
+  if (last && last.dataset.d === lbl) return;
+  const sep = document.createElement("div");
+  sep.className = "date-sep"; sep.dataset.d = lbl;
+  sep.innerHTML = `<span>${lbl}</span>`;
+  messages.appendChild(sep);
+  messages.scrollTop = messages.scrollHeight;
+}
+
+// yazı animasyonu: bot yanıtını parça parça gösterir (canlı metin hissi)
+function typewrite(el, text, done) {
+  const node = el.firstChild;
+  if (!node || !text) { if (done) done(); return; }
+  let i = 0;
+  const step = Math.max(3, Math.ceil(text.length / 350));
+  const timer = setInterval(() => {
+    i = Math.min(text.length, i + step);
+    node.textContent = text.slice(0, i);
+    if (stickBottom) messages.scrollTop = messages.scrollHeight;
+    if (i >= text.length) { clearInterval(timer); done?.(); }
+  }, 14);
+}
+
+// bot yanıtı tamamlanınca ekleri basar (düşünce, artifact, meta, ses)
+function botExtras(bot, r, replyText) {
+  applyRich(bot);
+  if (r.thinking) {
+    const det = document.createElement("details");
+    det.className = "think-box";
+    det.innerHTML = `<summary>🧠 Düşünce</summary><div class="think-body"></div>`;
+    det.querySelector(".think-body").textContent = r.thinking;
+    bot.insertBefore(det, bot.firstChild);
+  }
+  addArtifacts(bot, r.artifacts);
+  if (r.sources?.length) attachSources(bot, r.sources);
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  meta.textContent = `mod: ${r.mode} · ${r.backend || "kural"}` +
+    (r.model ? ` · ${r.model}` : "") +
+    (r.routed_from ? ` ⤴${r.routed_from}` : "") +
+    (r.backend && r.backend.includes("esk:") ? ` · ${r.backend.split("esk:")[1]}` : "") +
+    (r.elapsed_ms != null ? ` · ⏱ ${Math.round(r.elapsed_ms / 1000)}sn` : "") +
+    (r.load_ms > 5000 ? ` (yükleme ${Math.round(r.load_ms / 1000)}sn)` : "") +
+    (r.ctx_used != null && r.ctx_limit
+      ? ` · ctx %${Math.round(r.ctx_used / r.ctx_limit * 100)}` : "");
+  // bağlam göstergesini composer yanında kalıcı göster
+  if (r.ctx_used != null && r.ctx_limit) {
+    const pct = Math.round(r.ctx_used / r.ctx_limit * 100);
+    const chip = $("#ctx-chip");
+    chip.style.display = "";
+    chip.textContent = `ctx %${pct}`;
+    chip.style.color = pct > 80 ? "var(--danger)" : pct > 60 ? "var(--accent-warm)" : "var(--text-dim)";
+    chip.title = `Bağlam: ~${r.ctx_used} / ${r.ctx_limit} token`;
+  }
+  bot.appendChild(meta);
+  const sb = document.createElement("button");
+  sb.className = "speak-btn"; sb.textContent = "🔊"; sb.title = "Seslendir";
+  sb.onclick = () => speakText(sb, replyText);
+  meta.appendChild(sb);
+  // tts_auto_speak
+  if (appSettings?.media?.tts_auto_speak && replyText) {
+    speakText(null, replyText);
+  }
+  maybePendingBar(bot);
+}
+
+// Onay bekleyen işlemler varsa mesajın altına Onayla/Vazgeç butonları
+async function maybePendingBar(bot) {
+  try {
+    const p = await api("/api/pending");
+    if (!p.count) return;
+    const bar = document.createElement("div");
+    bar.className = "pending-bar";
+    const head = document.createElement("div");
+    head.className = "pending-head";
+    head.textContent = `⏳ ${p.count} onay bekliyor`;
+    bar.appendChild(head);
+    for (const it of (p.pending || []).slice(0, 4)) {
+      const s = document.createElement("div");
+      s.className = "pending-item";
+      s.style.display = "flex"; s.style.alignItems = "center";
+      s.style.gap = "6px";
+      const t = document.createElement("span");
+      t.style.flex = "1"; t.textContent = it.desc || it.tool || "işlem";
+      s.appendChild(t);
+      if (p.count > 1 && it.idx !== undefined) {
+        const mk = (label, fn, title) => {
+          const b = document.createElement("button");
+          b.textContent = label; b.title = title;
+          b.style.cssText = "padding:0 7px;font-size:11px;cursor:pointer" +
+            (label === "✓" ? "border-color:var(--accent);color:var(--accent)" : "");
+          b.onclick = fn; s.appendChild(b);
+        };
+        mk("✓", async () => {
+          const r = await api(`/api/pending/${it.idx}/approve`,
+                              {method: "POST"});
+          bar.remove();
+          if (r.count > 0) maybePendingBar(bot);
+          else addMsg("✅ " + (r.reply || "Onaylandı."), "bot");
+        }, "Bu işlemi onayla");
+        mk("✕", async () => {
+          const r = await api(`/api/pending/${it.idx}/reject`,
+                              {method: "POST"});
+          bar.remove();
+          if (r.count > 0) maybePendingBar(bot);
+          else addMsg("❌ " + (r.reply || "Reddedildi."), "bot");
+        }, "Bu işlemi reddet");
+      }
+      bar.appendChild(s);
+    }
+    const row = document.createElement("div");
+    row.className = "pending-btns";
+    const ok = document.createElement("button");
+    ok.className = "btn-primary"; ok.textContent = "✅ Onayla";
+    ok.onclick = async () => {
+      ok.disabled = true; no.disabled = true;
+      const r = await api("/api/approve", {method: "POST"});
+      bar.remove();
+      addMsg(r.reply || "Onaylandı.", "bot");
+    };
+    const no = document.createElement("button");
+    no.textContent = "❌ Vazgeç";
+    no.onclick = async () => {
+      ok.disabled = true; no.disabled = true;
+      const r = await api("/api/reject", {method: "POST"});
+      bar.remove();
+      addMsg(r.reply || "Reddedildi.", "bot");
+    };
+    row.append(ok, no);
+    bar.appendChild(row);
+    bot.appendChild(bar);
+  } catch (e) { /* sessiz */ }
+}
+
+// akış sırasında ```tool {...}``` bloklarını kullanıcıdan gizle
+function stripToolBlocks(s) {
+  let out = s, guard = 0;
+  while (guard++ < 10) {
+    const i = out.indexOf("```tool");
+    if (i < 0) break;
+    const j = out.indexOf("```", i + 7);
+    out = j < 0 ? out.slice(0, i) : out.slice(0, i) + out.slice(j + 3);
+  }
+  return out;
+}
+
+// ---------- sohbet gönder ----------
+let lastUserMsg = null;
+async function send() {
+  let text = $("#input").value.trim();
+  const files = pendingFiles.splice(0);
+  if (files.length) {
+    const blocks = files.map(f =>
+      `[Dosya: ${f.name}]\n\`\`\`\n${f.content}\n\`\`\``).join("\n\n");
+    text = (text ? text + "\n\n" : "") + blocks;
+    renderPendingFiles();
+  }
+  if (!text && !pendingImages.length) return;
+  lastUserMsg = $("#input").value.trim() ||
+    (pendingImages.length ? `(görsel${pendingImages.length > 1 ? " x" + pendingImages.length : ""})` : "") +
+    (files.length ? ` +${files.length} dosya` : "");
+  addDateSep(Date.now() / 1000);
+  $("#input").value = "";
+  const imgs = pendingImages.splice(0);
+  addMsg(lastUserMsg, "user", imgs[0]?.path);
+  stickBottom = true;   // kendi mesajını gönderince dibe dön
+  renderPendingImages();
+  if (!pendingImages.length) $("#attach").textContent = "📎";
+  const teamM = text.match(/^\/(ekip|tartisma)\s+([\s\S]+)/i);
+  if (teamM) {
+    const preset = teamM[1].toLowerCase() === "tartisma" ? "debate" : null;
+    const taskTxt = teamM[2];
+    const bot = addMsg("", "bot");
+    const node = bot.firstChild;
+    node.textContent = preset ? "⚖ Tartışma başlıyor…" : "👥 Ekip çalışıyor…";
+    let streamed = false, disp = "", cur = "", final = null;
+    const teamBody = () => JSON.stringify({task: taskTxt, preset,
+      project_id: $("#project-select").value || null,
+      conversation_id: activeConvId || null});
+    try {
+      const resp = await fetch("/api/team/stream", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: teamBody()});
+      if (resp.ok && resp.body) {
+        streamed = true;
+        const reader = resp.body.getReader(), dec = new TextDecoder();
+        let buf = "";
+        const render = () => {
+          node.textContent = disp + cur;
+          if (stickBottom) messages.scrollTop = messages.scrollHeight;
+        };
+        while (true) {
+          const rd = await reader.read();
+          if (rd.done) break;
+          buf += dec.decode(rd.value, {stream: true});
+          let idx;
+          while ((idx = buf.indexOf("\n\n")) >= 0) {
+            const evt = buf.slice(0, idx); buf = buf.slice(idx + 2);
+            for (const line of evt.split("\n")) {
+              if (!line.startsWith("data:")) continue;
+              let d; try { d = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
+              if (d.type === "pass" || d.pass) {
+                const role = d.role || (d.pass && d.pass.role) || "";
+                if (cur.trim()) { disp += cur + `\n\n— ${role} —\n\n`; }
+                else { disp += `\n\n— ${role} —\n\n`; }
+                cur = "";
+                render();
+              } else if (d.type === "delta" || d.delta !== undefined) {
+                cur += d.text ?? d.delta ?? ""; render();
+              } else if (d.type === "tools" || d.tools) {
+                const tl = d.tools || [];
+                if (tl.length) {
+                  cur += `\n🔧 ${tl.join(", ")}\n`;
+                  render();
+                }
+              } else if (d.done || d.type === "done") { final = d.payload || d; }
+            }
+          }
+        }
+      }
+    } catch (e) { streamed = false; }
+    if (!streamed) {
+      try {
+        const r = await api("/api/team", {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: teamBody()});
+        final = r;
+      } catch (e) {
+        node.textContent = "Ekip hatası: " + e;
+        refreshStatus();
+        return;
+      }
+    }
+    const txt = (final && final.reply) || (disp + cur).trim() || "(boş yanıt)";
+    bot.dataset.full = txt;
+    node.textContent = txt;
+    if (final?.conversation_id && !activeConvId) {
+      activeConvId = final.conversation_id;
+      renderSohbetler?.();
+    }
+    if (stickBottom) messages.scrollTop = messages.scrollHeight;
+    refreshStatus();
+    return;
+  }
+  const mode = $("#mode-select").value;
+  startActivityWatch();
+  const payload = {message: text || "Bu görsel(ler)de ne var?",
+                   mode, image_path: imgs[0]?.path || null,
+                   image_paths: imgs.map(i => i.path),
+                   project_id: $("#project-select").value || null,
+                   conversation_id: activeConvId};
+  let streamed = false;
+  try {
+    // 1) SSE akışı — model çıktısı delta delta gelir
+    const resp = await fetch("/api/chat/stream", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload)});
+    if (resp.ok && resp.body) {
+      streamed = true;
+      const bot = addMsg("", "bot");
+      const node = bot.firstChild;
+      let acc = "", buf = "", final = null;
+      const reader = resp.body.getReader(), dec = new TextDecoder();
+      while (true) {
+        const rd = await reader.read();
+        if (rd.done) break;
+        buf += dec.decode(rd.value, {stream: true});
+        let idx;
+        while ((idx = buf.indexOf("\n\n")) >= 0) {
+          const evt = buf.slice(0, idx); buf = buf.slice(idx + 2);
+          for (const line of evt.split("\n")) {
+            if (!line.startsWith("data:")) continue;
+            let d; try { d = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
+            if (d.delta) {
+              acc += d.delta;
+              node.textContent = stripToolBlocks(acc);
+              if (stickBottom) messages.scrollTop = messages.scrollHeight;
+            }
+            if (d.done) final = d.payload;
+          }
+        }
+      }
+      const replyText = (final && final.reply) || acc || "(boş yanıt)";
+      bot.dataset.full = replyText;
+      node.textContent = replyText;
+      if (stickBottom) messages.scrollTop = messages.scrollHeight;
+      if (final) botExtras(bot, final, replyText);
+    }
+  } catch (e) { streamed = false; }
+  try {
+    if (!streamed) {
+      // 2) Eski tam-yanıt ucu (akış desteklenmiyorsa)
+      const r = await api("/api/chat", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(payload)});
+      const replyText = r.reply || "(boş yanıt)";
+      const bot = addMsg("", "bot");
+      bot.dataset.full = replyText;
+      // Backend id'siz sohbette konuşma id'si döner — benimsiyoruz
+      if (r.conversation_id && !activeConvId) {
+        activeConvId = r.conversation_id;
+        renderSohbetler?.();
+      }
+      typewrite(bot, replyText, () => botExtras(bot, r, replyText));
+    }
+  } catch (e) {
+    addMsg("Sunucuya ulaşılamadı: " + e, "bot");
+  } finally {
+    stopActivityWatch();
+  }
+  refreshStatus();
+}
+
+function updateProjChip() {
+  const sel = $("#project-select");
+  const chip = $("#proj-chip");
+  const name = sel.selectedOptions[0]?.textContent || "";
+  const has = !!sel.value;
+  chip.style.display = has ? "" : "none";
+  chip.textContent = has ? "📁 " + name : "";
+}
+let slashCmds = [], slashShown = [], slashSel = 0;
+function slashUpdate() {
+  const menu = $("#slash-menu");
+  const v = $("#input").value;
+  if (!v.startsWith("/") || v.includes(" ")) {
+    menu.classList.remove("open"); return;
+  }
+  const prefix = v.toLowerCase();
+  slashShown = slashCmds.filter(c => c.startsWith(prefix));
+  if (!slashShown.length || slashCmds.length === 0 && v.length > 1) {
+    menu.classList.remove("open"); return;
+  }
+  slashSel = 0;
+  menu.innerHTML = slashShown.map((c, i) =>
+    `<div class="slash-item${i === 0 ? " sel" : ""}" data-c="${c}">${c}</div>`).join("");
+  menu.classList.add("open");
+  menu.querySelectorAll(".slash-item").forEach(el =>
+    el.onmousedown = e => { e.preventDefault(); slashPick(el.dataset.c); });
+}
+function slashPick(cmd) {
+  $("#input").value = cmd + " ";
+  $("#input").focus();
+  $("#slash-menu").classList.remove("open");
+}

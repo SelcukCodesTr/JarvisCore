@@ -1,0 +1,487 @@
+// JarvisCore web arayuzu — index.html'den bolunen modul.
+// Klasik script: ust seviye let/const/fonksiyonlar dosyalar
+// arasinda global kapsamda paylasilir; yukleme sirasi onemli.
+
+$$(".rail-btn[data-sec]").forEach(b =>
+  b.onclick = () => openSection(b.dataset.sec));
+$("#rail-collapse").onclick = () => {
+  if ($("#panel").classList.contains("open")) closePanel();
+  else $("#panel").classList.add("open");
+};
+$("#ck-settings").onclick = () => openSection("ayarlar");
+$("#files-btn")?.addEventListener("click", openFilePicker);
+
+// ---------- sohbet oturumları ----------
+$("#sources-x").onclick = () => $("#sources-panel").classList.remove("open");
+
+$("#attach").onclick = () => $("#file-input").click();
+$("#file-input").onchange = async e => {
+  for (const f of [...e.target.files]) await uploadImageFile(f);
+  e.target.value = "";
+};
+// sürükle-bırak: görseli chat alanına bırak
+["dragenter", "dragover"].forEach(ev =>
+  chatCol.addEventListener(ev, e => { e.preventDefault(); chatCol.classList.add("drop-hint"); }));
+["dragleave", "drop"].forEach(ev =>
+  chatCol.addEventListener(ev, e => { e.preventDefault(); chatCol.classList.remove("drop-hint"); }));
+chatCol.addEventListener("drop", e => {
+  const files = [...(e.dataTransfer?.files || [])];
+  const imgs = files.filter(x => x.type.startsWith("image/"));
+  if (imgs.length) { imgs.forEach(uploadImageFile); return; }
+  files.forEach(f => {
+    if (f.size > 256 * 1024) { toast(`${f.name}: 256KB üstü — eklenemedi`); return; }
+    const rd = new FileReader();
+    rd.onload = () => {
+      pendingFiles.push({name: f.name, content: String(rd.result).slice(0, 20000)});
+      renderPendingFiles();
+    };
+    rd.readAsText(f);
+  });
+});
+// metin/dosya ekleri — sohbete sürüklenen resim-olmayan dosyalar
+$("#fp-x").onclick = () => $("#fp-ov").classList.remove("open");
+$("#fp-ov").addEventListener("click", e => {
+  if (e.target.id === "fp-ov") $("#fp-ov").classList.remove("open");
+});
+$("#fp-go").onclick = () => {
+  fpPath = $("#fp-path").value.trim() || fpPath;
+  fpList();
+};
+
+// ---------- projeler ----------
+$("#ck-close").onclick = () => $("#cockpit").classList.remove("open");
+$("#ck-color").onchange = async e => {
+  if (!cockpitPid) return;
+  await api(`/api/projects/${cockpitPid}`, {method: "PATCH",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({color: e.target.value})});
+  toast("🎨 Proje rengi güncellendi");
+};
+
+setInterval(updateNotifBadge, 60000);
+updateNotifBadge();
+
+// Proaktif brifing: günde bir kez sohbette banner göster
+maybeBriefBanner();
+
+$("#cap-modal-more").onclick = () => { capShown += 20; renderCapModal($("#cap-modal-q").value); };
+$("#cap-modal-q").addEventListener("input", e => { capShown = 20; renderCapModal(e.target.value); });
+$("#cap-modal-x").onclick = () => $("#cap-modal-ov").classList.remove("open");
+$("#cap-modal-ov").addEventListener("click", e => {
+  if (e.target.id === "cap-modal-ov") $("#cap-modal-ov").classList.remove("open");
+});
+
+pollGpu(); setInterval(pollGpu, 5000);
+
+// telemetri — RAM boş + token/s (5sn)
+pollTelemetry(); setInterval(pollTelemetry, 5000);
+
+// "yeni mesajlara dön" — yukarı kaydırınca belirir.
+// stickBottom: kullanıcı dipteyken akışta otomatik kaydır; yukarı
+// okurken gelen delta'lar scroll'u zorlamasın.
+messages.addEventListener("scroll", () => {
+  const away = messages.scrollHeight - messages.scrollTop
+            - messages.clientHeight;
+  stickBottom = away < 120;
+  $("#jump-newest")?.classList.toggle("show", away > 300);
+});
+$("#jump-newest")?.addEventListener("click", () => {
+  stickBottom = true;
+  messages.scrollTo({top: messages.scrollHeight, behavior: "smooth"});
+});
+
+setInterval(() => {
+  const d = new Date();
+  $("#sb-clock").textContent = d.toLocaleTimeString("tr-TR", {hour: "2-digit", minute: "2-digit"});
+}, 1000);
+
+// sağ tık bağlam menüsü — items: [{icon,label,fn,danger,sep}]
+document.addEventListener("click", hideCtxMenu);
+document.addEventListener("contextmenu", e => {
+  // satır dinleyicileri menüyü açıp preventDefault yaptığı için
+  // burada defaultPrevented kontrolü olmadan menü anında kapanırdı
+  if (!e.defaultPrevented && !e.target.closest("#ctx-menu")) hideCtxMenu();
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") hideCtxMenu(); });
+
+// yetenekler sağ tık menüleri — veri haritaları render sırasında dolar
+document.addEventListener("contextmenu", e => {
+  const pk = e.target.closest("#packs-list [data-pk]");
+  if (pk && window._packsMap) {
+    const p = window._packsMap[pk.dataset.pk];
+    if (!p) return;
+    e.preventDefault();
+    ctxMenu(e.clientX, e.clientY, [
+      {icon: "📄", label: "Detaylar", fn: () => detailModal("Skill paketi",
+        `<div class="kv"><span>Ad</span><b>${escapeHtml(p.name)}</b></div>
+         <div class="kv"><span>Açıklama</span><b>${escapeHtml(p.description || "—")}</b></div>
+         <div class="kv"><span>Tetikleyiciler</span><b>${escapeHtml((p.triggers || []).join(", ") || "—")}</b></div>`)},
+      {icon: "⬇", label: "SKILL.md yolundan kur…", fn: async () => {
+        const path = prompt("SKILL.md veya klasör yolu:", "");
+        if (!path) return;
+        try {
+          await api("/api/skillpacks/install", {method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({path})});
+          toast("Paket kuruldu"); renderYetenekler();
+        } catch (err) { toast("Kurulamadı: " + err); }
+      }},
+      {sep: true},
+      {icon: "🗑", label: "Sil", danger: true, fn: async () => {
+        if (confirm(`"${p.name}" paketi silinsin mi?`)) {
+          await api(`/api/skillpacks/${encodeURIComponent(p.name)}`, {method: "DELETE"});
+          renderYetenekler();
+        }
+      }},
+    ]);
+    return;
+  }
+  const sk = e.target.closest("#skills-list [data-sk]");
+  if (sk && window._skillsMap) {
+    const s = window._skillsMap[sk.dataset.sk];
+    if (!s) return;
+    e.preventDefault();
+    ctxMenu(e.clientX, e.clientY, capSkillMenu(s));
+    return;
+  }
+  const ct = e.target.closest("#ct-list [data-ct], #ct-rest [data-ct]");
+  if (ct && window._ctMap) {
+    const t = window._ctMap[ct.dataset.ct];
+    if (!t) return;
+    e.preventDefault();
+    ctxMenu(e.clientX, e.clientY, [
+      {icon: "📄", label: "Detaylar", fn: () => detailModal("Özel araç",
+        `<div class="kv"><span>Ad</span><b>${escapeHtml(t.name)}</b></div>
+         <div class="kv"><span>Durum</span><b>${t.enabled ? "açık" : "kapalı"}</b></div>
+         <div class="kv"><span>Komut</span><b><code>${escapeHtml(t.command || "")}</code></b></div>
+         ${t.description ? `<div class="kv"><span>Açıklama</span><b>${escapeHtml(t.description)}</b></div>` : ""}`)},
+      {icon: "▶", label: "Test et / Çalıştır", fn: () => ctTest(t.id)},
+      {icon: t.enabled ? "⏸" : "▶", label: t.enabled ? "Kapat" : "Aç",
+       fn: () => ctToggle(t.id, !t.enabled)},
+      {sep: true},
+      {icon: "🗑", label: "Sil", danger: true, fn: () => {
+        if (confirm(`"${t.name}" aracı silinsin mi?`)) ctDel(t.id);
+      }},
+    ]);
+    return;
+  }
+  const mc = e.target.closest("#mcp-list [data-mcp]");
+  if (mc && window._mcpMap) {
+    const s = window._mcpMap[mc.dataset.mcp];
+    if (!s) return;
+    e.preventDefault();
+    ctxMenu(e.clientX, e.clientY, [
+      {icon: "📄", label: "Detaylar", fn: () => detailModal("MCP sunucusu",
+        `<div class="kv"><span>Ad</span><b>${escapeHtml(s.name || s.id)}</b></div>
+         <div class="kv"><span>Durum</span><b>${s.enabled ? "açık" : "kapalı"}${s.connected ? " · bağlı" : ""}</b></div>
+         <div class="kv"><span>Araç sayısı</span><b>${s.tools ?? "?"}</b></div>
+         <div class="kv"><span>Komut</span><b><code>${escapeHtml(s.command || "")} ${(s.args || []).map(escapeHtml).join(" ")}</code></b></div>`)},
+      {icon: s.enabled ? "⏸" : "▶", label: s.enabled ? "Kapat" : "Aç", fn: async () => {
+        await api(`/api/mcp/servers/${s.id}/enable`, {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({enabled: !s.enabled})});
+        renderYetenekler();
+      }},
+      {icon: "🔧", label: "Onar / Yeniden keşfet", fn: async () => {
+        try {
+          await api("/api/mcp/refresh", {method: "POST"});
+          toast("MCP araçları yeniden keşfedildi"); renderYetenekler();
+        } catch (err) { toast("Yenileme başarısız: " + err); }
+      }},
+      {sep: true},
+      {icon: "🗑", label: "Sil", danger: true, fn: async () => {
+        if (confirm(`"${s.name || s.id}" MCP sunucusu silinsin mi?`)) {
+          await api(`/api/mcp/servers/${s.id}`, {method: "DELETE"});
+          renderYetenekler();
+        }
+      }},
+    ]);
+    return;
+  }
+});
+
+// uygulama içi toast — #toast-stack'te birikir, tıklayınca kapanır
+$("#preview-x")?.addEventListener("click", () => {
+  $("#preview-ov").classList.remove("open");
+  $("#preview-frame").src = "about:blank";
+});
+$("#preview-ov")?.addEventListener("click", e => {
+  if (e.target.id === "preview-ov") {
+    $("#preview-ov").classList.remove("open");
+    $("#preview-frame").src = "about:blank";
+  }
+});
+
+try { pinnedMsgs = JSON.parse(localStorage.getItem("jc-pins") || "{}"); } catch (e) {}
+$("#send").onclick = send;
+
+// ---------- aktif proje rozeti ----------
+$("#project-select").addEventListener("change", updateProjChip);
+updateProjChip();
+
+// Sesli komut: mikrofon → Whisper STT → input'a yaz
+$("#mic").onclick = async () => {
+  const btn = $("#mic");
+  if (micRec && micRec.state === "recording") {
+    micRec.stop(); return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    micChunks = [];
+    micRec = new MediaRecorder(stream);
+    micRec.ondataavailable = e => micChunks.push(e.data);
+    micRec.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      btn.textContent = "⏳";
+      const blob = new Blob(micChunks, {type: micRec.mimeType || "audio/webm"});
+      const fd = new FormData();
+      fd.append("file", blob, "kayit.webm");
+      try {
+        const sttModel = localStorage.getItem("jc_stt_model");
+        const r = await fetch("/api/media/transcribe_upload?language=tr" +
+          (sttModel ? `&model=${encodeURIComponent(sttModel)}` : ""),
+                              {method: "POST", body: fd});
+        const j = await r.json();
+        if (j.ok && j.text) {
+          $("#input").value = j.text;
+          $("#input").focus();
+        } else {
+          addMsg("Ses anlaşılamadı: " + (j.error || j.detail || "?"), "bot");
+        }
+      } catch (e) {
+        addMsg("STT hatası: " + e, "bot");
+      }
+      btn.textContent = "🎤";
+    };
+    micRec.start();
+    btn.textContent = "⏺";
+  } catch (e) {
+    addMsg("Mikrofon izni verilmedi: " + e, "bot");
+  }
+};
+$("#input").addEventListener("keydown", e => {
+  const menuOpen = $("#slash-menu").classList.contains("open") && slashShown.length;
+  if (menuOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    e.preventDefault();
+    slashSel = (slashSel + (e.key === "ArrowDown" ? 1 : -1) + slashShown.length) % slashShown.length;
+    $$("#slash-menu .slash-item").forEach((el, i) => el.classList.toggle("sel", i === slashSel));
+    return;
+  }
+  if (menuOpen && (e.key === "Tab" || e.key === "Enter")) {
+    e.preventDefault(); slashPick(slashShown[slashSel]); return;
+  }
+  if (menuOpen && e.key === "Escape") {
+    $("#slash-menu").classList.remove("open"); return;
+  }
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+});
+$("#mode-select").onchange = async e => {
+  await api("/api/policy/mode", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({mode: e.target.value}),
+  });
+  refreshStatus();
+};
+$("#input").addEventListener("input", function() {
+  this.style.height = "auto";
+  this.style.height = Math.min(this.scrollHeight, 160) + "px";
+});
+
+loadSettings();
+refreshStatus();
+loadProjects().then(() => { if (activeSec === "projeler") renderProjeler(); });
+
+// ---------- canlı güncelleme bildirimi ----------
+// ui_build değişirse → sayfa yenileme yeter; code_build → uygulama restart
+$("#theme-toggle").onclick = async () => {
+  const cur = document.documentElement.dataset.theme || "dark";
+  const next = cur === "light" ? "dark" : "light";
+  try {
+    await api("/api/settings/ui", {method: "PUT",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({theme: next})});
+  } catch (e) {}
+  if (appSettings?.ui) appSettings.ui.theme = next;
+  applyThemeAndScale();
+  $("#theme-toggle").textContent = next === "light" ? "☀" : "🌙";
+};
+if ((appSettings?.ui?.theme || "dark") === "light") $("#theme-toggle").textContent = "☀";
+
+// ---------- slash komut tamamlama ----------
+api("/api/capabilities").then(c => { slashCmds = c.slash_commands || []; })
+  .catch(() => {});
+$("#input").addEventListener("input", slashUpdate);
+
+// ---------- bildirim merkezi ----------
+$("#notify-chip").onclick = e => { e.stopPropagation(); renderNotifyMenu(); };
+document.addEventListener("click", e => {
+  if (!e.target.closest("#notify-menu") && e.target.id !== "notify-chip")
+    $("#notify-menu").classList.remove("open");
+});
+
+// ---------- komut paleti (Ctrl+K) ----------
+$("#palette-q").addEventListener("input", e => { palSel = 0; palRender(e.target.value); });
+$("#palette-q").addEventListener("keydown", e => {
+  const shown = palItems._shown || [];
+  if (e.key === "ArrowDown") { e.preventDefault(); palSel = Math.min(palSel + 1, shown.length - 1); palRender($("#palette-q").value); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); palSel = Math.max(palSel - 1, 0); palRender($("#palette-q").value); }
+  else if (e.key === "Enter" && shown[palSel]) { e.preventDefault(); const it = shown[palSel].it; palClose(); it.run(); }
+  else if (e.key === "Escape") palClose();
+});
+$("#palette-ov").addEventListener("click", e => { if (e.target.id === "palette-ov") palClose(); });
+document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    $("#palette-ov").classList.contains("open") ? palClose() : palOpen();
+    return;
+  }
+  // Ctrl+F → sohbet içi arama
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    const bar = $("#conv-search");
+    bar.style.display = bar.style.display === "none" ? "flex" : "none";
+    if (bar.style.display === "flex") $("#conv-search-q").focus();
+    return;
+  }
+  // "?" → kısayol yardımı (input dışındayken)
+  if (e.key === "?" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) {
+    e.preventDefault();
+    palOpen();
+    $("#palette-q").value = "kısayol";
+    palRender("kısayol");
+    return;
+  }
+  // Ctrl+1..9 → hızlı proje geçişi
+  if (e.ctrlKey && /^[1-9]$/.test(e.key) && projectsCache.length) {
+    const p = projectsCache[+e.key - 1];
+    if (p) {
+      e.preventDefault();
+      $("#project-select").value = p.id;
+      updateProjChip();
+      toast("📁 Proje: " + p.name);
+    }
+  }
+});
+
+// sohbet içi arama — eşleşen mesajlara sırayla atlar
+$("#conv-search-q")?.addEventListener("input", () => { csIndex = -1; csRun(1); });
+$("#conv-search-q")?.addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); csRun(e.shiftKey ? -1 : 1); }
+  if (e.key === "Escape") { $("#conv-search").style.display = "none"; }
+  e.stopPropagation();
+});
+$("#conv-search-x")?.addEventListener("click",
+  () => $("#conv-search").style.display = "none");
+
+// ---------- gömülü terminal ----------
+(function () {
+  const land = $("#landing");
+  const always = localStorage.getItem("jc_land_always") === "1";
+  const seen = localStorage.getItem("jc_land_seen");
+  if (seen && !always) return;
+  land.classList.add("show");
+  localStorage.setItem("jc_land_seen", "1");
+
+  const close = () => { land.classList.remove("show"); $("#input").focus(); };
+  $("#land-go").onclick = close;
+  land.addEventListener("click", e => { if (e.target === land) close(); });
+  document.addEventListener("keydown", function esc(e) {
+    if (land.classList.contains("show") &&
+        ["Enter", "Escape", " "].includes(e.key)) { close(); }
+  });
+  $$("#landing .land-btn[data-cmd]").forEach(b => b.onclick = () => {
+    close();
+    const cmd = b.dataset.cmd;
+    if (cmd === "/yardim") $("#input").value = cmd;
+    else openSection(cmd === "/modeller" ? "modeller" :
+                     cmd === "/durum" ? "durum" : "sohbetler");
+  });
+  const cb = $("#land-always");
+  cb.checked = always;
+  cb.onchange = () => localStorage.setItem("jc_land_always",
+    cb.checked ? "1" : "0");
+
+  // canlı özet
+  (async () => {
+    try {
+      const [s, n] = await Promise.all([
+        api("/api/status"), api("/api/notifications?unread=true")]);
+      const h = new Date().getHours();
+      const selam = h < 6 ? "İyi geceler" : h < 12 ? "Günaydın" :
+                    h < 18 ? "İyi günler" : "İyi akşamlar";
+      $("#land-sub").textContent =
+        `${selam} — ${s.active_model || "model yok"} hazır` +
+        (s.resources?.gpu?.busy ? " · GPU meşgul" : "");
+      const unread = (n.notifications || []).length;
+      $("#land-stats").innerHTML = [
+        ["Model", s.active_model || "—"],
+        ["GPU", s.resources?.gpu?.util != null ?
+          `%${s.resources.gpu.util}` +
+          (s.resources.gpu.temp_c ? ` · ${s.resources.gpu.temp_c}°C` : "")
+          : "—"],
+        ["RAM boş", s.resources?.ram_free_mb != null ?
+          `${Math.round(s.resources.ram_free_mb / 1024)} GB` : "—"],
+        ["Bildirim", unread ? `${unread} okunmamış` : "yok"],
+        ["Sohbet", `${s.conversations?.total ?? "—"}`],
+      ].map(([k, v]) =>
+        `<div class="land-stat">${k}<b>${escapeHtml(String(v))}</b></div>`
+      ).join("");
+    } catch (_) {
+      $("#land-sub").textContent = "JarvisCore hazır";
+    }
+  })();
+})();
+
+checkVersion();  // açılışta tek seferlik güncelleme denetimi — periyodik yok
+// olay güdümlü tazeleme — sunucu değişince SSE ile haber verir,
+// istemci yalnızca ilgili açık paneli yeniden çizer (periyodik yok)
+(function () {
+  const KIND2SEC = {journal: "gunluk", notify: "bildirimler",
+                    skills: "yetenekler", mcp: "yetenekler",
+                    quarantine: "karantina", watch: "durum",
+                    model: "modeller", media: "medya"};
+  const AUTO = ["yetenekler", "karantina", "durum", "gunluk",
+                "bildirimler", "modeller", "medya", "sohbetler",
+                "projeler", "profil"];
+  const _deb = {};
+  const refresh = sec => {
+    if (!sec || !SECTIONS[sec]) return;
+    clearTimeout(_deb[sec]);
+    _deb[sec] = setTimeout(() => {
+      const st = $("#panel").scrollTop;
+      SECTIONS[sec]();
+      requestAnimationFrame(() => { $("#panel").scrollTop = st; });
+    }, 600);
+  };
+  try {
+    const es = new EventSource("/api/events");
+    es.onmessage = e => {
+      try {
+        const ev = JSON.parse(e.data);
+        // yalnızca ilgili bölüm tazelenir — alakasız olaylar paneli
+        // yeniden çizmez (titreme yükünün kök nedeni buydu)
+        const sec = KIND2SEC[ev.kind] || (ev.kind === "journal" ? "gunluk" : null);
+        if (sec && activeSec === sec && AUTO.includes(sec)) refresh(sec);
+      } catch (_) {}
+    };
+  } catch (_) {}
+})();
+// Faz 17: proaktif şerit — bugünün programı/onay/yarım görevler.
+// Günde bir kez kapatılabilir; tıklayınca tam brifing (/ozet) gelir.
+$("#pro-strip").onclick = (e) => {
+  if (e.target.id === "pro-x") return;
+  $("#input").value = "/ozet";
+  send();
+};
+$("#pro-x").onclick = (e) => {
+  e.stopPropagation();
+  localStorage.setItem("pro-dismiss",
+                       new Date().toISOString().slice(0, 10));
+  $("#pro-strip").style.display = "none";
+};
+loadProactive();
+setInterval(loadProactive, 300000);
+
+setInterval(() => { refreshStatus(); pollNotify(); }, 15000);
+pollNotify();
+setInterval(pollJobs, 20000);

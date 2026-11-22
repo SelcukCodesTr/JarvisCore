@@ -1,0 +1,644 @@
+// JarvisCore web arayuzu — index.html'den bolunen modul.
+// Klasik script: ust seviye let/const/fonksiyonlar dosyalar
+// arasinda global kapsamda paylasilir; yukleme sirasi onemli.
+
+async function renderProfil() {
+  const p = $("#panel");
+  p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
+  try {
+    const d = await api("/api/persona");
+    const j = d.jarvis || {};
+    const up = j.uptime_seconds != null
+      ? (j.uptime_seconds > 3600
+          ? `${Math.floor(j.uptime_seconds / 3600)}sa ${Math.floor(j.uptime_seconds % 3600 / 60)}dk`
+          : `${Math.floor(j.uptime_seconds / 60)}dk`)
+      : "?";
+    const first = j.first_activity_ts
+      ? new Date(j.first_activity_ts * 1000).toLocaleDateString("tr-TR") : "?";
+    const t = j.tests || {};
+    const fmtDur = ts => ts ? new Date(ts * 1000).toLocaleDateString("tr-TR") : "—";
+    const entryRow = e => `<div class="mem-row" style="display:flex;gap:6px;align-items:flex-start">
+      <span style="flex:1">${escapeHtml(e.text)}
+        <br><small style="color:var(--text-dim)">${e.kind} · ${fmtDur(e.ts)} · güven %${Math.round((e.confidence||0)*100)}${e.seen>1?` · ×${e.seen}`:""}</small></span>
+      <button class="pf-del" data-id="${e.id}" title="Unut"
+        style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button></div>`;
+    const jarvisLearned = (d.learned || []).filter(e => e.scope !== "user");
+    const userEntries = (d.user?.entries || []);
+    p.innerHTML = `
+      <div class="panel-section"><h3>🤖 Jarvis</h3>
+        <div class="kv"><span>Çalışma süresi</span><b>${up}</b></div>
+        <div class="kv"><span>İlk aktivite</span><b>${first}</b></div>
+        <div class="kv"><span>Kod tabanı</span><b>${(j.loc || 0).toLocaleString("tr-TR")} satır${j.loc_peak && j.loc_peak > j.loc ? ` · zirve ${(j.loc_peak).toLocaleString("tr-TR")}` : ""}</b></div>
+        <div class="kv"><span>Kod üretimi</span><b>+${(j.code_stats?.added || 0).toLocaleString("tr-TR")} yazılan · −${(j.code_stats?.removed || 0).toLocaleString("tr-TR")} silinen</b></div>
+        <div class="kv"><span>Testler</span><b>${t.runs ? `${t.passed}/${t.total} ✓ (${t.failed}✗, ${t.runs} koşu)` : "kayıt yok"}</b></div>
+        <div class="kv"><span>Öğrendikleri</span><b>${d.counts?.jarvis || 0} kayit</b></div>
+        <div class="kv"><span>Dünya bilgisi</span><b>${d.counts?.world || 0} kaynak</b></div>
+      </div>
+      <div class="panel-section"><details class="pf-fold" open>
+        <summary><h3 style="display:inline">🧠 Jarvis'in öğrendikleri</h3></summary>
+        <div class="pf-list">
+        ${jarvisLearned.slice(0, 15).map(entryRow).join("") ||
+          '<small style="color:var(--text-dim)">Henüz kayıt yok — sohbet ettikçe dolar.</small>'}
+        </div></details>
+      </div>
+      <div class="panel-section"><details class="pf-fold">
+        <summary><h3 style="display:inline">👤 Senin hakkında</h3></summary>
+        <div class="pf-list">
+        ${userEntries.slice(0, 15).map(entryRow).join("") ||
+          '<small style="color:var(--text-dim)">Henüz profil yok — "bunu hatırla …" yaz veya tercihlerini belirt.</small>'}
+        </div>
+        <div class="readonly-note">Düzeltmelerin ("yanlış", "olmaz") da
+          öğrenme sinyali olarak kaydedilir.</div></details>
+      </div>
+      <div class="panel-section"><details class="pf-fold">
+        <summary><h3 style="display:inline">🌍 Dünya bilgisi</h3></summary>
+        <div class="pf-list">
+        ${(d.learned || []).filter(e => e.scope === "world").slice(0, 10).map(entryRow).join("") ||
+          '<small style="color:var(--text-dim)">Ziyaret edilen kaynaklar burada birikir.</small>'}
+        </div></details>
+      </div>`;
+    p.querySelectorAll(".pf-del").forEach(b => b.onclick = async () => {
+      await api(`/api/persona/${b.dataset.id}`, {method: "DELETE"});
+      renderProfil();
+    });
+  } catch (e) { p.innerHTML = "Profil alınamadı: " + e; }
+}
+// ---------- bildirimler: hatırlatmalar + bildirim akışı ----------
+async function renderBildirimler() {
+  const p = $("#panel");
+  window._editRid = null;
+  p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
+  try {
+    const [rem, notif] = await Promise.all([
+      api("/api/reminders"), api("/api/notifications")]);
+    const esc = escapeHtml;
+    const schDesc = r => {
+      const s = r.schedule || {};
+      const t = s.time || "";
+      if (s.briefing) return `her gün ${t} — brifing`;
+      if (s.weather) return `her gün ${t} — 🌦 hava + hatırlatma`;
+      if (s.action === "video") return `${t} — 🎬 video: ${(s.prompt || "").slice(0, 50)}`;
+      if (s.type === "daily") return `her gün ${t}`;
+      if (s.type === "weekly") return `haftalık ${t} · günler: ${(s.days||[]).join(",")}`;
+      if (s.type === "yearly") return `her yıl ${s.month}-${s.day} ${t}`;
+      if (s.type === "once") return `tek sefer ${s.date} ${t}`;
+      if (s.type === "special") return `${s.label || s.special} ${t} (özel gün)`;
+      return JSON.stringify(s);
+    };
+    window._remMap = {};
+    (rem.reminders || []).forEach(r => { window._remMap[r.id] = r; });
+    const remRows = (rem.reminders || []).map(r => `
+      <div class="mem-row" data-rid="${r.id}" style="display:flex;gap:6px;align-items:center">
+        <span style="flex:1">${r.enabled === false ? "⏸" : "⏰"} ${esc(r.text)}
+          <br><small style="color:var(--text-dim)">${esc(schDesc(r))} · sonraki: ${r.next_fire ? new Date(r.next_fire).toLocaleString("tr-TR") : "—"}</small></span>
+        <button class="nt-toggle" data-id="${r.id}" data-en="${r.enabled === false ? 1 : 0}"
+          style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">${r.enabled === false ? "▶" : "⏸"}</button>
+        <button class="nt-del" data-id="${r.id}"
+          style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button>
+      </div>`).join("");
+    const notLimit = (window._notifLimit = window._notifLimit || 5);
+    const notRows = (notif.notifications || []).slice(0, notLimit).map(n => `
+      <div class="mem-row nt-row" data-nid="${n.id || ""}" style="cursor:pointer;${n.read ? "opacity:.55" : ""}">
+        <b>${n.read ? "" : "🔵 "}${esc(n.title || "Bildirim")}</b>
+        <div class="nt-body" style="display:none;margin-top:4px">
+          <small style="color:var(--text-dim);white-space:pre-wrap">${esc(n.body || "")}</small>
+          <br><small style="color:var(--text-dim)">${new Date(n.ts*1000).toLocaleString("tr-TR")}</small>
+        </div>
+      </div>`).join("");
+    const notTotal = (notif.notifications || []).length;
+    const upcoming = (rem.special_days || []).filter(e => {
+      const d = new Date(e.date); const t = new Date(); t.setHours(0,0,0,0);
+      const diff = (d - t) / 86400000;
+      return diff >= 0 && diff <= 60;
+    }).slice(0, 8).map(e =>
+      `<div class="kv"><span>${new Date(e.date).toLocaleDateString("tr-TR")}</span><b>${esc(e.name)} <small>(${e.kind})</small></b></div>`).join("");
+    p.innerHTML = `
+      <div class="panel-section"><h3>⏰ Hatırlatmalar & Otomasyon</h3>
+        <div class="readonly-note">Sohbetten "her sabah 8'de özet gönder",
+          "Cuma 18:00'de hatırlat" diyebilirsin — onay butonuyla kurulur.
+          Ya da: <code>/hatirlat metin | brifing 08:00</code></div>
+        <div style="display:flex;gap:6px;margin:8px 0;flex-wrap:wrap">
+          <input id="nr-text" placeholder="Hatırlatma metni" style="flex:2;min-width:140px">
+          <select id="nr-type" style="flex:1">
+            <option value="daily">Her gün</option>
+            <option value="weekly">Haftalık</option>
+            <option value="yearly">Yıllık</option>
+            <option value="once">Tek sefer</option>
+            <option value="special">Özel gün</option>
+            <option value="briefing">Brifing</option>
+            <option value="weather">🌦 Hava</option>
+            <option value="video">🎬 Video</option>
+          </select>
+          <input id="nr-time" type="time" value="09:00" style="width:80px">
+          <input id="nr-extra" placeholder="ek (gün/tarih/özel)" style="flex:1;min-width:110px">
+          <button id="nr-add" class="btn-primary">Ekle</button>
+        </div>
+        ${remRows || '<small style="color:var(--text-dim)">Henüz hatırlatma yok.</small>'}
+      </div>
+      <div class="panel-section"><h3>🔔 Son Bildirimler</h3>
+        ${notif.unread ? `<button id="nr-read" style="margin-bottom:6px">${notif.unread} okunmamış — tümünü okundu işaretle</button>` : ""}
+        ${notRows || '<small style="color:var(--text-dim)">Bildirim yok.</small>'}
+        ${notTotal > notLimit ? `<button id="nt-more" style="margin-top:6px;width:100%;font-size:11.5px">Daha fazlasını göster (${notTotal - notLimit})</button>` : ""}
+      </div>
+      <div class="panel-section"><h3>📅 Önümüzdeki özel günler (60 gün)</h3>
+        ${upcoming || '<small style="color:var(--text-dim)">Yaklaşan gün yok.</small>'}
+      </div>`;
+    $("#nr-add").onclick = async () => {
+      const text = $("#nr-text").value.trim();
+      if (!text) return;
+      const type = $("#nr-type").value, time = $("#nr-time").value;
+      const extra = $("#nr-extra").value.trim();
+      const editId = window._editRid || null;
+      const body = {text, type, time,
+        enabled: editId ? (window._remMap[editId]?.enabled !== false) : true};
+      if (type === "weekly" && extra) {
+        body.days = extra.split(/[,\s]+/).map(t =>
+          ({"pzt":0,"sal":1,"çar":2,"car":2,"per":3,"cum":4,"cts":5,"paz":6}[t.toLowerCase()] ?? parseInt(t))).filter(n => !isNaN(n));
+      }
+      if (type === "yearly" && /^\d{1,2}-\d{1,2}$/.test(extra)) {
+        const [m, d] = extra.split("-"); body.month = +m; body.day = +d;
+      }
+      if (type === "once" && extra) body.date = extra;
+      if (type === "special" && extra) body.special = extra;
+      if (type === "video") { body.action = "video"; if (extra) body.prompt = extra; }
+      const url = editId ? `/api/reminders/${editId}` : "/api/reminders";
+      const r = await api(url, {method: editId ? "PUT" : "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body)});
+      if (r.ok) {
+        toast(editId ? "✏️ Hatırlatma güncellendi" : "⏰ Hatırlatma eklendi");
+        window._editRid = null;
+        const b = $("#nr-add"); b.textContent = "Ekle"; delete b.dataset.edit;
+        $("#nr-text").value = ""; $("#nr-extra").value = "";
+        renderBildirimler();
+      }
+      else toast("Hata: " + JSON.stringify(r.detail || r));
+    };
+    const rd = $("#nr-read");
+    if (rd) rd.onclick = async () => {
+      await api("/api/notifications/read", {method: "POST"});
+      updateNotifBadge(); renderBildirimler();
+    };
+    p.querySelectorAll(".nt-del").forEach(b => b.onclick = async () => {
+      await api(`/api/reminders/${b.dataset.id}`, {method: "DELETE"});
+      renderBildirimler();
+    });
+    p.querySelectorAll(".nt-toggle").forEach(b => b.onclick = async () => {
+      await api(`/api/reminders/${b.dataset.id}/toggle?enabled=${b.dataset.en}`,
+                {method: "POST"});
+      renderBildirimler();
+    });
+    // sağ tık: düzenle / aç-kapat / sil
+    p.querySelectorAll(".mem-row[data-rid]").forEach(row =>
+      row.addEventListener("contextmenu", e => {
+        e.preventDefault();
+        const r = window._remMap[row.dataset.rid];
+        if (!r) return;
+        ctxMenu(e.clientX, e.clientY, [
+          {icon: "✏️", label: "Düzenle", fn: () => remEdit(r)},
+          {icon: r.enabled === false ? "▶" : "⏸",
+           label: r.enabled === false ? "Aç" : "Kapat",
+           fn: async () => {
+             await api(`/api/reminders/${r.id}/toggle?enabled=${r.enabled === false ? 1 : 0}`, {method: "POST"});
+             renderBildirimler();
+           }},
+          {sep: true},
+          {icon: "🗑", label: "Sil", danger: true, fn: async () => {
+            if (confirm(`"${r.text}" silinsin mi?`)) {
+              await api(`/api/reminders/${r.id}`, {method: "DELETE"});
+              renderBildirimler();
+            }
+          }},
+        ]);
+      }));
+    // bildirim satırı: tıkla → içerik açılır/kapanır
+    p.querySelectorAll(".nt-row").forEach(r => r.onclick = () => {
+      const body = r.querySelector(".nt-body");
+      if (body) body.style.display =
+        body.style.display === "none" ? "" : "none";
+    });
+    const nm = $("#nt-more");
+    if (nm) nm.onclick = () => {
+      window._notifLimit = notTotal;
+      renderBildirimler();
+    };
+  } catch (e) { p.innerHTML = "Bildirimler alınamadı: " + e; }
+}
+
+// hatırlatma düzenleme — üstteki ekleme formunu doldurur, Kaydet PUT yapar
+function remEdit(r) {
+  window._editRid = r.id;
+  const s = r.schedule || {};
+  $("#nr-text").value = r.text || "";
+  let type = s.type || "daily";
+  if (s.briefing) type = "briefing";
+  else if (s.weather) type = "weather";
+  else if (s.action === "video") type = "video";
+  $("#nr-type").value = type;
+  $("#nr-time").value = s.time || "09:00";
+  let extra = "";
+  if (s.days && s.days.length) extra = s.days.join(",");
+  else if (s.month && s.day) extra = `${s.month}-${s.day}`;
+  else if (s.date) extra = s.date;
+  else if (s.special) extra = s.label || s.special;
+  else if (s.prompt) extra = s.prompt;
+  $("#nr-extra").value = extra;
+  const b = $("#nr-add");
+  b.textContent = "Kaydet"; b.dataset.edit = "1";
+  $("#nr-text").scrollIntoView({behavior: "smooth", block: "center"});
+  $("#nr-text").focus();
+  toast("✏️ Düzenleme modu — alanları değiştirip <b>Kaydet</b>'e bas");
+}
+
+// genel detay modalı — sağ tık "Detaylar" için
+function detailModal(title, html) {
+  hideCtxMenu();
+  const ov = document.createElement("div");
+  ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);" +
+    "display:flex;align-items:center;justify-content:center;z-index:500";
+  ov.innerHTML = `<div style="background:var(--bg-panel);border:1px solid var(--border);border-radius:12px;padding:16px;width:min(520px,92vw);max-height:80vh;overflow:auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <b style="font-size:14px">${escapeHtml(title)}</b>
+      <button class="dm-x" style="background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:16px">✕</button></div>
+    <div style="font-size:12.5px;line-height:1.55">${html}</div></div>`;
+  document.body.appendChild(ov);
+  ov.onclick = e => { if (e.target === ov || e.target.classList.contains("dm-x")) ov.remove(); };
+}
+
+// ---------- botlar & snapshot'lar ----------
+async function renderBotlar() {
+  const p = $("#panel");
+  p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
+  try {
+    const [bd, sd, bkp] = await Promise.all([api("/api/bots"),
+      api("/api/snapshots"), api("/api/backups")]);
+    const esc = escapeHtml;
+    const botRows = (bd.bots || []).map(b => `
+      <div class="mem-row" style="display:flex;gap:6px;align-items:center">
+        <span style="flex:1">${b.enabled === false ? "⏸" : "🤖"} ${esc(b.name)}
+          <br><small style="color:var(--text-dim)">chat_id: ${esc(b.chat_id || "—")}</small></span>
+        <button class="bt-test" data-id="${b.id}" title="Test mesajı gönder"
+          style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">📨</button>
+        <button class="bt-toggle" data-id="${b.id}" data-en="${b.enabled === false ? 1 : 0}"
+          style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">${b.enabled === false ? "▶" : "⏸"}</button>
+        <button class="bt-del" data-id="${b.id}"
+          style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button>
+      </div>`).join("");
+    const snapRows = (sd.snapshots || []).map(s => `
+      <div class="mem-row" style="display:flex;gap:6px;align-items:center">
+        <span style="flex:1">📸 ${esc(s.name)}
+          <br><small style="color:var(--text-dim)">${new Date((s.created_at || 0) * 1000).toLocaleString("tr-TR")}</small></span>
+        <button class="sn-res" data-id="${s.id}"
+          style="background:none;border:1px solid var(--accent);color:var(--accent);border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px">Geri Yükle</button>
+        <button class="sn-del" data-id="${s.id}"
+          style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button>
+      </div>`).join("");
+    p.innerHTML = `
+      <div class="panel-section"><h3>🤖 Bot Köprüsü (Telegram)</h3>
+        <div class="readonly-note">Bot token'ı BotFather'dan alınır.
+          Webhook'u kurmak için: <code>setWebhook → /api/bot/&lt;token&gt;/update</code></div>
+        <div style="display:flex;gap:6px;margin:8px 0;flex-wrap:wrap">
+          <input id="bt-name" placeholder="ad" style="width:80px">
+          <input id="bt-token" placeholder="bot token" style="flex:2;min-width:140px">
+          <input id="bt-chat" placeholder="chat_id" style="flex:1;min-width:90px">
+          <button id="bt-add" class="btn-primary">Ekle</button>
+        </div>
+        ${botRows || '<small style="color:var(--text-dim)">Kayıtlı bot yok.</small>'}
+      </div>
+      <div class="panel-section"><h3>📸 Durum Snapshot'ları</h3>
+        <div class="readonly-note">Ayarlar + aktif model + politika modu
+          anlık kaydedilir; geri yükleme onay ister.</div>
+        <div style="display:flex;gap:6px;margin:8px 0">
+          <input id="sn-name" placeholder="snapshot adı (opsiyonel)" style="flex:1">
+          <button id="sn-add" class="btn-primary">Şimdi Al</button>
+        </div>
+        ${snapRows || '<small style="color:var(--text-dim)">Snapshot yok.</small>'}
+      </div>
+      <div class="panel-section"><h3>💾 data/ Yedekleme</h3>
+        <div class="readonly-note">Tüm kullanıcı verisi zip olarak
+          <code>data/backups/</code> altına alınır. Geri yükleme mevcut
+          veriye DOKUNMAZ — ayrı klasöre açar, siz taşırsınız.</div>
+        <div style="display:flex;gap:6px;margin:8px 0">
+          <button id="bk-new" class="btn-primary">Şimdi Yedekle</button>
+        </div>
+        ${(bkp.backups || []).map(b => `
+          <div class="mem-row" style="display:flex;gap:6px;align-items:center">
+            <span style="flex:1">${esc(b.name)}
+              <br><small style="color:var(--text-dim)">${b.size_mb} MB · ${new Date(b.created * 1000).toLocaleString("tr-TR")}</small></span>
+            <a href="/api/backups/${encodeURIComponent(b.name)}/download"
+              style="border:1px solid var(--border);border-radius:4px;padding:2px 8px;font-size:11px;text-decoration:none;color:var(--text)">İndir</a>
+            <button class="bk-res" data-name="${esc(b.name)}"
+              style="background:none;border:1px solid var(--accent);color:var(--accent);border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px">Geri Yükle</button>
+          </div>`).join("") || '<small style="color:var(--text-dim)">Yedek yok.</small>'}
+      </div>`;
+    $("#bt-add").onclick = async () => {
+      const name = $("#bt-name").value.trim() || "bot";
+      const token = $("#bt-token").value.trim();
+      const chat_id = $("#bt-chat").value.trim();
+      if (!token || !chat_id) { toast("Token ve chat_id gerekli"); return; }
+      const r = await api("/api/bots", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({name, token, chat_id})});
+      if (r.ok !== false) { toast("🤖 Bot eklendi"); renderBotlar(); }
+      else toast("Hata: " + JSON.stringify(r.detail || r));
+    };
+    $("#sn-add").onclick = async () => {
+      const r = await api("/api/snapshots", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({name: $("#sn-name").value.trim()})});
+      if (r.ok !== false) { toast("📸 Snapshot alındı"); renderBotlar(); }
+      else toast("Hata: " + JSON.stringify(r.detail || r));
+    };
+    p.querySelectorAll(".bt-del").forEach(b => b.onclick = async () => {
+      await api(`/api/bots/${b.dataset.id}`, {method: "DELETE"});
+      renderBotlar();
+    });
+    p.querySelectorAll(".bt-toggle").forEach(b => b.onclick = async () => {
+      await api(`/api/bots/${b.dataset.id}/toggle?enabled=${b.dataset.en}`,
+                {method: "POST"});
+      renderBotlar();
+    });
+    p.querySelectorAll(".bt-test").forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      const r = await api(`/api/bots/${b.dataset.id}/test`, {method: "POST"});
+      toast(r.ok ? "📨 Test mesajı gönderildi" : "Test başarısız");
+      b.disabled = false;
+    });
+    p.querySelectorAll(".sn-del").forEach(b => b.onclick = async () => {
+      await api(`/api/snapshots/${b.dataset.id}`, {method: "DELETE"});
+      renderBotlar();
+    });
+    p.querySelectorAll(".sn-res").forEach(b => b.onclick = async () => {
+      if (!confirm("Snapshot geri yüklensin mi? Ayarlar, aktif model ve politika modu üzerine yazılır.")) return;
+      const r = await api(`/api/snapshots/${b.dataset.id}/restore`, {method: "POST"});
+      toast(r.ok ? `📸 Geri yüklendi: ${r.restored}` : "Hata");
+      renderBotlar();
+    });
+    $("#bk-new")?.addEventListener("click", async () => {
+      const r = await api("/api/backup", {method: "POST"});
+      toast(r.ok ? `💾 Yedek: ${r.file} (${r.files} dosya)` : "Yedek hatası");
+      renderBotlar();
+    });
+    p.querySelectorAll(".bk-res").forEach(b => b.onclick = async () => {
+      if (!confirm("Yedek ayrı klasöre açılacak (mevcut veriye dokunulmaz). Devam?")) return;
+      const r = await api(`/api/backups/${encodeURIComponent(b.dataset.name)}/restore`, {method: "POST"});
+      toast(r.ok ? `💾 ${r.files} dosya → ${r.restored_to}` : "Hata");
+    });
+  } catch (e) { p.innerHTML = "Botlar/snapshot alınamadı: " + e; }
+}
+
+async function updateNotifBadge() {
+  try {
+    const n = await api("/api/notifications?unread=true&limit=1");
+    const b = $("#notif-badge");
+    if (n.unread > 0) { b.style.display = ""; b.textContent = n.unread; }
+    else b.style.display = "none";
+  } catch (e) {}
+}
+async function maybeBriefBanner() {
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    if (localStorage.getItem("briefDate") === today) return;
+    const b = await api("/api/brief");
+    if (!b.reply) return;
+    localStorage.setItem("briefDate", today);
+    const el = document.createElement("div");
+    el.className = "brief-banner";
+    const head = document.createElement("div");
+    head.className = "brief-head";
+    head.innerHTML = "☀️ Günün brifingi ";
+    const x = document.createElement("button");
+    x.textContent = "✕"; x.title = "Kapat";
+    x.onclick = () => el.remove();
+    head.appendChild(x);
+    const body = document.createElement("div");
+    body.className = "brief-body";
+    body.textContent = b.reply;
+    el.append(head, body);
+    const msgs = $("#messages");
+    if (msgs) msgs.prepend(el);
+  } catch (e) { /* sessiz */ }
+}
+let notifyItems = [];
+async function pollNotify() {
+  try {
+    const [q, c] = await Promise.all([
+      api("/api/quarantine"),
+      api("/api/tools/candidates?status=pending")]);
+    notifyItems = [];
+    const qp = (q.items || []).filter(x => x.verdict === "pending").length;
+    if (qp) notifyItems.push({icon: "🛡", text: `Karantina: ${qp} onay bekliyor`, go: "karantina"});
+    const cp = (c.items || []).length;
+    if (cp) notifyItems.push({icon: "🔍", text: `Araç adayları: ${cp} karar bekliyor`, go: "yetenekler"});
+    $("#notify-chip").style.display = notifyItems.length ? "" : "none";
+    const b = $("#notify-count");
+    b.style.display = notifyItems.length ? "" : "none";
+    b.textContent = notifyItems.length;
+  } catch (e) {}
+}
+function renderNotifyMenu() {
+  const m = $("#notify-menu");
+  if (!notifyItems.length) {
+    m.innerHTML = '<div class="notify-item" style="color:var(--text-dim)">Bekleyen bildirim yok</div>';
+  } else {
+    m.innerHTML = notifyItems.map((n, i) =>
+      `<div class="notify-item" data-i="${i}"><span>${n.icon}</span><span>${escapeHtml(n.text)}</span></div>`).join("");
+    m.querySelectorAll(".notify-item").forEach(el =>
+      el.onclick = () => { m.classList.remove("open"); openSection(notifyItems[+el.dataset.i].go); });
+  }
+  m.classList.toggle("open");
+}
+const PAL_SECTIONS = [
+  ["chat", "💬 Sohbet"], ["sohbetler", "🗨 Sohbetler"],
+  ["durum", "📊 Canlı Durum"], ["medya", "🎬 Medya"],
+  ["projeler", "📁 Projeler"], ["dosyalar", "🗂 Dosyalar"],
+  ["ayarlar", "⚙ Ayarlar"], ["gunluk", "📜 Günlük"],
+  ["karantina", "🛡 Karantina"], ["yetenekler", "🧩 Yetenekler"],
+];
+let palItems = [], palSel = 0;
+
+async function palOpen() {
+  $("#palette-ov").classList.add("open");
+  const q = $("#palette-q");
+  q.value = ""; q.focus();
+  palItems = PAL_SECTIONS.map(([sec, label]) =>
+    ({label, hint: "bölüm", run: () => openSection(sec)}));
+  palItems.push({label: "+ Yeni sohbet", hint: "eylem",
+    run: () => { openSection("sohbetler"); setTimeout(() => $("#conv-new")?.click(), 300); }});
+  // eylemler
+  palItems.push({label: "✉ Mesaja odaklan", hint: "eylem",
+    run: () => openSection("chat")});
+  palItems.push({label: "🖼 Görsel ekle", hint: "eylem",
+    run: () => $("#file-input").click()});
+  palItems.push({label: "🌓 Tema değiştir", hint: "eylem",
+    run: () => $("#theme-toggle").click()});
+  palItems.push({label: "🔔 Son bildirimler", hint: "eylem",
+    run: () => alert(toastHistory.length
+      ? toastHistory.slice(-10).map((n, i) =>
+          `${i + 1}. ${new Date(n.ts).toLocaleTimeString("tr-TR")} — ${n.t}`).join("\n")
+      : "Henüz bildirim yok")});
+  for (const [mv, ml] of [["yasak", "🔒 Mod: Yasak"],
+                          ["kisitli", "🟡 Mod: Kısıtlı"],
+                          ["serbest", "🟢 Mod: Serbest"]])
+    palItems.push({label: ml, hint: "mod",
+      run: async () => {
+        await api("/api/policy/mode", {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({mode: mv})});
+        $("#mode-select").value = mv;
+        refreshStatus();
+      }});
+  // modeller — aktif model değiştirme
+  try {
+    const md = await api("/api/models");
+    const cur = md.active_model;
+    for (const m of (md.models || md.items || [])) {
+      if (!m.enabled) continue;
+      palItems.push({label: `🤖 ${m.name}${m.name === cur ? " (aktif)" : ""}`,
+        hint: "model",
+        run: async () => {
+          await api("/api/models/active", {method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({model_id: m.id})});
+          toast("🤖 Aktif model: " + m.name);
+          refreshStatus();
+        }});
+    }
+  } catch (e) {}
+  // kısayol referansı
+  for (const [k, d] of [["Ctrl+K", "Komut paleti"], ["Enter", "Mesaj gönder"],
+                       ["Shift+Enter", "Alt satır"], ["Tab", "Komut tamamla"],
+                       ["?", "Kısayol yardımı"], ["Esc", "Menüyü kapat"],
+                       ["Ctrl+F5", "Sayfayı yenile"]])
+    palItems.push({label: `${k} — ${d}`, hint: "kısayol", run: () => {}});
+  try {
+    const d = await api("/api/conversations");
+    for (const c of (d.items || []))
+      palItems.push({label: "🗨 " + c.title, hint: "sohbet",
+        run: () => { activeConvId = c.id; openConversation(c.id); }});
+  } catch (e) {}
+  palSel = 0; palRender("");
+}
+function palClose() { $("#palette-ov").classList.remove("open"); }
+function palRender(filter) {
+  const f = filter.toLowerCase();
+  const shown = palItems.map((it, i) => ({it, i}))
+    .filter(x => !f || x.it.label.toLowerCase().includes(f));
+  const list = $("#palette-list");
+  list.innerHTML = "";
+  shown.forEach((x, k) => {
+    const el = document.createElement("div");
+    el.className = "pal-item" + (k === palSel ? " sel" : "");
+    el.innerHTML = `<span>${escapeHtml(x.it.label)}</span><small>${x.it.hint}</small>`;
+    el.onclick = () => { palClose(); x.it.run(); };
+    list.appendChild(el);
+  });
+  palItems._shown = shown;
+}
+let csIndex = -1, csMatches = [];
+function csRun(dir) {
+  const q = ($("#conv-search-q").value || "").toLowerCase().trim();
+  if (!q) { csMatches = []; $("#conv-search-n").textContent = ""; return; }
+  csMatches = [...messages.querySelectorAll(".msg")]
+    .filter(m => (m.dataset.full || "").toLowerCase().includes(q));
+  csIndex = csMatches.length ? (csIndex + dir + csMatches.length) % csMatches.length : -1;
+  $("#conv-search-n").textContent = csMatches.length
+    ? `${csIndex + 1}/${csMatches.length}` : "eşleşme yok";
+  if (csIndex >= 0) {
+    const el = csMatches[csIndex];
+    el.scrollIntoView({behavior: "smooth", block: "center"});
+    el.style.outline = "2px solid var(--accent-warm)";
+    setTimeout(() => el.style.outline = "", 1200);
+  }
+}
+let termHistory = JSON.parse(localStorage.getItem("jc_term_hist") || "[]");
+let termBusy = false;
+
+function renderTerminal() {
+  const p = $("#panel");
+  const _scrollKeep = p.scrollTop;
+  p.innerHTML = `
+    <div class="panel-section"><h3>Terminal</h3>
+      <div class="readonly-note">Komutlar RUN_COMMAND politika kapısından geçer;
+        kısıtlı modda onay istenir. Silme komutları engellenir —
+        <code>delete_path</code> kullanın.</div>
+      <div id="term-out" style="max-height:50vh;overflow-y:auto;
+        background:var(--bg);border:1px solid var(--border);
+        border-radius:8px;padding:8px;font-family:var(--mono,monospace);
+        font-size:12px;white-space:pre-wrap;word-break:break-all"></div>
+      <div style="display:flex;gap:6px;margin-top:8px">
+        <input id="term-in" placeholder="komut yazın… (Enter)"
+          style="flex:1;padding:7px 9px;border-radius:8px;
+          border:1px solid var(--border);background:var(--bg);
+          color:var(--text);font-family:var(--mono,monospace);font-size:12px"
+          ${termBusy ? "disabled" : ""}>
+        <button id="term-run" class="btn-primary"
+          style="padding:7px 12px" ${termBusy ? "disabled" : ""}>▶</button>
+        <button id="term-clear" class="btn-ghost"
+          style="padding:7px 10px">✕</button>
+      </div>
+    </div>`;
+  requestAnimationFrame(() => { p.scrollTop = _scrollKeep; });
+  const out = $("#term-out");
+  termHistory.slice(-80).forEach(e => {
+    const d = document.createElement("div");
+    d.innerHTML = e.ok
+      ? `<span style="color:var(--accent)">❯ ${escapeHtml(e.cmd)}</span>\n${escapeHtml(e.out)}`
+      : `<span style="color:var(--danger,#e06c75)">❯ ${escapeHtml(e.cmd)}</span>\n${escapeHtml(e.out || e.err || "hata")}`;
+    out.appendChild(d);
+  });
+  out.scrollTop = out.scrollHeight;
+  const inp = $("#term-in");
+  const run = async () => {
+    const cmd = inp.value.trim();
+    if (!cmd || termBusy) return;
+    termBusy = true; inp.disabled = true; $("#term-run").disabled = true;
+    inp.value = "";
+    const d = document.createElement("div");
+    d.innerHTML = `<span style="color:var(--accent)">❯ ${escapeHtml(cmd)}</span>\n<span style="color:var(--text-dim)">çalışıyor…</span>`;
+    out.appendChild(d); out.scrollTop = out.scrollHeight;
+    try {
+      const r = await api("/api/tools/call", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({tool: "run_command", command: cmd}),
+      });
+      const data = r.data || {};
+      termHistory.push({cmd, ok: !!r.ok,
+        out: (data.output || data.error || JSON.stringify(r)).slice(0, 8000),
+        err: data.error});
+      localStorage.setItem("jc_term_hist",
+        JSON.stringify(termHistory.slice(-200)));
+      d.innerHTML = r.ok
+        ? `<span style="color:var(--accent)">❯ ${escapeHtml(cmd)}</span>\n${escapeHtml(data.output || "(çıktı yok)")}${data.returncode ? `\n<span style="color:var(--danger,#e06c75)">[exit ${data.returncode}]</span>` : ""}`
+        : `<span style="color:var(--danger,#e06c75)">❯ ${escapeHtml(cmd)}</span>\n${escapeHtml(data.error || "komut reddedildi/onay gerekli")}`;
+    } catch (e) {
+      d.innerHTML = `<span style="color:var(--danger,#e06c75)">❯ ${escapeHtml(cmd)}</span>\n${escapeHtml(String(e))}`;
+    }
+    termBusy = false; inp.disabled = false;
+    $("#term-run").disabled = false; inp.focus();
+    out.scrollTop = out.scrollHeight;
+  };
+  inp.onkeydown = e => { if (e.key === "Enter") run(); };
+  $("#term-run").onclick = run;
+  $("#term-clear").onclick = () => {
+    termHistory = []; localStorage.removeItem("jc_term_hist");
+    out.innerHTML = ""; inp.focus();
+  };
+  setTimeout(() => inp.focus(), 50);
+}
+
+// ---------- giriş ekranı ----------
+async function loadProactive() {
+  try {
+    const r = await api("/api/proactive");
+    const strip = $("#pro-strip"), tx = $("#pro-text");
+    const lines = (r.lines || []).filter(Boolean);
+    const today = new Date().toISOString().slice(0, 10);
+    if (!lines.length || localStorage.getItem("pro-dismiss") === today) {
+      strip.style.display = "none";
+      return;
+    }
+    strip.style.display = "flex";
+    tx.textContent = lines.join("   ·   ");
+  } catch (_) {}
+}
