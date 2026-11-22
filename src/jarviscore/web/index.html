@@ -2660,6 +2660,17 @@ async function renderYetenekler() {
         <small style="color:var(--text-dim);display:block;margin-top:6px">
         Aynı araç zinciri 2+ kez başarıyla tekrarlanırsa aday olur;
         onaylanan skill tek tıkla yeniden çalıştırılır.</small>
+      </div>
+      <div class="panel-section"><h3>📦 Skill Paketleri</h3>
+        <small style="color:var(--text-dim);display:block;margin-bottom:8px">
+        SKILL.md bilgi paketleri — eşleşen görevde talimatları
+        bağlama girer. Pasiftirler; araçlar yine onaydan geçer.</small>
+        <div id="packs-list"></div>
+        <div style="margin-top:8px;display:flex;gap:6px">
+          <input id="pack-path" placeholder="SKILL.md veya klasör yolu"
+            style="flex:1;min-width:0;font-size:12px">
+          <button id="pack-add" style="font-size:12px;flex:none">Kur</button>
+        </div>
       </div>`;
   } catch (e) { p.innerHTML = "Yetenekler alınamadı: " + e; }
   // "Tümünü görüntüle" — araçların tam listesi modalda (arama + sayfalama)
@@ -2783,6 +2794,45 @@ async function renderYetenekler() {
     } catch (e) {}
   };
   skillsRender();
+  // Skill paketleri (SKILL.md)
+  const packsRender = async () => {
+    try {
+      const d = await api("/api/skillpacks");
+      const el = $("#packs-list");
+      if (!el) return;
+      el.innerHTML = (d.packs || []).map(pk => `
+        <div class="kv" style="align-items:flex-start">
+          <span>📦 <b>${escapeHtml(pk.name)}</b>
+            <br><small style="color:var(--text-dim)">
+            ${escapeHtml((pk.description||"").slice(0,90))}
+            ${pk.triggers?.length ? " · " + escapeHtml(pk.triggers.join(", ")) : ""}
+            </small></span>
+          <b><button class="pk-del" data-n="${escapeHtml(pk.name)}"
+            style="font-size:10.5px">sil</button></b>
+        </div>`).join("") ||
+        '<small style="color:var(--text-dim)">Paket yok</small>';
+      el.querySelectorAll(".pk-del").forEach(b => b.onclick = async () => {
+        if (!confirm(`"${b.dataset.n}" paketi silinsin mi?`)) return;
+        await api(`/api/skillpacks/${encodeURIComponent(b.dataset.n)}`,
+                  {method: "DELETE"});
+        packsRender();
+      });
+    } catch (e) {}
+  };
+  packsRender();
+  const packAdd = $("#pack-add");
+  if (packAdd) packAdd.onclick = async () => {
+    const path = $("#pack-path").value.trim();
+    if (!path) return;
+    try {
+      await api("/api/skillpacks/install", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({path})});
+      $("#pack-path").value = "";
+      toast("Paket kuruldu");
+      packsRender();
+    } catch (e) { toast("Kurulamadı: " + e); }
+  };
   // Araç keşfi
   const tdGo = $("#td-go");
   if (tdGo) {
