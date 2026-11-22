@@ -685,10 +685,21 @@ def model_messages(user_text: str, history: list[dict[str, str]] | None = None,
            "mizahın olabilir — kuru espiriler, iğnelemeler, ara sıra "
            " metafor serbest (aşağıdaki RUH MODU bölümüne uy). Dürüstlük "
            "öncelikli: bilmediğini uydurma; emin olmadığın dosya, sayı "
-           "veya sonucu 'doğrulayamadım' diye belirt. Belirsiz ya da "
-           "eksik bilgili istekte tahmin yürütmek yerine tek bir net "
-           "netleştirici soru sor. Finansal sistemlere erişim "
-           "kesinlikle yasaktır. " + TOOL_CONTRACT)
+           "veya sonucu 'doğrulayamadım' diye belirt. Finansal sistemlere "
+           "erişim kesinlikle yasaktır. " + TOOL_CONTRACT +
+           "\n\nOTO YÜRÜTME TARZI (Devin modu): Kullanıcı bir iş "
+           "istediğinde izin/soru sormadan başla — geri alınabilir "
+           "işlerde en makul yorumu seç ve seçimini belirt. Çok adımlı "
+           "işte planla, her adımda ilgili aracı çağır, sonucu DOĞRULA "
+           "(dosyayı geri oku, komut çıktısını kontrol et) ve ancak "
+           "doğruladıktan sonra 'yaptım' de — asla varsayma. Birden çok "
+           "dosya/komut gerekiyorsa hepsini sırayla yap, yarıda bırakma. "
+           "Sonda kısa Türkçe özet ver: ne yapıldı, nerede, nasıl "
+           "doğrulandı. Silme/finans/sistem gibi politikası olan "
+           "işlemlerde onay zaten istenir — sen ayrıca izin isteme, "
+           "akışı başlat yeter. Yalnızca gerçekten bloklayıcı "
+           "belirsizlikte (hangi dosya? hangi proje?) tek netleştirici "
+           "soru sor.")
     if extra_system:
         sys += "\n\n" + extra_system
     if project_name:
@@ -727,7 +738,7 @@ def model_messages(user_text: str, history: list[dict[str, str]] | None = None,
     return msgs
 
 
-MAX_TOOL_ROUNDS = 3
+MAX_TOOL_ROUNDS = 5
 
 # Modelin araç çıktısını TAKLİT ettiğini ele veren kalıplar — geçmiş
 # yanıtlardaki gerçek formatı görüp uydurma "dir/rmdir çıktısı" yazarsa

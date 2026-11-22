@@ -24,6 +24,7 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
 • `/rapor [gün]` — son N günün (varsayılan 7) markdown aktivite raporu;
   `data/reports/` altına dosya olarak kaydedilir.
 • `/hatirlat <metin> | <tip> <saat> [ek]` — hatırlatma/otomasyon kur.
+• `/hatirla <tercih>` — kalıcı kullanıcı tercihi kaydet (persona).
 • `/derin <mesaj>` — isteği derin profile sahip modele zorla (Ornith).
 • `/test` — proje kökünde `python -m pytest -q` çalıştır.
 • `/pano` — son kopyalanan metinleri listele (akıllı pano geçmişi).
@@ -51,7 +52,7 @@ SLASH_COMMANDS = [
     "/yardim", "/onay", "/onay-tum", "/reddet",
     "/model", "/modeller", "/derin",
     "/ozet", "/rapor", "/plan",
-    "/hatirlat", "/ruh", "/checkpoint", "/test",
+    "/hatirlat", "/hatirla", "/ruh", "/checkpoint", "/test",
     "/oku", "/yaz", "/ls", "/calistir", "/ara",
     "/konus", "/dinle", "/video",
     "/site", "/pano", "/arastir",
@@ -124,6 +125,15 @@ def _tool_reply(msg: str, project_id: str | None = None):
         return _report_reply(days)
     if cmd == "/hatirlat":
         return _hatirlat_command(arg)
+    if cmd == "/hatirla":
+        if not arg:
+            return usage("`/hatirla <kalıcı tercih/bilgi>` — örn: "
+                         "`/hatirla Türkçe raporları kısa tut` veya "
+                         "`/hatirla onay istemeden küçük dosya düzeltmeleri yap`")
+        rec = persona.learn("user", "tercih", arg[:300])
+        return {"reply": "Not aldım — bundan sonra kalıcı olarak "
+                         f"uygulanacak: {arg[:140]}",
+                "backend": "arac"}
     if cmd == "/ruh":
         return _ruh_command(arg)
     if cmd == "/plan":
@@ -1338,6 +1348,24 @@ def _chat_impl(body: ChatIn, on_delta=None):
         journal.append("chat", body.message[:200],
                        data={"project_id": body.project_id, "backend": "arac"})
         return {**tool_out, "llm": False, "mode": engine.mode.value}
+
+    # Doğal dil tercih kaydı — "bunu hatırla: X", "unutma: Y",
+    # "kuralın olsun: Z" → persona'ya kalıcı 'tercih' olarak yazılır
+    # (model çağrılmaz; iki nokta şartı belirsizliği keser).
+    _pref_m = re.match(
+        r"^\s*(?:bunu\s+)?(?:hat[ıi]rla|unutma|bunu\s+bil|"
+        r"kural[ıi]n\s+olsun)\s*[:：]\s*(.+)$",
+        body.message.strip(), flags=re.IGNORECASE)
+    if _pref_m and len(_pref_m.group(1).strip()) >= 5:
+        _ptxt = _pref_m.group(1).strip()[:300]
+        persona.learn("user", "tercih", _ptxt)
+        journal.append("chat", body.message[:200],
+                       data={"project_id": body.project_id,
+                             "backend": "tercih"})
+        return {"reply": "Not aldım — kalıcı tercih olarak "
+                         f"kaydettim: {_ptxt[:140]}",
+                "backend": "arac", "llm": False,
+                "mode": engine.mode.value}
 
     # Çok adımlı istek → orkestra şefi: planla + adım adım çalıştır.
     # (Tek niyetlilerde None döner, akış devam eder.)
