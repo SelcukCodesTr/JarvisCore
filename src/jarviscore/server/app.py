@@ -6486,10 +6486,14 @@ _apply_all_settings()
 
 @app.get("/")
 def index():
-    return FileResponse(WEB / "index.html")
+    # no-cache: tarayıcı/WebView2 eski index.html'i cache'leyip
+    # güncellemeleri göstermiyordu — her açılışta ETag ile yeniden doğrula
+    return FileResponse(WEB / "index.html",
+                        headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/m")
 def mobile():
     """Hafif mobil arayüz — telefondan minimal sohbet."""
-    return FileResponse(WEB / "mobile.html")
+    return FileResponse(WEB / "mobile.html",
+                        headers={"Cache-Control": "no-cache"})
