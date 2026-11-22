@@ -13,6 +13,13 @@ async function renderYetenekler() {
     const toolChips = (c.tools || []).map(t =>
       `<span class="chip">${t}</span>`).join(" ");
     p.innerHTML = `
+      <div class="yt-tabbar">
+        <button class="yt-tab active" data-yt="genel">Genel</button>
+        <button class="yt-tab" data-yt="araclar">Araçlar</button>
+        <button class="yt-tab" data-yt="mcp">MCP</button>
+        <button class="yt-tab" data-yt="ogrenme">Öğrenme</button>
+      </div>
+      <div class="yt-pane active" data-yt-pane="genel">
       <div class="panel-section"><h3>Yetenekler</h3>
         <div class="kv"><span>Araçlar</span><b>${(c.tools||[]).length} builtin + ${(c.custom_tools||[]).length} özel</b></div>
         <div class="kv"><span>Modeller</span><b>${c.models.enabled}/${c.models.total} aktif
@@ -30,12 +37,16 @@ async function renderYetenekler() {
         <div class="kv"><span>Paketler / Adaylar</span><b>${c.packs?.total ?? 0} paket ·
           ${c.candidates?.pending ?? 0} araç adayı bekliyor</b></div>
       </div>
+      </div>
+      <div class="yt-pane" data-yt-pane="araclar">
       <div class="panel-section"><h3>Araçlar</h3>
         <div style="display:flex;justify-content:space-between;align-items:center">
           <small style="color:var(--text-dim)">${(c.tools||[]).length} builtin + ${(c.custom_tools||[]).length} özel + adaylar</small>
           <button id="cap-all" style="font-size:11.5px">Tümünü görüntüle ⤢</button>
         </div>
         <div>${toolChips}</div></div>
+      </div>
+      <div class="yt-pane" data-yt-pane="genel">
       <div class="panel-section"><h3>Medya</h3>
         <div class="kv"><span>STT (whisper)</span><b>${m.stt?.ready ? "✓" : "—"}</b></div>
         <div class="kv"><span>TTS (piper)</span><b>${m.tts?.ready ? "✓" : "—"}</b></div>
@@ -43,6 +54,8 @@ async function renderYetenekler() {
       </div>
       <div class="panel-section"><h3>Komutlar</h3>
         <small style="color:var(--text-dim)">${(c.slash_commands||[]).join(" ")}</small></div>
+      </div>
+      <div class="yt-pane" data-yt-pane="araclar">
       <div class="panel-section"><h3>Özel Araçlar</h3>
         <small style="color:var(--text-dim);display:block;margin-bottom:8px">
         Tekrar ettiğin komutları "custom:" aracı olarak kaydedersin —
@@ -69,6 +82,8 @@ async function renderYetenekler() {
         </div>
         <div id="td-list"></div>
       </div>
+      </div>
+      <div class="yt-pane" data-yt-pane="mcp">
       <div class="panel-section"><h3>🔌 MCP Sunucuları</h3>
         <div id="mcp-list"></div>
         <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
@@ -81,6 +96,8 @@ async function renderYetenekler() {
         MCP araçları <code>mcp:&lt;sunucu&gt;:&lt;araç&gt;</code> adıyla
         ajana açılır; her çağrı politika onayından geçer.</small>
       </div>
+      </div>
+      <div class="yt-pane" data-yt-pane="ogrenme">
       <div class="panel-section"><h3>⭐ Skill Adayları</h3>
         <div id="skills-list"></div>
         <small style="color:var(--text-dim);display:block;margin-top:6px">
@@ -103,8 +120,19 @@ async function renderYetenekler() {
         <small style="color:var(--text-dim);display:block;margin-top:6px">
         Tekrarlayan hatalardan üretilen öneriler — sadece bildirilir,
         asla otomatik uygulanmaz.</small>
+      </div>
       </div>`;
   } catch (e) { p.innerHTML = "Yetenekler alınamadı: " + e; }
+  // alt-sekme geçişi — aktif sekme yeniden çizimlerde korunur
+  $$("#panel .yt-tab").forEach(tb => tb.onclick = () => {
+    window._ytTab = tb.dataset.yt;
+    $$("#panel .yt-tab").forEach(x => x.classList.toggle("active", x === tb));
+    $$("#panel [data-yt-pane]").forEach(pn =>
+      pn.classList.toggle("active", pn.dataset.ytPane === tb.dataset.yt));
+  });
+  const _ytSaved = window._ytTab || "genel";
+  const _ytFirst = $(`#panel .yt-tab[data-yt="${_ytSaved}"]`);
+  if (_ytFirst && _ytSaved !== "genel") _ytFirst.click();
   // "Tümünü görüntüle" — araçların tam listesi modalda (arama + sayfalama)
   const capAll = $("#cap-all");
   if (capAll) capAll.onclick = openCapModal;
