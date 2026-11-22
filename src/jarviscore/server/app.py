@@ -1155,6 +1155,10 @@ app.include_router(_ct_routes.router)
 app.include_router(_disc_routes.router)
 app.include_router(_tasks_routes.router)
 
+# ---------- arac cagrisi routes/tools'da ----------
+from jarviscore.server.routes import tools as _tools_routes  # noqa: E402
+app.include_router(_tools_routes.router)
+
 
 @app.get("/api/codegraph")
 def codegraph(path: str):
@@ -1928,31 +1932,6 @@ def _quarantine_tool(b) -> Any:
                        f"Otomatik karantina: {rec['name']} "
                        f"({rec['verdict']})", data={"id": rec["id"]})
     return res
-
-
-@app.post("/api/tools/call")
-def tool_call(body: ToolCallIn):
-    fn = _TOOL_MAP.get(body.tool)
-    if not fn:
-        raise HTTPException(400, f"Bilinmeyen araç: {body.tool}. "
-                            f"Seçenekler: {sorted(_TOOL_MAP)}")
-    result = fn(tools, body)
-    return result.to_dict()
-
-
-class CheckpointIn(BaseModel):
-    repo: str = "."
-    project_id: str | None = None
-
-
-@app.post("/api/git/checkpoint")
-def git_checkpoint(body: CheckpointIn):
-    """Git checkpoint — `/checkpoint` komutunun REST karşılığı.
-
-    Değişiklik yoksa commit atmaz; varsa add+commit RUN_COMMAND
-    politika kapısından geçer (kısıtlı modda onay kuyruğuna düşer).
-    """
-    return _checkpoint_reply(body.repo, body.project_id)
 
 
 # ---------- sohbet ----------
