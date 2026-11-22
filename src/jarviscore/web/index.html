@@ -1840,6 +1840,10 @@ async function renderDurum() {
       <div class="panel-section"><h3>Donanım</h3>
         <div class="kv"><span>CPU</span><b>${s.hardware.cpu || "?"}</b></div>
       </div>
+      <div class="panel-section"><h3>🎯 Bugün — proaktif</h3>
+        <div id="dur-pro" style="font-size:12px;color:var(--text-dim)">
+          yükleniyor…</div>
+      </div>
       <div class="panel-section"><h3>Son 24 saat — olaylar</h3>
         <canvas id="dur-24h" width="300" height="64" style="width:100%"
           title="Saatlik günlük kayıt sayısı"></canvas>
@@ -1852,7 +1856,23 @@ async function renderDurum() {
       </div>`;
     draw24h();
     drawGpuHist();
+    loadDurPro();
   } catch (e) { p.innerHTML = "Durum alınamadı: " + e; }
+}
+
+async function loadDurPro() {
+  const el = $("#dur-pro");
+  if (!el) return;
+  try {
+    const r = await api("/api/proactive");
+    const lines = r.lines || [];
+    el.innerHTML = lines.length
+      ? lines.map(l =>
+          `<div style="padding:3px 0">${escapeHtml(l)}</div>`).join("")
+      : '<span style="color:var(--text-dim)">Şu an proaktif not yok.</span>';
+  } catch (_) {
+    el.textContent = "proaktif bağlam alınamadı";
+  }
 }
 
 async function draw24h() {
