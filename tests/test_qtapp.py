@@ -95,6 +95,11 @@ _MAINWINDOW_SMOKE = textwrap.dedent("""
     w._settings().setValue("geometry", w.saveGeometry())
     w._restore_geometry()
     assert w.width() > 0
+    # canli sunucu varsa durum yenileme dock etiketlerini doldurur
+    w._refresh_status()
+    w._refresh_pending_badge()
+    w._refresh_telemetry()
+    assert isinstance(w._st_model.text(), str)  # hata firlatmamali
     print("MAINWINDOW_SMOKE_OK")
     sys.stdout.flush()
     os._exit(0)   # Qt teardown crash'ini atla
