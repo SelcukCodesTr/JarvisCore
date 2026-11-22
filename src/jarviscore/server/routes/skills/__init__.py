@@ -107,7 +107,7 @@ def skillpacks_install(body: SkillPackInstallIn):
 def skillpacks_search(q: str, limit: int = 8):
     """GitHub'da SKILL.md içeren repoları arar (internet araması)."""
     from jarviscore.core import skillsearch
-    return {"items": skillsearch.search(q, limit=min(limit, 12))}
+    return skillsearch.search(q, limit=min(limit, 12))
 
 
 class SkillPackEnableIn(BaseModel):

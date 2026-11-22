@@ -312,7 +312,7 @@ async function renderYetenekler() {
             </small></span>
           <b style="display:flex;gap:6px;flex-shrink:0">
             <button class="pk-tgl" data-n="${escapeHtml(pk.name)}" data-en="${pk.enabled === false ? 1 : 0}"
-              style="font-size:10.5px">${pk.enabled === false ? "aç" : "kapat"}</button>
+              style="font-size:10.5px">${pk.enabled === false ? "etkinleştir" : "devre dışı"}</button>
             <button class="pk-del" data-n="${escapeHtml(pk.name)}"
               style="font-size:10.5px">sil</button>
           </b>
@@ -365,6 +365,7 @@ async function renderYetenekler() {
       box.innerHTML = '<small style="color:var(--text-dim)">GitHub taranıyor…</small>';
       try {
         const d = await api("/api/skillpacks/search?q=" + encodeURIComponent(q));
+        if (d.error) { box.innerHTML = '<small style="color:var(--danger)">⚠ ' + escapeHtml(d.error) + '</small>'; return; }
         const items = d.items || [];
         box.innerHTML = items.map((it, i) => `
           <div class="kv" style="align-items:flex-start">

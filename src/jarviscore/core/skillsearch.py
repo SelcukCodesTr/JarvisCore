@@ -72,25 +72,46 @@ def _relevant_repo(it: dict[str, Any], query: str) -> bool:
     return skill_hint
 
 
-def search(query: str, limit: int = 8) -> list[dict[str, Any]]:
+def _github_get(url: str) -> tuple[bytes | None, str | None]:
+    """(içerik, hata) döner — rate-limit/ağ hatasını ayırt eder."""
+    try:
+        import ssl
+        try:
+            import certifi
+            ctx = ssl.create_default_context(cafile=certifi.where())
+        except ImportError:
+            ctx = ssl.create_default_context()
+        req = urllib.request.Request(url, headers=_UA)
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=ctx))
+        with opener.open(req, timeout=15) as r:
+            return r.read(1024 * 1024), None
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 429):
+            return None, "GitHub limit aşıldı — 1 dakika bekleyip tekrar dene"
+        return None, f"GitHub hatası: HTTP {e.code}"
+    except Exception as e:
+        return None, f"Bağlantı hatası: {e}"
+
+
+def search(query: str, limit: int = 8) -> dict[str, Any]:
     """GitHub'da SKILL.md içeren repoları arar.
 
-    Her aday için repo ağacı çekilip SKILL.md yolu bulunur; kurulum
-    'github:owner/repo@branch!yol' referansıyla yapılabilir.
+    {"items": [...], "error": str|None} döner.
     """
     q = (query or "").strip()
     if not q:
-        return []
-    # skill/paket bağlamı için sorguyu daralt
+        return {"items": [], "error": None}
     qq = urllib.parse.quote(f"{q} skill in:name,description,readme")
-    raw = _get("https://api.github.com/search/repositories?q=" + qq +
-               "&sort=updated&order=desc&per_page=15", timeout=15)
-    if not raw:
-        return []
+    raw, err = _github_get(
+        "https://api.github.com/search/repositories?q=" + qq +
+        "&sort=updated&order=desc&per_page=15")
+    if raw is None:
+        return {"items": [], "error": err or "GitHub'a ulaşılamadı"}
     try:
         items = json.loads(raw).get("items", [])
     except Exception:
-        return []
+        return {"items": [], "error": "GitHub yanıtı okunamadı"}
 
     out: list[dict[str, Any]] = []
     for it in items:
@@ -118,4 +139,4 @@ def search(query: str, limit: int = 8) -> list[dict[str, Any]]:
             "skill_paths": paths,
             "ref": f"github:{repo}@{branch}!{paths[0]}",
         })
-    return out
+    return {"items": out, "error": None}

@@ -128,7 +128,7 @@ document.addEventListener("contextmenu", e => {
         } catch (err) { toast("Kurulamadı: " + err); }
       }},
       {icon: p.enabled === false ? "▶" : "⏸",
-       label: p.enabled === false ? "Aç" : "Kapat",
+       label: p.enabled === false ? "Etkinleştir" : "Devre dışı bırak",
        fn: async () => {
          const r = await api(`/api/skillpacks/${encodeURIComponent(p.name)}/enable`,
            {method: "POST", headers: {"Content-Type": "application/json"},
