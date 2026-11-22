@@ -506,7 +506,8 @@ async function palOpen() {
     }
   } catch (e) {}
   // kısayol referansı
-  for (const [k, d] of [["Ctrl+K", "Komut paleti"], ["Enter", "Mesaj gönder"],
+  for (const [k, d] of [["Ctrl+K", "Komut paleti"], ["Alt+1..9", "Panel geçişi"],
+                       ["Ctrl+1..9", "Proje geçişi"], ["Enter", "Mesaj gönder"],
                        ["Shift+Enter", "Alt satır"], ["Tab", "Komut tamamla"],
                        ["?", "Kısayol yardımı"], ["Esc", "Menüyü kapat"],
                        ["Ctrl+F5", "Sayfayı yenile"]])

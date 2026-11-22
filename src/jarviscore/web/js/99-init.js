@@ -351,6 +351,13 @@ document.addEventListener("keydown", e => {
     palRender("kısayol");
     return;
   }
+  // Alt+1..9 → panel geçişi (sol ray sırası)
+  if (e.altKey && /^[1-9]$/.test(e.key)) {
+    const secs = [...$$(".rail-btn[data-sec]")].map(b => b.dataset.sec);
+    const s = secs[+e.key - 1];
+    if (s) { e.preventDefault(); openSection(s); }
+    return;
+  }
   // Ctrl+1..9 → hızlı proje geçişi
   if (e.ctrlKey && /^[1-9]$/.test(e.key) && projectsCache.length) {
     const p = projectsCache[+e.key - 1];
