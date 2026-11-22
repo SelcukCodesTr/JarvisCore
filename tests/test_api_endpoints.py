@@ -40,6 +40,13 @@ def client(tmp_path, monkeypatch):
                         TaskQueue(tmp_path / "tasks.json"))
     monkeypatch.setattr(srv, "persona",
                         PersonaStore(tmp_path / "persona.json"))
+    # aktif model dosyası + routing + mcp registry izole
+    monkeypatch.setattr(srv, "ACTIVE_MODEL_FILE",
+                        tmp_path / "active_model.json")
+    from jarviscore.core.routing import routing as _routing
+    from jarviscore.core.mcp import mcp as _mcp
+    monkeypatch.setattr(_routing, "path", tmp_path / "routing.json")
+    monkeypatch.setattr(_mcp, "path", tmp_path / "mcp_servers.json")
 
     from jarviscore.core import customtools, skills, skillpacks
     from jarviscore.core import botbridge as _bots
@@ -78,6 +85,9 @@ def client(tmp_path, monkeypatch):
 
         def list_models(self):
             return []
+
+        def loaded_model(self):
+            return None
 
         def stop(self):
             return {"ok": True, "stopped": False}
@@ -418,3 +428,75 @@ class TestMcpAPI:
             if sid:
                 assert client.delete(
                     f"/api/mcp/servers/{sid}").status_code in (200, 404)
+
+
+class TestModelsAPI:
+    def _add(self, client):
+        return client.post("/api/models/add", json={
+            "name": "TestModel-1B", "path": "C:\\m\\test.gguf",
+            "backend": "gguf"})
+
+    def test_add_enable_profile_active(self, client):
+        r = self._add(client)
+        assert r.status_code == 200
+        mid = r.json()["id"]
+        assert client.post(f"/api/models/{mid}/enable",
+                           params={"enabled": False}).status_code == 200
+        assert client.post(f"/api/models/{mid}/profile",
+                           params={"profile": "hizli"}).status_code == 200
+        assert client.post(f"/api/models/{mid}/profile",
+                           params={"profile": "bozuk"}).status_code == 400
+        assert client.post("/api/models/active",
+                           json={"model_id": mid}).status_code == 200
+        assert client.post(f"/api/models/{mid}/unload").status_code == 200
+        assert client.post("/api/models/active",
+                           json={"model_id": "yok"}).status_code == 404
+
+    def test_models_manager_and_routing_get(self, client):
+        assert client.get("/api/models/manager").status_code == 200
+        r = client.get("/api/routing")
+        assert r.status_code == 200
+
+
+class TestRoutingAPI:
+    def test_set_and_invalid(self, client):
+        r = client.post("/api/routing",
+                        json={"category": "code", "model_id": "m1"})
+        assert r.status_code == 200
+        assert client.post("/api/routing",
+                           json={"category": "bozuk",
+                                 "model_id": "x"}).status_code == 400
+
+
+class TestMiscWriteAPI:
+    def test_notify(self, client):
+        assert client.post("/api/test-notify").status_code == 200
+
+    def test_fs_write_tmp(self, client, tmp_path):
+        f = tmp_path / "yazi.txt"
+        r = client.post("/api/fs/write", json={
+            "path": str(f), "content": "merhaba"})
+        assert r.status_code in (200, 400)
+        if r.status_code == 200:
+            assert f.read_text(encoding="utf-8") == "merhaba"
+
+    def test_archive_semantic(self, client):
+        r = client.get("/api/archive/semantic", params={"q": "test"})
+        assert r.status_code in (200, 400, 404, 503)
+
+    def test_git_checkpoint_empty_repo(self, client, tmp_path):
+        import shutil
+        import subprocess
+        git = shutil.which("git") or r"C:\Program Files\Git\cmd\git.exe"
+        if not shutil.which(git) and not __import__("pathlib").Path(git).exists():
+            pytest.skip("git yok")
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        subprocess.run([git, "init", "-q"], cwd=repo, check=True)
+        (repo / "a.txt").write_text("x", encoding="utf-8")
+        subprocess.run([git, "add", "-A"], cwd=repo, check=True)
+        subprocess.run([git, "-c", "user.email=t@t", "-c",
+                        "user.name=t", "commit", "-qm", "init"],
+                       cwd=repo, check=True)
+        r = client.post("/api/git/checkpoint", json={"repo": str(repo)})
+        assert r.status_code in (200, 400)
