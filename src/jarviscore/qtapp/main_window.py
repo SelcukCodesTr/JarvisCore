@@ -14,7 +14,8 @@ from pathlib import Path
 import json
 import urllib.request
 
-from PySide6.QtCore import QSettings, QTimer, Qt, QUrl, Signal
+from PySide6.QtCore import (QObject, QSettings, QTimer, Qt, QUrl,
+                            Signal)
 from PySide6.QtGui import (QAction, QIcon, QKeySequence, QPainter,
                            QColor, QPen, QPixmap)
 from PySide6.QtWidgets import (QApplication, QDockWidget, QFormLayout,
@@ -29,11 +30,21 @@ from jarviscore.qtapp.pages.chat_page import ChatPage
 from jarviscore.qtapp.pages.journal_page import JournalPage
 from jarviscore.qtapp.pages.models_page import ModelsPage
 from jarviscore.qtapp.pages.status_page import StatusPage
-from jarviscore.qtapp.pages.web_page import WebPage, URL
+
+URL = "http://127.0.0.1:8765"
 
 STATUS_URL = f"{URL}/api/status"
 TELEMETRY_URL = f"{URL}/api/telemetry"
+PENDING_URL = f"{URL}/api/pending"
 ROOT = Path(__file__).resolve().parents[3]
+
+
+class _NetBus(QObject):
+    """Worker thread → GUI thread köprüsü (durum yoklaması)."""
+    ready = Signal(dict)
+
+
+_NET = _NetBus()
 
 
 class MainWindow(QMainWindow):
@@ -117,7 +128,8 @@ class MainWindow(QMainWindow):
         # Durum çubuğu — sayfa yükleme durumu (web lazy; bağlantılar
         # _ensure_web içinde kurulur)
 
-        # Native sistem paneli — /api/status'u 5sn'de bir yoklar
+        # Native sistem paneli — /api istekleri worker thread'de
+        _NET.ready.connect(self._on_net)
         self._build_status_dock()
         self._status_timer = QTimer(self)
         self._status_timer.timeout.connect(self._refresh_status)
@@ -150,6 +162,8 @@ class MainWindow(QMainWindow):
     def _ensure_web(self) -> None:
         if self._web_page is not None:
             return
+        # QtWebEngine import'u ağır — yalnızca gerçekten gerektiğinde
+        from jarviscore.qtapp.pages.web_page import WebPage
         page = WebPage(self)
         self._web_page = page
         self._web_view_ref = page.view
@@ -343,34 +357,69 @@ class MainWindow(QMainWindow):
             return "—"
 
     def _refresh_status(self) -> None:
-        try:
-            with urllib.request.urlopen(STATUS_URL, timeout=3) as r:
-                st = json.loads(r.read().decode("utf-8"))
-        except Exception:
-            self._st_backend.setText("sunucuya ulaşılamıyor")
+        """Tüm yoklamayı tek worker thread'de yapar — GUI asla bloklanmaz."""
+        if getattr(self, "_net_busy", False):
             return
-        self._st_model.setText(st.get("active_model") or "—")
-        llm = st.get("llm") or {}
-        self._st_backend.setText(
-            f"{llm.get('backend', '?')} · {llm.get('status', '?')}")
-        self._st_mode.setText(st.get("mode", "—"))
-        res = st.get("resources") or {}
-        self._st_ram.setText(self._fmt_mb(res.get("ram_free_mb")))
-        self._st_vram.setText(self._fmt_mb(res.get("vram_free_mb")))
-        foreign = res.get("foreign_llama") or []
-        self._st_foreign.setText(
-            "yok" if not foreign else f"{len(foreign)} süreç ⚠")
-        self._refresh_pending_badge()
-        self._refresh_telemetry()
+        self._net_busy = True
 
-    def _refresh_pending_badge(self) -> None:
+        def work():
+            out = {}
+            try:
+                with urllib.request.urlopen(STATUS_URL, timeout=3) as r:
+                    out["status"] = json.loads(r.read().decode("utf-8"))
+            except Exception:
+                out["status"] = None
+            try:
+                with urllib.request.urlopen(PENDING_URL, timeout=2) as r:
+                    out["pending"] = int(
+                        json.loads(r.read()).get("count", 0))
+            except Exception:
+                out["pending"] = None
+            try:
+                with urllib.request.urlopen(TELEMETRY_URL, timeout=3) as r:
+                    out["telemetry"] = json.loads(r.read().decode("utf-8"))
+            except Exception:
+                out["telemetry"] = None
+            _NET.ready.emit(out)
+
+        import threading
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_net(self, data: dict) -> None:
+        self._net_busy = False
+        st = data.get("status")
+        if st is None:
+            self._st_backend.setText("sunucuya ulaşılamıyor")
+        else:
+            self._st_model.setText(st.get("active_model") or "—")
+            llm = st.get("llm") or {}
+            # /api/status şeması: running/reachable/loaded_model
+            if llm.get("running"):
+                state = "çalışıyor"
+            elif llm.get("reachable"):
+                state = "ulaşılabilir"
+            else:
+                state = "kapalı"
+            loaded = llm.get("loaded_model")
+            self._st_backend.setText(
+                f"llama.cpp · {state}"
+                + (f" · {loaded}" if loaded else ""))
+            self._st_mode.setText(st.get("mode", "—"))
+            res = st.get("resources") or {}
+            self._st_ram.setText(self._fmt_mb(res.get("ram_free_mb")))
+            self._st_vram.setText(self._fmt_mb(res.get("vram_free_mb")))
+            foreign = res.get("foreign_llama") or []
+            self._st_foreign.setText(
+                "yok" if not foreign else f"{len(foreign)} süreç ⚠")
+        n = data.get("pending")
+        if n is not None:
+            self._apply_pending(n)
+        tel = data.get("telemetry")
+        if tel is not None:
+            self._apply_telemetry(tel)
+
+    def _apply_pending(self, n: int) -> None:
         """Tepsi menüsü + tooltip'e bekleyen onay sayısını yansıtır."""
-        try:
-            with urllib.request.urlopen(
-                    f"{URL}/api/pending", timeout=2) as r:
-                n = int(json.loads(r.read()).get("count", 0))
-        except Exception:
-            return
         if getattr(self, "_a_pending", None) is not None:
             self._a_pending.setText(
                 f"Onay Bekleyenler ({n})" if n else "Onay Bekleyenler")
@@ -406,12 +455,7 @@ class MainWindow(QMainWindow):
         p.end()
         return QIcon(pm)
 
-    def _refresh_telemetry(self) -> None:
-        try:
-            with urllib.request.urlopen(TELEMETRY_URL, timeout=3) as r:
-                t = json.loads(r.read().decode("utf-8"))
-        except Exception:
-            return
+    def _apply_telemetry(self, t: dict) -> None:
         tk = t.get("tokens") or {}
         tps = tk.get("gen_tps")
         self._st_tps.setText(f"{tps} t/s" if tps is not None else "—")
@@ -420,6 +464,14 @@ class MainWindow(QMainWindow):
             self._st_gpu.setText(
                 f"{g.get('gpu_util_pct')}% · {g.get('gpu_temp_c')}°C · "
                 f"VRAM {self._fmt_mb(g.get('vram_used_mb'))}")
+
+    def _refresh_pending_badge(self) -> None:
+        """Geriye dönük uyumluluk — artık _refresh_status üzerinden."""
+        self._refresh_status()
+
+    def _refresh_telemetry(self) -> None:
+        """Geriye dönük uyumluluk — artık _refresh_status üzerinden."""
+        self._refresh_status()
 
     def _toggle_devtools(self) -> None:
         from PySide6.QtWebEngineCore import QWebEnginePage

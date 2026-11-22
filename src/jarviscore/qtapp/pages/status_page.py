@@ -94,10 +94,14 @@ class StatusPage(QWidget):
                 return f"{int(mb):,} MB".replace(",", ".")
             except (TypeError, ValueError):
                 return "—"
+        llm = st.get("llm") or {}
+        state = ("çalışıyor" if llm.get("running")
+                 else "ulaşılabilir" if llm.get("reachable") else "kapalı")
+        loaded = llm.get("loaded_model")
         vals = {
             "model": st.get("active_model") or "—",
-            "backend": (f"{(st.get('llm') or {}).get('backend', '?')}"
-                        f" · {(st.get('llm') or {}).get('status', '?')}"),
+            "backend": (f"llama.cpp · {state}"
+                        + (f" · {loaded}" if loaded else "")),
             "mode": st.get("mode", "—"),
             "ram": fmt_mb((st.get("resources") or {}).get("ram_free_mb")),
             "vram": fmt_mb((st.get("resources") or {}).get("vram_free_mb")),
