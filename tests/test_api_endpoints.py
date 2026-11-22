@@ -42,12 +42,20 @@ def client(tmp_path, monkeypatch):
                         PersonaStore(tmp_path / "persona.json"))
 
     from jarviscore.core import customtools, skills, skillpacks
+    from jarviscore.core import botbridge as _bots
+    from jarviscore.core import snapshots as _snaps
     monkeypatch.setattr(customtools, "STORE", tmp_path / "ct.json")
     monkeypatch.setattr(skills, "STORE", tmp_path / "skills.json")
     pk = tmp_path / "skillpacks"
     pk.mkdir()
     monkeypatch.setattr(skillpacks, "PACKS_DIR", pk)
     skillpacks.list_packs(refresh=True)
+    # botbridge/snapshots: DATA_PATH + _store global'lerini izole et
+    # (monkeypatch teardown'da _store'un eski değerini geri yükler)
+    for mod in (_bots, _snaps):
+        monkeypatch.setattr(mod, "DATA_PATH",
+                            tmp_path / f"{mod.__name__.split('.')[-1]}.json")
+        monkeypatch.setattr(mod, "_store", None)
 
     class _Dead:
         def status(self):
@@ -249,3 +257,164 @@ class TestMiscAPI:
     def test_archive_search(self, client):
         r = client.get("/api/archive/search", params={"q": "test"})
         assert r.status_code == 200
+
+
+class TestBotsAPI:
+    def test_crud_toggle(self, client):
+        r = client.post("/api/bots", json={
+            "name": "testbot", "token": "123:abc", "chat_id": "42"})
+        assert r.status_code == 200
+        bid = r.json()["bot"]["id"]
+        bots = client.get("/api/bots").json()["bots"]
+        assert any(b["id"] == bid for b in bots)
+        assert client.post(f"/api/bots/{bid}/toggle",
+                           params={"enabled": False}).status_code == 200
+        assert client.delete(f"/api/bots/{bid}").status_code == 200
+        assert client.delete(f"/api/bots/{bid}").status_code == 404
+
+    def test_add_rejects_missing(self, client):
+        r = client.post("/api/bots", json={"name": "x"})
+        assert r.status_code in (400, 422)
+
+    def test_bot_update_unknown_token_ok(self, client):
+        r = client.post("/api/bot/999:bad/update",
+                        json={"message": {"text": "merhaba",
+                                          "chat": {"id": "1"}}})
+        assert r.status_code == 200
+
+
+class TestSnapshotsAPI:
+    def test_create_list_restore_delete(self, client):
+        r = client.post("/api/snapshots", json={"name": "snap1"})
+        assert r.status_code == 200
+        sid = r.json()["snapshot"]["id"]
+        snaps = client.get("/api/snapshots").json()["snapshots"]
+        assert any(s["id"] == sid for s in snaps)
+        assert client.post(f"/api/snapshots/{sid}/restore").status_code == 200
+        assert client.delete(f"/api/snapshots/{sid}").status_code == 200
+        assert client.delete(f"/api/snapshots/{sid}").status_code == 404
+
+
+class TestBackupsAPI:
+    def test_list_and_create(self, client, tmp_path):
+        r = client.get("/api/backups")
+        assert r.status_code == 200
+        r = client.post("/api/backup")
+        assert r.status_code == 200
+        names = [b.get("name") for b in
+                 client.get("/api/backups").json().get("backups", [])]
+        assert names
+
+
+class TestConversationsAPI:
+    def _mk(self, client):
+        return client.post("/api/conversations",
+                           json={"title": "t"}).json()["conversation"]
+
+    def test_messages_branch_rename_delete(self, client):
+        c = self._mk(client)
+        cid = c["id"]
+        msgs = client.get(
+            f"/api/conversations/{cid}/messages").json()
+        assert "items" in msgs or "messages" in msgs
+        # branch
+        r = client.post(f"/api/conversations/{cid}/branch",
+                        json={"upto": 0})
+        assert r.status_code in (200, 400, 404, 422)
+        # rename + delete
+        assert client.patch(f"/api/conversations/{cid}",
+                            json={"title": "yeni"}).status_code == 200
+        assert client.delete(f"/api/conversations/{cid}").status_code == 200
+
+    def test_export_import(self, client):
+        import jarviscore.server.app as srv
+        c = self._mk(client)
+        srv.conversations.append(c["id"], "user", "x")
+        exp = client.get("/api/conversations-export").json()
+        items = exp.get("items") or exp.get("conversations") or []
+        assert items
+        r = client.post("/api/conversations-import",
+                        json={"items": items[:1]})
+        assert r.status_code == 200
+
+
+class TestProjectTasksAPI:
+    def _proj(self, client, tmp_path):
+        root = tmp_path / "pt"
+        root.mkdir(exist_ok=True)
+        return client.post("/api/projects", json={
+            "name": "PT", "root_path": str(root)}).json()["id"]
+
+    def test_task_lifecycle(self, client, tmp_path):
+        pid = self._proj(client, tmp_path)
+        r = client.post(f"/api/projects/{pid}/tasks",
+                        json={"title": "görev1", "priority": "high"})
+        assert r.status_code == 200
+        tid = r.json()["id"]
+        tasks = client.get(f"/api/projects/{pid}/tasks").json()["tasks"]
+        assert any(t["id"] == tid for t in tasks)
+        assert client.post(
+            f"/api/projects/{pid}/tasks/{tid}/status",
+            json={"status": "tamamlandi"}).status_code == 200
+        assert client.delete(
+            f"/api/projects/{pid}/tasks/{tid}").status_code == 200
+        assert client.get(
+            f"/api/projects/{pid}/cockpit").status_code == 200
+
+    def test_unknown_project_404(self, client):
+        assert client.get("/api/projects/yok/tasks").status_code == 404
+        assert client.post("/api/projects/yok/tasks",
+                           json={"title": "x"}).status_code == 404
+
+    def test_project_memory(self, client, tmp_path):
+        pid = self._proj(client, tmp_path)
+        r = client.get(f"/api/projects/{pid}/memory")
+        assert r.status_code == 200
+
+
+class TestWatchAPI:
+    def test_add_list_delete(self, client, tmp_path):
+        d = tmp_path / "izle"
+        d.mkdir()
+        r = client.post("/api/watch", json={
+            "path": str(d), "pattern": "*.txt"})
+        assert r.status_code == 200
+        wid = r.json()["watch"]["id"]
+        watches = client.get("/api/watch").json()["watches"]
+        assert any(w["id"] == wid for w in watches)
+        assert client.delete(f"/api/watch/{wid}").status_code == 200
+        assert client.delete(f"/api/watch/{wid}").status_code == 404
+
+
+class TestToolsAPI:
+    def test_call_list_dir(self, client, tmp_path):
+        r = client.post("/api/tools/call", json={
+            "tool": "list_dir", "path": str(tmp_path)})
+        assert r.status_code == 200
+        j = r.json()
+        assert "reply" in j or "result" in j or "data" in j
+
+    def test_call_unknown_tool(self, client):
+        r = client.post("/api/tools/call", json={"tool": "yok_9x"})
+        assert r.status_code in (400, 404)
+
+    def test_discover_and_candidates(self, client):
+        assert client.get("/api/tools/candidates").status_code == 200
+        r = client.post("/api/tools/discover", json={"query": "pdf"})
+        assert r.status_code in (200, 400, 422)
+
+
+class TestMcpAPI:
+    def test_servers_crud(self, client):
+        m = client.get("/api/mcp").json()
+        assert "servers" in m or "tools" in m
+        r = client.post("/api/mcp/servers", json={
+            "name": "test-srv", "command": "python",
+            "args": ["-c", "pass"]})
+        assert r.status_code in (200, 400)
+        if r.status_code == 200:
+            sid = r.json().get("server", {}).get("id") or \
+                r.json().get("id")
+            if sid:
+                assert client.delete(
+                    f"/api/mcp/servers/{sid}").status_code in (200, 404)
