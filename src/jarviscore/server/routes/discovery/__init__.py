@@ -175,6 +175,11 @@ def _install_candidate(c: dict) -> None:
                               error="kuruldu ama --version doğrulaması "
                                     "geçemedi")
             note(f"doğrulandı: {pkg} --version çalışıyor")
+        elif src == "npm" or "npm install" in hint or "npm i " in hint:
+            if shutil.which("npx") is None and shutil.which("npm") is None:
+                return finish(False, error="Node.js/npx kurulu değil")
+            command = f"npx {name} {{args}}"
+            note(f"npm paketi — npx ile çalışır: {name}")
         elif "npx" in hint:
             if shutil.which("npx") is None and shutil.which("npm") is None:
                 return finish(False, error="Node.js/npx kurulu değil")
@@ -188,6 +193,81 @@ def _install_candidate(c: dict) -> None:
         finish(False, error="kurulum zaman aşımına uğradı")
     except Exception as e:  # noqa: BLE001 — kurulum işçisi sınırı
         finish(False, error=str(e))
+
+
+@router.post("/api/capability/install")
+def capability_install(body: dict):
+    """Tek-tık kurulum — sonuç tipine göre doğru hattı çalıştırır.
+
+    skill → skillpacks.install_from_github
+    mcp   → mcp.add_server (npx/uvx parse)
+    package/repo → tooldiscovery adayı + onay + arka plan kurulumu
+    """
+    t = (body.get("type") or "").strip()
+    it = body.get("item") or {}
+
+    if t == "skill":
+        from jarviscore.core import skillpacks
+        ref = (it.get("ref") or "").strip()
+        if not ref:
+            raise HTTPException(400, "ref gerekli")
+        try:
+            res = skillpacks.install_from_github(ref)
+        except (ValueError, OSError) as e:
+            raise HTTPException(400, str(e))
+        _srv.journal.append("system",
+                            f"Skill paketi kuruldu: {res['name']}",
+                            data={"pack": res["name"]})
+        return {"ok": True, "installed": True,
+                "message": f"Paket kuruldu: {res['name']}",
+                "result": res}
+
+    if t == "mcp":
+        from jarviscore.core.mcp import mcp as _mcp
+        hint = (it.get("install_hint") or "").strip()
+        m = re.match(r"^(npx|uvx|python|node|docker)\s+(.+)$", hint)
+        if not m:
+            raise HTTPException(
+                400, "Otomatik eklenemiyor — MCP sekmesinden elle ekle"
+                     + (f" (remote: {it.get('remote_url')})"
+                        if it.get("remote_url") else ""))
+        command, args = m.group(1), m.group(2).strip().split()
+        rec = _mcp.add_server(name=it.get("name") or command,
+                              command=command, args=args)
+        _srv.journal.append("system",
+                            f"MCP sunucusu eklendi: {rec['name']}")
+        return {"ok": True, "installed": True,
+                "message": f"MCP eklendi: {rec['name']}", "result": rec}
+
+    if t in ("package", "repo"):
+        if t == "package" and (it.get("ecosystem") == "npm"
+                               or "npm" in (it.get("install_hint") or "")):
+            if shutil.which("npx") is None and shutil.which("npm") is None:
+                raise HTTPException(
+                    400, "Node.js kurulu değil — npm paketi çalıştırılamaz. "
+                         "Önce Node.js kur, ya da PyPI paketlerine bak.")
+        if t == "package":
+            c = tooldiscovery.add_package(
+                it.get("name") or "", it.get("ecosystem") or "pkg",
+                it.get("description") or "", it.get("url") or "",
+                it.get("install_hint") or "")
+        else:
+            c = tooldiscovery.add_repo(it.get("name") or "")
+            if c is None:
+                raise HTTPException(400, "Repo bulunamadı veya geçersiz")
+        if c.get("status") == "rejected":
+            raise HTTPException(400, "Bu aday daha önce reddedilmiş")
+        tooldiscovery.decide(c["id"], True)
+        threading.Thread(target=_install_candidate, args=(dict(c),),
+                         daemon=True, name="cap-install").start()
+        _srv.journal.append("system",
+                            f"Yetenek kurulumu başlatıldı: {c['name']}",
+                            data={"id": c["id"], "type": t})
+        return {"ok": True, "installing": True,
+                "message": f"Kurulum başladı: {c['name']} — "
+                           "bitince bildirim gelir."}
+
+    raise HTTPException(400, f"Bilinmeyen tip: {t}")
 
 
 @router.get("/api/tools/candidates/{cid}/readme")

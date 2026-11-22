@@ -215,6 +215,28 @@ def add_repo(full_name: str) -> dict[str, Any] | None:
     return c
 
 
+def add_package(name: str, ecosystem: str, description: str = "",
+                url: str = "", install_hint: str = "") -> dict[str, Any]:
+    """npm/pypi paketini doğrudan aday yapar (arama yapmaz)."""
+    cid = f"{ecosystem}-{name.lower()[:60]}"
+    c = {
+        "id": cid, "source": ecosystem,
+        "name": name, "description": (description or "")[:200],
+        "url": url or "", "stars": None, "language": "",
+        "pushed_at": "", "install_hint": install_hint or "",
+        "score": 50, "status": "pending", "created_at": time.time(),
+        "query": f"cap:{name}",
+    }
+    store = _load()
+    old = {x["id"]: x for x in store}.get(cid)
+    if old:
+        c["status"] = old.get("status", "pending")
+        c["created_at"] = old.get("created_at", c["created_at"])
+        store = [x for x in store if x["id"] != cid]
+    _save(store + [c])
+    return c
+
+
 def discover(query: str, *, limit: int = 6) -> list[dict[str, Any]]:
     """Adayları arar ve 'pending' olarak kaydeder; mevcut pending'leri
     aynı id ile günceller (tekrar aramada liste şişmez)."""

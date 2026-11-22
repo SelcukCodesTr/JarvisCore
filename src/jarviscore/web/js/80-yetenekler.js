@@ -362,10 +362,10 @@ async function renderYetenekler() {
   const capGo = $("#cap-go");
   if (capGo) {
     const GROUPS = [
-      ["skill", "📄 Talimat Paketleri", "Kur"],
-      ["mcp", "🔌 MCP Sunucuları", "Ekle"],
-      ["package", "📦 Kütüphane/Paketler", null],
-      ["repo", "🛠 Araç/Repo Adayları", "Keşfe gönder"],
+      ["skill", "📄 Talimat Paketleri"],
+      ["mcp", "🔌 MCP Sunucuları"],
+      ["package", "📦 Kütüphane/Paketler"],
+      ["repo", "🛠 Araç/Repo Adayları"],
     ];
     const row = (name, desc, meta, actions, url) => `
       <div class="kv" style="align-items:flex-start">
@@ -376,46 +376,28 @@ async function renderYetenekler() {
           ${actions}${url ? `<a href="${escapeHtml(url)}" target="_blank" style="font-size:10.5px">🔗</a>` : ""}
         </b>
       </div>`;
-    const installPack = async (ref, name, btn) => {
+    // Tek-tık kurulum — tip ne olursa olsun /api/capability/install
+    const capInstall = async (type, idx, btn) => {
+      const groups = window._capGroups || {};
+      const item = (groups[type] || [])[idx];
+      if (!item) return;
       btn.disabled = true; btn.textContent = "…";
       try {
-        const r = await api("/api/skillpacks/install", {method: "POST",
+        const r = await api("/api/capability/install", {method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({path: "", github_ref: ref})});
+          body: JSON.stringify({type, item})});
         const err = apiErr(r);
-        if (err) { toast("Kurulamadı: " + err); btn.disabled = false; btn.textContent = "Kur"; }
-        else { toast("Paket kuruldu: " + (r.name || name)); packsRender(); doCapSearch(); }
+        if (err) { toast("Kurulamadı: " + err); btn.disabled = false; btn.textContent = "Kur"; return; }
+        if (r.installed) {
+          toast(r.message || "Kuruldu");
+          if (type === "skill") packsRender();
+          if (type === "mcp") mcpRender();
+          doCapSearch();
+        } else {
+          toast(r.message || "Kurulum başladı");
+          btn.textContent = "kuruluyor…";
+        }
       } catch (e) { toast("Kurulamadı: " + e); btn.disabled = false; btn.textContent = "Kur"; }
-    };
-    const addMcp = async (it, btn) => {
-      const hint = it.install_hint || "";
-      let command = "", args = [];
-      const m = hint.match(/^(npx|uvx|python|node|docker)\s+(.+)$/);
-      if (m) { command = m[1]; args = m[2].trim().split(/\s+/); }
-      else if (it.remote_url) { toast("Remote MCP — elle ekle: " + it.remote_url); return; }
-      else { toast("Kurulum komutu bilinmiyor — MCP sekmesinden elle ekle"); return; }
-      btn.disabled = true;
-      try {
-        const r = await api("/api/mcp/servers", {method: "POST",
-          headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({name: it.name, command, args})});
-        const err = apiErr(r);
-        if (err) { toast("Eklenemedi: " + err); }
-        else { toast("MCP eklendi: " + it.name); mcpRender(); }
-      } catch (e) { toast("Eklenemedi: " + e); }
-      btn.disabled = false;
-    };
-    const sendToDiscovery = async (name, btn) => {
-      btn.disabled = true; btn.textContent = "…";
-      try {
-        const r = await api("/api/tools/discover", {method: "POST",
-          headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({repo: name})});
-        const err = apiErr(r);
-        if (err) { toast("Eklenemedi: " + err); btn.disabled = false; btn.textContent = "Keşfe gönder"; return; }
-        toast("Aday eklendi — Araçlar sekmesinden onayla");
-        btn.textContent = "✓";
-      } catch (e) { toast("Gönderilemedi: " + e); btn.disabled = false; btn.textContent = "Keşfe gönder"; }
     };
     const doCapSearch = async () => {
       const q = $("#cap-q").value.trim();
@@ -425,28 +407,28 @@ async function renderYetenekler() {
       box.innerHTML = '<small style="color:var(--text-dim)">Tüm kaynaklar taranıyor (GitHub + MCP + npm + PyPI)…</small>';
       try {
         const d = await api("/api/capability/search?q=" + encodeURIComponent(q));
+        window._capGroups = d.groups || {};
         const errs = Object.entries(d.errors || {})
           .map(([k, v]) => `${k}: ${v}`).join(" · ");
         let html = "";
         for (const [key, label] of GROUPS) {
-          const items = (d.groups || {})[key] || [];
+          const items = window._capGroups[key] || [];
           if (!items.length) continue;
           html += `<div style="margin:8px 0 2px"><b style="font-size:11.5px;color:var(--accent)">${label}</b></div>`;
-          html += items.map(it => {
-            let meta = "", actions = "";
+          html += items.map((it, idx) => {
+            let meta = "";
             if (key === "skill") {
               meta = `★${it.stars ?? 0} · ${it.kind}${it.alt_paths?.length ? " · +" + it.alt_paths.length + " dosya" : ""}`;
-              actions = `<button class="cap-act" data-act="pack" data-ref="${escapeHtml(it.ref)}" data-n="${escapeHtml(it.name)}" style="font-size:10.5px">Kur</button>`;
             } else if (key === "mcp") {
               meta = `${it.version || ""} ${it.install_hint ? "· " + escapeHtml(it.install_hint) : ""}`;
-              actions = it.install_hint && !it.install_hint.startsWith("remote")
-                ? `<button class="cap-act" data-act="mcp" data-i="${items.indexOf(it)}" style="font-size:10.5px">Ekle</button>` : "";
             } else if (key === "package") {
               meta = `📦 ${it.ecosystem} · ${escapeHtml(it.install_hint || "")}`;
             } else {
               meta = `★${it.stars ?? 0}${it.language ? " · " + escapeHtml(it.language) : ""}`;
-              actions = `<button class="cap-act" data-act="repo" data-n="${escapeHtml(it.name)}" style="font-size:10.5px">Keşfe gönder</button>`;
             }
+            const kurulabilir = !(key === "mcp" && it.remote_url && !it.install_hint);
+            const actions = kurulabilir
+              ? `<button class="cap-act" data-g="${key}" data-i="${idx}" style="font-size:10.5px">Kur</button>` : "";
             return row(it.name, it.description, meta, actions, it.url);
           }).join("");
         }
@@ -454,14 +436,8 @@ async function renderYetenekler() {
         if (errs) html += `<small style="color:var(--warning,#c90)">⚠ ${escapeHtml(errs)}</small>`;
         box.innerHTML = html;
         window._capHtml = html;
-        // MCP öğelerini dataset'e bağla
-        const mcpItems = (d.groups || {}).mcp || [];
-        box.querySelectorAll(".cap-act").forEach(b => b.onclick = async () => {
-          const act = b.dataset.act;
-          if (act === "pack") installPack(b.dataset.ref, b.dataset.n, b);
-          else if (act === "mcp") addMcp(mcpItems[+b.dataset.i], b);
-          else if (act === "repo") sendToDiscovery(b.dataset.n, b);
-        });
+        box.querySelectorAll(".cap-act").forEach(b => b.onclick = () =>
+          capInstall(b.dataset.g, +b.dataset.i, b));
       } catch (e) { box.innerHTML = "Arama başarısız: " + e; }
     };
     capGo.onclick = doCapSearch;
