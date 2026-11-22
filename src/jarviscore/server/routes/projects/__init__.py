@@ -156,3 +156,41 @@ def project_memory_delete(pid: str, entry_id: str):
     _srv.journal.append("system", f"Hafıza kaydı silindi: {entry_id}",
                         data={"project_id": pid})
     return {"ok": True}
+
+
+@router.get("/api/projects/{pid}/cockpit")
+def project_cockpit(pid: str):
+    """Proje kokpiti: özet, görevler, hafıza, dosyalar, ilgili günlük."""
+    import json as _json
+    p = _srv.workspaces.get(pid)
+    if not p:
+        raise HTTPException(404, "Proje bulunamadı")
+
+    tasks = _srv.workspaces.list_tasks(pid)
+    mem = _srv.memory.recall(pid, limit=20)
+    recent = [e for e in _srv.journal.tail(300)
+              if pid in _json.dumps(e, ensure_ascii=False)]
+
+    listing = _srv.tools.list_dir(p["root_path"])
+    files = listing.data.get("entries", [])[:50] if listing.ok else []
+
+    from jarviscore.policy.locations import classify_location
+    loc_cls, loc_rule = classify_location(p["root_path"])
+
+    return {
+        "project": p,
+        "location": {"class": loc_cls.value, "rule": loc_rule},
+        "tasks": {
+            "items": tasks,
+            "open": sum(1 for t in tasks if t["status"] in ("acik", "suruyor")),
+            "done": sum(1 for t in tasks if t["status"] == "tamamlandi"),
+        },
+        "memory": mem,
+        "files": files,
+        "journal": recent[-30:],
+        "stats": {
+            "total_tasks": len(tasks),
+            "memory_entries": len(_srv.memory.recall(pid, limit=500)),
+            "journal_entries": len(recent),
+        },
+    }
