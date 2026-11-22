@@ -29,3 +29,5 @@ secrets*.json
 .env
 .env.*
 2/
+
+.coverage
