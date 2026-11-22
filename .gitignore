@@ -16,8 +16,8 @@ __pycache__/
 venv/
 .pytest_cache/
 
-# Gecici / debug
-_*.py
+# Gecici / debug (yalnizca kok dizin — __init__.py gibi paket dosyalarini yutmasin)
+/_*.py
 *.log
 *.tmp
 .DS_Store
