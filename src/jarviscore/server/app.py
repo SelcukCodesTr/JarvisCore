@@ -41,6 +41,7 @@ from jarviscore.core.orchestrator import (                          # noqa: E402
 )
 from jarviscore.core.quarantine import quarantine                   # noqa: E402
 from jarviscore.core.taskqueue import queue as task_queue           # noqa: E402
+from jarviscore.core import agentruns                               # noqa: E402
 from jarviscore.core.archive import archive                         # noqa: E402
 from jarviscore.core import customtools                             # noqa: E402
 from jarviscore.core import skillpacks                              # noqa: E402
@@ -99,6 +100,20 @@ if _interrupted:
                     journal.append("media",
                                    f"Video işi yeniden başlatıldı: {p['job_id']}",
                                    data={"task_id": t["id"]})
+# Model destekli sohbet turları da kalıcı kayıtta — süreç kesilirse
+# 'running' kalanlar 'interrupted' olur; otomatik devam dosyanın
+# sonunda (_resume_agent_runs) zamanlanır.
+_agent_interrupted = agentruns.runs.recover()
+for _r in _agent_interrupted:
+    journal.append("system",
+                   f"Kesinti sonrası yarım kalan ajan çalışması: "
+                   f"{(_r.get('message') or '')[:100]}",
+                   data={"run_id": _r["id"],
+                         "resume_count": _r.get("resume_count")})
+try:
+    agentruns.runs.prune()
+except Exception:
+    pass
 tools = ToolLayer(engine, journal)
 settings = SettingsStore(DATA / "settings.json")
 from jarviscore.core.persona import PersonaStore  # noqa: E402
@@ -227,6 +242,7 @@ class ChatIn(BaseModel):
     image_paths: list[str] | None = None  # çoklu görsel (en fazla 4)
     conversation_id: str | None = None  # sohbet oturumu
     no_plan: bool = False             # plan modu içinde çağrıldı (özyineleme koruması)
+    resume_run_id: str | None = None  # agentruns kaydı — kesinti sonrası otomatik devam
 
 
 class ProjectIn(BaseModel):
@@ -1396,7 +1412,8 @@ def _fire_agent_action(rem: dict, sched: dict) -> None:
 
     def _go():
         try:
-            res = _chat_routes._chat_impl(ChatIn(message=f"[Zamanlanmış görev] {prompt}"))
+            _body = ChatIn(message=f"[Zamanlanmış görev] {prompt}")
+            res = _persist_chat(_body, _chat_impl(_body))
             reply = (res.get("reply") or "(boş yanıt)")[:800]
             reminders.notify("🤖 Zamanlanmış ajan", reply, kind="agent")
             _notify.toast("JarvisCore", "Zamanlanmış görev tamamlandı")
@@ -1921,3 +1938,78 @@ from jarviscore.server.routes import chat as _chat_routes  # noqa: E402,F401 —
 
 # routes/* _srv uzerinden eristigi chat isimleri — app modulunde __getattr__
 # ile routes/chat'e delege edilir (ornegin _pending_tools rebound guvenli).
+
+
+# ---------- kesinti sonrasi otomatik devam (agentruns) ---------------------
+# Sohbet route'lari yuklendikten sonra zamanlanir: 'interrupted' kalan
+# model calismalarini arka planda devam ettirir.
+
+_AGENT_RESUME_DELAY = 30.0   # sn — sunucu yerlesmeden baslama
+
+
+def _resume_agent_run(r: dict) -> None:
+    """Tek yarim kalan calismayi orijinal istekle yeniden calistirir."""
+    msg = (r.get("message") or "").strip()
+    rid = r.get("id")
+    if not msg:
+        agentruns.runs.finish(rid, ok=False, error="bos istek")
+        return
+    body = ChatIn(message=msg, project_id=r.get("project_id"),
+                  conversation_id=r.get("conversation_id"),
+                  model=r.get("model"), resume_run_id=rid)
+    journal.append("system",
+                   f"Kesinti sonrasi is otomatik devam ediyor: {msg[:80]}",
+                   data={"run_id": rid})
+    _notify.toast("JarvisCore", "Yarim kalan is devam ettiriliyor...")
+    try:
+        res = _persist_chat(body, _chat_impl(body))
+        reply = (res.get("reply") or "(bos yanit)")[:400]
+        reminders.notify("Otomatik devam", reply, kind="agent")
+        journal.append("chat", f"[otomatik-devam] {msg[:160]}",
+                       data={"run_id": rid, "ok": True})
+    except Exception as e:  # noqa: BLE001 — isci siniri: bildirime yaz
+        reminders.notify("Otomatik devam", f"Hata: {e}", kind="agent")
+        journal.append("system", f"Otomatik devam hatasi: {e}",
+                       data={"run_id": rid, "ok": False})
+    finally:
+        # Erken deterministik donuslerde yeni kayit acilmaz — eski kayit
+        # 'interrupted' kalmasin diye kapat (yeni kayit actiysa zaten
+        # 'resumed' isaretlenmistir).
+        try:
+            cur = agentruns.runs.get(rid)
+            if cur and cur.get("status") == "interrupted":
+                agentruns.runs.finish(rid, ok=True)
+        except Exception:
+            pass
+
+
+def _resume_agent_runs() -> None:
+    """Boot'ta 'interrupted' ajan calismalarini sirayla surdurur."""
+    try:
+        if not settings.get("agent", "auto_resume", True):
+            journal.append("system", "Otomatik devam kapali "
+                           "(agent.auto_resume=false)")
+            return
+    except Exception:
+        pass
+    runs = agentruns.runs.list(status="interrupted")
+    if not runs:
+        return
+    _notify.toast("JarvisCore",
+                  f"{len(runs)} yarim kalan is bulundu — devam ediliyor")
+    for r in runs:
+        if int(r.get("resume_count") or 0) >= agentruns.MAX_RESUME_COUNT:
+            agentruns.runs.finish(r["id"], ok=False,
+                                  error="Otomatik devam limiti asildi")
+            reminders.notify(
+                "Otomatik devam",
+                f"'{(r.get('message') or '')[:80]}' defalarca "
+                "kesintiye ugradi — manuel devam gerekiyor",
+                kind="agent")
+            continue
+        threading.Thread(target=_resume_agent_run, args=(r,),
+                         daemon=True, name="agent-resume").start()
+        time.sleep(3)   # ardisik resume'lar model yuklemesini cakisirtmasin
+
+
+threading.Timer(_AGENT_RESUME_DELAY, _resume_agent_runs).start()

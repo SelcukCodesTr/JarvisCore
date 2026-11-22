@@ -1669,6 +1669,12 @@ def _chat_impl(body: ChatIn, on_delta=None):
                               extra_system=_extra or None)
     if prep_note:
         messages.append({"role": "user", "content": prep_note})
+    if getattr(body, "resume_run_id", None):
+        messages.append({"role": "user", "content":
+            "[SİSTEM: Bu çalışma önceki bir oturumda kesintiye uğrayıp "
+            "otomatik devam ettiriliyor. Kullanıcının orijinal isteği "
+            "yukarıdaki mesajda; dosya/komut durumunu kontrol et, "
+            "tamamlanan adımları tekrarlama, eksik kalanları bitir."})
 
     # Görsel(ler) eklendiyse son kullanıcı mesajını çok parçalı içeriğe çevir
     img_paths = []
@@ -1738,6 +1744,20 @@ def _chat_impl(body: ChatIn, on_delta=None):
         journal.append("research", f"Araştırma isteği: {research_mode}",
                        data={"topic": research_mode})
 
+    # Kalıcı çalışma kaydı — süreç beklenmedik ölürse (elektrik,
+    # çökme) kayıt 'running' kalır; açılışta recover() 'interrupted'
+    # yapar ve app.py otomatik devam ettirir.
+    _ar = agentruns.runs.begin(
+        body.message, project_id=body.project_id,
+        conversation_id=body.conversation_id, model=body.model,
+        resume_of=getattr(body, "resume_run_id", None))
+
+    def _ar_finish(ok: bool = True) -> None:
+        try:
+            agentruns.runs.finish(_ar["id"], ok=ok)
+        except Exception:
+            pass
+
     # Ajan tur ilerlemesini durum satırına yansıt (tüm backend'lerde ortak)
     _llm_label = {"name": "model"}
     _llm_meta = {"reasoning": ""}
@@ -1764,6 +1784,7 @@ def _chat_impl(body: ChatIn, on_delta=None):
                 active = alt
                 extra = _vision_args(active.path)
             else:
+                _ar_finish(False)
                 return {"reply": f"'{active.name}' görsel desteklemiyor "
                                  "(mmproj dosyası yok) ve envanterde "
                                  "vision destekli başka model yok. "
@@ -1772,6 +1793,7 @@ def _chat_impl(body: ChatIn, on_delta=None):
                         "llm": False, "mode": engine.mode.value}
         fit_warn = _model_fit_warning(active)
         if fit_warn:
+            _ar_finish(False)
             return {"reply": f"Model yüklenemedi: {fit_warn}",
                     "llm": False, "mode": engine.mode.value,
                     "backend": "llama.cpp-hata"}
@@ -1868,6 +1890,7 @@ def _chat_impl(body: ChatIn, on_delta=None):
         if not ost["reachable"]:
             started = ollama.ensure_running()
             if not started.get("ok"):
+                _ar_finish(False)
                 return {"reply": f"Ollama başlatılamadı: {started.get('error')}",
                         "llm": False, "mode": engine.mode.value}
         model_name = body.model or _ollama_model_name(active)
@@ -2010,6 +2033,7 @@ def _chat_impl(body: ChatIn, on_delta=None):
     _ckpt = bool("agent" in locals() and agent
                  and (agent.get("limit_reached")
                       or agent.get("final") is False))
+    _ar_finish()
     return {"reply": reply, "llm": llm.status()["reachable"]
             or used.startswith(("llama.cpp", "ollama")),
             "mode": eff_mode, "backend": used,

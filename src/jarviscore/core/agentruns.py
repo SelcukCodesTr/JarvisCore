@@ -1,0 +1,144 @@
+"""Kalıcı ajan çalışması kaydı — elektrik/internet kesintisinde
+yarım kalan model destekli sohbet turlarını restart'ta bulur.
+
+Her model turu `begin` ile 'running' olarak diske yazılır; normal
+bitişte 'done' olur. Süreç beklenmedik şekilde ölürse kayıt 'running'
+kalır; açılışta `recover()` bunları 'interrupted' yapar ve otomatik
+devam mekanizması (app.py) kaldığı yerden yeniden koşturur.
+
+Not: bu katman yalnızca 'çalışma devam ediyor muydu?' sorusunu
+cevaplar — kesinti anındaki araç mesajları diske yazılmaz; devam
+eden çalıştırma orijinal istekten yeniden başlar (idempotent olmayan
+adımların tekrarlanabileceği kabul edilir, dosya araçları üzerine
+yazar).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+DATA = Path(__file__).resolve().parents[3] / "data"
+RUNS_FILE = DATA / "agentruns.json"
+
+# Aynı iş için otomatik devam denemesi üst sınırı — sürekli çöken
+# bir istek sonsuz resume döngüsü yaratmasın.
+MAX_RESUME_COUNT = 2
+
+VALID_STATUS = {"running", "done", "failed", "interrupted", "resumed"}
+
+
+class AgentRuns:
+    def __init__(self, path: Path | str = RUNS_FILE) -> None:
+        self.path = Path(path)
+        self._lock = __import__("threading").Lock()
+
+    # -- kalıcılık ---------------------------------------------------------
+
+    def _load(self) -> dict[str, Any]:
+        if self.path.exists():
+            try:
+                return json.loads(self.path.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        return {"runs": {}}
+
+    def _save(self, data: dict[str, Any]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                       encoding="utf-8")
+        tmp.replace(self.path)
+
+    # -- API -----------------------------------------------------------------
+
+    def begin(self, message: str, *, project_id: str | None = None,
+              conversation_id: str | None = None,
+              model: str | None = None,
+              resume_of: str | None = None) -> dict:
+        """Yeni çalışma kaydı açar. resume_of verilirse eski kayıt
+        'resumed' olur ve resume_count devredilir."""
+        with self._lock:
+            data = self._load()
+            runs = data["runs"]
+            resume_count = 0
+            if resume_of and resume_of in runs:
+                old = runs[resume_of]
+                resume_count = int(old.get("resume_count") or 0) + 1
+                old["status"] = "resumed"
+                old["ended_at"] = time.time()
+            rid = uuid.uuid4().hex[:12]
+            run = {
+                "id": rid, "message": (message or "")[:500],
+                "project_id": project_id,
+                "conversation_id": conversation_id,
+                "model": model, "status": "running",
+                "resume_count": resume_count,
+                "created_at": time.time(), "started_at": time.time(),
+                "ended_at": None, "error": None,
+            }
+            runs[rid] = run
+            self._save(data)
+            return dict(run)
+
+    def get(self, rid: str) -> dict | None:
+        r = self._load()["runs"].get(rid)
+        return dict(r) if r else None
+
+    def list(self, *, status: str | None = None,
+             limit: int = 50) -> list[dict]:
+        runs = list(self._load()["runs"].values())
+        if status:
+            runs = [r for r in runs if r.get("status") == status]
+        runs.sort(key=lambda r: r.get("created_at") or 0, reverse=True)
+        # dosya şişmesin: son N kayıt dışını buda
+        return [dict(r) for r in runs[:limit]]
+
+    def finish(self, rid: str, *, ok: bool = True,
+               error: str | None = None) -> dict | None:
+        with self._lock:
+            data = self._load()
+            r = data["runs"].get(rid)
+            if not r:
+                return None
+            r["status"] = "done" if ok else "failed"
+            r["ended_at"] = time.time()
+            if error:
+                r["error"] = error[:300]
+            self._save(data)
+            return dict(r)
+
+    def recover(self) -> list[dict]:
+        """Açılışta 'running' kalan kayıtları 'interrupted' yapar."""
+        with self._lock:
+            data = self._load()
+            out = []
+            for r in data["runs"].values():
+                if r.get("status") == "running":
+                    r["status"] = "interrupted"
+                    r["ended_at"] = time.time()
+                    out.append(dict(r))
+            if out:
+                self._save(data)
+            return out
+
+    def prune(self, keep: int = 200) -> int:
+        """Eski kayıtları budar — dosya sınırsız büyümesin."""
+        with self._lock:
+            data = self._load()
+            runs = data["runs"]
+            if len(runs) <= keep:
+                return 0
+            ordered = sorted(runs.items(),
+                             key=lambda kv: kv[1].get("created_at") or 0)
+            drop = ordered[:len(runs) - keep]
+            for k, _ in drop:
+                runs.pop(k, None)
+            self._save(data)
+            return len(drop)
+
+
+runs = AgentRuns()
