@@ -23,16 +23,13 @@ def _card(title: str) -> tuple[QFrame, QVBoxLayout]:
 
 
 def _backup_label(settings_data) -> str:
-    """/api/settings → system.backup_interval_days → etiket."""
+    """/api/settings → values.system.backup_interval_days → etiket."""
     try:
-        if isinstance(settings_data, dict):
-            days = ((settings_data.get("settings") or settings_data)
-                    .get("system", {}) or {}).get("backup_interval_days")
-            if days is None:  # düz yapı ihtimali
-                days = (settings_data.get("system") or {}).get(
-                    "backup_interval_days")
-            if days:
-                return f"açık ({days}g)"
+        vals = (settings_data or {}).get("values") or settings_data or {}
+        days = ((vals.get("system") or {}).get("backup_interval_days"))
+        if days:
+            return f"açık ({days}g)"
+        if days == 0:
             return "kapalı"
     except Exception:
         pass

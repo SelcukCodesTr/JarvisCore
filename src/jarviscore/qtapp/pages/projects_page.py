@@ -84,8 +84,15 @@ class ProjectsPage(QWidget):
         self.plist.clear()
         for p in self._projects:
             name = p.get("name") or p.get("id", "?")
-            tasks = p.get("task_count") or p.get("tasks") or ""
-            li = QListWidgetItem(f"{name}" + (f"  ({tasks})" if tasks else ""))
+            tk = p.get("tasks")
+            tasks = len(tk) if isinstance(tk, list) else (
+                tk if isinstance(tk, int) else "")
+            health = p.get("health") or {}
+            score = health.get("score")
+            suffix = f"  ({tasks})" if tasks != "" else ""
+            if score is not None:
+                suffix += f"  sağlık {score}"
+            li = QListWidgetItem(f"{name}{suffix}")
             li.setData(Qt.UserRole, p.get("id"))
             self.plist.addItem(li)
             if p.get("id") == cur_id:

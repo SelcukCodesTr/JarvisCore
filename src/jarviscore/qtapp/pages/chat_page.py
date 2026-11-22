@@ -283,7 +283,7 @@ class ChatPage(QWidget):
 
     def _render_history(self, data):
         msgs = data if isinstance(data, list) else data.get(
-            "messages", [])
+            "messages", data.get("items", []))
         parts = [f"<style>{CHAT_CSS}</style>"]
         for m in msgs:
             role = m.get("role", "assistant")

@@ -48,7 +48,16 @@ class _SimpleList(QWidget):
             return
         items = data if isinstance(data, list) else data.get(
             "items", data.get("packs", data.get("skills",
-             data.get("capabilities", []))))
+             data.get("capabilities", data.get("reminders", [])))))
+        # kategori dict'i ise (örn. /api/capabilities) düzleştir
+        if not items and isinstance(data, dict):
+            for cat, val in data.items():
+                if isinstance(val, list):
+                    for x in val:
+                        if isinstance(x, dict):
+                            items.append({"_cat": cat, **x})
+                        else:
+                            items.append({"_cat": cat, "name": str(x)})
         self._rows = [self._fmt(x) for x in items]
         from PySide6.QtCore import QMetaObject, Qt as _Qt
         QMetaObject.invokeMethod(self, "_render",
@@ -78,8 +87,12 @@ def _pack_fmt(p):
 
 
 def _skill_fmt(s):
-    return (f"🧠 {s.get('name', '?')} [{s.get('status', '?')}] — "
-            f"{(s.get('description') or '')[:80]}", s.get("name", ""))
+    name = s.get("name") or s.get("key") or s.get("id", "?")
+    hits = s.get("hits")
+    return (f"🧠 {name} [{s.get('status', '?')}]"
+            + (f" · {hits} isabet" if hits else "")
+            + f" — {(s.get('example_message') or s.get('description') or '')[:70]}",
+            str(name))
 
 
 def _tool_fmt(t):
@@ -89,10 +102,12 @@ def _tool_fmt(t):
 
 
 def _cap_fmt(c):
-    kind = c.get("kind") or c.get("type") or "?"
-    return (f"[{kind}] {c.get('id') or c.get('name', '?')} — "
-            f"{(c.get('desc') or c.get('description') or '')[:80]}",
-            c.get("id") or c.get("name") or "")
+    kind = c.get("kind") or c.get("type") or c.get("_cat") or "?"
+    name = c.get("id") or c.get("name") or c.get("command") or "?"
+    desc = c.get("desc") or c.get("description") or ""
+    if not desc and isinstance(c.get("triggers"), list):
+        desc = "tetik: " + ", ".join(c["triggers"][:3])
+    return (f"[{kind}] {name} — {str(desc)[:80]}", str(name))
 
 
 class CapabilitiesPage(QWidget):

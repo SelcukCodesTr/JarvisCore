@@ -65,13 +65,20 @@ class JournalPage(QWidget):
 
     @Slot()
     def _render_rows(self):
+        import datetime
         self.listw.clear()
         for e in reversed(self._rows[-500:]):
             ts = e.get("ts") or e.get("time") or ""
+            if isinstance(ts, (int, float)):
+                ts = datetime.datetime.fromtimestamp(
+                    ts).strftime("%H:%M:%S")
+            else:
+                ts = str(ts)[11:19]
             kind = e.get("kind") or e.get("type") or "system"
-            msg = (e.get("message") or e.get("text") or "")[:160]
+            msg = (e.get("summary") or e.get("message")
+                   or e.get("text") or "")[:160]
             color = _KIND_COLOR.get(kind, "#8b91a7")
-            text = f"[{str(ts)[11:19] or ts}] {kind}: {msg}"
+            text = f"[{ts}] {kind}: {msg}"
             li = QListWidgetItem(text)
             li.setForeground(__import__("PySide6.QtGui", fromlist=["QColor"])
                              .QColor(color))
