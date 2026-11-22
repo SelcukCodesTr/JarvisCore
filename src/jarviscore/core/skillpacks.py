@@ -1,0 +1,209 @@
+"""SKILL.md paket yükleyici — Agent Skills formatı.
+
+Her paket `data/skillpacks/<ad>/SKILL.md` dosyasıdır:
+
+    ---
+    name: python-testing
+    description: Python test yazımı ve pytest desenleri
+    triggers: pytest, test yaz, unittest
+    ---
+    # Python Testing
+    ...talimatlar...
+
+Paketler PASİF bilgidir — yalnızca ilgili görevde sistem bağlamına
+kısa talimat olarak enjekte edilir. Araç çağrıları yine PolicyEngine
+kapısından geçer; skill içeriği hiçbir zaman yetki vermez.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+DATA = Path(__file__).resolve().parents[3] / "data"
+PACKS_DIR = DATA / "skillpacks"
+MAX_PACK_BYTES = 60_000
+
+_CACHE: dict[str, Any] = {"ts": 0.0, "packs": []}
+_TTL = 60.0
+
+_FRONT_RE = re.compile(r"\A---\s*\r?\n(.*?)\r?\n---\s*\r?\n?", re.DOTALL)
+_KV_RE = re.compile(r"^([A-Za-z_][\w-]*)\s*:\s*(.+?)\s*$")
+
+
+def _parse_front(text: str) -> dict[str, Any]:
+    """Minimal YAML-altkümesi: 'key: value' satırları + '-' listeleri
+    + 'key: |' / 'key: >' blok skalaları."""
+    out: dict[str, Any] = {}
+    cur_list: str | None = None
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        line = raw.strip()
+        i += 1
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("- ") and cur_list:
+            if not isinstance(out.get(cur_list), list):
+                prev = out.get(cur_list)
+                out[cur_list] = ([prev] if isinstance(prev, str) and prev
+                                 else [])
+            out[cur_list].append(line[2:].strip().strip('"'))
+            continue
+        m = _KV_RE.match(line)
+        if not m:
+            cur_list = None
+            continue
+        key, val = m.group(1).lower(), m.group(2).strip().strip('"')
+        # blok skaler: 'key: |' veya 'key: >' → girintili satırları topla
+        if val in ("|", ">", "|-", ">-", "|+", ">+"):
+            buf: list[str] = []
+            while i < len(lines) and (lines[i].startswith((" ", "\t"))
+                                      or not lines[i].strip()):
+                if lines[i].strip():
+                    buf.append(lines[i].strip())
+                i += 1
+            out[key] = " ".join(buf)[:600]
+            cur_list = None
+            continue
+        if val.startswith("[") and val.endswith("]"):
+            out[key] = [v.strip().strip('"')
+                        for v in val[1:-1].split(",") if v.strip()]
+            cur_list = None
+        else:
+            if val:
+                out[key] = val
+            cur_list = key if key in ("triggers", "trigger") else None
+    return out
+
+
+def _read_pack(d: Path) -> dict[str, Any] | None:
+    f = d / "SKILL.md"
+    if not f.is_file():
+        return None
+    try:
+        if f.stat().st_size > MAX_PACK_BYTES:
+            return None
+        text = f.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return None
+    meta: dict[str, Any] = {}
+    body = text
+    m = _FRONT_RE.match(text)
+    if m:
+        meta = _parse_front(m.group(1))
+        body = text[m.end():]
+    name = str(meta.get("name") or d.name)
+    desc = str(meta.get("description") or "")
+    trig = meta.get("triggers") or meta.get("trigger") or []
+    if isinstance(trig, str):
+        trig = [t.strip() for t in trig.split(",") if t.strip()]
+    return {"name": name, "dir": d.name, "description": desc,
+            "triggers": [str(t) for t in trig],
+            "body": body.strip()[:4000]}
+
+
+def list_packs(refresh: bool = False) -> list[dict[str, Any]]:
+    """Yüklü skill paketleri (60sn cache)."""
+    now = time.time()
+    if not refresh and now - _CACHE["ts"] < _TTL:
+        return list(_CACHE["packs"])
+    packs: list[dict[str, Any]] = []
+    try:
+        if PACKS_DIR.is_dir():
+            for d in sorted(PACKS_DIR.iterdir()):
+                if d.is_dir():
+                    p = _read_pack(d)
+                    if p:
+                        packs.append(p)
+    except OSError:
+        pass
+    _CACHE.update(ts=now, packs=packs)
+    return list(packs)
+
+
+def _fold(text: str) -> str:
+    import unicodedata
+    low = "".join(c for c in unicodedata.normalize("NFKD", text.lower())
+                  if not unicodedata.combining(c))
+    return low.replace("ı", "i")
+
+
+def match(query: str) -> dict[str, Any] | None:
+    """Sorguyla en iyi eşleşen paketi döndürür (yoksa None)."""
+    q = _fold(query)
+    best, best_score = None, 0
+    for p in list_packs():
+        score = 0
+        for t in p["triggers"]:
+            if _fold(t) and _fold(t) in q:
+                score += 3
+        # description kelime örtüşmesi (4+ harfli token'lar)
+        words = {w for w in re.findall(r"[a-zçğıöşü]{4,}", _fold(p["description"]))}
+        score += sum(1 for w in words if w in q)
+        if score > best_score:
+            best, best_score = p, score
+    return best if best_score >= 3 else None
+
+
+def instructions_for(query: str, limit: int = 2) -> str:
+    """Eşleşen paketlerin talimatlarını sistem bağlamı için biçimler."""
+    q = _fold(query)
+    scored = []
+    for p in list_packs():
+        s = sum(3 for t in p["triggers"] if _fold(t) and _fold(t) in q)
+        words = {w for w in re.findall(
+            r"[a-zçğıöşü]{4,}", _fold(p["description"]))}
+        s += sum(1 for w in words if w in q)
+        if s >= 3:
+            scored.append((s, p))
+    if not scored:
+        return ""
+    scored.sort(key=lambda x: -x[0])
+    parts = []
+    for _, p in scored[:limit]:
+        parts.append(f"AKTİF BECERİ [{p['name']}]:\n{p['body'][:1800]}")
+    return ("\n\n".join(parts)
+            + "\n\n_Not: beceriler bilgilendirme amaçlıdır; araç "
+              "çağrıları yine onay/politika kurallarına tabidir._")
+
+
+def install(src: Path, name: str | None = None) -> dict[str, Any]:
+    """Yerel bir SKILL.md dosyasını/dizini paket olarak kurar.
+
+    Yalnızca .md içeriği kabul edilir — kod çalıştırma riski yok.
+    """
+    src = Path(src)
+    skill_md = src / "SKILL.md" if src.is_dir() else (
+        src if src.name == "SKILL.md" else None)
+    if skill_md is None or not skill_md.is_file():
+        raise ValueError("SKILL.md bulunamadı")
+    if skill_md.stat().st_size > MAX_PACK_BYTES:
+        raise ValueError("SKILL.md çok büyük (60KB sınırı)")
+    text = skill_md.read_text(encoding="utf-8-sig", errors="replace")
+    pack = _read_pack(src if src.is_dir() else skill_md.parent)
+    if pack is None:
+        raise ValueError("paket okunamadı")
+    slug = re.sub(r"[^a-z0-9_-]+", "-",
+                  _fold(name or pack["name"])).strip("-")[:40]
+    if not slug:
+        raise ValueError("geçersiz paket adı")
+    dest = PACKS_DIR / slug
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "SKILL.md").write_text(text, encoding="utf-8")
+    list_packs(refresh=True)
+    return {"ok": True, "name": slug, "description": pack["description"]}
+
+
+def remove(name: str) -> bool:
+    """Paket kaldırır (yalnızca data/skillpacks altı)."""
+    import shutil
+    d = (PACKS_DIR / name).resolve()
+    if PACKS_DIR.resolve() not in d.parents or not d.is_dir():
+        return False
+    shutil.rmtree(d, ignore_errors=True)
+    list_packs(refresh=True)
+    return True

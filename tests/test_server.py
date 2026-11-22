@@ -192,3 +192,34 @@ class TestProactive:
     def test_unfinished_checkpoints_empty(self, client):
         from jarviscore.server import app as srv
         assert srv._unfinished_checkpoints(4) == []
+
+class TestResearchQuery:
+    def test_arastir_keyword(self):
+        from jarviscore.server import app as srv
+        assert srv._research_query("Python 3.13 özelliklerini araştır")
+
+    def test_slash_command(self):
+        from jarviscore.server import app as srv
+        assert srv._research_query("/araştır quantum computing") \
+            == "quantum computing"
+
+    def test_normal_chat_none(self):
+        from jarviscore.server import app as srv
+        assert srv._research_query("merhaba nasılsın") is None
+        assert srv._research_query("bu dosyayı oku") is None
+
+class TestSelfImprove:
+    def test_scan_finds_repeated_errors(self, client):
+        import time as _t
+        from jarviscore.server import app as srv
+        for _ in range(3):
+            srv.journal.append("tool", "Komut zaman aşımı: dir /s",
+                               data={})
+        srv.journal.append("tool", "Her şey yolunda", data={})
+        out = srv._self_improve_scan()
+        assert out and any("timeout" in o or "zaman" in o or "parçala" in o
+                           for o in out)
+
+    def test_scan_empty_when_clean(self, client):
+        from jarviscore.server import app as srv
+        assert srv._self_improve_scan() == []

@@ -36,13 +36,14 @@ from jarviscore.core.models import (                             # noqa: E402
 )
 from jarviscore.core.media import MediaService                     # noqa: E402
 from jarviscore.core.orchestrator import (                          # noqa: E402
-    devam_note, model_messages, normalize_path, parse_model_tool_call,
-    rule_intent, run_agent, verify_claims,
+    MAX_TOOL_ROUNDS, devam_note, model_messages, normalize_path,
+    parse_model_tool_call, rule_intent, run_agent, verify_claims,
 )
 from jarviscore.core.quarantine import quarantine                   # noqa: E402
 from jarviscore.core.taskqueue import queue as task_queue           # noqa: E402
 from jarviscore.core.archive import archive                         # noqa: E402
 from jarviscore.core import customtools                             # noqa: E402
+from jarviscore.core import skillpacks                              # noqa: E402
 from jarviscore.core.mcp import mcp as _mcp                          # noqa: E402
 from jarviscore.core import tooldiscovery                            # noqa: E402
 from jarviscore.core.scaffold import scaffold_project, starter_tasks  # noqa: E402
@@ -1724,6 +1725,29 @@ _WMO_TR = {0: "açık", 1: "çoğunlukla açık", 2: "parçalı bulutlu",
            99: "şiddetli dolu sağanaklı"}
 
 
+def _research_query(message: str) -> str | None:
+    """Faz 18 — 'araştır X' tarzı istekleri yakalar.
+
+    Dönen değer konu metni (rapor/etiket için); None → normal sohbet.
+    'incele' dosya bağlamında rule_intent tarafından zaten yakalanır,
+    buraya ancak niyet belirsizse düşer.
+    """
+    import unicodedata
+    low = "".join(c for c in unicodedata.normalize("NFKD", message.lower())
+                  if not unicodedata.combining(c)).strip()
+    low = low.replace("ı", "i")
+    if low.startswith(("/arastir ", "/arastirma ", "/research ",
+                       "/araştır ", "/araştırma ")):
+        return low.split(None, 1)[-1][:120]
+    # 'araştır' komut biçimi: "X'i araştır", "X hakkında araştır"
+    if re.search(r"(arastir\w*|arastirma|literatur|kaynak ara|"
+                 r"karsilastir|incele\b|hakkinda)", low):
+        # soru/olgu kısaltmaları hariç — 'incele' tek başına dosya
+        # niyeti olabilir ama o yol zaten rule_intent'te kesilir
+        return message.strip()[:120]
+    return None
+
+
 _WEATHER_CACHE: dict = {"ts": 0.0, "text": ""}
 _WEATHER_TTL = 1800  # 30 dk
 
@@ -1872,6 +1896,10 @@ def _reminder_loop() -> None:
             _maybe_checkpoint_reminder()
         except Exception:
             pass
+        try:
+            _maybe_self_improve()
+        except Exception:
+            pass
         time.sleep(30)
 
 
@@ -1974,6 +2002,72 @@ def _maybe_checkpoint_reminder() -> None:
     _notify.toast("JarvisCore", body[:140])
     journal.append("system", "Checkpoint hatırlatması gönderildi",
                    data={"tasks": tasks})
+
+
+_LAST_SELFIMPROVE = ""
+
+# Hata imzası → somut öneri eşlemesi (deterministik, model çağrısız)
+_SELFIMPROVE_HINTS = (
+    (("zaman aşımı", "timeout", "timed out"),
+     "uzun süren işlemler timeout'a takılıyor — komutu parçala veya "
+     "timeout ayarını gözden geçir"),
+    (("reddedildi", "politika", "onay gerekli"),
+     "sık politika reddi — mod/izin ayarlarını veya onay kurallarını "
+     "gözden geçir"),
+    (("bulunamadı", "not found", "no such file"),
+     "sık dosya-bulunamama — önce search_files/list_dir ile doğrula"),
+    (("bağlantı", "ulaşılamıyor", "connection"),
+     "ağ/servis erişim sorunları — ilgili servisin çalıştığını kontrol "
+     "et"),
+)
+
+
+def _self_improve_scan() -> list[str]:
+    """Son 24 saatin journal'ından tekrarlayan hata kalıplarını bulur
+    ve eşleşen somut önerileri döndürür."""
+    day_ago = time.time() - 86400
+    counts: dict[str, int] = {}
+    try:
+        for e in journal.tail(4000):
+            if e.get("ts", 0) < day_ago:
+                continue
+            if e.get("kind") not in ("tool", "approval", "system"):
+                continue
+            s = str(e.get("summary", "")).lower()
+            # genel hata imzası yoksa da hint kalıpları yakalar
+            if not any(k in s for k in
+                       ("hata", "başarısız", "error", "failed",
+                        "timeout", "aşım", "reddedil", "bulunamadı",
+                        "yok", "fail", "cannot", "can't")):
+                continue
+            for keys, hint in _SELFIMPROVE_HINTS:
+                if any(k in s for k in keys):
+                    counts[hint] = counts.get(hint, 0) + 1
+                    break
+    except Exception:
+        return []
+    return [f"• {hint} ({c}×)" for hint, c in
+            sorted(counts.items(), key=lambda x: -x[1]) if c >= 2][:3]
+
+
+def _maybe_self_improve() -> None:
+    """Günde bir kez tekrarlayan hataları analiz edip ÖNERİ bildirimi
+    gönderir. Kural: asla otomatik uygulama — sadece öneri."""
+    global _LAST_SELFIMPROVE
+    today = date.today().isoformat()
+    if _LAST_SELFIMPROVE == today:
+        return
+    suggestions = _self_improve_scan()
+    if not suggestions:
+        return
+    _LAST_SELFIMPROVE = today
+    body = ("Son 24 saatte tekrarlayan sorunlar tespit edildi:\n"
+            + "\n".join(suggestions)
+            + "\n\nBunlar öneridir — uygulanması için onayınız gerekir.")
+    reminders.notify("🔧 Self-improve önerisi", body, kind="system")
+    _notify.toast("JarvisCore", body[:140])
+    journal.append("system", "Self-improve önerisi üretildi",
+                   data={"suggestions": suggestions})
 
 
 _reminder_thread = threading.Thread(target=_reminder_loop, daemon=True,
@@ -3925,13 +4019,20 @@ def _chat_impl(body: ChatIn, on_delta=None):
         mcp_tools_txt = _mcp.describe_for_prompt()
     except Exception:
         mcp_tools_txt = ""
+    # Faz 20 — SKILL.md paketleri: eşleşen beceri talimatları
+    # extra_system'e eklenir (pasif bilgi; araçlar yine politika kapılı)
+    try:
+        _skill_txt = skillpacks.instructions_for(body.message)
+    except Exception:
+        _skill_txt = ""
+    _extra = "\n\n".join(x for x in (mcp_tools_txt, _skill_txt) if x)
     messages = model_messages(body.message, history=history,
                               project_name=proj_name,
                               project_root=proj_root,
                               memory_context=mem_ctx,
                               recent_actions=recent_actions,
                               runtime_context=runtime_ctx,
-                              extra_system=mcp_tools_txt or None)
+                              extra_system=_extra or None)
     if prep_note:
         messages.append({"role": "user", "content": prep_note})
 
@@ -3982,6 +4083,26 @@ def _chat_impl(body: ChatIn, on_delta=None):
                 m["content"] = ([{"type": "text", "text": m["content"]}]
                                 + parts)
                 break
+
+    # Faz 18 — araştırma modu: "araştır X" istekleri araştırmacı
+    # persona + genişletilmiş tur limitiyle çok-kaynaklı sentez yapar.
+    research_mode = _research_query(body.message)
+    _rounds = 9 if research_mode else MAX_TOOL_ROUNDS
+    if research_mode:
+        messages.append({"role": "user", "content":
+            "[ARAŞTIRMA GÖREVİ] Kullanıcı bir konunun araştırılmasını "
+            "istedi. Şu adımları izle:\n"
+            "1) Konuyu 3-5 alt soruya böl.\n"
+            "2) Her alt soru için web_search ile kaynak bul; en iyi "
+            "2-3 sayfayı fetch_url ile oku (en fazla ~6 araç çağrısı).\n"
+            "3) Bulguları sentezle: madde madde bulgular + her "
+            "bulgunun kaynağı + genel güven notu (tek kaynak mı, çok "
+            "mu?). Uydurma bilgi ekleme; okuyamadığın şeyi "
+            "'doğrulanamadı' diye işaretle.\n"
+            "4) Sonunda 'Bunu notlara/projeye uygulamamı ister misin?' "
+            "diye sor — onaysız dosya yazma."})
+        journal.append("research", f"Araştırma isteği: {research_mode}",
+                       data={"topic": research_mode})
 
     # Ajan tur ilerlemesini durum satırına yansıt (tüm backend'lerde ortak)
     _llm_label = {"name": "model"}
@@ -4066,7 +4187,7 @@ def _chat_impl(body: ChatIn, on_delta=None):
                            f"Model yüklendi (on-demand): {model_rec.name}",
                            data={"model_id": model_rec.id, "ensure": ens})
             ag = run_agent(messages, _llm_call, _dispatch_text,
-                           on_event=_agent_event)
+                           max_rounds=_rounds, on_event=_agent_event)
             ag["load_ms"] = load_ms
             return ag
 
@@ -4125,7 +4246,7 @@ def _chat_impl(body: ChatIn, on_delta=None):
             return r.get("message", {}).get("content", "(boş yanıt)")
 
         agent = run_agent(messages, _ollama_call, _dispatch_text,
-                          on_event=_agent_event)
+                          max_rounds=_rounds, on_event=_agent_event)
         reply, used = agent["reply"], f"ollama:{model_name}"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
@@ -4137,7 +4258,7 @@ def _chat_impl(body: ChatIn, on_delta=None):
             r = llm.chat(msgs)
             return r["reply"] if r["ok"] else f"Model hatası: {r['error']}"
         agent = run_agent(messages, _llm_call, _dispatch_text,
-                          on_event=_agent_event)
+                          max_rounds=_rounds, on_event=_agent_event)
         reply, used = agent["reply"], "llama.cpp"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
@@ -5520,6 +5641,41 @@ def skills_invoke(sid: str):
         raise HTTPException(404, "Skill yok veya onaylı değil")
     journal.append("tool", f"Skill çağrıldı: {sid}", data={"skill_id": sid})
     return {"ok": True, **inv}
+
+
+# ---------- skillpacks (SKILL.md bilgi paketleri — Faz 20) ----------
+
+@app.get("/api/skillpacks")
+def skillpacks_list():
+    packs = skillpacks.list_packs()
+    return {"packs": [{"name": p["name"], "description": p["description"],
+                       "triggers": p["triggers"]} for p in packs],
+            "dir": str(skillpacks.PACKS_DIR)}
+
+
+class SkillPackInstallIn(BaseModel):
+    path: str
+    name: str | None = None
+
+
+@app.post("/api/skillpacks/install")
+def skillpacks_install(body: SkillPackInstallIn):
+    """Yerel SKILL.md/dizinini paket olarak kurar (yalnızca .md)."""
+    try:
+        res = skillpacks.install(Path(body.path), name=body.name)
+    except (ValueError, OSError) as e:
+        raise HTTPException(400, str(e))
+    journal.append("system", f"Skill paketi kuruldu: {res['name']}",
+                   data={"pack": res["name"]})
+    return res
+
+
+@app.delete("/api/skillpacks/{name}")
+def skillpacks_remove(name: str):
+    if not skillpacks.remove(name):
+        raise HTTPException(404, "Paket bulunamadı")
+    journal.append("system", f"Skill paketi kaldırıldı: {name}")
+    return {"ok": True}
 
 
 # ---------- medya (ses / video) ----------
