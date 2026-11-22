@@ -13,7 +13,8 @@ import json
 import urllib.request
 
 from PySide6.QtCore import QSettings, QTimer, Qt, QUrl, Signal
-from PySide6.QtGui import QAction, QIcon, QKeySequence
+from PySide6.QtGui import (QAction, QIcon, QKeySequence, QPainter,
+                           QColor, QPen, QPixmap)
 from PySide6.QtWidgets import (QApplication, QDockWidget, QFormLayout,
                                QLabel, QMainWindow, QMenu, QStatusBar,
                                QSystemTrayIcon, QToolBar, QVBoxLayout,
@@ -103,12 +104,13 @@ class MainWindow(QMainWindow):
         if icon.isNull():
             icon = QApplication.style().standardIcon(
                 QApplication.style().SP_ComputerIcon)
+        self._base_icon = icon
         self._tray.setIcon(icon)
         menu = QMenu()
         a_ask = menu.addAction("Hızlı Sor…")
         a_ask.triggered.connect(self._tray_quick_ask)
-        a_pending = menu.addAction("Onay Bekleyenler")
-        a_pending.triggered.connect(self._tray_pending)
+        self._a_pending = menu.addAction("Onay Bekleyenler")
+        self._a_pending.triggered.connect(self._tray_pending)
         a_show = menu.addAction("Göster")
         a_show.triggered.connect(self._tray_show)
         a_quit = menu.addAction("Çıkış")
@@ -282,7 +284,51 @@ class MainWindow(QMainWindow):
         foreign = res.get("foreign_llama") or []
         self._st_foreign.setText(
             "yok" if not foreign else f"{len(foreign)} süreç ⚠")
+        self._refresh_pending_badge()
         self._refresh_telemetry()
+
+    def _refresh_pending_badge(self) -> None:
+        """Tepsi menüsü + tooltip'e bekleyen onay sayısını yansıtır."""
+        try:
+            with urllib.request.urlopen(
+                    f"{URL}/api/pending", timeout=2) as r:
+                n = int(json.loads(r.read()).get("count", 0))
+        except Exception:
+            return
+        if getattr(self, "_a_pending", None) is not None:
+            self._a_pending.setText(
+                f"Onay Bekleyenler ({n})" if n else "Onay Bekleyenler")
+        if getattr(self, "_tray", None) is not None:
+            self._tray.setToolTip(
+                f"JarvisCore — {n} onay bekliyor" if n else "JarvisCore")
+            # Rozet: onay varken tepsi ikonunda kırmızı sayaç
+            self._tray.setIcon(
+                self._badge_icon(n) if n else self._base_icon)
+
+    def _badge_icon(self, n: int) -> QIcon:
+        """Ana ikonun sağı üstünde kırmızı onay sayacı."""
+        from PySide6.QtCore import QRect
+        base = getattr(self, "_base_icon", None) or self.windowIcon()
+        pm = base.pixmap(64, 64)
+        if pm.isNull():
+            pm = QPixmap(64, 64)
+            pm.fill(Qt.transparent)
+        pm = pm.scaled(64, 64, Qt.KeepAspectRatio,
+                       Qt.SmoothTransformation)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(QColor("#e06c75"))
+        p.setPen(QPen(Qt.NoPen))
+        p.drawEllipse(38, 0, 24, 24)
+        p.setPen(QColor("white"))
+        f = p.font()
+        f.setBold(True)
+        f.setPixelSize(13)
+        p.setFont(f)
+        p.drawText(QRect(38, 0, 24, 24), Qt.AlignCenter,
+                   str(min(n, 99)))
+        p.end()
+        return QIcon(pm)
 
     def _refresh_telemetry(self) -> None:
         try:
