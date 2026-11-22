@@ -157,7 +157,7 @@ class MainWindow(QMainWindow):
         m_file = mb.addMenu("&Dosya")
         a_quit = QAction("Çı&kış", self)
         a_quit.setShortcut(QKeySequence("Ctrl+Q"))
-        a_quit.triggered.connect(self.close)
+        a_quit.triggered.connect(self._real_quit)
         m_file.addAction(a_quit)
 
         m_view = mb.addMenu("&Görünüm")
@@ -348,9 +348,15 @@ class MainWindow(QMainWindow):
             self.resize(1360, 860)
 
     def closeEvent(self, ev) -> None:
-        # Kapat = tamamen çık (tepsi yalnızca çalışırken hızlı erişim;
-        # kullanıcı beklentisi: program kapanınca her şey kapansın)
+        # X butonu = tepsiye küçült — arka plan işleri (hatırlatmalar,
+        # görev kuyruğu, medya) çalışmaya devam eder. Gerçek çıkış
+        # yalnızca tepsi menüsündeki "Çıkış" / Ctrl+Q / Dosya>Çıkış.
         self._settings().setValue("geometry", self.saveGeometry())
+        if (getattr(self, "_tray", None) is not None
+                and not getattr(self, "_quitting", False)):
+            self.hide()
+            ev.ignore()
+            return
         super().closeEvent(ev)
 
     def _build_status_dock(self) -> None:

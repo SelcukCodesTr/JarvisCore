@@ -118,3 +118,51 @@ def test_mainwindow_smoke_subprocess():
     # Marker, tüm assert'lerden SONRA basılır — teardown'daki Qt
     # access-violation'ı (0xC0000005) smoke sonucunu geçersiz kılmaz.
     assert "MAINWINDOW_SMOKE_OK" in r.stdout, r.stderr[-2000:]
+
+
+_TRAY_SMOKE = textwrap.dedent("""
+    import os, sys
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    sys.path.insert(0, {src!r})
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import QSettings, QEvent
+    import tempfile
+    app = QApplication([])
+    from jarviscore.qtapp.main_window import MainWindow
+    ini = os.path.join(tempfile.mkdtemp(), "qt.ini")
+    MainWindow._settings = lambda self: QSettings(
+        ini, QSettings.Format.IniFormat)
+    w = MainWindow()
+    # offscreen'de tepsi yok — varmis gibi isaretle (closeEvent yalnizca
+    # varligini kontrol eder)
+    w._tray = object()
+    w.show()
+    assert w.isVisible()
+    # X butonu → tepsiye gizlenme, surec/cikis yok
+    w.close()
+    assert not w.isVisible(), "pencere gizlenmedi"
+    assert not getattr(w, "_quitting", False), "kapanis isareti dustu"
+    # tekrar goster + tekrar kapat — durum bozulmamali
+    w._tray_show()
+    assert w.isVisible()
+    w.close()
+    assert not w.isVisible()
+    # tepsi "Cikis" yolu → gercek cikis isareti
+    w._real_quit()
+    assert w._quitting is True
+    print("TRAY_SMOKE_OK")
+    sys.stdout.flush()
+    os._exit(0)
+""")
+
+
+def test_mainwindow_tray_close_subprocess():
+    """X=tepsiye gizlen, tepsi menusu=cikis davranisini dogrular."""
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONPATH"] = os.path.join(ROOT, "src")
+    code = _TRAY_SMOKE.format(src=os.path.join(ROOT, "src"))
+    r = subprocess.run([sys.executable, "-c", code],
+                       capture_output=True, text=True,
+                       timeout=120, env=env, cwd=ROOT)
+    assert "TRAY_SMOKE_OK" in r.stdout, r.stderr[-2000:]
