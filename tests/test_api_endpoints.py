@@ -745,3 +745,23 @@ class TestMediaUploadAPI:
             assert r.status_code == 200
             first = next(r.iter_text())
             assert first.strip()
+
+class TestWatchCodeScan:
+    def test_flagged_and_clean(self, client, tmp_path, monkeypatch):
+        import jarviscore.server.app as srv
+        import jarviscore.core.quarantine as qmod
+        monkeypatch.setattr(qmod, "QUAR_DIR", tmp_path / "q")
+        monkeypatch.setattr(qmod, "META_FILE",
+                            tmp_path / "q" / "_meta.json")
+        bad = tmp_path / "kotu.py"
+        bad.write_text("import os\nos.system('x')\n",
+                       encoding="utf-8")
+        good = tmp_path / "temiz.py"
+        good.write_text("print('merhaba')\n", encoding="utf-8")
+        ev = {"watch_id": "w1", "path": str(tmp_path),
+              "files": [{"path": str(bad)}, {"path": str(good)}]}
+        srv._scan_watch_code_files(ev)   # hata firlatmamali
+        # bulgulu dosya icin bildirim dustu mu — journal'a bak
+        entries = srv.journal.tail(20)
+        assert any("Watch taram" in e.get("summary", "")
+                   for e in entries)

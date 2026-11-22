@@ -1828,6 +1828,33 @@ def _weather_now() -> str:
     return out
 
 
+def _scan_watch_code_files(ev: dict) -> None:
+    """Watchfolder'da yeni görülen kod dosyalarını karantina taramasından
+    geçirir — bulgu varsa bildirim + journal (dosya OTOMATİK karantinaya
+    ALINMAZ, sadece uyarılır; sessizce dosya taşımak veri kaybı riski)."""
+    from jarviscore.core import quarantine as _quar_mod
+    flagged = []
+    for f in (ev.get("files") or [])[:10]:
+        p = Path(f.get("path", ""))
+        try:
+            findings = _quar_mod._scan(p)
+        except Exception:
+            continue
+        if findings:
+            flagged.append((p.name, len(findings)))
+    if not flagged:
+        return
+    names = ", ".join(f"{n} ({c} bulgu)" for n, c in flagged[:5])
+    reminders.notify(
+        "🛡 Watch: şüpheli kod deseni",
+        f"{ev.get('path')}: {names} — karantinayı gözden geçirin.",
+        kind="security")
+    journal.append("security",
+                   f"Watch taraması bulgu: {names} @ {ev.get('path')}",
+                   data={"watch_id": ev.get("watch_id"),
+                         "flagged": flagged})
+
+
 def _fire_reminder(rem: dict) -> None:
     """Vadesi gelen hatırlatıcıyı ateşler: bildirim + toast + journal."""
     sched = rem.get("schedule") or {}
@@ -1915,6 +1942,7 @@ def _reminder_loop() -> None:
                                f"{ev['path']}",
                                data={"watch_id": ev["watch_id"],
                                      "count": ev["count"]})
+                _scan_watch_code_files(ev)
         except Exception:
             pass
         try:
