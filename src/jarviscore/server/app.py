@@ -2643,6 +2643,9 @@ def _tool_reply(msg: str, project_id: str | None = None):
                 "backend": "medya",
                 "artifacts": [{"type": "video_job",
                                "job_id": res.get("job_id")}]}
+    if cmd in ("/arastir", "/arastirma", "/research",
+               "/araştır", "/araştırma"):
+        return None  # araştırma modu normal akışta yakalanır (Faz 18)
     if cmd.startswith("/"):
         return {"reply": f"Bilinmeyen komut: {cmd}. `/yardim` yazın.", "backend": "arac"}
     return None
