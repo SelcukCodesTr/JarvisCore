@@ -12,6 +12,15 @@ async function api(path, opts) {
   return r.json();
 }
 
+// API hata ayıklayıcı: FastAPI {detail} veya {ok:false,error} dönerse
+// mesajı verir, yoksa null. api() HTTP hatasında throw etmez — mutlaka kontrol et.
+function apiErr(r) {
+  if (!r || typeof r !== "object") return null;
+  if (r.ok === false) return r.error || r.reason || "bilinmeyen hata";
+  if (r.detail) return typeof r.detail === "string" ? r.detail : JSON.stringify(r.detail);
+  return null;
+}
+
 // uygulama içi onay kartı — window.confirm yerine (async)
 let _confirmResolve = null;
 function uiConfirm(msg, opts) {

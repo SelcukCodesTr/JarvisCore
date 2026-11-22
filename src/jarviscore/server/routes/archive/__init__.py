@@ -45,20 +45,28 @@ def archive_semantic(q: str, limit: int = 10,
 def capabilities():
     """Tek listede yetenek envanteri: araçlar, medya, modeller, kuyruk,
     karantina — JARVIS Capabilities sayfasının JarvisCore uyarlaması."""
+    from jarviscore.core import skillpacks as _sp
+    from jarviscore.core import skills as _sk
+    from jarviscore.core import tooldiscovery as _td
+    from jarviscore.core.mcp import mcp as _mcp
+
     tasks = _srv.task_queue.list()
     quar = quarantine.list()
     ct = _srv.customtools.list_tools()
     active = _srv._active_model(prefer_chat=True)
+
+    skills = _sk.list_skills()
+    sk_by = {}
+    for s in skills:
+        sk_by[s.get("status", "?")] = sk_by.get(s.get("status", "?"), 0) + 1
+    mcp_servers = _mcp.status()
+    mcp_tools = _mcp.all_tools()
     return {
         "tools": sorted(_srv._TOOL_MAP.keys()),
         "custom_tools": [{"id": t["id"], "name": t["name"],
                           "enabled": t.get("enabled", True)}
                          for t in ct],
-        "slash_commands": ["/yardim", "/konus", "/dinle", "/video",
-                           "/checkpoint", "/onay", "/onay-tum", "/reddet",
-                           "/oku", "/yaz", "/ls", "/calistir", "/site",
-                           "/ara", "/modeller", "/model", "/test",
-                           "/pano", "/ekip", "/tartisma", "/araştır"],
+        "slash_commands": list(getattr(_srv, "SLASH_COMMANDS", [])),
         "media": _srv.media.status(),
         "models": {"total": len(_srv.models.all()),
                    "enabled": len(_srv.models.all(enabled_only=True)),
@@ -72,6 +80,13 @@ def capabilities():
         "quarantine": {"total": len(quar),
                        "pending": sum(1 for r in quar
                                       if r.get("verdict") == "pending")},
+        "mcp": {"servers": len(mcp_servers),
+                "enabled": sum(1 for s in mcp_servers if s.get("enabled")),
+                "connected": sum(1 for s in mcp_servers if s.get("connected")),
+                "tools": len(mcp_tools)},
+        "skills": {"total": len(skills), **sk_by},
+        "packs": {"total": len(_sp.list_packs())},
+        "candidates": {"pending": len(_td.list_candidates("pending"))},
         "policy": {"mode": _srv.engine.mode.value,
                    "finance_block": "aktif — istisnasız"},
     }

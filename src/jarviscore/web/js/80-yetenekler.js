@@ -22,6 +22,13 @@ async function renderYetenekler() {
           ${c.tasks.interrupted ? "· ⚠ " + c.tasks.interrupted + " kesik" : ""}</b></div>
         <div class="kv"><span>Karantina</span><b>${c.quarantine.pending} onay bekliyor / ${c.quarantine.total} toplam
           <button id="q-manage" style="font-size:10.5px;margin-left:6px">Yönet</button></b></div>
+        <div class="kv"><span>MCP</span><b>${c.mcp?.servers ?? 0} sunucu · ${c.mcp?.tools ?? 0} araç
+          ${c.mcp?.connected ? `· 🟢${c.mcp.connected} bağlı` : ""}</b></div>
+        <div class="kv"><span>Skill'ler</span><b>${c.skills?.total ?? 0} kayıt
+          ${c.skills?.candidate ? `· 🟡${c.skills.candidate} aday` : ""}
+          ${c.skills?.approved ? `· ✅${c.skills.approved} aktif` : ""}</b></div>
+        <div class="kv"><span>Paketler / Adaylar</span><b>${c.packs?.total ?? 0} paket ·
+          ${c.candidates?.pending ?? 0} araç adayı bekliyor</b></div>
       </div>
       <div class="panel-section"><h3>Araçlar</h3>
         <div style="display:flex;justify-content:space-between;align-items:center">
@@ -116,9 +123,12 @@ async function renderYetenekler() {
     const name = $("#ct-name").value.trim();
     const command = $("#ct-cmd").value.trim();
     if (!name || !command) return;
-    await api("/api/custom-tools", {method: "POST",
+    const r = await api("/api/custom-tools", {method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({name, command})});
+    const err = apiErr(r);
+    if (err) toast("Araç eklenemedi: " + err);
+    else toast("Özel araç eklendi");
     renderYetenekler();
   };
   // MCP sunucuları
@@ -143,14 +153,18 @@ async function renderYetenekler() {
         </div>`).join("") ||
         '<small style="color:var(--text-dim)">Kayıtlı MCP sunucusu yok</small>';
       el.querySelectorAll(".mcp-tgl").forEach(b => b.onclick = async () => {
-        await api(`/api/mcp/servers/${b.dataset.id}/enable`, {method: "POST",
+        const r = await api(`/api/mcp/servers/${b.dataset.id}/enable`, {method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({enabled: b.dataset.en === "1"})});
+        const err = apiErr(r);
+        if (err) toast("MCP güncellenemedi: " + err);
         mcpRender();
       });
       el.querySelectorAll(".mcp-del").forEach(b => b.onclick = async () => {
         if (!await uiConfirm("MCP sunucusu silinsin mi?", {danger:true})) return;
-        await api(`/api/mcp/servers/${b.dataset.id}`, {method: "DELETE"});
+        const r = await api(`/api/mcp/servers/${b.dataset.id}`, {method: "DELETE"});
+        const err = apiErr(r);
+        if (err) toast("MCP silinemedi: " + err);
         mcpRender();
       });
       const toolNames = (d.tools || []).map(t => t.name).join(", ");
@@ -158,7 +172,7 @@ async function renderYetenekler() {
         <summary style="cursor:pointer;font-size:11px;color:var(--text-dim)">Keşfedilen araçlar (${d.tools.length})</summary>
         <code style="display:block;margin-top:4px;font-size:11px;color:var(--text-dim);
           white-space:normal;word-break:break-all">${escapeHtml(toolNames)}</code></details>`;
-    } catch (e) {}
+    } catch (e) { $("#mcp-list") && ($("#mcp-list").innerHTML = "MCP listesi alınamadı: " + e); }
   };
   mcpRender();
   const mcpAdd = $("#mcp-add");
@@ -168,10 +182,13 @@ async function renderYetenekler() {
     const args = $("#mcp-args").value.trim().split(/\s+/).filter(Boolean);
     if (!name || !command) return;
     try {
-      await api("/api/mcp/servers", {method: "POST",
+      const r = await api("/api/mcp/servers", {method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({name, command, args})});
+      const err = apiErr(r);
+      if (err) { toast("MCP eklenemedi: " + err); return; }
       await api("/api/mcp/refresh", {method: "POST"});
+      toast("MCP sunucusu eklendi");
       renderYetenekler();
     } catch (e) { toast("MCP eklenemedi: " + e); }
   };
@@ -199,22 +216,29 @@ async function renderYetenekler() {
         </div>`).join("") ||
         '<small style="color:var(--text-dim)">Henüz skill adayı yok</small>';
       el.querySelectorAll(".sk-ok").forEach(b => b.onclick = async () => {
-        await api(`/api/skills/${b.dataset.id}/status`, {method: "POST",
+        const r = await api(`/api/skills/${b.dataset.id}/status`, {method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({status: "approved"})});
+        const err = apiErr(r);
+        if (err) toast("Onaylanamadı: " + err);
         skillsRender();
       });
       el.querySelectorAll(".sk-no").forEach(b => b.onclick = async () => {
-        await api(`/api/skills/${b.dataset.id}/status`, {method: "POST",
+        const r = await api(`/api/skills/${b.dataset.id}/status`, {method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({status: "rejected"})});
+        const err = apiErr(r);
+        if (err) toast("Reddedilemedi: " + err);
         skillsRender();
       });
       el.querySelectorAll(".sk-run").forEach(b => b.onclick = async () => {
         try {
           const inv = await api(`/api/skills/${b.dataset.id}/invoke`, {method: "POST"});
+          const err = apiErr(inv);
+          if (err) { toast("Skill çalıştırılamadı: " + err); return; }
           if (inv.message) {
-            $("#chat-input").value = inv.message;
+            $("#input").value = inv.message;
+            $("#input").focus();
             toast("Skill ipucu yüklendi — gönderince aynı zincir tekrarlanır");
           }
         } catch (e) { toast("Skill çalıştırılamadı: " + e); }
@@ -223,11 +247,13 @@ async function renderYetenekler() {
         try {
           const r = await api(`/api/skills/${b.dataset.id}/export`,
                               {method: "POST"});
+          const err = apiErr(r);
+          if (err) { toast("Paketlenemedi: " + err); return; }
           toast(`Paket kuruldu: ${r.name} — Yetenekler → Skill Paketleri'nde görünür`);
           packsRender();
         } catch (e) { toast("Paketlenemedi: " + e); }
       });
-    } catch (e) {}
+    } catch (e) { $("#skills-list") && ($("#skills-list").innerHTML = "Skill listesi alınamadı: " + e); }
   };
   skillsRender();
   // Skill paketleri (SKILL.md)
@@ -250,11 +276,13 @@ async function renderYetenekler() {
         '<small style="color:var(--text-dim)">Paket yok</small>';
       el.querySelectorAll(".pk-del").forEach(b => b.onclick = async () => {
         if (!await uiConfirm(`"${b.dataset.n}" paketi silinsin mi?`, {danger:true})) return;
-        await api(`/api/skillpacks/${encodeURIComponent(b.dataset.n)}`,
+        const r = await api(`/api/skillpacks/${encodeURIComponent(b.dataset.n)}`,
                   {method: "DELETE"});
+        const err = apiErr(r);
+        if (err) toast("Paket silinemedi: " + err);
         packsRender();
       });
-    } catch (e) {}
+    } catch (e) { $("#packs-list") && ($("#packs-list").innerHTML = "Paket listesi alınamadı: " + e); }
   };
   packsRender();
   const packAdd = $("#pack-add");
@@ -289,7 +317,7 @@ async function renderYetenekler() {
           </ul>
         </div>`).join("") ||
         '<small style="color:var(--text-dim)">Henüz öneri yok</small>';
-    } catch (e) {}
+    } catch (e) { const el = $("#selfimp-list"); if (el) el.innerHTML = "Öneriler alınamadı: " + e; }
   })();
   // Araç keşfi
   const tdGo = $("#td-go");
@@ -329,7 +357,9 @@ function ctCard(t) {
 async function renderCandidates() {
   const el = $("#td-list");
   if (!el) return;
-  const d = await api("/api/tools/candidates?status=pending");
+  let d;
+  try { d = await api("/api/tools/candidates?status=pending"); }
+  catch (e) { el.innerHTML = "Adaylar alınamadı: " + e; return; }
   const items = (d.items || []).sort((a, b) => (b.score || 0) - (a.score || 0));
   // benzer adaylar: aynı arama sorgusundan gelenleri grupla
   const groups = new Map();
@@ -388,6 +418,26 @@ async function openCapModal() {
         tag: "aday·" + (t.source || "?") + (t.score ? " ·★" + t.score : "")});
     for (const cm of (c.slash_commands || []))
       capItems.push({icon: "⌨", title: cm, desc: "Slash komutu", tag: "komut"});
+    // MCP sunucuları
+    try {
+      const md = await api("/api/mcp");
+      for (const s of (md.servers || []))
+        capItems.push({icon: "🔌", title: s.name || s.id,
+          desc: `${s.command || ""} ${(s.args || []).join(" ")}`.trim() +
+                ` · ${s.tools ?? "?"} araç${s.connected ? " · bağlı" : ""}`,
+          tag: s.enabled ? "mcp" : "mcp·kapalı"});
+    } catch (e) {}
+    // Skill adayları + paketler
+    try {
+      const sd = await api("/api/skills");
+      for (const s of (sd.skills || []))
+        capItems.push({icon: "⭐", title: (s.tools || []).join(" → ") || s.id,
+          desc: `${s.status} · ${s.hits ?? 0} tekrar`, tag: "skill"});
+      const pd = await api("/api/skillpacks");
+      for (const pk of (pd.packs || []))
+        capItems.push({icon: "📦", title: pk.name,
+          desc: pk.description || "", tag: "paket"});
+    } catch (e) {}
     const m = c.media || {};
     for (const [k, lbl] of [["stt", "Ses tanıma (Whisper)"],
                             ["tts", "Ses sentezi (Piper)"],
@@ -428,19 +478,26 @@ async function candReadme(id) {
   } catch (e) { pre.textContent = "Hata: " + e; }
 }
 async function candDecide(id, approve) {
-  await api(`/api/tools/candidates/${id}/decision`, {method: "POST",
+  const r = await api(`/api/tools/candidates/${id}/decision`, {method: "POST",
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify({approve})});
+  const err = apiErr(r);
+  if (err) toast("Karar kaydedilemedi: " + err);
+  else if (approve && r.installing) toast("Kurulum arka planda başladı — bitince bildirim gelir");
   renderCandidates();
 }
 async function ctToggle(id, enabled) {
-  await api(`/api/custom-tools/${id}/toggle`, {method: "POST",
+  const r = await api(`/api/custom-tools/${id}/toggle`, {method: "POST",
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify({enabled})});
+  const err = apiErr(r);
+  if (err) toast("Araç güncellenemedi: " + err);
   renderYetenekler();
 }
 async function ctDel(id) {
-  await api(`/api/custom-tools/${id}`, {method: "DELETE"});
+  const r = await api(`/api/custom-tools/${id}`, {method: "DELETE"});
+  const err = apiErr(r);
+  if (err) toast("Araç silinemedi: " + err);
   renderYetenekler();
 }
 async function ctTest(id) {
@@ -469,9 +526,11 @@ async function ctTest(id) {
 }
 
 async function karar(qid, approve) {
-  await api(`/api/quarantine/${qid}/decision`, {method: "POST",
+  const r = await api(`/api/quarantine/${qid}/decision`, {method: "POST",
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify({approve})});
+  const err = apiErr(r);
+  if (err) toast("Karar kaydedilemedi: " + err);
   renderKarantina();
 }
 
@@ -488,15 +547,19 @@ function capSkillMenu(s) {
   ];
   if (s.status === "candidate") {
     items.push({icon: "✅", label: "Onayla / Kur", fn: async () => {
-      await api(`/api/skills/${s.id}/status`, {method: "POST",
+      const r = await api(`/api/skills/${s.id}/status`, {method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({status: "approved"})});
+      const err = apiErr(r);
+      if (err) toast("Onaylanamadı: " + err);
       renderYetenekler();
     }});
     items.push({icon: "🚫", label: "Reddet", fn: async () => {
-      await api(`/api/skills/${s.id}/status`, {method: "POST",
+      const r = await api(`/api/skills/${s.id}/status`, {method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({status: "rejected"})});
+      const err = apiErr(r);
+      if (err) toast("Reddedilemedi: " + err);
       renderYetenekler();
     }});
   }
@@ -505,7 +568,8 @@ function capSkillMenu(s) {
       try {
         const inv = await api(`/api/skills/${s.id}/invoke`, {method: "POST"});
         if (inv.message) {
-          $("#chat-input").value = inv.message;
+          $("#input").value = inv.message;
+          $("#input").focus();
           toast("Skill ipucu yüklendi — gönderince aynı zincir tekrarlanır");
         }
       } catch (e) { toast("Skill çalıştırılamadı: " + e); }
@@ -513,6 +577,8 @@ function capSkillMenu(s) {
     items.push({icon: "📦", label: "Pakete dönüştür", fn: async () => {
       try {
         const r = await api(`/api/skills/${s.id}/export`, {method: "POST"});
+        const err = apiErr(r);
+        if (err) { toast("Paketlenemedi: " + err); return; }
         toast(`Paket kuruldu: ${r.name}`);
         renderYetenekler();
       } catch (e) { toast("Paketlenemedi: " + e); }

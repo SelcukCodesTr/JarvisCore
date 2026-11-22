@@ -130,7 +130,9 @@ document.addEventListener("contextmenu", e => {
       {sep: true},
       {icon: "🗑", label: "Sil", danger: true, fn: async () => {
         if (await uiConfirm(`"${p.name}" paketi silinsin mi?`, {danger:true})) {
-          await api(`/api/skillpacks/${encodeURIComponent(p.name)}`, {method: "DELETE"});
+          const r = await api(`/api/skillpacks/${encodeURIComponent(p.name)}`, {method: "DELETE"});
+          const err = apiErr(r);
+          if (err) toast("Paket silinemedi: " + err);
           renderYetenekler();
         }
       }},
@@ -178,9 +180,11 @@ document.addEventListener("contextmenu", e => {
          <div class="kv"><span>Araç sayısı</span><b>${s.tools ?? "?"}</b></div>
          <div class="kv"><span>Komut</span><b><code>${escapeHtml(s.command || "")} ${(s.args || []).map(escapeHtml).join(" ")}</code></b></div>`)},
       {icon: s.enabled ? "⏸" : "▶", label: s.enabled ? "Kapat" : "Aç", fn: async () => {
-        await api(`/api/mcp/servers/${s.id}/enable`, {method: "POST",
+        const r = await api(`/api/mcp/servers/${s.id}/enable`, {method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({enabled: !s.enabled})});
+        const err = apiErr(r);
+        if (err) toast("MCP güncellenemedi: " + err);
         renderYetenekler();
       }},
       {icon: "🔧", label: "Onar / Yeniden keşfet", fn: async () => {
@@ -192,7 +196,9 @@ document.addEventListener("contextmenu", e => {
       {sep: true},
       {icon: "🗑", label: "Sil", danger: true, fn: async () => {
         if (await uiConfirm(`"${s.name || s.id}" MCP sunucusu silinsin mi?`, {danger:true})) {
-          await api(`/api/mcp/servers/${s.id}`, {method: "DELETE"});
+          const r = await api(`/api/mcp/servers/${s.id}`, {method: "DELETE"});
+          const err = apiErr(r);
+          if (err) toast("MCP silinemedi: " + err);
           renderYetenekler();
         }
       }},

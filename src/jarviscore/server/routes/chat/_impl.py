@@ -45,6 +45,19 @@ Yetki: her komut önce politika motorundan geçer. Riskli eylemler
 finansal hedefler her zaman engellenir. Mod: Yasak / Kısıtlı / Serbest."""
 
 
+# Kanonik slash-komut listesi — /api/capabilities ve UI buradan beslenir.
+# _tool_reply'deki handler'larla senkron tut.
+SLASH_COMMANDS = [
+    "/yardim", "/onay", "/onay-tum", "/reddet",
+    "/model", "/modeller", "/derin",
+    "/ozet", "/rapor", "/plan",
+    "/hatirlat", "/ruh", "/checkpoint", "/test",
+    "/oku", "/yaz", "/ls", "/calistir", "/ara",
+    "/konus", "/dinle", "/video",
+    "/site", "/pano", "/arastir",
+]
+
+
 def _split_first_arg(s: str) -> tuple[str, str]:
     """İlk argümanı ayıklar; çift tırnak içindeki boşlukları korur.
 
