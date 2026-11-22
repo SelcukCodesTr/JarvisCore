@@ -416,7 +416,7 @@ class ReminderStore:
             except ValueError:
                 return None
 
-        if typ == "daily":
+        if typ in ("daily", "briefing"):
             cand = datetime.combine(today, tm)
             if cand <= now:
                 cand += timedelta(days=1)

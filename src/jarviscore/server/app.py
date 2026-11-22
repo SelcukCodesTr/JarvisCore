@@ -1128,11 +1128,14 @@ class ReminderIn(BaseModel):
     action: str | None = None      # "video" → medya üretimi tetikler
     prompt: str | None = None      # video promptu (varsayılan: text)
     weather: bool = False          # günlük hava durumu raporu ekler
+    briefing: bool = False         # günlük brifing içeriği üretir
     enabled: bool = True
 
 
-@app.post("/api/reminders")
-def add_reminder(body: ReminderIn):
+def _rem_sched(body: "ReminderIn", cur_sched: dict | None = None) -> dict:
+    """ReminderIn → schedule dict. 'briefing' tipi günlük+briefing
+    bayrağına normalize edilir; PUT'ta formun yönetmediği anahtarlar
+    (mevcut programdan) korunur."""
     sched = {"type": body.type, "time": body.time}
     if body.days:
         sched["days"] = body.days
@@ -1152,6 +1155,20 @@ def add_reminder(body: ReminderIn):
     if body.weather or body.type == "weather":
         sched["type"] = "daily"
         sched["weather"] = True
+    if cur_sched:
+        for k, v in cur_sched.items():
+            if k not in _REM_SCHED_KEYS:
+                sched[k] = v
+    # brifing isteği merge'den sonra — açık talep her zaman kazanır
+    if body.briefing or body.type in ("briefing", "ozet", "brief"):
+        sched["type"] = "daily"
+        sched["briefing"] = True
+    return sched
+
+
+@app.post("/api/reminders")
+def add_reminder(body: ReminderIn):
+    sched = _rem_sched(body)
     try:
         r = reminders.add(body.text, sched, enabled=body.enabled)
     except ValueError as e:
@@ -1167,31 +1184,8 @@ _REM_SCHED_KEYS = {"type", "time", "days", "month", "day", "date",
 
 @app.put("/api/reminders/{rid}")
 def update_reminder(rid: str, body: ReminderIn):
-    sched = {"type": body.type, "time": body.time}
-    if body.days:
-        sched["days"] = body.days
-    if body.month and body.day:
-        sched["month"], sched["day"] = body.month, body.day
-    if body.date:
-        sched["date"] = body.date
-    if body.special:
-        key = _norm_special(body.special)
-        if not key:
-            raise HTTPException(400, f"Bilinmeyen özel gün: {body.special}")
-        sched["special"] = key
-    if body.action:
-        sched["action"] = body.action
-    if body.prompt:
-        sched["prompt"] = body.prompt
-    if body.weather or body.type == "weather":
-        sched["type"] = "daily"
-        sched["weather"] = True
-    # formun yönetmediği anahtarları (briefing vb.) mevcut programdan koru
     cur = next((x for x in reminders.list() if x.get("id") == rid), None)
-    if cur:
-        for k, v in (cur.get("schedule") or {}).items():
-            if k not in _REM_SCHED_KEYS:
-                sched[k] = v
+    sched = _rem_sched(body, cur_sched=(cur or {}).get("schedule"))
     try:
         r = reminders.update(rid, text=body.text, schedule=sched,
                              enabled=body.enabled)
@@ -1919,7 +1913,7 @@ def _fire_reminder(rem: dict) -> None:
         except Exception:
             body = rem["text"]
         title = "🌦 " + (sched.get("label") or rem["text"][:60])
-    elif sched.get("briefing"):
+    elif sched.get("briefing") or sched.get("type") == "briefing":
         try:
             body = _brief_reply().get("reply", rem["text"])[:800]
             title = "☀️ Günlük Brifing"
@@ -2209,12 +2203,21 @@ def self_improve_history(limit: int = 5):
     return {"items": out}
 
 
+_BRIEF_CACHE: dict = {"ts": 0.0, "reply": ""}
+_BRIEF_TTL = 600  # sn — brifing hesabı journal taraması yapar, sık poll'e karşı
+
+
 @app.get("/api/brief")
 def brief():
     """Günlük brifing — açılışta proaktif banner için."""
     try:
-        return {"reply": _brief_reply().get("reply", ""),
-                "date": time.strftime("%Y-%m-%d")}
+        if time.time() - _BRIEF_CACHE["ts"] < _BRIEF_TTL \
+                and _BRIEF_CACHE["reply"]:
+            return {"reply": _BRIEF_CACHE["reply"],
+                    "date": time.strftime("%Y-%m-%d"), "cached": True}
+        reply = _brief_reply().get("reply", "")
+        _BRIEF_CACHE["ts"], _BRIEF_CACHE["reply"] = time.time(), reply
+        return {"reply": reply, "date": time.strftime("%Y-%m-%d")}
     except Exception as e:
         return {"reply": "", "date": time.strftime("%Y-%m-%d"),
                 "error": str(e)}
