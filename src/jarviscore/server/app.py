@@ -322,6 +322,182 @@ class VideoIn(BaseModel):
     guidance: float | None = None
 
 
+
+# ---------- onay bekleyen arac cagrilari (paylasilan) ----------
+
+_pending_tools: list[dict] = []   # onay bekleyen araç çağrıları (kuyruk)
+_PENDING_FILE = DATA / "pending_approvals.json"
+_PENDING_TTL_S = 30 * 60          # 30 dk sonra bekleyen onaylar düşer
+
+
+def _pending_load() -> None:
+    """Restart'ta kaybolmasın diye bekleyen onayları diskten yükle."""
+    global _pending_tools
+    try:
+        raw = json.loads(_PENDING_FILE.read_text(encoding="utf-8"))
+        if isinstance(raw, list):
+            _pending_tools = [p for p in raw
+                              if isinstance(p, dict)
+                              and time.time() - float(
+                                  p.get("_ts", 0)) < _PENDING_TTL_S]
+    except (OSError, ValueError):
+        pass
+
+
+_PENDING_LAST_COUNT = 0
+
+
+def _pending_save() -> None:
+    global _PENDING_LAST_COUNT
+    try:
+        _PENDING_FILE.write_text(
+            json.dumps(_pending_tools, ensure_ascii=False, indent=1),
+            encoding="utf-8")
+    except OSError:
+        pass
+    # Yeni onay kuyruğa girdiğinde kullanıcıyı haberdar et — uygulama
+    # kapalı/odakta değilken bile Windows toast + uygulama bildirimi.
+    n = len(_pending_tools)
+    if n > _PENDING_LAST_COUNT and n > 0:
+        try:
+            reminders.notify(
+                "🔐 Onay bekliyor",
+                f"{n} işlem onayınızı bekliyor — sohbette `/onay` "
+                "onaylar, `/reddet` reddeder.", kind="approval")
+            _notify.toast("JarvisCore",
+                          f"{n} onay bekliyor — /onay veya /reddet")
+        except Exception:
+            pass
+    _PENDING_LAST_COUNT = n
+
+
+def _pending_prune() -> int:
+    """Süresi dolmuş onayları düşür; düşen sayısını döndür."""
+    global _pending_tools
+    now = time.time()
+    keep = [p for p in _pending_tools
+            if now - float(p.get("_ts", now)) < _PENDING_TTL_S]
+    n = len(_pending_tools) - len(keep)
+    if n:
+        _pending_tools = keep
+        _pending_save()
+    return n
+
+
+_pending_load()
+
+def _exec_pending_kw(kw: dict) -> str:
+    """Tek bir bekleyen işlemi onaylayıp çalıştırır; özet satırı döner."""
+    if kw.get("kind") == "reminder":
+        try:
+            r = reminders.add(kw["spec"]["text"], kw["spec"]["schedule"])
+            nf = reminders.next_fire(r)
+            when = nf.strftime("%d.%m %H:%M") if nf else "?"
+            return (f"⏰ Hatırlatma kuruldu: \"{r['text'][:80]}\" "
+                    f"— sonraki: {when}")
+        except Exception as e:
+            return f"⚠ Hatırlatma kurulamadı: {e}"
+    body = ToolCallIn(**{**{k: v for k, v in kw.items()
+                            if k not in ("kind", "spec")},
+                         "approved": True})
+    result = _TOOL_MAP[body.tool](tools, body)
+    return _format_tool_result(result)
+
+
+def _approve_pending() -> str:
+    """Kuyruktaki tüm bekleyen işlemleri onaylar; özet metin döner."""
+    global _pending_tools
+    _pending_prune()
+    if not _pending_tools:
+        return "Onay bekleyen bir işlem yok. `/yardim` ile komutlara bakabilirsiniz."
+    pending = list(_pending_tools)
+    _pending_tools = []
+    _pending_save()
+    lines = [_exec_pending_kw(kw) for kw in pending]
+    head = (f"✅ {len(pending)} onaylı işlem:" if len(pending) > 1 else "")
+    return head + "\n".join(lines)
+
+
+def _reject_pending() -> str:
+    global _pending_tools
+    _pending_prune()
+    if not _pending_tools:
+        return "Reddedilecek bekleyen işlem yok."
+    n = len(_pending_tools)
+    _pending_tools = []
+    _pending_save()
+    return (f"{n} bekleyen işlem reddedildi." if n > 1
+            else "İşlem reddedildi.")
+
+
+def _pending_pop(idx: int) -> dict | None:
+    """idx. bekleyen işlemi kuyruktan çıkarır (onay/red için)."""
+    global _pending_tools
+    _pending_prune()
+    if not (0 <= idx < len(_pending_tools)):
+        return None
+    kw = _pending_tools.pop(idx)
+    _pending_save()
+    return kw
+
+
+def _pending_summary() -> list[dict]:
+    """UI onay butonları için bekleyen işlemlerin özeti."""
+    _pending_prune()
+    out = []
+    for i, kw in enumerate(_pending_tools):
+        if kw.get("kind") == "reminder":
+            spec = kw.get("spec") or {}
+            out.append({"kind": "reminder", "idx": i,
+                        "desc": f"⏰ {spec.get('text', '')[:100]}"})
+        else:
+            out.append({"kind": "tool", "idx": i,
+                        "tool": kw.get("tool"),
+                        "desc": (kw.get("path") or kw.get("command")
+                                 or kw.get("url") or "")[:120]})
+    return out
+
+
+def _checkpoint_reply(arg: str, project_id: str | None = None):
+    """`/checkpoint [repo]` — git reposunda otomatik commit noktası.
+
+    Önce salt-okunur git status ile değişiklik var mı bakar; temizse
+    komut çalıştırmaz. Değişiklik varsa `git add -A && git commit`
+    run_command üzerinden → RUN_COMMAND politika kapısından geçer,
+    kısıtlı modda onay ister.
+    """
+    repo = (arg or "").strip() or "."
+    if project_id:
+        p = workspaces.get(project_id)
+        if p and not re.match(r"^([A-Za-z]:[\\/]|\\\\)", repo):
+            repo = str(Path(p["root_path"]) / repo)
+    st = tools.git(repo, "status", extra="--porcelain")
+    if not st.ok:
+        return {"reply": f"Git deposu değil veya erişilemedi: {repo}\n"
+                         f"{(st.data.get('output') or st.data.get('error') or '')[:300]}",
+                "backend": "arac"}
+    if not (st.data.get("output") or "").strip():
+        return {"reply": f"✅ `{repo}` temiz — commit'lenecek değişiklik yok.",
+                "backend": "arac"}
+    ts = time.strftime("%Y-%m-%d %H:%M")
+    from jarviscore.core.tools import _git_exe
+    git = _git_exe() or "git"
+    g = f'"{git}"' if " " in git else git
+    cmd = (f'{g} -C "{repo}" add -A && '
+           f'{g} -C "{repo}" commit -m "JarvisCore checkpoint {ts}"')
+    body = ToolCallIn(tool="run_command", command=cmd)
+    result = _TOOL_MAP["run_command"](tools, body)
+    out = _format_tool_result(result)
+    if result.data.get("pending_approval"):
+        _pending_tools.append({"tool": "run_command", "command": cmd,
+                               "_ts": time.time()})
+        _pending_save()
+        out += (f"\n_(bekleyen onay: {len(_pending_tools)} — "
+                "`/onay` onaylar)_")
+    journal.append("system", f"Git checkpoint: {repo}",
+                   data={"repo": repo, "ok": result.ok})
+    return {"reply": f"💾 Checkpoint → `{repo}`\n{out}",
+            "backend": "arac", "tool": result.to_dict()}
 # ---------- politika ----------
 
 def _journal_decision(action: Action, decision) -> None:
@@ -1741,15 +1917,7 @@ from jarviscore.server.routes import status as _status_routes  # noqa: E402
 app.include_router(_status_routes.router)
 
 # ---------- sohbet routes/chat'de ----------
-from jarviscore.server.routes import chat as _chat_routes  # noqa: E402
-app.include_router(_chat_routes.router)
+from jarviscore.server.routes import chat as _chat_routes  # noqa: E402,F401 — exec app global'lerine yazar
 
 # routes/* _srv uzerinden eristigi chat isimleri — app modulunde __getattr__
 # ile routes/chat'e delege edilir (ornegin _pending_tools rebound guvenli).
-def __getattr__(name):  # noqa: F811 — PEP 562 modul __getattr__
-    try:
-        return getattr(_chat_routes, name)
-    except AttributeError:
-        raise AttributeError(
-            f"module 'jarviscore.server.app' has no attribute {name!r}")
-
