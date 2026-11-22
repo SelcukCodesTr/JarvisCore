@@ -61,10 +61,10 @@ async function loadDurPro() {
             ${it.action ? `<span style="color:var(--accent);font-size:10px"> →</span>` : ""}
           </div>`).join("")
       : '<span style="color:var(--text-dim)">Şu an proaktif not yok.</span>';
-    el.querySelectorAll(".pro-item").forEach(d => d.onclick = () => {
+    el.querySelectorAll(".pro-item").forEach(d => d.onclick = async () => {
       const it = items[+d.dataset.i];
       if (it.action === "pending") {
-        if (confirm("Tüm bekleyen işlemler onaylansın mı?"))
+        if (await uiConfirm("Tüm bekleyen işlemler onaylansın mı?"))
           api("/api/approve", {method: "POST"}).then(loadDurPro);
       } else if (it.action === "resume") {
         openSection("sohbetler");

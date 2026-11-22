@@ -540,6 +540,24 @@
   .pal-item:hover, .pal-item.sel { background: var(--bg-panel); }
   .pal-item small { color: var(--text-dim); margin-left: auto; }
 
+  /* uygulama içi onay kartı (confirm yerine) */
+  #confirm-ov { position: fixed; inset: 0; background: rgba(0,0,0,.5);
+    display: none; align-items: center; justify-content: center;
+    z-index: 210; }
+  #confirm-ov.open { display: flex; }
+  #confirm-box { width: min(440px, 92vw); background: var(--bg-elev);
+    border: 1px solid var(--border); border-radius: 14px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.5); padding: 20px; }
+  #confirm-msg { font-size: 14px; line-height: 1.55; color: var(--text);
+    white-space: pre-wrap; word-break: break-word; margin-bottom: 18px; }
+  #confirm-btns { display: flex; gap: 8px; justify-content: flex-end; }
+  #confirm-btns button { padding: 8px 18px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--bg-panel);
+    color: var(--text); cursor: pointer; font-size: 13px; }
+  #confirm-ok { background: var(--accent); border-color: var(--accent);
+    color: #fff; }
+  #confirm-ok.danger { background: var(--danger); border-color: var(--danger); }
+
   /* mesaj aksiyonları */
   .msg { position: relative; }
   .msg .acts { position: absolute; top: -9px; right: 8px; display: none;
@@ -906,6 +924,14 @@
 <div id="palette-ov"><div id="palette">
   <input id="palette-q" placeholder="Bölüm, sohbet veya komut ara… (Ctrl+K)">
   <div id="palette-list"></div>
+</div></div>
+
+<div id="confirm-ov"><div id="confirm-box">
+  <div id="confirm-msg"></div>
+  <div id="confirm-btns">
+    <button id="confirm-no">Vazgeç</button>
+    <button id="confirm-ok">Onayla</button>
+  </div>
 </div></div>
 
 <div id="cap-modal-ov"><div id="cap-modal">

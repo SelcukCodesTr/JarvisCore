@@ -98,10 +98,10 @@ async function fsShowTab(path) {
   renderFsEditor(path, st);
 }
 
-function fsCloseTab(path) {
+async function fsCloseTab(path) {
   const st = openFiles.get(path);
   if (st && st.dirty &&
-      !confirm("Kaydedilmemiş değişiklikler var — sekme kapatılsın mı?")) return;
+      !await uiConfirm("Kaydedilmemiş değişiklikler var — sekme kapatılsın mı?")) return;
   openFiles.delete(path);
   if (activeFile === path)
     activeFile = openFiles.keys().next().value || null;
@@ -174,7 +174,7 @@ function renderFsEditor(path, st) {
       body: JSON.stringify({path, content}),
     });
     if (wr.data?.pending_approval) {
-      if (confirm("Onay gerekiyor:\n" + (wr.data.reason || "") +
+      if (await uiConfirm("Onay gerekiyor:\n" + (wr.data.reason || "") +
                   "\n\nYine de yazılsın mı?")) {
         wr = await api("/api/fs/write", {
           method: "POST", headers: {"Content-Type": "application/json"},
@@ -190,7 +190,7 @@ function renderFsEditor(path, st) {
     alert(wr.ok ? "Kaydedildi ✓" : "Hata: " + (wr.data?.error || wr.decision?.reason));
   };
   $("#fs-reload").onclick = async () => {
-    if (st.dirty && !confirm("Kaydedilmemiş değişiklikler var — yenilensin mi?"))
+    if (st.dirty && !await uiConfirm("Kaydedilmemiş değişiklikler var — yenilensin mi?"))
       return;
     const r = await api("/api/fs/read?path=" + encodeURIComponent(path));
     if (r.ok && r.data.content !== undefined) {
@@ -232,7 +232,7 @@ function renderDosyalar() {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({path, content: ""})});
     if (wr.data?.pending_approval) {
-      if (confirm("Onay gerekiyor:\n" + (wr.data.reason || "") +
+      if (await uiConfirm("Onay gerekiyor:\n" + (wr.data.reason || "") +
                   "\n\nYine de yazılsın mı?")) {
         wr = await api("/api/fs/write", {
           method: "POST", headers: {"Content-Type": "application/json"},
@@ -254,7 +254,7 @@ function renderDosyalar() {
     let r = await call(false);
     const d = r.data || r;
     if (d?.pending_approval) {
-      if (confirm("Onay gerekiyor:\n" + (d.reason || "") +
+      if (await uiConfirm("Onay gerekiyor:\n" + (d.reason || "") +
                   "\n\nYine de yapılsın mı?")) r = await call(true);
     }
     const rd = r.data || r;
@@ -335,7 +335,7 @@ async function renderKarantina() {
       .map(r => r.id);
     if (!window._quarKeyBound) {
       window._quarKeyBound = true;
-      document.addEventListener("keydown", e => {
+      document.addEventListener("keydown", async e => {
         if (activeSec !== "karantina") return;
         if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) return;
         const id = (window._quarPending || [])[0];
@@ -343,7 +343,7 @@ async function renderKarantina() {
         if (e.key === "a" || e.key === "A") { e.preventDefault(); karar(id, true); }
         else if (e.key === "r" || e.key === "R") {
           e.preventDefault();
-          if (confirm("İlk bekleyen kaydı reddet? (dosya silinir)"))
+          if (await uiConfirm("İlk bekleyen kaydı reddet? (dosya silinir)", {danger:true}))
             karar(id, false);
         }
       });

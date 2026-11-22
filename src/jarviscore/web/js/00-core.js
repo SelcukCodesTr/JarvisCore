@@ -12,6 +12,39 @@ async function api(path, opts) {
   return r.json();
 }
 
+// uygulama içi onay kartı — window.confirm yerine (async)
+let _confirmResolve = null;
+function uiConfirm(msg, opts) {
+  return new Promise(resolve => {
+    const ov = $("#confirm-ov");
+    $("#confirm-msg").textContent = msg;
+    const ok = $("#confirm-ok");
+    ok.textContent = (opts && opts.okText) || "Onayla";
+    ok.classList.toggle("danger", !!(opts && opts.danger));
+    $("#confirm-no").textContent = (opts && opts.noText) || "Vazgeç";
+    _confirmResolve = resolve;
+    ov.classList.add("open");
+    ok.focus();
+  });
+}
+(function _bindConfirm() {
+  const ov = $("#confirm-ov");
+  if (!ov) return;
+  const done = v => {
+    ov.classList.remove("open");
+    const r = _confirmResolve; _confirmResolve = null;
+    if (r) r(v);
+  };
+  $("#confirm-ok").onclick = () => done(true);
+  $("#confirm-no").onclick = () => done(false);
+  ov.addEventListener("click", e => { if (e.target === ov) done(false); });
+  document.addEventListener("keydown", e => {
+    if (!ov.classList.contains("open")) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
+    else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); done(true); }
+  }, true);
+})();
+
 // ---------- panel navigasyonu ----------
 const SECTIONS = {
   chat: () => { closePanel(); $("#input").focus(); },

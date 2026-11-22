@@ -204,7 +204,7 @@ async function renderBildirimler() {
            }},
           {sep: true},
           {icon: "🗑", label: "Sil", danger: true, fn: async () => {
-            if (confirm(`"${r.text}" silinsin mi?`)) {
+            if (await uiConfirm(`"${r.text}" silinsin mi?`, {danger:true})) {
               await api(`/api/reminders/${r.id}`, {method: "DELETE"});
               renderBildirimler();
             }
@@ -369,7 +369,7 @@ async function renderBotlar() {
       renderBotlar();
     });
     p.querySelectorAll(".sn-res").forEach(b => b.onclick = async () => {
-      if (!confirm("Snapshot geri yüklensin mi? Ayarlar, aktif model ve politika modu üzerine yazılır.")) return;
+      if (!await uiConfirm("Snapshot geri yüklensin mi? Ayarlar, aktif model ve politika modu üzerine yazılır.", {danger:true})) return;
       const r = await api(`/api/snapshots/${b.dataset.id}/restore`, {method: "POST"});
       toast(r.ok ? `📸 Geri yüklendi: ${r.restored}` : "Hata");
       renderBotlar();
@@ -380,7 +380,7 @@ async function renderBotlar() {
       renderBotlar();
     });
     p.querySelectorAll(".bk-res").forEach(b => b.onclick = async () => {
-      if (!confirm("Yedek ayrı klasöre açılacak (mevcut veriye dokunulmaz). Devam?")) return;
+      if (!await uiConfirm("Yedek ayrı klasöre açılacak (mevcut veriye dokunulmaz). Devam?")) return;
       const r = await api(`/api/backups/${encodeURIComponent(b.dataset.name)}/restore`, {method: "POST"});
       toast(r.ok ? `💾 ${r.files} dosya → ${r.restored_to}` : "Hata");
     });

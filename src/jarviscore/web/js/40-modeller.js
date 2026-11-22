@@ -106,7 +106,7 @@ async function renderModeller() {
     p.querySelectorAll(".mm-bench").forEach(b => b.onclick = async () => {
       const active = (d.items || []).find(m => m.active);
       if (!active) { toast("Önce bir model aktif olmalı"); return; }
-      if (!confirm(`"${active.name}" ve "${b.dataset.id}" karşılaştırılsın mı?\n(Sırayla belleğe alınır — birkaç dakika sürebilir)`)) return;
+      if (!await uiConfirm(`"${active.name}" ve "${b.dataset.id}" karşılaştırılsın mı?\n(Sırayla belleğe alınır — birkaç dakika sürebilir)`)) return;
       b.disabled = true; b.textContent = "⚖ kıyaslanıyor…";
       try {
         const r = await api("/api/bench", {method: "POST",

@@ -128,7 +128,7 @@ document.addEventListener("contextmenu", e => {
       }},
       {sep: true},
       {icon: "🗑", label: "Sil", danger: true, fn: async () => {
-        if (confirm(`"${p.name}" paketi silinsin mi?`)) {
+        if (await uiConfirm(`"${p.name}" paketi silinsin mi?`, {danger:true})) {
           await api(`/api/skillpacks/${encodeURIComponent(p.name)}`, {method: "DELETE"});
           renderYetenekler();
         }
@@ -159,8 +159,8 @@ document.addEventListener("contextmenu", e => {
       {icon: t.enabled ? "⏸" : "▶", label: t.enabled ? "Kapat" : "Aç",
        fn: () => ctToggle(t.id, !t.enabled)},
       {sep: true},
-      {icon: "🗑", label: "Sil", danger: true, fn: () => {
-        if (confirm(`"${t.name}" aracı silinsin mi?`)) ctDel(t.id);
+      {icon: "🗑", label: "Sil", danger: true, fn: async () => {
+        if (await uiConfirm(`"${t.name}" aracı silinsin mi?`, {danger:true})) ctDel(t.id);
       }},
     ]);
     return;
@@ -190,7 +190,7 @@ document.addEventListener("contextmenu", e => {
       }},
       {sep: true},
       {icon: "🗑", label: "Sil", danger: true, fn: async () => {
-        if (confirm(`"${s.name || s.id}" MCP sunucusu silinsin mi?`)) {
+        if (await uiConfirm(`"${s.name || s.id}" MCP sunucusu silinsin mi?`, {danger:true})) {
           await api(`/api/mcp/servers/${s.id}`, {method: "DELETE"});
           renderYetenekler();
         }

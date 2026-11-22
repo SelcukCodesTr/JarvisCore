@@ -149,7 +149,7 @@ async function renderYetenekler() {
         mcpRender();
       });
       el.querySelectorAll(".mcp-del").forEach(b => b.onclick = async () => {
-        if (!confirm("MCP sunucusu silinsin mi?")) return;
+        if (!await uiConfirm("MCP sunucusu silinsin mi?", {danger:true})) return;
         await api(`/api/mcp/servers/${b.dataset.id}`, {method: "DELETE"});
         mcpRender();
       });
@@ -249,7 +249,7 @@ async function renderYetenekler() {
         </div>`).join("") ||
         '<small style="color:var(--text-dim)">Paket yok</small>';
       el.querySelectorAll(".pk-del").forEach(b => b.onclick = async () => {
-        if (!confirm(`"${b.dataset.n}" paketi silinsin mi?`)) return;
+        if (!await uiConfirm(`"${b.dataset.n}" paketi silinsin mi?`, {danger:true})) return;
         await api(`/api/skillpacks/${encodeURIComponent(b.dataset.n)}`,
                   {method: "DELETE"});
         packsRender();
@@ -452,7 +452,7 @@ async function ctTest(id) {
   let r = await run(false);
   let d = r.data || r;
   if (d?.pending_approval) {
-    if (confirm("Onay gerekiyor:\n" + (d.reason || "") +
+    if (await uiConfirm("Onay gerekiyor:\n" + (d.reason || "") +
                 "\n\nYine de çalıştırılsın mı?")) {
       r = await run(true); d = r.data || r;
     }

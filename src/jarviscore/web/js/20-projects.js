@@ -83,10 +83,10 @@ async function renderProjeler() {
       const cv = await api("/api/conversations");
       nconv = (cv.items || []).filter(c => c.project_id === b.dataset.id).length;
     } catch (err) {}
-    if (!confirm(`"${pr?.name}" projesinin kaydı silinsin mi?\n\n` +
+    if (!await uiConfirm(`"${pr?.name}" projesinin kaydı silinsin mi?\n\n` +
                  `Klasör ve dosyalar SİLİNMEZ — sadece JarvisCore kaydı gider.` +
                  (pr?.tasks?.length ? `\n⚠ ${pr.tasks.length} görev kaybolur.` : "") +
-                 (nconv ? `\n💬 ${nconv} sohbet "Projesiz" olur.` : ""))) return;
+                 (nconv ? `\n💬 ${nconv} sohbet "Projesiz" olur.` : ""), {danger:true})) return;
     await api(`/api/projects/${b.dataset.id}`, {method: "DELETE"});
     if (cockpitPid === b.dataset.id) $("#cockpit").classList.remove("open");
     await loadProjects(); renderProjeler();

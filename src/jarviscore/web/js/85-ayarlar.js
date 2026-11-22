@@ -137,7 +137,7 @@ async function renderAyarlar() {
       const name = $("#prof-sel").value;
       const snap = profStore()[name];
       if (!snap) { toast("Önce bir profil seç"); return; }
-      if (!confirm(`"${name}" profili yüklensin mi? Mevcut ayarlar değişir.`)) return;
+      if (!await uiConfirm(`"${name}" profili yüklensin mi? Mevcut ayarlar değişir.`)) return;
       for (const [g, vals] of Object.entries(snap)) {
         await api(`/api/settings/${g}`, {method: "PUT",
           headers: {"Content-Type": "application/json"},

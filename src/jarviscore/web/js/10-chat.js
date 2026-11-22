@@ -98,7 +98,7 @@ async function renderSohbetler() {
       renderSohbetler();
     };
     $("#sel-del").onclick = async () => {
-      if (!selSet.size || !confirm(`${selSet.size} sohbet silinsin mi?`)) return;
+      if (!selSet.size || !await uiConfirm(`${selSet.size} sohbet silinsin mi?`, {danger:true})) return;
       for (const id of selSet)
         await api(`/api/conversations/${id}`, {method: "DELETE"});
       if (selSet.has(activeConvId)) { activeConvId = null; messages.innerHTML = ""; }
@@ -208,7 +208,7 @@ async function renderSohbetler() {
     del.textContent = "✕"; del.title = "Sil";
     del.style.cssText = "background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:12px";
     del.onclick = async (e) => { e.stopPropagation();
-      if (!confirm(`"${c.title}" silinsin mi? Bu işlem geri alınamaz.`)) return;
+      if (!await uiConfirm(`"${c.title}" silinsin mi? Bu işlem geri alınamaz.`, {danger:true})) return;
       await api(`/api/conversations/${c.id}`, {method: "DELETE"});
       if (activeConvId === c.id) { activeConvId = null; messages.innerHTML = ""; }
       renderSohbetler(); };
