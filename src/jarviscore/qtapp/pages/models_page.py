@@ -75,14 +75,26 @@ class ModelsPage(QWidget):
         if data is None:
             return
         self._pending = None
-        self._models = data if isinstance(data, list) else data.get(
-            "models", data.get("items", []))
+        # /api/models → {"inventory": [...], "active_model", ...}
+        if isinstance(data, dict):
+            self._models = (data.get("inventory")
+                            or data.get("models")
+                            or data.get("items") or [])
+            self._active_id = data.get("active_model")
+        else:
+            self._models = data or []
+            self._active_id = None
         self.listw.clear()
+        act_id = getattr(self, "_active_id", None)
         for m in self._models:
             name = m.get("name") or m.get("id", "?")
             en = "" if m.get("enabled", True) else " (kapalı)"
-            act = " ●" if m.get("active") else ""
-            li = QListWidgetItem(f"{name}{act}{en}")
+            act = (" ●" if act_id and act_id in (m.get("id"), name)
+                   else "")
+            size = m.get("size_bytes")
+            sz = (f" · {size / 1e9:.1f}GB"
+                  if isinstance(size, (int, float)) else "")
+            li = QListWidgetItem(f"{name}{act}{en}{sz}")
             li.setData(Qt.UserRole, m.get("id"))
             self.listw.addItem(li)
         if self.listw.count():

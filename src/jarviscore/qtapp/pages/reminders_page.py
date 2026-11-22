@@ -39,10 +39,13 @@ class RemindersPage(QWidget):
         btns = QHBoxLayout()
         bt = QPushButton("Aç/Kapat")
         bt.clicked.connect(lambda: self._toggle(self.listw.currentItem()))
+        be = QPushButton("Düzenle")
+        be.clicked.connect(self._edit)
         bd = QPushButton("Sil")
         bd.setObjectName("danger")
         bd.clicked.connect(self._delete)
         btns.addWidget(bt)
+        btns.addWidget(be)
         btns.addWidget(bd)
         left.addLayout(btns)
         root.addLayout(left, 2)
@@ -144,6 +147,59 @@ class RemindersPage(QWidget):
             return
         def w():
             return api.post(f"/api/reminders/{rid}/toggle", {})
+        threading.Thread(target=lambda: w(), daemon=True).start()
+        self.refresh()
+
+    def _edit(self):
+        item = self.listw.currentItem()
+        if not item:
+            return
+        rid = item.data(Qt.UserRole)
+        if not rid:
+            return
+        r = next((x for x in self._items if x.get("id") == rid), None)
+        if not r:
+            return
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Hatırlatmayı Düzenle")
+        f = QFormLayout(dlg)
+        txt = QLineEdit(r.get("text", ""))
+        sch = r.get("schedule") or {}
+        t = QTimeEdit()
+        t.setDisplayFormat("HH:mm")
+        parts = str(sch.get("time") or "08:00").split(":")
+        try:
+            t.setTime(QTime(int(parts[0]), int(parts[1])))
+        except (ValueError, IndexError):
+            pass
+        kind = QComboBox()
+        kind.addItems(["daily", "weekly", "once"])
+        kind.setCurrentText(sch.get("type") or "daily")
+        act = QComboBox()
+        act.addItems(["notify", "agent"])
+        act.setCurrentText(sch.get("action") or "notify")
+        f.addRow("Metin", txt)
+        f.addRow("Saat", t)
+        f.addRow("Tür", kind)
+        f.addRow("Aksiyon", act)
+        btns = QDialogButtonBox(QDialogButtonBox.Save
+                                | QDialogButtonBox.Cancel)
+        f.addRow(btns)
+        btns.accepted.connect(dlg.accept)
+        btns.rejected.connect(dlg.reject)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        tm = t.time()
+        payload = {
+            "text": txt.text().strip(),
+            "type": kind.currentText(),
+            "time": f"{tm.hour():02d}:{tm.minute():02d}",
+            "action": act.currentText(),
+            "enabled": r.get("enabled", True),
+        }
+        def w():
+            return api.put(f"/api/reminders/{rid}", payload)
         threading.Thread(target=lambda: w(), daemon=True).start()
         self.refresh()
 

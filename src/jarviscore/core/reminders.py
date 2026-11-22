@@ -333,6 +333,27 @@ class ReminderStore:
             self._save(data)
         return entry
 
+    def update(self, rid: str, *, text: str | None = None,
+               schedule: dict | None = None,
+               enabled: bool | None = None) -> dict | None:
+        """Var olan hatırlatmanın metin/zamanlama/açık durumunu günceller."""
+        with self._lock:
+            data = self._load()
+            for r in data.get("reminders", []):
+                if r.get("id") == rid:
+                    if text is not None:
+                        t = " ".join(str(text).split())[:300]
+                        if not t:
+                            raise ValueError("Hatırlatma metni boş olamaz")
+                        r["text"] = t
+                    if schedule is not None:
+                        r["schedule"] = schedule
+                    if enabled is not None:
+                        r["enabled"] = bool(enabled)
+                    self._save(data)
+                    return r
+        return None
+
     def list(self, *, enabled_only: bool = False) -> list[dict]:
         data = self._load()
         out = data.get("reminders", [])

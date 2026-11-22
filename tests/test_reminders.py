@@ -108,3 +108,14 @@ def test_custom_days_merge_and_lookup():
         assert next_special_date("ozel:olmayan", date(2031, 1, 1)) is None
     finally:
         rem.set_custom_days_source(None)
+
+
+def test_update_reminder(tmp_path):
+    store = ReminderStore(tmp_path / "r.json")
+    r = store.add("eski metin", {"type": "daily", "time": "08:00"})
+    rid = r["id"]
+    out = store.update(rid, text="yeni metin",
+                       schedule={"type": "weekly", "time": "09:30"})
+    assert out["text"] == "yeni metin"
+    assert out["schedule"]["time"] == "09:30"
+    assert store.update("yok", text="x") is None

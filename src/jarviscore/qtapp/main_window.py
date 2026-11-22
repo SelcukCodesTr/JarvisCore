@@ -176,6 +176,10 @@ class MainWindow(QMainWindow):
         # Native sistem paneli — /api istekleri worker thread'de
         _NET.ready.connect(self._on_net)
         self._build_status_dock()
+        m_view.addAction(self._status_dock.toggleViewAction())
+        # dock başlangıç genişliği — daraltılabilir, çok geniş olmasın
+        self.resizeDocks([self._status_dock], [220],
+                         Qt.Horizontal)
         self._status_timer = QTimer(self)
         self._status_timer.timeout.connect(self._refresh_status)
         self._status_timer.start(5000)
@@ -344,15 +348,10 @@ class MainWindow(QMainWindow):
             self.resize(1360, 860)
 
     def closeEvent(self, ev) -> None:
-        # Çarpıya basınca tepsiye küçült (gerçek çıkış tepsi menüsünden)
-        if (getattr(self, "_tray", None) is not None
-                and not getattr(self, "_quitting", False)):
-            self._settings().setValue("geometry", self.saveGeometry())
-            self.hide()
-            ev.ignore()
-        else:
-            self._settings().setValue("geometry", self.saveGeometry())
-            super().closeEvent(ev)
+        # Kapat = tamamen çık (tepsi yalnızca çalışırken hızlı erişim;
+        # kullanıcı beklentisi: program kapanınca her şey kapansın)
+        self._settings().setValue("geometry", self.saveGeometry())
+        super().closeEvent(ev)
 
     def _build_status_dock(self) -> None:
         dock = QDockWidget("Sistem", self)

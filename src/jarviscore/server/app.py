@@ -1161,6 +1161,37 @@ def add_reminder(body: ReminderIn):
     return {"ok": True, "reminder": r}
 
 
+@app.put("/api/reminders/{rid}")
+def update_reminder(rid: str, body: ReminderIn):
+    sched = {"type": body.type, "time": body.time}
+    if body.days:
+        sched["days"] = body.days
+    if body.month and body.day:
+        sched["month"], sched["day"] = body.month, body.day
+    if body.date:
+        sched["date"] = body.date
+    if body.special:
+        key = _norm_special(body.special)
+        if not key:
+            raise HTTPException(400, f"Bilinmeyen özel gün: {body.special}")
+        sched["special"] = key
+    if body.action:
+        sched["action"] = body.action
+    if body.prompt:
+        sched["prompt"] = body.prompt
+    if body.weather:
+        sched["weather"] = True
+    try:
+        r = reminders.update(rid, text=body.text, schedule=sched,
+                             enabled=body.enabled)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if r is None:
+        raise HTTPException(404, "Hatırlatma yok")
+    journal.append("system", f"Hatırlatma güncellendi: {r['text'][:60]}")
+    return {"ok": True, "reminder": r}
+
+
 @app.delete("/api/reminders/{rid}")
 def del_reminder(rid: str):
     if not reminders.remove(rid):

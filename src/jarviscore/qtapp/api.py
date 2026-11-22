@@ -52,3 +52,7 @@ def post(path: str, payload=None, timeout: float = 30.0):
 
 def delete(path: str, timeout: float = 15.0):
     return _request("DELETE", path, timeout=timeout)
+
+
+def put(path: str, payload=None, timeout: float = 15.0):
+    return _request("PUT", path, payload, timeout=timeout)
