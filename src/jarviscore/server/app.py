@@ -1159,6 +1159,10 @@ app.include_router(_tasks_routes.router)
 from jarviscore.server.routes import tools as _tools_routes  # noqa: E402
 app.include_router(_tools_routes.router)
 
+# ---------- onay endpoint'leri routes/approvals'da ----------
+from jarviscore.server.routes import approvals as _appr_routes  # noqa: E402
+app.include_router(_appr_routes.router)
+
 
 @app.get("/api/codegraph")
 def codegraph(path: str):
@@ -1177,45 +1181,6 @@ def codegraph(path: str):
 
 
 # ---------- bildirimler routes/reminders.py'de ----------
-
-
-@app.get("/api/pending")
-def pending_actions():
-    return {"pending": _pending_summary(), "count": len(_pending_tools)}
-
-
-@app.post("/api/approve")
-def approve_actions():
-    return {"reply": _approve_pending(), "count": len(_pending_tools)}
-
-
-@app.post("/api/reject")
-def reject_actions():
-    return {"reply": _reject_pending()}
-
-
-@app.post("/api/pending/{idx}/approve")
-def pending_approve_one(idx: int):
-    """Tek bir bekleyen işlemi onaylayıp çalıştırır."""
-    kw = _pending_pop(idx)
-    if kw is None:
-        raise HTTPException(404, "Bekleyen işlem yok veya süresi doldu")
-    try:
-        line = _exec_pending_kw(kw)
-    except Exception as e:  # noqa: BLE001
-        line = f"⚠ İşlem hatası: {e}"
-    return {"reply": line, "count": len(_pending_tools)}
-
-
-@app.post("/api/pending/{idx}/reject")
-def pending_reject_one(idx: int):
-    """Tek bir bekleyen işlemi reddeder."""
-    kw = _pending_pop(idx)
-    if kw is None:
-        raise HTTPException(404, "Bekleyen işlem yok veya süresi doldu")
-    return {"reply": "İşlem reddedildi.", "count": len(_pending_tools)}
-
-
 def _voice_brief(text: str) -> None:
     """Brifingi Piper TTS ile seslendirip arka planda oynatır."""
     try:

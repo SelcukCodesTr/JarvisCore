@@ -1,0 +1,48 @@
+"""Onay bekleyen işlem endpoint'leri — /api/pending, approve, reject."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException
+
+from jarviscore.server import app as _srv
+
+router = APIRouter()
+
+
+@router.get("/api/pending")
+def pending_actions():
+    return {"pending": _srv._pending_summary(),
+            "count": len(_srv._pending_tools)}
+
+
+@router.post("/api/approve")
+def approve_actions():
+    return {"reply": _srv._approve_pending(),
+            "count": len(_srv._pending_tools)}
+
+
+@router.post("/api/reject")
+def reject_actions():
+    return {"reply": _srv._reject_pending()}
+
+
+@router.post("/api/pending/{idx}/approve")
+def pending_approve_one(idx: int):
+    """Tek bir bekleyen işlemi onaylayıp çalıştırır."""
+    kw = _srv._pending_pop(idx)
+    if kw is None:
+        raise HTTPException(404, "Bekleyen işlem yok veya süresi doldu")
+    try:
+        line = _srv._exec_pending_kw(kw)
+    except Exception as e:  # noqa: BLE001
+        line = f"⚠ İşlem hatası: {e}"
+    return {"reply": line, "count": len(_srv._pending_tools)}
+
+
+@router.post("/api/pending/{idx}/reject")
+def pending_reject_one(idx: int):
+    """Tek bir bekleyen işlemi reddeder."""
+    kw = _srv._pending_pop(idx)
+    if kw is None:
+        raise HTTPException(404, "Bekleyen işlem yok veya süresi doldu")
+    return {"reply": "İşlem reddedildi.", "count": len(_srv._pending_tools)}
