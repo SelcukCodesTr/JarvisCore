@@ -197,6 +197,45 @@ class TestProactive:
                             lambda: [])
         assert srv._unfinished_checkpoints(4) == []
 
+class TestBriefLLM:
+    """Opt-in brifing model yorumu — varsayılan kapalı, fallback güvenli."""
+
+    def _enable(self, srv, monkeypatch):
+        orig = srv.settings.get
+        monkeypatch.setattr(
+            srv.settings, "get",
+            lambda g, k, d=None: (True if (g, k) == ("chat", "brief_llm")
+                                  else orig(g, k, d)))
+
+    def test_default_off_no_note(self, client):
+        r = client.post("/api/chat", json={"message": "/ozet"})
+        assert r.status_code == 200
+        assert "Model yorumu" not in r.json()["reply"]
+
+    def test_enabled_unreachable_falls_back(self, client, monkeypatch):
+        from jarviscore.server import app as srv
+        self._enable(srv, monkeypatch)
+        r = client.post("/api/chat", json={"message": "/ozet"})
+        assert "Model yorumu" not in r.json()["reply"]
+        assert "Brifing" in r.json()["reply"]
+
+    def test_enabled_reachable_appends(self, client, monkeypatch):
+        from jarviscore.server import app as srv
+
+        class _LLM:
+            def status(self):
+                return {"reachable": True}
+
+            def chat(self, msgs):
+                return {"ok": True, "reply": "Kısa yorum."}
+
+        monkeypatch.setattr(srv, "llm", _LLM())
+        self._enable(srv, monkeypatch)
+        r = client.post("/api/chat", json={"message": "/ozet"})
+        assert "Model yorumu" in r.json()["reply"]
+        assert "Kısa yorum." in r.json()["reply"]
+
+
 class TestResearchQuery:
     def test_arastir_keyword(self):
         from jarviscore.server import app as srv

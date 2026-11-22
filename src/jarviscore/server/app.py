@@ -755,6 +755,30 @@ def _brief_reply() -> dict:
         for e in errors[-5:]:
             when = time.strftime("%H:%M", time.localtime(e["ts"]))
             lines.append(f"- `{when}` {e.get('summary', '')[:100]}")
+    # Opt-in model yorumu: deterministik olguları modele yorumlatır.
+    # Model yeni bilgi ÜRETEMEZ — sadece verilen metni 2-3 cümleyle
+    # özetler; her türlü hatada sessizce deterministik brifing döner.
+    if settings.get("chat", "brief_llm", False):
+        try:
+            st = llm.status()
+            if st.get("reachable"):
+                facts = "\n".join(lines)
+                r = llm.chat([
+                    {"role": "system", "content":
+                     "Sen bir brifing yorumcususun. Sana verilen "
+                     "gerçekleri 2-3 kısa Türkçe cümleyle yorumla. "
+                     "Yeni bilgi, sayı veya iddia EKLEME; sadece "
+                     "verilenleri yorumla. Liste/kod kullanma."},
+                    {"role": "user", "content": facts}])
+                note = str(r.get("reply", "")).strip() \
+                    if r.get("ok") else ""
+                if note and len(note) < 800 \
+                        and not note.startswith("Model hatası"):
+                    lines += ["", "💬 **Model yorumu:**", "",
+                              note]
+        except Exception:
+            pass
+
     journal.append("system", "Günlük brifing istendi (/ozet)")
     return {"reply": "\n".join(lines), "backend": "orchestrator"}
 

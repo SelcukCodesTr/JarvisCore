@@ -209,6 +209,13 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             options=["kuru", "normal", "espri", "resmi", "ruh"],
             help_text="kuru=ince mizah, normal=dengeli, espri=enerjik "
                       "mizah, resmi=mesafeli, ruh=tam kişilik"),
+        "brief_llm": SettingSpec(
+            "brief_llm", type_="bool", default=False,
+            label="Brifinge model yorumu",
+            help_text="/ozet çıktısına modelin 2-3 cümlelik yorumu "
+                      "eklenir. Yalnızca verilen olgular yorumlanır; "
+                      "model kapalıysa veya hata verirse deterministik "
+                      "brifing aynen döner. Ek ~birkaç saniye sürer."),
     },
     "ui": {
         "theme": SettingSpec(
