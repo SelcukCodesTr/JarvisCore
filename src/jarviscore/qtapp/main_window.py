@@ -26,9 +26,12 @@ from PySide6.QtWidgets import (QApplication, QDockWidget, QFormLayout,
                                QWidget)
 
 from jarviscore.qtapp import theme
+from jarviscore.qtapp.pages.capabilities_page import CapabilitiesPage
 from jarviscore.qtapp.pages.chat_page import ChatPage
 from jarviscore.qtapp.pages.journal_page import JournalPage
 from jarviscore.qtapp.pages.models_page import ModelsPage
+from jarviscore.qtapp.pages.projects_page import ProjectsPage
+from jarviscore.qtapp.pages.reminders_page import RemindersPage
 from jarviscore.qtapp.pages.status_page import StatusPage
 
 URL = "http://127.0.0.1:8765"
@@ -77,6 +80,9 @@ class MainWindow(QMainWindow):
         self.pages = {
             "Sohbet": ChatPage(),
             "Durum": StatusPage(),
+            "Projeler": ProjectsPage(),
+            "Hatırlatmalar": RemindersPage(),
+            "Yetenekler": CapabilitiesPage(),
             "Günlük": JournalPage(),
             "Modeller": ModelsPage(),
         }
