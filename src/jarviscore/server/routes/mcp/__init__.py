@@ -1,0 +1,81 @@
+"""MCP (Model Context Protocol) endpoint'leri."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from jarviscore.core.mcp import mcp as _mcp
+from jarviscore.policy.model import Action, ActionType
+from jarviscore.server import app as _srv
+
+router = APIRouter()
+
+
+@router.get("/api/mcp")
+def mcp_status():
+    """Kayıtlı MCP sunucuları + keşfedilen araçlar."""
+    return {"servers": _mcp.status(), "tools": _mcp.all_tools()}
+
+
+class MCPServerIn(BaseModel):
+    name: str
+    command: str
+    args: list[str] = []
+    env: dict[str, str] = {}
+
+
+@router.post("/api/mcp/servers")
+def mcp_add_server(body: MCPServerIn):
+    rec = _mcp.add_server(name=body.name, command=body.command,
+                          args=body.args, env=body.env)
+    _srv.journal.append("system", f"MCP sunucusu eklendi: {rec['name']}")
+    return {"ok": True, "server": rec}
+
+
+@router.delete("/api/mcp/servers/{sid}")
+def mcp_remove_server(sid: str):
+    if not _mcp.remove_server(sid):
+        raise HTTPException(404, "Sunucu bulunamadı")
+    return {"ok": True}
+
+
+class MCPEnableIn(BaseModel):
+    enabled: bool
+
+
+@router.post("/api/mcp/servers/{sid}/enable")
+def mcp_enable_server(sid: str, body: MCPEnableIn):
+    if not _mcp.set_enabled(sid, body.enabled):
+        raise HTTPException(404, "Sunucu bulunamadı")
+    _srv._register_mcp_tools(refresh=True)
+    return {"ok": True}
+
+
+@router.post("/api/mcp/refresh")
+def mcp_refresh():
+    """Tüm sunucuların araç listelerini yeniden keşfeder."""
+    n = _srv._register_mcp_tools(refresh=True)
+    return {"ok": True, "registered": n, "tools": _mcp.all_tools()}
+
+
+class MCPCallIn(BaseModel):
+    server: str
+    tool: str
+    arguments: dict = {}
+
+
+@router.post("/api/mcp/call")
+def mcp_call(body: MCPCallIn):
+    """Doğrudan MCP araç çağrısı (test amaçlı — politika uygulanır)."""
+    action = Action(type=ActionType.RUN_COMMAND,
+                    command=f"mcp:{body.server}:{body.tool}")
+    d = _srv.engine.evaluate(action)
+    if not d.allowed:
+        raise HTTPException(403, d.reason)
+    res = _mcp.call(body.server, body.tool, body.arguments)
+    _srv.journal.append("tool",
+                        f"MCP test çağrısı: {body.server}:{body.tool}",
+                        data={"ok": res.get("ok")})
+    return {"ok": res.get("ok"), "text": _srv._mcp_text(res),
+            "raw": res}

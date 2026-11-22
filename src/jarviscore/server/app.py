@@ -1130,6 +1130,12 @@ app.include_router(_proj_routes.router)
 app.include_router(_arch_routes.router)
 app.include_router(_quar_routes.router)
 
+# ---------- MCP + skill'ler routes/{mcp,skills}'de ----------
+from jarviscore.server.routes import mcp as _mcp_routes  # noqa: E402
+from jarviscore.server.routes import skills as _skills_routes  # noqa: E402
+app.include_router(_mcp_routes.router)
+app.include_router(_skills_routes.router)
+
 
 @app.get("/api/codegraph")
 def codegraph(path: str):
@@ -5005,159 +5011,6 @@ def set_routing(body: RoutingIn):
     journal.append("model", f"Yönlendirme: {body.category} -> "
                    f"{body.model_id or '(otomatik)'}")
     return {"ok": True, "routes": routing.get()}
-
-
-# ---------- MCP (Model Context Protocol) ----------
-
-@app.get("/api/mcp")
-def mcp_status():
-    """Kayıtlı MCP sunucuları + keşfedilen araçlar."""
-    return {"servers": _mcp.status(), "tools": _mcp.all_tools()}
-
-
-class MCPServerIn(BaseModel):
-    name: str
-    command: str
-    args: list[str] = []
-    env: dict[str, str] = {}
-
-
-@app.post("/api/mcp/servers")
-def mcp_add_server(body: MCPServerIn):
-    rec = _mcp.add_server(name=body.name, command=body.command,
-                          args=body.args, env=body.env)
-    journal.append("system", f"MCP sunucusu eklendi: {rec['name']}")
-    return {"ok": True, "server": rec}
-
-
-@app.delete("/api/mcp/servers/{sid}")
-def mcp_remove_server(sid: str):
-    if not _mcp.remove_server(sid):
-        raise HTTPException(404, "Sunucu bulunamadı")
-    return {"ok": True}
-
-
-class MCPEnableIn(BaseModel):
-    enabled: bool
-
-
-@app.post("/api/mcp/servers/{sid}/enable")
-def mcp_enable_server(sid: str, body: MCPEnableIn):
-    if not _mcp.set_enabled(sid, body.enabled):
-        raise HTTPException(404, "Sunucu bulunamadı")
-    _register_mcp_tools(refresh=True)
-    return {"ok": True}
-
-
-@app.post("/api/mcp/refresh")
-def mcp_refresh():
-    """Tüm sunucuların araç listelerini yeniden keşfeder."""
-    n = _register_mcp_tools(refresh=True)
-    return {"ok": True, "registered": n, "tools": _mcp.all_tools()}
-
-
-class MCPCallIn(BaseModel):
-    server: str
-    tool: str
-    arguments: dict = {}
-
-
-@app.post("/api/mcp/call")
-def mcp_call(body: MCPCallIn):
-    """Doğrudan MCP araç çağrısı (test amaçlı — politika uygulanır)."""
-    action = Action(type=ActionType.RUN_COMMAND,
-                    command=f"mcp:{body.server}:{body.tool}")
-    d = engine.evaluate(action)
-    if not d.allowed:
-        raise HTTPException(403, d.reason)
-    res = _mcp.call(body.server, body.tool, body.arguments)
-    journal.append("tool", f"MCP test çağrısı: {body.server}:{body.tool}",
-                   data={"ok": res.get("ok")})
-    return {"ok": res.get("ok"), "text": _mcp_text(res), "raw": res}
-
-
-# ---------- skill adayları (skill-from-success) ----------
-
-from jarviscore.core import skills as _skills
-
-
-@app.get("/api/skills")
-def skills_list(status: str | None = None):
-    return {"skills": _skills.list_skills(status)}
-
-
-class SkillStatusIn(BaseModel):
-    status: str  # approved | rejected | watching
-
-
-@app.post("/api/skills/{sid}/status")
-def skills_set_status(sid: str, body: SkillStatusIn):
-    rec = _skills.set_status(sid, body.status)
-    if rec is None:
-        raise HTTPException(404, "Skill bulunamadı veya geçersiz durum")
-    journal.append("system", f"Skill {body.status}: {sid}",
-                   data={"skill_id": sid})
-    return {"ok": True, "skill": rec}
-
-
-@app.post("/api/skills/{sid}/invoke")
-def skills_invoke(sid: str):
-    """Onaylı skill'in tekrar çalıştırma paketini döner."""
-    inv = _skills.invoke(sid)
-    if inv is None:
-        raise HTTPException(404, "Skill yok veya onaylı değil")
-    journal.append("tool", f"Skill çağrıldı: {sid}", data={"skill_id": sid})
-    return {"ok": True, **inv}
-
-
-@app.post("/api/skills/{sid}/export")
-def skills_export(sid: str):
-    """Onaylı skill adayını SKILL.md bilgi paketine dönüştürür."""
-    rec = _skills.get(sid)
-    if rec is None or rec.get("status") != "approved":
-        raise HTTPException(404, "Skill yok veya onaylı değil")
-    try:
-        res = skillpacks.pack_from_skill(rec)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    journal.append("system", f"Skill paketlendi: {res['name']}",
-                   data={"skill_id": sid, "pack": res["name"]})
-    return res
-
-
-# ---------- skillpacks (SKILL.md bilgi paketleri — Faz 20) ----------
-
-@app.get("/api/skillpacks")
-def skillpacks_list():
-    packs = skillpacks.list_packs()
-    return {"packs": [{"name": p["name"], "description": p["description"],
-                       "triggers": p["triggers"]} for p in packs],
-            "dir": str(skillpacks.PACKS_DIR)}
-
-
-class SkillPackInstallIn(BaseModel):
-    path: str
-    name: str | None = None
-
-
-@app.post("/api/skillpacks/install")
-def skillpacks_install(body: SkillPackInstallIn):
-    """Yerel SKILL.md/dizinini paket olarak kurar (yalnızca .md)."""
-    try:
-        res = skillpacks.install(Path(body.path), name=body.name)
-    except (ValueError, OSError) as e:
-        raise HTTPException(400, str(e))
-    journal.append("system", f"Skill paketi kuruldu: {res['name']}",
-                   data={"pack": res["name"]})
-    return res
-
-
-@app.delete("/api/skillpacks/{name}")
-def skillpacks_remove(name: str):
-    if not skillpacks.remove(name):
-        raise HTTPException(404, "Paket bulunamadı")
-    journal.append("system", f"Skill paketi kaldırıldı: {name}")
-    return {"ok": True}
 
 
 # ---------- medya (ses / video) ----------
