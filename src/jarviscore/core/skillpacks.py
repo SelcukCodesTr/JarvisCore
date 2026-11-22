@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 import shutil
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -109,6 +110,7 @@ def _read_pack(d: Path) -> dict[str, Any] | None:
     if isinstance(trig, str):
         trig = [t.strip() for t in trig.split(",") if t.strip()]
     return {"name": name, "dir": d.name, "description": desc,
+            "enabled": not (d / ".disabled").exists(),
             "triggers": [str(t) for t in trig],
             "body": body.strip()[:4000]}
 
@@ -144,6 +146,8 @@ def match(query: str) -> dict[str, Any] | None:
     q = _fold(query)
     best, best_score = None, 0
     for p in list_packs():
+        if not p.get("enabled", True):
+            continue
         score = 0
         for t in p["triggers"]:
             if _fold(t) and _fold(t) in q:
@@ -161,6 +165,8 @@ def instructions_for(query: str, limit: int = 2) -> str:
     q = _fold(query)
     scored = []
     for p in list_packs():
+        if not p.get("enabled", True):
+            continue
         s = sum(3 for t in p["triggers"] if _fold(t) and _fold(t) in q)
         words = {w for w in re.findall(
             r"[a-zçğıöşü]{4,}", _fold(p["description"]))}
@@ -258,6 +264,52 @@ def pack_from_skill(skill: dict[str, Any]) -> dict[str, Any]:
     list_packs(refresh=True)
     return {"ok": True, "name": slug, "tools": tools,
             "description": desc}
+
+
+def set_enabled(name: str, enabled: bool) -> bool:
+    """Paketi açar/kapatır — kapalı paket eşleşme ve talimat üretmez."""
+    d = (PACKS_DIR / name).resolve()
+    if PACKS_DIR.resolve() not in d.parents or not d.is_dir():
+        return False
+    marker = d / ".disabled"
+    if enabled:
+        marker.unlink(missing_ok=True)
+    else:
+        marker.write_text("", encoding="utf-8")
+    list_packs(refresh=True)
+    return True
+
+
+def install_from_github(ref: str) -> dict[str, Any]:
+    """'github:owner/repo@branch!yol/SKILL.md' referansından kurar."""
+    from jarviscore.core.skillsearch import fetch_text
+    m = re.match(r"^github:([^@!/\s]+/[^@!/\s]+)@([^!\s]+)!([^\s]+)$",
+                 ref.strip())
+    if not m:
+        raise ValueError("geçersiz github referansı")
+    repo, branch, md_path = m.groups()
+    url = (f"https://raw.githubusercontent.com/{repo}/"
+           f"{urllib.parse.quote(branch)}/{md_path}")
+    text = fetch_text(url, timeout=20)
+    if not text:
+        raise ValueError("SKILL.md indirilemedi")
+    if len(text.encode("utf-8")) > MAX_PACK_BYTES:
+        raise ValueError("SKILL.md çok büyük (60KB sınırı)")
+    # paket adını frontmatter'dan veya repo adından türet
+    meta: dict[str, Any] = {}
+    fm = _FRONT_RE.match(text)
+    if fm:
+        meta = _parse_front(fm.group(1))
+    base = str(meta.get("name") or repo.rsplit("/", 1)[-1])
+    slug = re.sub(r"[^a-z0-9_-]+", "-", _fold(base)).strip("-")[:40]
+    if not slug:
+        slug = "github-pack"
+    dest = PACKS_DIR / slug
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "SKILL.md").write_text(text, encoding="utf-8")
+    list_packs(refresh=True)
+    return {"ok": True, "name": slug, "source": f"{repo}@{branch}",
+            "path": md_path}
 
 
 def remove(name: str) -> bool:

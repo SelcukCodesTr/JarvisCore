@@ -90,6 +90,16 @@ def get(skill_id: str) -> dict | None:
     return next((r for r in _load() if r["id"] == skill_id), None)
 
 
+def remove(skill_id: str) -> bool:
+    """Skill kaydını kalıcı siler."""
+    items = _load()
+    kept = [r for r in items if r.get("id") != skill_id]
+    if len(kept) == len(items):
+        return False
+    _save(kept)
+    return True
+
+
 def invoke(skill_id: str) -> dict | None:
     """Onaylı skill'i çalıştırılabilir hale getirir.
 

@@ -110,9 +110,20 @@ async function renderYetenekler() {
         bağlama girer. Pasiftirler; araçlar yine onaydan geçer.</small>
         <div id="packs-list"></div>
         <div style="margin-top:8px;display:flex;gap:6px">
-          <input id="pack-path" placeholder="SKILL.md veya klasör yolu (paket adı değil)"
+          <input id="pack-path" placeholder="SKILL.md veya klasör yolu"
             style="flex:1;min-width:0;font-size:12px">
           <button id="pack-add" style="font-size:12px;flex:none">Kur</button>
+        </div>
+        <div style="margin-top:10px;border-top:1px solid var(--border);padding-top:8px">
+          <div style="display:flex;gap:6px;margin-bottom:6px">
+            <input id="pack-search" placeholder="İnternette skill/paket ara (örn: kodlama, git, nvidia)"
+              style="flex:1;min-width:0;font-size:12px">
+            <button id="pack-search-go" style="font-size:12px;flex:none">🔍 Ara</button>
+          </div>
+          <div id="pack-results"></div>
+          <small style="color:var(--text-dim);display:block;margin-top:4px">
+          GitHub'da SKILL.md içeren repolar listelenir — "Kur" tek tıkla
+          pakete dönüştürür. Kütüphane/framework için Araçlar → Keşif.</small>
         </div>
       </div>
       <div class="panel-section"><h3>🔧 Self-improve Önerileri</h3>
@@ -292,16 +303,30 @@ async function renderYetenekler() {
       if (!el) return;
       window._packsMap = {}; (d.packs || []).forEach(pk => { window._packsMap[pk.name] = pk; });
       el.innerHTML = (d.packs || []).map(pk => `
-        <div class="kv" data-pk="${escapeHtml(pk.name)}" style="align-items:flex-start">
-          <span>📦 <b>${escapeHtml(pk.name)}</b>
+        <div class="kv" data-pk="${escapeHtml(pk.name)}" style="align-items:flex-start;${pk.enabled === false ? "opacity:.55" : ""}">
+          <span>${pk.enabled === false ? "⏸" : "📦"} <b>${escapeHtml(pk.name)}</b>
+            ${pk.enabled === false ? ' <small style="color:var(--text-dim)">(kapalı)</small>' : ""}
             <br><small style="color:var(--text-dim)">
             ${escapeHtml((pk.description||"").slice(0,90))}
             ${pk.triggers?.length ? " · " + escapeHtml(pk.triggers.join(", ")) : ""}
             </small></span>
-          <b><button class="pk-del" data-n="${escapeHtml(pk.name)}"
-            style="font-size:10.5px">sil</button></b>
+          <b style="display:flex;gap:6px;flex-shrink:0">
+            <button class="pk-tgl" data-n="${escapeHtml(pk.name)}" data-en="${pk.enabled === false ? 1 : 0}"
+              style="font-size:10.5px">${pk.enabled === false ? "aç" : "kapat"}</button>
+            <button class="pk-del" data-n="${escapeHtml(pk.name)}"
+              style="font-size:10.5px">sil</button>
+          </b>
         </div>`).join("") ||
         '<small style="color:var(--text-dim)">Paket yok</small>';
+      el.querySelectorAll(".pk-tgl").forEach(b => b.onclick = async () => {
+        const en = b.dataset.en === "1";
+        const r = await api(`/api/skillpacks/${encodeURIComponent(b.dataset.n)}/enable`,
+          {method: "POST", headers: {"Content-Type": "application/json"},
+           body: JSON.stringify({enabled: en})});
+        const err = apiErr(r);
+        if (err) toast("Paket güncellenemedi: " + err);
+        packsRender();
+      });
       el.querySelectorAll(".pk-del").forEach(b => b.onclick = async () => {
         if (!await uiConfirm(`"${b.dataset.n}" paketi silinsin mi?`, {danger:true})) return;
         const r = await api(`/api/skillpacks/${encodeURIComponent(b.dataset.n)}`,
@@ -330,6 +355,47 @@ async function renderYetenekler() {
       }
     } catch (e) { toast("Kurulamadı: " + e); }
   };
+  // İnternet skill/paket araması (GitHub SKILL.md taraması)
+  const packSearchGo = $("#pack-search-go");
+  if (packSearchGo) {
+    const doPackSearch = async () => {
+      const q = $("#pack-search").value.trim();
+      const box = $("#pack-results");
+      if (!q) { box.innerHTML = ""; return; }
+      box.innerHTML = '<small style="color:var(--text-dim)">GitHub taranıyor…</small>';
+      try {
+        const d = await api("/api/skillpacks/search?q=" + encodeURIComponent(q));
+        const items = d.items || [];
+        box.innerHTML = items.map((it, i) => `
+          <div class="kv" style="align-items:flex-start">
+            <span><b>${escapeHtml(it.name)}</b>
+              <small style="color:var(--text-dim)"> ★${it.stars ?? 0} · ${escapeHtml(it.updated || "")}</small><br>
+              <small style="color:var(--text-dim)">${escapeHtml((it.description || "").slice(0, 100))}
+              ${it.skill_paths?.length > 1 ? ` · +${it.skill_paths.length - 1} SKILL.md` : ""}</small></span>
+            <b style="display:flex;gap:6px;flex-shrink:0">
+              <button class="pk-gh" data-ref="${escapeHtml(it.ref)}" data-n="${escapeHtml(it.name)}"
+                style="font-size:10.5px">Kur</button>
+              <a href="${escapeHtml(it.url)}" target="_blank" style="font-size:10.5px">🔗</a>
+            </b>
+          </div>`).join("") ||
+          '<small style="color:var(--text-dim)">SKILL.md içeren repo bulunamadı</small>';
+        box.querySelectorAll(".pk-gh").forEach(b => b.onclick = async () => {
+          b.disabled = true; b.textContent = "…";
+          try {
+            const r = await api("/api/skillpacks/install", {method: "POST",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({path: "", github_ref: b.dataset.ref})});
+            const err = apiErr(r);
+            if (err) { toast("Kurulamadı: " + err); b.disabled = false; b.textContent = "Kur"; }
+            else { toast("Paket kuruldu: " + (r.name || b.dataset.n)); packsRender(); doPackSearch(); }
+          } catch (e) { toast("Kurulamadı: " + e); b.disabled = false; b.textContent = "Kur"; }
+        });
+      } catch (e) { box.innerHTML = "Arama başarısız: " + e; }
+    };
+    packSearchGo.onclick = doPackSearch;
+    $("#pack-search").addEventListener("keydown",
+      e => { if (e.key === "Enter") doPackSearch(); });
+  }
   // Self-improve öneri geçmişi
   (async () => {
     try {
@@ -612,6 +678,16 @@ function capSkillMenu(s) {
       } catch (e) { toast("Paketlenemedi: " + e); }
     }});
   }
+  items.push({sep: true});
+  items.push({icon: "🗑", label: "Sil", danger: true, fn: async () => {
+    if (await uiConfirm(`"${(s.tools || []).join(" → ") || s.id}" skill'i silinsin mi?`,
+                        {danger: true})) {
+      const r = await api(`/api/skills/${s.id}`, {method: "DELETE"});
+      const err = apiErr(r);
+      if (err) toast("Silinemedi: " + err);
+      renderYetenekler();
+    }
+  }});
   return items;
 }
 

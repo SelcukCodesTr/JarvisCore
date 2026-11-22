@@ -127,6 +127,16 @@ document.addEventListener("contextmenu", e => {
           else toast("Kurulamadı: " + ((r && (r.detail || r.error)) || "bilinmeyen hata"));
         } catch (err) { toast("Kurulamadı: " + err); }
       }},
+      {icon: p.enabled === false ? "▶" : "⏸",
+       label: p.enabled === false ? "Aç" : "Kapat",
+       fn: async () => {
+         const r = await api(`/api/skillpacks/${encodeURIComponent(p.name)}/enable`,
+           {method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({enabled: p.enabled === false})});
+         const err = apiErr(r);
+         if (err) toast("Güncellenemedi: " + err);
+         renderYetenekler();
+       }},
       {sep: true},
       {icon: "🗑", label: "Sil", danger: true, fn: async () => {
         if (await uiConfirm(`"${p.name}" paketi silinsin mi?`, {danger:true})) {
