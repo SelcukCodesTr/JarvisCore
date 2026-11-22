@@ -5993,80 +5993,11 @@ def preview_file(path: str):
 # ---------- canlı işlem durumu routes/system.py'de ----------
 
 
-# ---------- dosya gezgini (politika kapılı) ----------
-
-
-class FsWriteIn(BaseModel):
-    path: str
-    content: str
-    approved: bool = False
-
-
-@app.get("/api/fs/list")
-def fs_list(path: str = "."):
-    return tools.list_dir(path).to_dict()
-
-
-@app.get("/api/fs/read")
-def fs_read(path: str):
-    return tools.read_file(path).to_dict()
-
-
-class OpenPathIn(BaseModel):
-    path: str
-
-
-@app.post("/api/fs/open")
-def fs_open(body: OpenPathIn):
-    """Klasörü/dosyayı Windows Gezgini'nde açar (çıktı klasörü vb.)."""
-    p = Path(body.path).expanduser()
-    if not p.exists():
-        raise HTTPException(404, "Yol bulunamadı")
-    subprocess.Popen(["explorer", str(p)])
-    journal.append("system", f"Geçiş açıldı: {p}")
-    return {"ok": True}
-
-
-@app.get("/api/fs/file")
-def fs_file(path: str):
-    """Dosya gezginindeki ikili dosyaları (görsel/PDF) önizleme için servis eder.
-
-    Finansal hedefler reddedilir; okuma politikası INFO risklidir."""
-    from jarviscore.policy.finance import finance_hit
-    p = Path(path).expanduser().resolve()
-    hit, _ = finance_hit(path=str(p))
-    if hit:
-        raise HTTPException(403, "Finansal hedefe erişim yasak")
-    if not p.is_file():
-        raise HTTPException(404, "Dosya bulunamadı")
-    return FileResponse(p)
-
-
-@app.post("/api/fs/write")
-def fs_write(body: FsWriteIn):
-    return tools.write_file(body.path, body.content,
-                            approved=body.approved).to_dict()
-
-
-# ---------- ayarlar ----------
-
-
-@app.get("/api/settings")
-def get_settings():
-    return {"values": settings.all(), "schema": settings.schema()}
-
-
-@app.put("/api/settings/{group}")
-def put_settings(group: str, body: dict):
-    res = settings.update(group, body)
-    applied = res.get("applied", {})
-    if not applied and res["errors"]:
-        raise HTTPException(400, {"errors": res["errors"]})
-    notes = _apply_settings(group, applied) if applied else []
-    journal.append("settings", f"Ayar güncellendi: {group}",
-                   data={"applied": applied, "errors": res["errors"]})
-    return {"ok": True, "applied": applied,
-            "errors": res["errors"], "restart_notes": notes}
+# ---------- dosya gezgini + ayarlar routes/files, routes/settings'de ----------
+from jarviscore.server.routes import files as _files_routes  # noqa: E402
+from jarviscore.server.routes import settings as _set_routes  # noqa: E402
+app.include_router(_files_routes.router)
+app.include_router(_set_routes.router)
 
 
 # ---------- arayüz ----------
