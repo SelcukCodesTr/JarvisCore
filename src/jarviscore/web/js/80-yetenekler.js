@@ -382,6 +382,14 @@ async function renderYetenekler() {
       const item = (groups[type] || [])[idx];
       if (!item) return;
       btn.disabled = true; btn.textContent = "…";
+      // önceki denemenin install_log'unu baz al — retry'da eski
+      // log yeni kurulum bitmeden 'başarısız' sanılmasın
+      let baseLog = null;
+      try {
+        const cd0 = await api("/api/tools/candidates");
+        const c0 = (cd0.items || []).find(x => x.name === item.name);
+        baseLog = c0 ? (c0.install_log || "") : "";
+      } catch (_) {}
       try {
         const r = await api("/api/capability/install", {method: "POST",
           headers: {"Content-Type": "application/json"},
@@ -396,6 +404,27 @@ async function renderYetenekler() {
         } else {
           toast(r.message || "Kurulum başladı");
           btn.textContent = "kuruluyor…";
+          // arka plan kurulumunu izle — aday kaydındaki installed/install_log'a bak
+          const nm = item.name;
+          let tries = 0;
+          const timer = setInterval(async () => {
+            tries++;
+            try {
+              const cd = await api("/api/tools/candidates");
+              const c = (cd.items || []).find(x => x.name === nm);
+              if (c && c.installed) {
+                clearInterval(timer);
+                btn.textContent = "✓ kuruldu";
+                toast(nm + " kuruldu");
+                doCapSearch();
+              } else if (c && c.install_log && c.install_log !== baseLog && !c.installed) {
+                clearInterval(timer);
+                btn.textContent = "Kur"; btn.disabled = false;
+                toast("Kurulum başarısız: " + nm);
+              }
+            } catch (_) {}
+            if (tries > 40) clearInterval(timer);  // ~3.5 dk yeter
+          }, 5000);
         }
       } catch (e) { toast("Kurulamadı: " + e); btn.disabled = false; btn.textContent = "Kur"; }
     };

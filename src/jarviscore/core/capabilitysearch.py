@@ -289,6 +289,29 @@ def _mark(item: dict[str, Any], key: str,
     return item
 
 
+def _score_item(it: dict[str, Any], key: str) -> float:
+    """Basit sıralama skoru: yıldız (log) + tazelik + tür bonusu."""
+    s = 0.0
+    stars = it.get("stars") or 0
+    if stars:
+        import math
+        s += min(40.0, math.log10(stars + 1) * 12)
+    upd = it.get("updated") or ""
+    if upd:
+        try:
+            from datetime import datetime, timezone
+            dt = datetime.fromisoformat(upd.replace("Z", "+00:00"))
+            days = (datetime.now(timezone.utc) - dt).days
+            s += max(0.0, 20.0 - days / 30.0)
+        except Exception:
+            pass
+    # tür bonusu: skill/mcp doğrudan kurulabilir → öne
+    s += {"skill": 15, "mcp": 12, "package": 5, "repo": 0}.get(key, 0)
+    if it.get("installed"):
+        s -= 5  # kurulu olanlar geriye
+    return s
+
+
 def search(query: str) -> dict[str, Any]:
     """Tek sorgu → gruplanmış yetenek sonuçları."""
     q = (query or "").strip()
@@ -336,4 +359,5 @@ def search(query: str) -> dict[str, Any]:
     for key, items in groups.items():
         for it in items:
             _mark(it, key, marks)
+        items.sort(key=lambda x: -_score_item(x, key))
     return {"query": q, "groups": groups, "errors": errors}
