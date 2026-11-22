@@ -105,7 +105,8 @@ from jarviscore.core.persona import PersonaStore  # noqa: E402
 from jarviscore.core import notify as _notify      # noqa: E402
 from jarviscore.core import planner                  # noqa: E402
 from jarviscore.core.reminders import (            # noqa: E402
-    ReminderStore, special_days, special_label, special_names)
+    ReminderStore, norm_special, special_days, special_label,
+    special_names)
 persona = PersonaStore(DATA / "persona.json")
 tools.on_code_delta = persona.note_code_delta
 from jarviscore.core.embeddings import embedder  # noqa: E402
@@ -1106,110 +1107,9 @@ def proactive_context():
             "items": items, "count": len(items)}
 
 
-@app.get("/api/reminders")
-def list_reminders():
-    out = []
-    for r in reminders.list():
-        nf = reminders.next_fire(r)
-        out.append({**r, "next_fire": nf.isoformat() if nf else None})
-    return {"reminders": out,
-            "special_days": special_days(time.localtime().tm_year)}
-
-
-class ReminderIn(BaseModel):
-    text: str
-    type: str = "daily"
-    time: str = "09:00"
-    days: list[int] | None = None
-    month: int | None = None
-    day: int | None = None
-    date: str | None = None
-    special: str | None = None
-    action: str | None = None      # "video" → medya üretimi tetikler
-    prompt: str | None = None      # video promptu (varsayılan: text)
-    weather: bool = False          # günlük hava durumu raporu ekler
-    briefing: bool = False         # günlük brifing içeriği üretir
-    enabled: bool = True
-
-
-def _rem_sched(body: "ReminderIn", cur_sched: dict | None = None) -> dict:
-    """ReminderIn → schedule dict. 'briefing' tipi günlük+briefing
-    bayrağına normalize edilir; PUT'ta formun yönetmediği anahtarlar
-    (mevcut programdan) korunur."""
-    sched = {"type": body.type, "time": body.time}
-    if body.days:
-        sched["days"] = body.days
-    if body.month and body.day:
-        sched["month"], sched["day"] = body.month, body.day
-    if body.date:
-        sched["date"] = body.date
-    if body.special:
-        key = _norm_special(body.special)
-        if not key:
-            raise HTTPException(400, f"Bilinmeyen özel gün: {body.special}")
-        sched["special"] = key
-    if body.action:
-        sched["action"] = body.action
-    if body.prompt:
-        sched["prompt"] = body.prompt
-    if body.weather or body.type == "weather":
-        sched["type"] = "daily"
-        sched["weather"] = True
-    if cur_sched:
-        for k, v in cur_sched.items():
-            if k not in _REM_SCHED_KEYS:
-                sched[k] = v
-    # brifing isteği merge'den sonra — açık talep her zaman kazanır
-    if body.briefing or body.type in ("briefing", "ozet", "brief"):
-        sched["type"] = "daily"
-        sched["briefing"] = True
-    return sched
-
-
-@app.post("/api/reminders")
-def add_reminder(body: ReminderIn):
-    sched = _rem_sched(body)
-    try:
-        r = reminders.add(body.text, sched, enabled=body.enabled)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    journal.append("system", f"Hatırlatma eklendi: {body.text[:80]}",
-                   data={"reminder_id": r["id"]})
-    return {"ok": True, "reminder": r}
-
-
-_REM_SCHED_KEYS = {"type", "time", "days", "month", "day", "date",
-                   "special", "action", "prompt", "weather"}
-
-
-@app.put("/api/reminders/{rid}")
-def update_reminder(rid: str, body: ReminderIn):
-    cur = next((x for x in reminders.list() if x.get("id") == rid), None)
-    sched = _rem_sched(body, cur_sched=(cur or {}).get("schedule"))
-    try:
-        r = reminders.update(rid, text=body.text, schedule=sched,
-                             enabled=body.enabled)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    if r is None:
-        raise HTTPException(404, "Hatırlatma yok")
-    journal.append("system", f"Hatırlatma güncellendi: {r['text'][:60]}")
-    return {"ok": True, "reminder": r}
-
-
-@app.delete("/api/reminders/{rid}")
-def del_reminder(rid: str):
-    if not reminders.remove(rid):
-        raise HTTPException(404, "Hatırlatma yok")
-    journal.append("system", f"Hatırlatma silindi: {rid}")
-    return {"ok": True}
-
-
-@app.post("/api/reminders/{rid}/toggle")
-def toggle_reminder(rid: str, enabled: bool = True):
-    if not reminders.set_enabled(rid, enabled):
-        raise HTTPException(404, "Hatırlatma yok")
-    return {"ok": True}
+# ---------- hatırlatmalar + bildirimler routes/reminders.py'de ----------
+from jarviscore.server.routes import reminders as _rem_routes  # noqa: E402
+app.include_router(_rem_routes.router)
 
 
 # ---------- sıcak klasörler (watch folders) ----------
@@ -1572,24 +1472,7 @@ def codegraph(path: str):
     return res
 
 
-@app.get("/api/notifications")
-def list_notifications(unread: bool = False):
-    return {"notifications": reminders.notifications(unread_only=unread),
-            "unread": len(reminders.notifications(unread_only=True))}
-
-
-@app.post("/api/notifications/read")
-def read_notifications():
-    return {"ok": True, "marked": reminders.mark_all_read()}
-
-
-@app.post("/api/test-notify")
-def test_notify():
-    """Toast + uygulama bildirimi testi."""
-    n = reminders.notify("JarvisCore testi", "Bildirim sistemi çalışıyor.",
-                         kind="test")
-    ok = _notify.toast("JarvisCore", "Bildirim testi — sistem çalışıyor.")
-    return {"ok": True, "toast": ok, "notification": n}
+# ---------- bildirimler routes/reminders.py'de ----------
 
 
 @app.get("/api/pending")
@@ -2794,44 +2677,8 @@ _WEEKDAY_TR = {"pazartesi": 0, "salı": 1, "sali": 1, "çarşamba": 2,
 _WEEKDAY_ABBR = {"pzt": 0, "sal": 1, "çar": 2, "car": 2, "per": 3,
                  "cum": 4, "cmt": 5, "paz": 6}
 
-_SPECIAL_ALIASES = {
-    "ramazan bayramı": "dini:ramazan_bayrami",
-    "ramazan bayrami": "dini:ramazan_bayrami",
-    "kurban bayramı": "dini:kurban_bayrami",
-    "kurban bayrami": "dini:kurban_bayrami",
-    "arefe": "dini:arefe_gunu",
-    "arefe günü": "dini:arefe_gunu",
-    "mevlid": "dini:mevlid_kandili",
-    "mevlid kandili": "dini:mevlid_kandili",
-    "berat": "dini:berat_kandili",
-    "kadir": "dini:kadir_gecesi",
-    "kadir gecesi": "dini:kadir_gecesi",
-    "regail": "dini:regail_kandili",
-    "regaib": "dini:regail_kandili",
-    "regail kandili": "dini:regail_kandili",
-    "regaib kandili": "dini:regail_kandili",
-    "yılbaşı": "resmi:yilbasi",
-    "yilbasi": "resmi:yilbasi",
-    "cumhuriyet": "resmi:cumhuriyet_bayrami",
-    "cumhuriyet bayramı": "resmi:cumhuriyet_bayrami",
-    "23 nisan": "resmi:ulusal_egemenlik_ve_cocuk_bayrami",
-    "ulusal egemenlik": "resmi:ulusal_egemenlik_ve_cocuk_bayrami",
-    "19 mayıs": "resmi:ataturku_anma_genclik_ve_spor_bayrami",
-    "30 ağustos": "resmi:zafer_bayrami",
-    "15 temmuz": "resmi:demokrasi_ve_milli_birlik_gunu",
-    "1 mayıs": "resmi:emek_ve_dayanisma_gunu",
-    "anneler günü": "resmi:anneler_gunu",
-    "babalar günü": "resmi:babalar_gunu",
-    "öğretmenler günü": "resmi:ogretmenler_gunu",
-    "ogretmenler gunu": "resmi:ogretmenler_gunu",
-}
-
-
 def _norm_special(key: str) -> str | None:
-    k = str(key or "").strip().lower()
-    if k in special_names():
-        return k
-    return _SPECIAL_ALIASES.get(k)
+    return norm_special(key)
 
 
 def _ruh_command(arg: str):

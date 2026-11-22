@@ -254,6 +254,47 @@ def special_label(key: str) -> str:
     return _special_lookup().get(key, key)
 
 
+SPECIAL_ALIASES = {
+    "ramazan bayramı": "dini:ramazan_bayrami",
+    "ramazan bayrami": "dini:ramazan_bayrami",
+    "kurban bayramı": "dini:kurban_bayrami",
+    "kurban bayrami": "dini:kurban_bayrami",
+    "arefe": "dini:arefe_gunu",
+    "arefe günü": "dini:arefe_gunu",
+    "mevlid": "dini:mevlid_kandili",
+    "mevlid kandili": "dini:mevlid_kandili",
+    "berat": "dini:berat_kandili",
+    "kadir": "dini:kadir_gecesi",
+    "kadir gecesi": "dini:kadir_gecesi",
+    "regail": "dini:regail_kandili",
+    "regaib": "dini:regail_kandili",
+    "regail kandili": "dini:regail_kandili",
+    "regaib kandili": "dini:regail_kandili",
+    "yılbaşı": "resmi:yilbasi",
+    "yilbasi": "resmi:yilbasi",
+    "cumhuriyet": "resmi:cumhuriyet_bayrami",
+    "cumhuriyet bayramı": "resmi:cumhuriyet_bayrami",
+    "23 nisan": "resmi:ulusal_egemenlik_ve_cocuk_bayrami",
+    "ulusal egemenlik": "resmi:ulusal_egemenlik_ve_cocuk_bayrami",
+    "19 mayıs": "resmi:ataturku_anma_genclik_ve_spor_bayrami",
+    "30 ağustos": "resmi:zafer_bayrami",
+    "15 temmuz": "resmi:demokrasi_ve_milli_birlik_gunu",
+    "1 mayıs": "resmi:emek_ve_dayanisma_gunu",
+    "anneler günü": "resmi:anneler_gunu",
+    "babalar günü": "resmi:babalar_gunu",
+    "öğretmenler günü": "resmi:ogretmenler_gunu",
+    "ogretmenler gunu": "resmi:ogretmenler_gunu",
+}
+
+
+def norm_special(key: str) -> str | None:
+    """Kullanıcı girdisini resmi özel-gün anahtarına çevirir."""
+    k = str(key or "").strip().lower()
+    if k in special_names():
+        return k
+    return SPECIAL_ALIASES.get(k)
+
+
 _TR_FOLD = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
 
 
