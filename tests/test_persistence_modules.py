@@ -1,4 +1,4 @@
-﻿"""Kalıcılık çekirdek modülleri için regresyon testleri.
+"""Kalıcılık çekirdek modülleri için regresyon testleri.
 
 Kapsam: conversations (CRUD/geçmiş/başlık), archive (FTS5 arama),
 taskqueue (öncelik/bağımlılık/durum), persona (öğrenme + kod sayaçları).
@@ -71,6 +71,70 @@ class TestConversations:
         s1.append(c["id"], "user", "veri")
         s2 = ConversationStore(p)
         assert s2.get(c["id"])["messages"][0]["content"] == "veri"
+
+    def test_auto_title_from_first_message(self, conv):
+        c = conv.create()
+        conv.append(c["id"], "user", "Python testlerini nasıl çalıştırırım")
+        assert "Python" in conv.get(c["id"])["title"]
+
+    def test_append_meta_and_checkpoint_flag(self, conv):
+        c = conv.create()
+        conv.append(c["id"], "assistant", "yarım kaldı",
+                   meta={"checkpoint": "uzun görev"})
+        item = next(i for i in conv.list() if i["id"] == c["id"])
+        assert item["has_checkpoint"] is True
+        conv.append(c["id"], "assistant", "bitti")
+        item = next(i for i in conv.list() if i["id"] == c["id"])
+        assert item["has_checkpoint"] is False
+
+    def test_ensure_for_message_creates(self, conv):
+        c = conv.ensure_for_message("ilk mesaj", project_id="p9")
+        assert c["messages"][0]["content"] == "ilk mesaj"
+        assert conv.get(c["id"])["project_id"] == "p9"
+
+    def test_update_message(self, conv):
+        c = conv.create()
+        conv.append(c["id"], "user", "eski")
+        assert conv.update_message(c["id"], 0, "yeni")
+        assert conv.get(c["id"])["messages"][0]["content"] == "yeni"
+        assert not conv.update_message(c["id"], 99, "x")
+        assert not conv.update_message("yok", 0, "x")
+
+    def test_branch_copies_prefix(self, conv):
+        c = conv.create("ana")
+        conv.append(c["id"], "user", "m1")
+        conv.append(c["id"], "assistant", "r1")
+        conv.append(c["id"], "user", "m2")
+        b = conv.branch(c["id"], upto=1)
+        assert b is not None and b["id"] != c["id"]
+        msgs = conv.get(b["id"])["messages"]
+        assert len(msgs) == 2
+        assert "⑂" in b["title"]
+        assert conv.branch("yok", 0) is None
+
+    def test_export_import_roundtrip(self, conv):
+        c = conv.create("dışa")
+        conv.append(c["id"], "user", "merhaba")
+        conv.append(c["id"], "assistant", "selam")
+        raw = conv.all_raw()
+        n = conv.import_items(raw)
+        assert n == 1
+        imported = [x for x in conv.list() if x["title"] == "dışa"]
+        assert len(imported) == 2  # orijinal + içe aktarılan
+
+    def test_summary_get_set(self, conv):
+        c = conv.create()
+        conv.set_summary(c["id"], "özet metni")
+        assert conv.get_summary(c["id"]) == "özet metni"
+        assert conv.get_summary("yok") == ""
+
+    def test_message_cap_200(self, conv):
+        c = conv.create()
+        for i in range(210):
+            conv.append(c["id"], "user", f"m{i}")
+        msgs = conv.get(c["id"])["messages"]
+        assert len(msgs) == 200
+        assert msgs[-1]["content"] == "m209"
 
 
 class TestArchive:

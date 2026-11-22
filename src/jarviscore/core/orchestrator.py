@@ -456,8 +456,12 @@ def rule_intent(message: str) -> dict[str, Any] | None:
 
     # "<model> bağla/seç/yükle" — "model" kelimesi olmadan da yakala
     # ("qwen3 30b bağla", "glm yi sec")
-    m_sw = re.search(r"\b(bagla\w*|sec\w*|yukle\w*|gec\w*|etkinlestir\w*)\b", low)
-    if m_sw and not re.search(r"\b(dosya|klasor|klasörü|sayfa|site|video|ses)\b", low):
+    # Dikkat: 'sec' yalnızca kısa çekimler (sec/seç/seçin/seçim),
+    # 'gec' yalnızca 'geç/geçiş' — "geçici", "seçenek" tetiklemesin.
+    m_sw = re.search(r"\b(bagla\w*|sec\w{0,3}|yukle\w*|gec(is)?\b|"
+                     r"etkinlestir\w*)\b", low)
+    if m_sw and not re.search(r"(dosya|klasor|sayfa|site|video|ses)\w*",
+                              low):
         cand = (msg[:m_sw.start()] + " " + msg[m_sw.end():])
         cand = re.sub(r"(?i)\b(lutfen|bana|simdi|bir|ve|ile|icin)\b", " ", cand)
         cand = re.sub(r"[^\w.\- ]", "", cand).strip()[:60]
@@ -522,6 +526,13 @@ def rule_intent(message: str) -> dict[str, Any] | None:
             and re.search(r"(klasor\w*|dizin\w*|folder|mkdir)", low):
         targets = _dir_targets(msg, low)
         if targets:
+            # "X klasörüne oyun hazırla" → klasör değil proje işi;
+            # "proje ve Game klasörleri oluştur" → saf mkdir kalır
+            prep_like = _find_path(msg) and re.search(
+                r"\b(proje|oyun|uygulama|site|bot|script|program)\b", low)
+            if prep_like:
+                return {"tool": "prepare_project",
+                        "path": _find_path(msg), "brief": msg[:500]}
             return {"tool": "create_dir", "paths": targets}
 
     # proje oluştur / görev ekle — yazma kalıplarından ÖNCE kontrol et
@@ -573,7 +584,8 @@ def rule_intent(message: str) -> dict[str, Any] | None:
 
     # hatırlatma / zamanlanmış otomasyon — "her sabah 8'de özet gönder",
     # "bana Cuma 18:00'de hatırlat", "ramazan bayramında bildir"
-    if re.search(r"(hatirlat\w*|bildir\w*|otomat\w*|brifing|ozet\s*gonder)", low) \
+    if re.search(r"(hatirlat\w*|bildir\w*|otomat\w*|brifing|"
+                 r"ozet\w*\s+(gonder\w*|ver\w*|at\w*))", low) \
             and re.search(r"(her\s|saat|zaman|gun|hafta|ay|yil|"
                           r"bayram|kandil|arefe|özel|ozel|bir\s*kez|"
                           r"gün\s|gun\s)", low):

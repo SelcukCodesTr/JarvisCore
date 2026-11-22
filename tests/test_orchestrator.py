@@ -80,6 +80,51 @@ class TestRuleIntent:
         # emir kipi status'e düşmemeli
         assert rule_intent("modeli yükle")["tool"] == "switch_model"
 
+    def test_reminder_daily_time(self):
+        i = rule_intent("her sabah saat 8'de bana su içmeyi hatırlat")
+        assert i["tool"] == "schedule_reminder"
+        assert i["type"] == "daily" and i["time"] == "08:00"
+        assert "su" in i["text"]
+
+    def test_reminder_weekday(self):
+        i = rule_intent("pazartesi günleri bana su içmeyi hatırlat")
+        assert i["tool"] == "schedule_reminder"
+        assert i["type"] == "weekly" and 0 in i["days"]
+
+    def test_reminder_briefing(self):
+        i = rule_intent("her gün 08:00'de günün özetini gönder")
+        assert i["tool"] == "schedule_reminder"
+        assert i.get("type") == "briefing"
+
+    def test_reminder_once_with_date(self):
+        i = rule_intent("bir kez 2025-12-31 tarihinde parti hatırlat")
+        assert i["tool"] == "schedule_reminder"
+        assert i["type"] == "once" and i.get("date") == "2025-12-31"
+
+    def test_reminder_special_day(self):
+        i = rule_intent("ramazan bayramında bana bildir")
+        assert i["tool"] == "schedule_reminder"
+        assert i.get("type") == "special"
+
+    def test_reminder_monthly_returns_none(self):
+        # "ayın 15'inde" deterministik çözülemez → modele bırak
+        assert rule_intent("ayın 15'inde bana hatırlat") is None
+
+    def test_create_dir_multi(self):
+        i = rule_intent("proje ve Game klasörleri oluştur")
+        assert i["tool"] == "create_dir"
+        assert isinstance(i["paths"], list) and len(i["paths"]) >= 1
+
+    def test_delete_path_with_explicit_path(self):
+        i = rule_intent("C:\\gecici\\eski klasörünü sil")
+        assert i["tool"] == "delete_path"
+        assert "gecici" in i["path"]
+
+    def test_prepare_project_intent(self):
+        i = rule_intent("C:\\projeler\\oyun klasörüne bir oyun hazırla")
+        assert i["tool"] == "prepare_project"
+        assert "oyun" in i["brief"]
+
 
 class TestParseModelToolCall:
     def test_valid_block(self):
