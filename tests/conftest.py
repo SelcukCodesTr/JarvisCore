@@ -4,8 +4,29 @@ Jarvis persona'sı 'başarılı/başarısız test' istatistiğini buradan okur.
 """
 
 import json
+import sys
 import time
 from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _isolate_server_journal(tmp_path, monkeypatch):
+    """Testler gerçek data/journal.jsonl'a yazmasın.
+
+    ToolLayer ve Quarantine import anında gerçek journal nesnesine
+    bağlanır; srv.journal'ı yamak tek başına yetmez — iç referanslar
+    da tmp journal'a çevrilir. app modülü import edilmemişse no-op.
+    """
+    if "jarviscore.server.app" not in sys.modules:
+        return
+    import jarviscore.server.app as srv
+    from jarviscore.core.journal import Journal
+    j = Journal(tmp_path.parent / f"journal-{tmp_path.name}.jsonl")
+    monkeypatch.setattr(srv, "journal", j)
+    monkeypatch.setattr(srv.tools, "journal", j)
+    monkeypatch.setattr(srv.quarantine, "journal", j)
 
 
 def pytest_sessionfinish(session, exitstatus):
