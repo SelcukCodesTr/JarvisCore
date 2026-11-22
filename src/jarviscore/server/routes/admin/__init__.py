@@ -1,0 +1,200 @@
+"""Yönetim endpoint'leri — snapshot'lar, data/ yedeği, SSE olay akışı."""
+
+from __future__ import annotations
+
+import json
+import queue
+import time
+import zipfile
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
+
+from jarviscore.core import events as _events
+from jarviscore.core import snapshots as _snaps
+from jarviscore.server import app as _srv
+
+router = APIRouter()
+
+
+class SnapIn(BaseModel):
+    name: str = ""
+
+
+def _capture_state() -> dict:
+    """Geri yüklenebilir durum: tüm ayarlar + aktif model + politika."""
+    try:
+        active = json.loads(_srv.ACTIVE_MODEL_FILE.read_text(
+            encoding="utf-8")) if _srv.ACTIVE_MODEL_FILE.exists() else None
+    except Exception:
+        active = None
+    return {"settings": _srv.settings.all(), "active_model": active,
+            "policy_mode": _srv.engine.mode.value}
+
+
+# ---------- durum snapshot'ları ----------
+
+@router.get("/api/snapshots")
+def snaps_list():
+    return {"snapshots": _snaps.list_snaps()}
+
+
+@router.post("/api/snapshots")
+def snaps_create(body: SnapIn):
+    res = _snaps.create(body.name, _capture_state())
+    _srv.journal.append("system",
+                        f"Snapshot alındı: {res['snapshot']['name']}")
+    return res
+
+
+@router.post("/api/snapshots/{sid}/restore")
+def snaps_restore(sid: str):
+    s = _snaps.get(sid)
+    if not s:
+        raise HTTPException(404, "Snapshot yok")
+    data = s.get("data") or {}
+    for grp, vals in (data.get("settings") or {}).items():
+        if isinstance(vals, dict):
+            _srv.settings.update(grp, vals)
+    if data.get("active_model") is not None:
+        _srv.ACTIVE_MODEL_FILE.write_text(
+            json.dumps(data["active_model"], ensure_ascii=False),
+            encoding="utf-8")
+    pm = data.get("policy_mode")
+    if pm:
+        try:
+            _srv.engine.set_mode(_srv._mode_enum(str(pm)))
+        except Exception:
+            pass
+    _srv.journal.append("system",
+                        f"Snapshot geri yüklendi: {s['name']}",
+                        data={"snapshot_id": sid})
+    return {"ok": True, "restored": s["name"]}
+
+
+@router.delete("/api/snapshots/{sid}")
+def snaps_remove(sid: str):
+    if not _snaps.remove(sid):
+        raise HTTPException(404, "Snapshot yok")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# data/ yedekleme — zip export + güvenli import (üzerine yazmaz)
+# ---------------------------------------------------------------------------
+
+def _backup_dir() -> Path:
+    """Yedek dizini — DATA'ya bağlı (testlerde monkeypatch'lenebilir)."""
+    return _srv.DATA / "backups"
+
+
+_BACKUP_SKIP = {"backups", "__pycache__", ".git"}
+
+
+def _backup_zip(target: Path) -> dict:
+    _backup_dir().mkdir(parents=True, exist_ok=True)
+    n = 0
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in _srv.DATA.rglob("*"):
+            if not f.is_file():
+                continue
+            rel = f.relative_to(_srv.DATA)
+            if rel.parts and (rel.parts[0] in _BACKUP_SKIP
+                              or rel.parts[0].startswith("_restore")):
+                continue
+            z.write(f, rel.as_posix())
+            n += 1
+    return {"ok": True, "file": target.name, "files": n,
+            "size_mb": round(target.stat().st_size / 1e6, 2)}
+
+
+@router.post("/api/backup")
+def backup_create():
+    """data/ klasörünün tamamını zip olarak yedekler."""
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    target = _backup_dir() / f"jarviscore-{ts}.zip"
+    res = _backup_zip(target)
+    _srv.journal.append("system", f"Yedek alındı: {res['file']}",
+                        data={"files": res["files"]})
+    return res
+
+
+@router.get("/api/backups")
+def backups_list():
+    _backup_dir().mkdir(parents=True, exist_ok=True)
+    items = [{"name": f.name,
+              "size_mb": round(f.stat().st_size / 1e6, 2),
+              "created": f.stat().st_mtime}
+             for f in sorted(_backup_dir().glob("*.zip"),
+                             key=lambda x: x.stat().st_mtime,
+                             reverse=True)]
+    return {"backups": items}
+
+
+@router.get("/api/backups/{name}/download")
+def backup_download(name: str):
+    safe = Path(name).name
+    f = _backup_dir() / safe
+    if not f.is_file() or f.suffix != ".zip":
+        raise HTTPException(404, "Yedek yok")
+    return FileResponse(f, filename=safe,
+                        media_type="application/zip")
+
+
+@router.post("/api/backups/{name}/restore")
+def backup_restore(name: str):
+    """Yedeği data/_restore_<ts>/ altına açar — mevcut veriye DOKUNMAZ.
+
+    Kullanıcı dosyaları karşılaştırıp elle taşır; yanlışlıkla üzerine
+    yazma riski yok."""
+    safe = Path(name).name
+    f = _backup_dir() / safe
+    if not f.is_file() or f.suffix != ".zip":
+        raise HTTPException(404, "Yedek yok")
+    dest = _srv.DATA / f"_restore_{int(time.time())}"
+    dest.mkdir(parents=True, exist_ok=False)
+    n = 0
+    with zipfile.ZipFile(f) as z:
+        for info in z.infolist():
+            # path traversal koruması
+            rel = Path(info.filename)
+            if rel.is_absolute() or ".." in rel.parts:
+                continue
+            z.extract(info, dest)
+            n += 1
+    _srv.journal.append("system",
+                        f"Yedek geri yükleme klasörü: {dest.name}",
+                        data={"backup": safe, "files": n})
+    return {"ok": True, "restored_to": str(dest), "files": n,
+            "note": "Mevcut data/ üzerine yazılmadı — dosyaları elle "
+                    "karşılaştırıp taşıyın."}
+
+
+# ---------- SSE olay akışı ----------
+
+@router.get("/api/events")
+def events_stream():
+    """SSE olay akışı — veri değişince istemciye anında haber verir.
+
+    Periyodik yoklama yok: journal/notify/model değişimleri
+    `core/events.publish` ile itilir; istemci ilgili paneli tazeler.
+    """
+    q = _events.subscribe()
+
+    def gen():
+        try:
+            yield "retry: 3000\n\n"
+            while True:
+                try:
+                    msg = q.get(timeout=25)
+                    yield f"data: {msg}\n\n"
+                except queue.Empty:
+                    yield ": ping\n\n"   # bağlantı canlı tutma
+        finally:
+            _events.unsubscribe(q)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache",
+                                      "X-Accel-Buffering": "no"})
