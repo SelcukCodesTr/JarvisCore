@@ -15,6 +15,39 @@ from typing import Any
 _UA = {"User-Agent": "JarvisCore/0.1 (skill-search)",
        "Accept": "application/vnd.github+json"}
 
+_TOKEN_CACHE: str | None = None
+
+
+def _github_token() -> str:
+    """Opsiyonel GitHub token — env GITHUB_TOKEN veya
+    data/github_token.txt. Rate-limit'i 10x/50x yükseltir."""
+    global _TOKEN_CACHE
+    if _TOKEN_CACHE is not None:
+        return _TOKEN_CACHE
+    tok = ""
+    try:
+        import os
+        tok = (os.environ.get("GITHUB_TOKEN")
+               or os.environ.get("GH_TOKEN") or "").strip()
+        if not tok:
+            from pathlib import Path
+            f = Path(__file__).resolve().parents[3] / "data" / \
+                "github_token.txt"
+            if f.exists():
+                tok = f.read_text(encoding="utf-8").strip()
+    except Exception:
+        tok = ""
+    _TOKEN_CACHE = tok
+    return tok
+
+
+def _headers() -> dict[str, str]:
+    h = dict(_UA)
+    tok = _github_token()
+    if tok:
+        h["Authorization"] = f"Bearer {tok}"
+    return h
+
 
 def _get(url: str, timeout: int = 15) -> bytes | None:
     try:
@@ -24,7 +57,7 @@ def _get(url: str, timeout: int = 15) -> bytes | None:
             ctx = ssl.create_default_context(cafile=certifi.where())
         except ImportError:
             ctx = ssl.create_default_context()
-        req = urllib.request.Request(url, headers=_UA)
+        req = urllib.request.Request(url, headers=_headers())
         opener = urllib.request.build_opener(
             urllib.request.HTTPSHandler(context=ctx))
         with opener.open(req, timeout=timeout) as r:
@@ -81,7 +114,7 @@ def _github_get(url: str) -> tuple[bytes | None, str | None]:
             ctx = ssl.create_default_context(cafile=certifi.where())
         except ImportError:
             ctx = ssl.create_default_context()
-        req = urllib.request.Request(url, headers=_UA)
+        req = urllib.request.Request(url, headers=_headers())
         opener = urllib.request.build_opener(
             urllib.request.HTTPSHandler(context=ctx))
         with opener.open(req, timeout=15) as r:

@@ -49,7 +49,16 @@ def _get(url: str, timeout: int = 20) -> bytes | None:
             ctx = ssl.create_default_context(cafile=certifi.where())
         except ImportError:
             ctx = ssl.create_default_context()
-        req = urllib.request.Request(url, headers=_UA)
+        hdrs = dict(_UA)
+        if "github.com" in url:
+            try:
+                from jarviscore.core.skillsearch import _github_token
+                tok = _github_token()
+                if tok:
+                    hdrs["Authorization"] = f"Bearer {tok}"
+            except Exception:
+                pass
+        req = urllib.request.Request(url, headers=hdrs)
         opener = urllib.request.build_opener(
             urllib.request.HTTPSHandler(context=ctx))
         with opener.open(req, timeout=timeout) as r:
