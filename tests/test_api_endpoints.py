@@ -708,3 +708,35 @@ class TestInfoAndMediaAPI:
                 "text/event-stream")
             chunk = next(r.iter_text())
             assert "retry:" in chunk or "data:" in chunk
+
+
+class TestPagesAndPendingAPI:
+    def test_index_and_mobile(self, client):
+        assert client.get("/").status_code == 200
+        assert client.get("/m").status_code == 200
+
+    def test_bulk_approve_reject_empty(self, client):
+        r = client.post("/api/approve")
+        assert r.status_code == 200 and "reply" in r.json()
+        r = client.post("/api/reject")
+        assert r.status_code == 200
+
+
+class TestMediaUploadAPI:
+    def test_upload_image_bad_suffix(self, client):
+        r = client.post("/api/media/upload_image",
+                        files={"file": ("x.txt", b"hi", "text/plain")})
+        assert r.status_code == 400
+
+    def test_video_frames_missing(self, client, tmp_path):
+        r = client.post("/api/media/video_frames",
+                        json={"path": str(tmp_path / "yok.mp4")})
+        assert r.status_code in (400, 403, 404)
+
+    def test_chat_stream_first_frame(self, client):
+        # SSE sohbet akışı — llm stub'ı hızlı hata/done döner
+        with client.stream("POST", "/api/chat/stream",
+                           json={"message": "merhaba"}) as r:
+            assert r.status_code == 200
+            first = next(r.iter_text())
+            assert first.strip()
