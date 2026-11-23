@@ -244,6 +244,8 @@ class LlamaCppServer:
         self._last_used = time.time()
         self._extra_args: list[str] = []
         self._idle_thread: Any = None
+        self._loading = False   # ensure_model yükleme sürerken True —
+                                # idle-watcher yüklemeyi yarıda kesmesin
         import threading
         self._ensure_lock = threading.Lock()
 
@@ -367,6 +369,8 @@ class LlamaCppServer:
     def maybe_unload(self) -> dict[str, Any]:
         """Boşta kalma süresi dolduysa sunucuyu kapatır."""
         if self.idle_unload_seconds <= 0:
+            return {"ok": True, "unloaded": False}
+        if self._loading:
             return {"ok": True, "unloaded": False}
         if not self.loaded_model():
             return {"ok": True, "unloaded": False}
@@ -766,31 +770,40 @@ class LlamaCppServer:
                 self._log_f = None
             return {"ok": False, "error": f"Başlatılamadı: {e}"}
         self._model_path = str(model_path)
+        self._loading = True
+        self._last_used = time.time()   # yükleme de "kullanım" sayılır —
+                                        # watcher eski modelin idle süresini
+                                        # devralıp yüklemeyi kesmesin
         proc = self._proc   # idle-watcher stop() _proc'i None yapabilir —
                             # yerel referansla yokla (NoneType.poll çökmesi)
         # Sağlık yoklaması (büyük modellerde yükleme uzun sürebilir —
         # 120GB MoE + HDD kaynaklı soğuk yükleme 5+ dk sürebilir)
-        for _ in range(600):
-            time.sleep(0.5)
-            if self.status()["reachable"]:
-                self._last_used = time.time()
-                return {"ok": True, "status": self.status()}
-            if proc.poll() is not None or self._proc is None:
-                self._model_path = None
-                if self._log_f:
-                    try:
-                        self._log_f.close()
-                    except OSError:
-                        pass
-                    self._log_f = None
-                return {"ok": False, "error": "llama-server erken kapandı."}
-        if self._log_f:
-            try:
-                self._log_f.close()
-            except OSError:
-                pass
-            self._log_f = None
-        return {"ok": False, "error": "Sunucu zamanında ayağa kalkmadı."}
+        try:
+            for _ in range(600):
+                time.sleep(0.5)
+                if self.status()["reachable"]:
+                    self._last_used = time.time()
+                    return {"ok": True, "status": self.status()}
+                if proc.poll() is not None or self._proc is None:
+                    self._model_path = None
+                    if self._log_f:
+                        try:
+                            self._log_f.close()
+                        except OSError:
+                            pass
+                        self._log_f = None
+                    return {"ok": False,
+                            "error": "llama-server erken kapandı."}
+            if self._log_f:
+                try:
+                    self._log_f.close()
+                except OSError:
+                    pass
+                self._log_f = None
+            return {"ok": False,
+                    "error": "Sunucu zamanında ayağa kalkmadı."}
+        finally:
+            self._loading = False
 
     def stop(self) -> dict[str, Any]:
         if self._proc and self._proc.poll() is None:
