@@ -675,16 +675,20 @@ def _offload_args(model_path: str) -> list[str]:
     return []
 
 
-def _load_args(model_path: str) -> dict:
+def _load_args(model_path: str,
+               ctx_override: int | None = None) -> dict:
     """Modeli yüklemek için (ngl, extra_args) demeti — Model Yöneticisi.
 
     models.auto_offload açıksa plan_model'in kararını kullanır:
     sığarsa -ngl -1, MoE ise --cpu-moe, dense ise hesaplanan katman
     sayısı. Kapalıysa kullanıcının n_gpu_layers ayarı + eski
     gpu_offload modu geçerli olur.
+
+    ctx_override: model kaydındaki ctx_size (>0) global ayarın
+    yerine geçer — KV'si şişkin mimariler (Inkling) için.
     """
     from jarviscore.core.model_manager import plan_model
-    ctx = int(settings.get("models", "ctx_size", 8192))
+    ctx = int(ctx_override or settings.get("models", "ctx_size", 8192))
     vision = _vision_args(model_path)
     kv = _kv_args()
     if not settings.get("models", "auto_offload", True):

@@ -39,6 +39,11 @@ class ModelRecord:
     backend: str = "gguf"           # gguf (dosya) | ollama (ollama servisi)
     runtime_ref: str = ""           # ollama://model:tag gibi çalışma zamanı kimliği
     profile: str = "dengeli"        # hizli | dengeli | derin | izole
+    ctx_size: int = 0               # 0 = global models.ctx_size;
+                                    # >0 ise model-bazlı bağlam boyutu
+                                    # (büyük KV'li mimarilerde preflight
+                                    # taşmasını önler — Inkling 64k'da
+                                    # ~38GB KV istiyor)
     notes: str = ""
     added_at: float = field(default_factory=time.time)
     last_benchmark: dict[str, Any] | None = None

@@ -1209,7 +1209,9 @@ def _escalation_target(active):
     """Preflight'tan geçen ilk eskalasyon adayı; yoksa None."""
     for cand in _escalation_candidates(active):
         try:
-            _la = _load_args(cand.path)
+            _la = _load_args(cand.path,
+                             ctx_override=getattr(cand, "ctx_size", 0)
+                             or None)
             pre = llm._preflight(cand.path, _la["ctx_size"],
                                  _la["n_gpu_layers"])
         except Exception:
@@ -1890,7 +1892,9 @@ def _chat_impl(body: ChatIn, on_delta=None):
             _activity("model", f"Model yükleniyor: {model_rec.name} "
                                "(~birkaç dakika sürebilir)")
             t_ens = time.perf_counter()
-            _la = _load_args(model_rec.path)
+            _la = _load_args(model_rec.path,
+                             ctx_override=getattr(model_rec, "ctx_size", 0)
+                             or None)
             try:
                 ens = llm.ensure_model(
                     model_rec.path,

@@ -208,7 +208,8 @@ def start_model(body: _srv.ModelStartIn):
     fit_warn = _srv._model_fit_warning(rec)
     if fit_warn:
         raise HTTPException(400, fit_warn)
-    _la = _srv._load_args(rec.path)
+    _la = _srv._load_args(rec.path,
+                          ctx_override=getattr(rec, "ctx_size", 0) or None)
     _ngl = (body.n_gpu_layers if body.n_gpu_layers is not None
             else _la["n_gpu_layers"])
     _ctx = body.ctx_size or _la["ctx_size"]
