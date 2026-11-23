@@ -824,6 +824,14 @@ function typewrite(el, text, done) {
   }, 14);
 }
 
+// bot balonu akış başında oluşturulur — bitişte damgayı tamamlama
+// zamanına çek (aksi halde istek başındaki saat kalır)
+function stampMsgNow(el) {
+  const tm = el && el.querySelector(".msg-time");
+  if (tm) tm.textContent = new Date()
+    .toLocaleTimeString("tr-TR", {hour: "2-digit", minute: "2-digit"});
+}
+
 // bot yanıtı tamamlanınca ekleri basar (düşünce, artifact, meta, ses)
 function botExtras(bot, r, replyText) {
   applyRich(bot);
@@ -1037,6 +1045,7 @@ async function send() {
     const txt = (final && final.reply) || (disp + cur).trim() || "(boş yanıt)";
     bot.dataset.full = txt;
     node.textContent = txt;
+    stampMsgNow(bot);
     if (final?.conversation_id && !activeConvId) {
       activeConvId = final.conversation_id;
       renderSohbetler?.();
@@ -1087,7 +1096,7 @@ async function send() {
       bot.dataset.full = replyText;
       node.textContent = replyText;
       if (stickBottom) messages.scrollTop = messages.scrollHeight;
-      if (final) botExtras(bot, final, replyText);
+      if (final) { botExtras(bot, final, replyText); stampMsgNow(bot); }
     }
   } catch (e) { streamed = false; }
   try {
