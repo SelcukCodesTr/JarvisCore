@@ -553,7 +553,8 @@ class ReminderStore:
                 pass   # toast hatası bildirimi asla düşürmez
         try:
             from jarviscore.core import events as _ev
-            _ev.publish("notify", {"kind": kind})
+            _ev.publish("notify", {"kind": kind, "title": title,
+                                   "body": body})
         except Exception:
             pass
         return n

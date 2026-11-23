@@ -488,6 +488,21 @@ checkVersion();  // açılışta tek seferlik güncelleme denetimi — periyodik
     es.onmessage = e => {
       try {
         const ev = JSON.parse(e.data);
+        // hatırlatma/bildirim olayları → anlık toast (panel beklemeden)
+        if (ev.kind === "notify" && ev.data) {
+          const d = ev.data;
+          if (appSettings?.ui?.notifications !== false && d.title) {
+            toast(`<b>${escapeHtml(d.title)}</b><br>
+              <small>${escapeHtml((d.body || "").slice(0, 120))}</small>`,
+              d.kind === "reminder" ? 12000 : 7000);
+            if (appSettings?.ui?.os_notifications &&
+                "Notification" in window &&
+                Notification.permission === "granted") {
+              try { new Notification(d.title, {body: (d.body || "").slice(0, 120)}); }
+              catch (_) {}
+            }
+          }
+        }
         // yalnızca ilgili bölüm tazelenir — alakasız olaylar paneli
         // yeniden çizmez (titreme yükünün kök nedeni buydu)
         const sec = KIND2SEC[ev.kind] || (ev.kind === "journal" ? "gunluk" : null);
