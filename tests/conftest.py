@@ -12,6 +12,17 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _no_os_toast(monkeypatch):
+    """D3: gerçek Windows toast'u mock'la — her çağrı kapanana kadar
+    bekliyordu (test suite'ini ~50 sn yavaşlatıyordu)."""
+    try:
+        from jarviscore.core import notify as _notify
+    except ImportError:
+        return
+    monkeypatch.setattr(_notify, "toast", lambda *a, **k: True)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_server_journal(tmp_path, monkeypatch):
     """Testler gerçek data/journal.jsonl'a yazmasın.
 
