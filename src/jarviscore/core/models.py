@@ -823,7 +823,7 @@ class LlamaCppServer:
         return {"ok": True, "stopped": False}
 
     def chat(self, messages: list[dict[str, str]], *,
-             temperature: float = 0.7, max_tokens: int = 1024) -> dict[str, Any]:
+             temperature: float = 0.7, max_tokens: int = 4096) -> dict[str, Any]:
         self._last_used = time.time()
         payload = json.dumps({
             "messages": messages, "temperature": temperature,
@@ -846,7 +846,7 @@ class LlamaCppServer:
 
     def chat_stream(self, messages: list[dict[str, str]], *,
                     temperature: float = 0.7,
-                    max_tokens: int = 1024):
+                    max_tokens: int = 4096):
         """SSE akışı: içerik deltalarını yield eder (server /v1/chat/completions)."""
         self._last_used = time.time()
         payload = json.dumps({
