@@ -62,7 +62,7 @@ def main() -> None:
             sys.exit(1)
 
     import webview
-    webview.create_window(
+    window = webview.create_window(
         "JarvisCore",
         URL,
         width=1360,
@@ -70,11 +70,78 @@ def main() -> None:
         min_size=(960, 640),
         text_select=True,
     )
+
+    # Tepsi simgesi: X'e basınca pencere kapanmasın, tepsiye küçülsün.
+    # pystray kurulu değilse eski davranış (X = gerçekten çık).
+    tray_ok = _start_tray(window)
+    if tray_ok:
+        def _on_closing() -> bool:
+            if _QUIT["v"]:
+                return True
+            try:
+                window.hide()
+            except Exception:
+                pass
+            return False  # kapanmayı iptal et
+        window.events.closing += _on_closing
+
     # Pencere kapanınca uygulama da kapansın (sunucu thread'i daemon)
     webview.start()
     if started_here:
         # uvicorn thread'ine nazikçe durma şansı ver
         time.sleep(0.5)
+
+
+_QUIT = {"v": False}
+
+
+def _tray_image():
+    from PIL import Image, ImageDraw
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.ellipse([4, 4, 60, 60], fill=(30, 144, 255, 255))
+    try:
+        d.text((24, 16), "J", fill=(255, 255, 255, 255))
+    except Exception:
+        pass
+    return img
+
+
+def _start_tray(window) -> bool:
+    """pystray tepsi simgesi — Göster / Çıkış menüsü. Başarılıysa True."""
+    try:
+        import pystray
+    except ImportError:
+        return False
+
+    def _show(icon=None, item=None):
+        try:
+            window.show()
+            window.restore()
+        except Exception:
+            pass
+
+    def _quit(icon, item):
+        _QUIT["v"] = True
+        try:
+            icon.stop()
+        except Exception:
+            pass
+        try:
+            window.destroy()
+        except Exception:
+            pass
+
+    menu = pystray.Menu(
+        pystray.MenuItem("Göster", _show, default=True),
+        pystray.MenuItem("Çıkış", _quit),
+    )
+    icon = pystray.Icon("JarvisCore", _tray_image(), "JarvisCore", menu)
+    try:
+        threading.Thread(target=icon.run, daemon=True).start()
+    except Exception:
+        return False
+    return True
 
 
 if __name__ == "__main__":
