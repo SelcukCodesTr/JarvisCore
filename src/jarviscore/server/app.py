@@ -1573,7 +1573,6 @@ def _fire_reminder(rem: dict) -> None:
         title = f"⏰ {label}"
         body = rem["text"]
     reminders.notify(title, body, kind="reminder")
-    _notify.toast("JarvisCore", f"{title} — {body[:140]}")
     journal.append("reminder", f"Hatırlatma ateşlendi: {rem['text'][:100]}",
                    data={"reminder_id": rem["id"]})
     reminders.mark_fired(rem["id"])
@@ -1588,12 +1587,10 @@ def _video_done_hook(job: dict) -> None:
         reminders.notify("🎬 Video hazır",
                          f"İş {jid} tamamlandı. Çıktı: {out}",
                          kind="media")
-        _notify.toast("JarvisCore", f"Video hazır: {jid}")
     else:
         err = (job.get("result") or {}).get("error", "bilinmeyen")
         reminders.notify("🎬 Video başarısız",
                          f"İş {jid}: {err}", kind="media")
-        _notify.toast("JarvisCore", f"Video hatası: {jid}")
     journal.append("media", f"Video işi bitti ({job.get('status')}): {jid}",
                    data={"job_id": jid, "ok": ok})
 

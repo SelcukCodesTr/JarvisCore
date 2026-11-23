@@ -39,9 +39,21 @@ $t = New-Object Windows.UI.Notifications.ToastNotification $xml
 
 
 def toast(title: str, body: str, timeout: int = 15) -> bool:
-    """Windows toast bildirimi göster. Başarısızsa False."""
+    """Windows toast bildirimi göster. Başarısızsa False.
+
+    Önce win11toast (Win11-native, güvenilir) denenir; paket yoksa
+    PowerShell WinRT yoluna düşer. İkisi de sessizce başarısız olabilir —
+    Windows tarafında bildirimler kapalıysa hiçbir yol göstermez."""
     if sys.platform != "win32":
         return False
+    try:
+        from win11toast import toast as _w11
+        _w11(title[:60], body[:200])
+        return True
+    except ImportError:
+        pass
+    except Exception:
+        pass
     try:
         ps = _toast_ps(title, body)
         r = subprocess.run(
