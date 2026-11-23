@@ -313,6 +313,30 @@ class TestFeedTruncation:
         assert len(fed) < 9000
 
 
+class TestEmptyReply:
+    def test_empty_final_retried_once(self):
+        seq = iter(["", "Gerçek cevap."])
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            return next(seq)
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "x")
+        assert out["reply"] == "Gerçek cevap."
+        assert calls["n"] == 2
+
+    def test_empty_reply_gives_up_after_one(self):
+        def model(m):
+            return ""
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "x")
+        assert out["final"]
+        assert out["reply"] == ""
+
+
 class TestCompressAgentMessages:
     def test_compress_keeps_system_and_tail(self):
         msgs = [{"role": "system", "content": "SYS"}]

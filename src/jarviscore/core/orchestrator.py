@@ -995,6 +995,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
     raw = ""
     fake_retry = False
     continuations = 0
+    empty_retried = False
     tool_names: list[str] = []
     tool_outputs: list[dict[str, str]] = []
     while True:
@@ -1023,6 +1024,21 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "yapmak için ```tool {...}``` bloğu üret (örn. "
                     "delete_path, list_dir, run_command); sadece "
                     "bilgi sorusuna metinle cevap ver."})
+                continue
+            # Boş final yanıt — OpenCode RESULT_MISSING deseninin
+            # karşılığı: bir kez "boş kaldı" notuyla tekrar dene.
+            if (not raw.strip() and not empty_retried
+                    and res.get("finish_reason") != "content_filter"):
+                empty_retried = True
+                messages.append({"role": "assistant", "content": ""})
+                messages.append({"role": "user", "content":
+                    "[SİSTEM: Önceki yanıtın boştu. Kullanıcının "
+                    "isteğine Türkçe ve doğrudan cevap ver; araç "
+                    "gerekiyorsa ```tool``` bloğu kullan.]"})
+                if on_event:
+                    on_event({"type": "retry",
+                              "attempt": "empty-retry",
+                              "delay": 0, "error": "boş yanıt"})
                 continue
             # Token limitinde kesilen yanıtta araç yoksa devam ettir —
             # OpenCode'un OutputLimit→needsContinuation deseninin
