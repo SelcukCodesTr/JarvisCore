@@ -9,11 +9,26 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from jarviscore.server import app as _srv
 
 router = APIRouter()
+
+
+@router.get("/")
+def index():
+    # no-cache: WebView2 eski index.html'i cache'lemesin.
+    return FileResponse(_srv.WEB / "index.html",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/m")
+def mobile():
+    """Hafif mobil arayüz — telefondan minimal sohbet."""
+    return FileResponse(_srv.WEB / "mobile.html",
+                        headers={"Cache-Control": "no-cache"})
 
 
 # --- Sohbet oturumları -------------------------------------------------------

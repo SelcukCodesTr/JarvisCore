@@ -1,0 +1,86 @@
+[
+  {
+    "id": "coder_01_two_sum",
+    "prompt": "Write a Python file defining `two_sum(nums: list[int], target: int) -> list[int]`.\nReturn indices i, j (i < j) of the two numbers that add up to target; assume\nexactly one solution exists. Example: two_sum([2, 7, 11, 15], 9) == [0, 1].",
+    "language": "python",
+    "reference_tests": "from solution import two_sum\n\ndef test_two_sum_basic():\n    assert two_sum([2, 7, 11, 15], 9) == [0, 1]\n\ndef test_two_sum_order_and_duplicates():\n    assert two_sum([3, 2, 4], 6) == [1, 2]\n    assert two_sum([3, 3], 6) == [0, 1]\n",
+    "timeout_seconds": 20
+  },
+  {
+    "id": "coder_02_is_palindrome",
+    "prompt": "Write `is_palindrome(text: str) -> bool`: True if the text reads the same\nforward and backward after keeping only alphanumeric characters and ignoring\ncase. The empty string is a palindrome.",
+    "language": "python",
+    "reference_tests": "from solution import is_palindrome\n\ndef test_palindrome_plain():\n    assert is_palindrome(\"level\") is True\n    assert is_palindrome(\"python\") is False\n\ndef test_palindrome_punctuation():\n    assert is_palindrome(\"A man, a plan, a canal: Panama\") is True\n    assert is_palindrome(\"race a car\") is False\n    assert is_palindrome(\"\") is True\n",
+    "timeout_seconds": 20
+  },
+  {
+    "id": "coder_03_fibonacci",
+    "prompt": "Write `fib(n: int) -> int` returning the n-th Fibonacci number with\nfib(0) == 0 and fib(1) == 1. It must handle n up to 60 efficiently\n(no exponential recursion).",
+    "language": "python",
+    "reference_tests": "from solution import fib\n\ndef test_fib_base():\n    assert fib(0) == 0\n    assert fib(1) == 1\n\ndef test_fib_larger():\n    assert fib(10) == 55\n    assert fib(30) == 832040\n    assert fib(60) == 1548008755920\n",
+    "timeout_seconds": 20
+  },
+  {
+    "id": "coder_04_reverse_words",
+    "prompt": "Write `reverse_words(text: str) -> str` returning the words in reverse\norder separated by single spaces. Ignore leading, trailing and repeated\nwhitespace; return an empty string for empty or whitespace-only input.",
+    "language": "python",
+    "reference_tests": "from solution import reverse_words\n\ndef test_reverse_words_basic():\n    assert reverse_words(\"the sky is blue\") == \"blue is sky the\"\n\ndef test_reverse_words_spaces():\n    assert reverse_words(\"  hello   world  \") == \"world hello\"\n    assert reverse_words(\"   \") == \"\"\n",
+    "timeout_seconds": 20
+  },
+  {
+    "id": "coder_05_merge_sorted",
+    "prompt": "Write `merge_sorted(a: list[int], b: list[int]) -> list[int]` merging two\nalready sorted lists into a single sorted list. Do not mutate the inputs.",
+    "language": "python",
+    "reference_tests": "from solution import merge_sorted\n\ndef test_merge_basic():\n    assert merge_sorted([1, 3, 5], [2, 4, 6]) == [1, 2, 3, 4, 5, 6]\n\ndef test_merge_edges():\n    a, b = [1, 2], [3, 4]\n    assert merge_sorted(a, b) == [1, 2, 3, 4]\n    assert a == [1, 2] and b == [3, 4]\n    assert merge_sorted([], []) == []\n    assert merge_sorted([], [7]) == [7]\n",
+    "timeout_seconds": 20
+  },
+  {
+    "id": "coder_06_valid_brackets",
+    "prompt": "Write `is_valid(s: str) -> bool` for strings containing only the bracket\ncharacters ()[]{} . A string is valid if every opening bracket is closed by the\nsame type in the correct order. The empty string is valid.",
+    "language": "python",
+    "reference_tests": "from solution import is_valid\n\ndef test_valid_brackets():\n    assert is_valid(\"()[]{}\") is True\n    assert is_valid(\"([{}])\") is True\n    assert is_valid(\"\") is True\n\ndef test_invalid_brackets():\n    assert is_valid(\"(]\") is False\n    assert is_valid(\"([)]\") is False\n    assert is_valid(\"(((\") is False\n",
+    "timeout_seconds": 20
+  },
+  {
+    "id": "coder_07_most_common_word",
+    "prompt": "Write `most_common_word(words: list[str]) -> str` returning the most\nfrequent word. Ties are broken by earliest first appearance. Return an empty\nstring for an empty input list.",
+    "language": "python",
+    "reference_tests": "from solution import most_common_word\n\ndef test_most_common_basic():\n    assert most_common_word([\"a\", \"b\", \"a\", \"c\", \"b\", \"a\"]) == \"a\"\n\ndef test_most_common_tie():\n    assert most_common_word([\"x\", \"y\", \"y\", \"x\"]) == \"x\"\n    assert most_common_word([]) == \"\"\n",
+    "timeout_seconds": 20
+  },
+  {
+    "id": "coder_08_binary_search",
+    "prompt": "Write `binary_search(nums: list[int], target: int) -> int` returning the\nindex of target in an ascending-sorted list nums, or -1 if it is absent.\nRun in O(log n) time.",
+    "language": "python",
+    "reference_tests": "from solution import binary_search\n\ndef test_binary_search_found():\n    nums = [1, 3, 5, 7, 9, 11]\n    assert binary_search(nums, 5) == 2\n    assert binary_search(nums, 1) == 0\n    assert binary_search(nums, 11) == 5\n\ndef test_binary_search_missing():\n    assert binary_search([1, 3, 5], 4) == -1\n    assert binary_search([], 1) == -1\n",
+    "timeout_seconds": 20
+  },
+  {
+    "id": "coder_09_flatten",
+    "prompt": "Write `flatten(value)` that recursively flattens arbitrarily nested lists\ninto one list preserving order. A non-list item becomes a single-element list.\nExample: flatten([1, [2, [3]], 4]) == [1, 2, 3, 4].",
+    "language": "python",
+    "reference_tests": "from solution import flatten\n\ndef test_flatten_nested():\n    assert flatten([1, [2, [3]], 4]) == [1, 2, 3, 4]\n\ndef test_flatten_edges():\n    assert flatten([]) == []\n    assert flatten([[], [[]], 1]) == [1]\n",
+    "timeout_seconds": 20
+  },
+  {
+    "id": "coder_10_rotate",
+    "prompt": "Write `rotate(nums: list[int], k: int) -> list[int]` returning a new list\nwith elements shifted right by k positions (k may exceed len(nums)). Do not\nmutate the input. Example: rotate([1, 2, 3, 4, 5], 2) == [4, 5, 1, 2, 3].",
+    "language": "python",
+    "reference_tests": "from solution import rotate\n\ndef test_rotate_basic():\n    assert rotate([1, 2, 3, 4, 5], 2) == [4, 5, 1, 2, 3]\n\ndef test_rotate_edges():\n    nums = [1, 2, 3]\n    assert rotate(nums, 3) == [1, 2, 3]\n    assert rotate(nums, 4) == [3, 1, 2]\n    assert nums == [1, 2, 3]\n    assert rotate([], 5) == []\n",
+    "timeout_seconds": 20
+  },
+  {
+    "id": "coder_11_longest_unique",
+    "prompt": "Write `length_of_longest_substring(s: str) -> int` returning the length of\nthe longest substring without repeating characters. Empty string returns 0.",
+    "language": "python",
+    "reference_tests": "from solution import length_of_longest_substring\n\ndef test_longest_unique_basic():\n    assert length_of_longest_substring(\"abcabcbb\") == 3\n    assert length_of_longest_substring(\"bbbbb\") == 1\n\ndef test_longest_unique_more():\n    assert length_of_longest_substring(\"pwwkew\") == 3\n    assert length_of_longest_substring(\"\") == 0\n    assert length_of_longest_substring(\"dvdf\") == 3\n",
+    "timeout_seconds": 20
+  },
+  {
+    "id": "coder_12_caesar",
+    "prompt": "Write `caesar(text: str, shift: int) -> str` shifting every ASCII letter by\n`shift` positions modulo 26 while preserving case; non-letters stay unchanged.\nExamples: caesar('Az', 1) == 'Ba', caesar('z', 1) == 'a'.",
+    "language": "python",
+    "reference_tests": "from solution import caesar\n\ndef test_caesar_basic():\n    assert caesar(\"abc\", 1) == \"bcd\"\n    assert caesar(\"Az Zz\", 1) == \"Ba Aa\"\n\ndef test_caesar_wrap_and_negative():\n    assert caesar(\"xyz\", 3) == \"abc\"\n    assert caesar(\"abc\", -1) == \"zab\"\n    assert caesar(\"hi!\", 0) == \"hi!\"\n",
+    "timeout_seconds": 20
+  }
+]

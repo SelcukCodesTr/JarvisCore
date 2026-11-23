@@ -19,3 +19,16 @@ def test_analyze_flags_errors():
     out = t.analyze("kodla yaptim aptil")
     assert out["errors"]
     assert all("suggestions" in e for e in out["errors"])
+
+
+def test_starter_dict_words_are_loaded():
+    """data/turkish_dict.json gerçekten sözlüğe karışıyor (Faz 1 düzeltmesi)."""
+    idx = t._load()
+    for w in ("yontem", "saglikli", "uretkenlik", "mulakat"):
+        assert t.fold(w) in idx
+
+
+def test_starter_only_word_is_known():
+    # 'ycrime' yalnızca starter sözlükte var — correct onu değiştirmemeli.
+    assert t.correct("ycrime") == "ycrime"
+    assert t.suggestions("ycrime") == []

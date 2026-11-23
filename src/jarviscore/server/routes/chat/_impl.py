@@ -1,4 +1,124 @@
+"""Sohbet motoru + ekip/swarm endpoint'leri.
+
+C1: artık app.py global namespace'ine `exec` edilmez; gerçek bir modüldür.
+App'e ait durumlar `_srv` üzerinden tembel (late-binding) okunur; böylece
+`monkeypatch.setattr(app, ...)` çağrıları görünür kalır.
+"""
+from __future__ import annotations
+
+import ast
+import json
+import queue
+import re
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from jarviscore.server import app as _srv
+
+router = APIRouter()
+
+# app.py bu modülü import etmeden önce tüm bu isimleri tanımlar.
+for _n in ('Action', 'ActionType', 'ChatIn', 'MAX_TOOL_ROUNDS', 'ToolCallIn', '_PENDING_LOCK', '_TOOL_MAP', '_active_model', '_activity', '_activity_done', '_approve_pending', '_brief_reply', '_checkpoint_reply', '_clipboard', '_create_project', '_extract_video_frames', '_get_active_id', '_gpu_busy_reply', '_list_models_reply', '_load_args', '_load_session_history', '_mcp', '_mode_enum', '_model_fit_warning', '_model_status_reply', '_ollama_model_name', '_pending_save', '_pending_tools', '_proactive_context', '_reject_pending', '_report_reply', '_research_query', '_stt_lang', '_switch_model', '_temporal_recall', '_tools_mod', '_tts_voice', '_video_intent_path', '_vision_args', '_watchfolders', 'agentruns', 'app', 'compress_agent_messages', 'conversations', 'customtools', 'devam_note', 'engine', 'journal', 'llm', 'media', 'memory', 'model_messages', 'models', 'norm_special', 'normalize_path', 'ollama', 'persona', 'planner', 'reminders', 'rule_intent', 'run_agent', 'settings', 'skillpacks', 'special_label', 'special_names', 'tools', 'verify_claims', 'workspaces'):
+    try:
+        globals()[_n] = getattr(_srv, _n)
+    except AttributeError:
+        pass
+
+
+class _AppObjectProxy:
+    """app store'ları için geç bağlanan vekil (testler yeniden bağlayabilir)."""
+
+    def __init__(self, name: str) -> None:
+        object.__setattr__(self, "_app_name", name)
+
+    def _target(self):
+        return getattr(_srv, self._app_name)
+
+    def __getattr__(self, item):
+        return getattr(self._target(), item)
+
+    def __setattr__(self, item, value):
+        setattr(self._target(), item, value)
+
+    def __call__(self, *a, **kw):
+        return self._target()(*a, **kw)
+
+    def __iter__(self):
+        return iter(self._target())
+
+    def __len__(self):
+        return len(self._target())
+
+    def __bool__(self):
+        return bool(self._target())
+
+    def __getitem__(self, key):
+        return self._target()[key]
+
+    def __setitem__(self, key, value):
+        self._target()[key] = value
+
+
+class _PendingToolsProxy:
+    """app._pending_tools bağlantısının yeniden bağlanmasına dayanıklı vekil."""
+
+    def _list(self):
+        lst = getattr(_srv, "_pending_tools", None)
+        return lst if isinstance(lst, list) else []
+
+    def __iter__(self):
+        return iter(self._list())
+
+    def __len__(self):
+        return len(self._list())
+
+    def __bool__(self):
+        return bool(self._list())
+
+    def __getitem__(self, key):
+        return self._list()[key]
+
+    def __setitem__(self, key, value):
+        self._list()[key] = value
+
+    def append(self, item):
+        self._list().append(item)
+
+    def extend(self, items):
+        self._list().extend(items)
+
+    def pop(self, *a):
+        return self._list().pop(*a)
+
+    def clear(self):
+        self._list().clear()
+
+    def copy(self):
+        return list(self._list())
+
+    def index(self, *a):
+        return self._list().index(*a)
+
+    def count(self, *a):
+        return self._list().count(*a)
+
+    def remove(self, *a):
+        return self._list().remove(*a)
+
+    def sort(self, *a, **kw):
+        return self._list().sort(*a, **kw)
+
+
 # ---------- sohbet ----------
+
+from datetime import datetime, timedelta  # I3: göreli 'N dakika/saat sonra'
+
 
 _DEFAULT_CONV_ID: dict[str, str] = {}  # project_id → varsayılan
                                        # konuşma id'si (id'siz mesajlar
@@ -343,9 +463,109 @@ def _ruh_command(arg: str):
             "backend": "arac"}
 
 
+def _reminder_when(sched: dict, nf) -> str:
+    """Hatırlatmanın sonraki tetikleme anını gösterir (I3).
+
+    ``next_fire()`` geçmiş ``once`` için None döndürür (davranış
+    değiştirilmez); gelecekteki geçerli bir ``once`` için tarih/saat
+    zamanlamadan doğrudan okunur — '?' yalnızca gerçekten belirsizse görünür.
+    """
+    if nf is not None:
+        return nf.strftime("%d.%m.%Y %H:%M")
+    sched = sched or {}
+    if str(sched.get("type")) == "once":
+        raw = str(sched.get("date") or "")
+        try:
+            d = datetime.strptime(raw[:10], "%Y-%m-%d")
+            hm = str(sched.get("time") or "09:00")
+            hh, mm = (int(x) for x in hm.split(":")[:2])
+            dt = d.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if dt > datetime.now():
+                return dt.strftime("%d.%m.%Y %H:%M")
+        except (ValueError, TypeError):
+            pass
+    return "?"
+
+
+_REM_MUT_STRIP_RE = re.compile(
+    r"(?i)\b(hatirlat\w*|hatırlat\w*|bildir\w*|otomasyon\w*|reminder\w*|"
+    r"brifing|guncelle\w*|güncelle\w*|degistir\w*|değiştir\w*|"
+    r"iptal\s+et\w*|sil\w*|kaldir\w*|kaldır\w*|lütfen|lutfen)\b")
+
+
+def _reminder_mutation(msg: str):
+    """'güncelle/değiştir/iptal/sil' isteklerini metinle çözümler (I4).
+
+    Kullanıcı id bilmiyor; hedef normalize edilmiş metinle bulunur.
+    Hatırlatma bağlamı yoksa veya eylem fiili yoksa None döner — normal
+    akış (kurulum/onay) çalışmaya devam eder.
+    """
+    low = str(msg).lower()
+    if not re.search(r"hatirlat|hatırlat|bildir|otomasyon|reminder|brifing",
+                     low):
+        return None
+    cancel = bool(re.search(r"iptal|sil\b|kaldir|kaldır", low))
+    update = bool(re.search(r"guncelle|güncelle|degistir|değiştir|"
+                            r"duzelt\w*|düzelt\w*", low))
+    if not (cancel or update):
+        return None
+    # "dosyaları silmeyi hatırlat" gibi kurulum isteklerini yanlışlıkla
+    # iptal/güncelle sanma: ya hatırlatma nesnesi açıkça belirtilmeli
+    # ("hatırlatıcısını", "otomasyonu" ...) ya da eylem fiili cümlenin
+    # sonunda olmalı ("... iptal et").
+    obj_marker = re.search(
+        r"hatirlaticiyi|hatırlatıcıyı|hatirlaticisini|hatırlatıcısını|"
+        r"hatirlatmayi|hatırlatmayı|otomasyonu|bildirimi|reminder", low)
+    verb_at_end = re.search(
+        r"(iptal\s+et|sil|kaldir|kaldır|guncelle|güncelle|degistir|"
+        r"değiştir)\s*[.!?]?\s*$", low)
+    if not obj_marker and not verb_at_end:
+        return None
+    target = _REM_MUT_STRIP_RE.sub(" ", str(msg))
+    target = re.sub(r"\s+", " ", target).strip(" :,-.?\"'")
+    if not target:
+        return {"reply": "Hangi hatırlatmayı kastettiğinizi yazın — "
+                "örn: `her sabah özet hatırlatıcısını iptal et`.",
+                "backend": "arac"}
+    if cancel:
+        removed = reminders.cancel_by_text(target)
+        if removed:
+            return {"reply": f"🗑 Hatırlatma iptal edildi: "
+                             f"**{removed['text'][:100]}**",
+                    "backend": "arac"}
+        return {"reply": f"Bu metinle hatırlatma bulunamadı: "
+                         f"{target[:100]}", "backend": "arac"}
+    found = reminders.find_by_text(target)
+    if not found:
+        return {"reply": f"Bu metinle hatırlatma bulunamadı: "
+                         f"{target[:100]}", "backend": "arac"}
+    hm = None
+    m = re.search(r"(\d{1,2})[:：](\d{2})", str(msg))
+    if m:
+        hm = f"{int(m.group(1)):02d}:{m.group(2)}"
+    else:
+        m = re.search(r"saat\s+(\d{1,2})\b", low)
+        if m:
+            hm = f"{int(m.group(1)):02d}:00"
+    if not hm:
+        return {"reply": "Güncelleme için yeni saati yazın — örn: "
+                "`her sabah özet hatırlatıcısını 09:30'a güncelle`.",
+                "backend": "arac"}
+    sched = dict(found.get("schedule") or {})
+    sched["time"] = hm
+    reminders.update_by_text(target, schedule=sched)
+    return {"reply": f"✏️ Hatırlatma güncellendi: "
+                     f"**{found['text'][:100]}** → {hm}",
+            "backend": "arac"}
+
+
 def _hatirlat_command(arg: str):
     """`/hatirlat metin | tip saat [ek]` — doğrudan hatırlatma kurar
     (onay gerekmez; kullanıcı zaten açıkça komut verdi)."""
+    # I4 — güncelle/değiştir/iptal/sil: metinle hedef çözümle
+    mut = _reminder_mutation(arg)
+    if mut is not None:
+        return mut
     if "|" not in arg:
         return {"reply": "Kullanım: `/hatirlat <metin> | <tip> <saat> [ek]`\n"
                 "Tipler: gunluk, haftalik, yillik, birkez, ozel:<ad>, "
@@ -459,7 +679,12 @@ def _hatirlat_command(arg: str):
     except Exception as e:
         return {"reply": f"Hatırlatma kurulamadı: {e}", "backend": "arac"}
     nf = reminders.next_fire(r)
-    when = nf.strftime("%d.%m.%Y %H:%M") if nf else "?"
+    when = _reminder_when(sched, nf)
+    if r.get("deduped"):
+        # I4 — aynı metin+zamanlama zaten var; ikinci kopya eklenmedi.
+        return {"reply": f"⏰ Bu hatırlatma zaten kurulu: **{text[:100]}**\n"
+                f"Sonraki tetikleme: {when}\n(Yinelenen kayıt eklenmedi.)",
+                "backend": "arac", "deduped": True}
     journal.append("system", f"Hatırlatma kuruldu: {text[:80]}",
                    data={"reminder_id": r["id"]})
     return {"reply": f"⏰ Hatırlatma kuruldu: **{text[:100]}**\n"
@@ -480,6 +705,10 @@ def _schedule_reminder_intent(intent: dict):
         return {"reply": "Hatırlatma metni eksik. Örnek: "
                 "\"her sabah 08:00 günün özetini gönder\"",
                 "backend": "orchestrator"}
+    # I4 — kullanıcı güncelleme/iptal istiyorsa yeni onay kuyruğu açma
+    mut = _reminder_mutation(text)
+    if mut is not None:
+        return mut
     typ = str(intent.get("type") or intent.get("kind") or "daily").lower()
     hm = str(intent.get("time") or intent.get("at") or "09:00")
     if not re.match(r"^\d{1,2}:\d{2}$", hm):
@@ -491,10 +720,26 @@ def _schedule_reminder_intent(intent: dict):
     elif typ in ("hava", "weather"):
         sched = {"type": "daily", "time": hm, "weather": True}
     elif typ == "once":
-        sched["date"] = str(intent.get("date") or "")
-        if not re.match(r"^\d{4}-\d{2}-\d{2}", sched["date"]):
-            return {"reply": "Tek seferlik hatırlatma için YYYY-MM-DD "
-                    "tarih gerekli (date alanı).", "backend": "orchestrator"}
+        raw_date = str(intent.get("date") or "")
+        if not re.match(r"^\d{4}-\d{2}-\d{2}", raw_date):
+            # I3 — göreli zaman: model 'date' alanını doldurmadıysa
+            # "N dakika/saat sonra" ifadesinden tarih+saati hesapla.
+            hay = f"{text} {intent.get('message') or ''}".lower()
+            rel = re.search(r"(\d+)\s*(dakika|saat)\s+sonra", hay)
+            if rel:
+                amount = int(rel.group(1))
+                delta = (timedelta(minutes=amount)
+                         if rel.group(2) == "dakika"
+                         else timedelta(hours=amount))
+                when = datetime.now() + delta
+                raw_date = when.strftime("%Y-%m-%d")
+                hm = when.strftime("%H:%M")
+                sched["time"] = hm
+            else:
+                return {"reply": "Tek seferlik hatırlatma için YYYY-MM-DD "
+                        "tarih gerekli (date alanı).",
+                        "backend": "orchestrator"}
+        sched["date"] = raw_date
     elif typ == "weekly":
         raw = intent.get("days") or intent.get("weekday") or ""
         days = []
@@ -578,11 +823,12 @@ def _schedule_reminder_intent(intent: dict):
                 "backend": "orchestrator"}
 
     spec = {"text": text[:300], "schedule": sched}
-    # Doğrulama: next_fire hesaplanabiliyor mu?
-    probe = reminders.add(text, sched)
-    nf = reminders.next_fire(probe)
-    reminders.remove(probe["id"])
-    when = nf.strftime("%d.%m.%Y %H:%M") if nf else "(hesaplanamadı)"
+    # Doğrulama: next_fire hesaplanabiliyor mu? (I4) Gerçek kayıt ekleyip
+    # silme YAPMA — dedup etkinken add() mevcut kaydı döndürür ve remove()
+    # kullanıcının asıl hatırlatmasını silebilir. next_fire yalnızca
+    # schedule alanını okur; sentetik sözlük yeterli.
+    nf = reminders.next_fire({"schedule": sched, "text": text})
+    when = _reminder_when(sched, nf)
 
     with _PENDING_LOCK:
         _pending_tools.append({"kind": "reminder", "spec": spec,
@@ -637,7 +883,7 @@ def _run_plan(text: str, project_id: str | None = None,
         # Model adımı — kuralın tanımadığı istek tam ajan döngüsüne
         try:
             sub = ChatIn(message=st, project_id=project_id, no_plan=True)
-            res = _chat_impl(sub)
+            res = _srv._chat_impl(sub)
             reply = str(res.get("reply", ""))
             snippet = "\n".join("   🤖 " + l for l in reply.splitlines()[:6])
             lines.append(snippet or "   _(boş yanıt)_")
@@ -1534,6 +1780,26 @@ def _chat_impl(body: ChatIn, on_delta=None):
                              "backend": "orkestrator-hatirla"})
         return {**recall, "llm": False, "mode": engine.mode.value}
 
+    # I6 — onay yığını koruması: 2+ bekleyen işlem varken modeli çağırma.
+    # Deterministik kısa yönlendirme döner; modelin tek harfli/belirsiz
+    # mesajlara ("c") uydurma araç çağrısı üretmesi böylece engellenir.
+    # Slash komutları (/onay, /reddet, /hatirlat) yukarıda işlendiği için
+    # onay kuyruğunu yönetmek hâlâ mümkün. _pending_tools yalnızca OKUNUR
+    # (rebind yapılmaz — test monkeypatch'leri ve exec namespace korunur).
+    if len(_pending_tools) >= 2:
+        _n_pending = len(_pending_tools)
+        journal.append("chat", body.message[:200],
+                       data={"project_id": body.project_id,
+                             "backend": "approval-pileup-guard",
+                             "pending_count": _n_pending})
+        return {"reply": (f"⏳ {_n_pending} işlem onayınızı bekliyor. "
+                          "Önce `/onay` yazın (veya **Onayla**ya basın); "
+                          "devamını onay sonrası konuşuruz. Vazgeçmek için "
+                          "`/reddet`."),
+                "llm": False, "mode": engine.mode.value,
+                "backend": "approval-pileup-guard",
+                "pending_count": _n_pending}
+
     st = llm.status()
     ost = ollama.status()
     active = _active_model(prefer_chat=True, model_id=body.model)
@@ -2172,7 +2438,8 @@ def _chat_impl(body: ChatIn, on_delta=None):
         _vouts = (agent.get("tool_outputs")
                   if "agent" in locals() else None)
         _vwarns = verify_claims(reply, _vtools, base_dir=proj_root,
-                                tool_outputs=_vouts)
+                                tool_outputs=_vouts,
+                                pending_tools=list(_pending_tools))
         if _vwarns:
             reply += ("\n\n_⚠ Doğrulama notu: " + "; ".join(_vwarns)
                       + " — bu iddialar araç kaydıyla desteklenmiyor._")
@@ -2305,17 +2572,17 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
     return res
 
 
-@app.post("/api/chat")
+@router.post("/api/chat")
 def chat(body: ChatIn):
     tok = _req_mode_token(body)
     try:
-        return _persist_chat(body, _chat_impl(body))
+        return _persist_chat(body, _srv._chat_impl(body))
     finally:
         if tok is not None:
             _tools_mod.REQUEST_MODE.reset(tok)
 
 
-@app.post("/api/chat/stream")
+@router.post("/api/chat/stream")
 def chat_stream(body: ChatIn):
     """Aynı sohbet akışı; model çıktısı SSE `data:` JSON satırlarıyla akar.
 
@@ -2333,7 +2600,7 @@ def chat_stream(body: ChatIn):
     def worker():
         tok = _req_mode_token(body)
         try:
-            res = _chat_impl(body, on_delta=lambda c: emit({"delta": c}))
+            res = _srv._chat_impl(body, on_delta=lambda c: emit({"delta": c}))
             emit({"done": True,
                   "payload": _persist_chat(body, res)})
         except Exception as e:  # noqa: BLE001 — akış sınırı: hatayı yanıta çevir
@@ -2431,7 +2698,7 @@ def _run_swarm(task: str, project_id: str | None = None,
             _emit({"type": "pass", "role": role})
         sub = ChatIn(message=msg, project_id=project_id,
                      conversation_id=conv_id)
-        return _chat_impl(sub)
+        return _srv._chat_impl(sub)
 
     # 1) Planlayıcı: görevi bağımsız alt görevlere böl
     _emit({"type": "pass", "role": "Planlayıcı"})
@@ -2545,7 +2812,7 @@ def _run_team(body: TeamIn, on_event=None) -> dict:
                 if on_event:
                     on_event({"type": "delta", "role": _n, "text": ch})
 
-            res = _chat_impl(sub, on_delta=_delta)
+            res = _srv._chat_impl(sub, on_delta=_delta)
             _persist_chat(sub, res)
             reply = res.get("reply") or "(boş yanıt)"
             tools_used = res.get("tools") or []
@@ -2581,7 +2848,7 @@ def _run_team(body: TeamIn, on_event=None) -> dict:
             "used": "ekip:" + "+".join(p["role"] for p in passes)}
 
 
-@app.post("/api/team")
+@router.post("/api/team")
 def team(body: TeamIn):
     """Çok-ajanlı sıralı işbirliği (swarm-lite): her rol aynı sohbet
     içinde sırayla bir tam ajan turu çalıştırır; çıktılar birikimli
@@ -2589,7 +2856,7 @@ def team(body: TeamIn):
     return _run_team(body)
 
 
-@app.post("/api/team/stream")
+@router.post("/api/team/stream")
 def team_stream(body: TeamIn):
     """Ekip görevini SSE ile akıtır: pass geçişleri + model deltaları.
 
@@ -2634,7 +2901,7 @@ class SwarmIn(BaseModel):
     conversation_id: str | None = None
 
 
-@app.post("/api/swarm")
+@router.post("/api/swarm")
 def swarm(body: SwarmIn):
     """Swarm-lite orkestrasyonu (slash'sız erişim): planlayıcı görevi
     böler, her alt görevi izole bağlamla sıralı ajan turu çalıştırır,
@@ -2643,7 +2910,7 @@ def swarm(body: SwarmIn):
                       conversation_id=body.conversation_id)
 
 
-@app.post("/api/swarm/stream")
+@router.post("/api/swarm/stream")
 def swarm_stream(body: SwarmIn):
     """Swarm görevini SSE ile akıtır: pass geçişleri + final payload.
 
@@ -2703,3 +2970,14 @@ def _rule_reply(message: str, ctx: str) -> str:
             "yapay zekâ yanıtı alacaksınız. Mode: " + engine.mode.value)
 
 
+
+
+# Late-binding: testler bu app store'larını yeniden bağlayabilir.
+# exec kaldırıldıktan sonra modül global'leri anlık görüntü olmasın.
+for _store_name in ("journal", "memory", "workspaces", "models",
+                    "reminders", "settings", "tools", "conversations",
+                    "persona", "agentruns", "customtools", "skillpacks",
+                    "planner", "llm", "ollama", "media",
+                    "_mcp", "_clipboard", "_watchfolders", "_tools_mod"):
+    globals()[_store_name] = _AppObjectProxy(_store_name)
+_pending_tools = _PendingToolsProxy()

@@ -2,10 +2,12 @@
 
 Kullanım:
     python tools/eval_toolcall.py --base http://127.0.0.1:8085 --items 30
+    python tools/eval_toolcall.py --model qwen3-coder-next --out r.json
 
 BFCL exec_simple/exec_parallel kayıtlarını tek-tur chat completion'a
 çevirir, modelin ürettiği ```tool bloğunu ground truth ile karşılaştırır.
-Çıktı: doğruluk %, ortalama token, kaçırılan örnekler.
+Çıktı: doğruluk %, ortalama token, kaçırılan örnekler. --out verilirse
+ayrıca routing/BFCL profili için makine okunabilir JSON yazılır.
 """
 from __future__ import annotations
 
@@ -22,7 +24,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
+# Faz H: sürüm kontrollü fixture'lar öncelikli; eski gitignored konum fallback.
+FIXTURE_DIR = ROOT / "tools" / "eval" / "fixtures"
 EVAL_DIR = ROOT / "data" / "eval"
+TRACKED_FILES = ["bfcl_exec_simple.json", "bfcl_exec_parallel.json"]
 FILES = ["BFCL_v3_exec_simple.json", "BFCL_v3_exec_parallel.json"]
 
 _SYS_TMPL = """Sen bir araç kullanan asistansın. Kullanıcının isteği için
@@ -53,16 +58,43 @@ def _schema_line(fn: dict) -> str:
             + "\n".join(parts))
 
 
+def _fixture_paths() -> list[Path]:
+    """Her fixture için izlenen yolu, yoksa eski data/eval yolunu döner."""
+    paths = []
+    for tracked, legacy in zip(TRACKED_FILES, FILES):
+        p = FIXTURE_DIR / tracked
+        paths.append(p if p.exists() else EVAL_DIR / legacy)
+    return paths
+
+
+def _read_records(path: Path) -> list[dict]:
+    """Hem JSON array (izlenen fixture) hem JSONL (eski dosya) okur."""
+    text = path.read_text(encoding="utf-8").strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        data = json.loads(text)
+        if not isinstance(data, list):
+            raise ValueError(f"{path}: beklenen JSON array")
+        return data
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
 def _load_items(limit: int) -> list[dict]:
-    items = []
-    for fn in FILES:
-        p = EVAL_DIR / fn
-        if not p.exists():
-            continue
-        for line in p.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                items.append(json.loads(line))
+    items: list[dict] = []
+    for p in _fixture_paths():
+        if p.exists():
+            items.extend(_read_records(p))
     return items[:limit]
+
+
+def write_result(path, payload: dict) -> Path:
+    """Makine tarafından okunabilir sonucu belirtilen yaza (src/data dışı)."""
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                   encoding="utf-8")
+    return out
 
 
 def _parse_ground_truth(gt: str) -> tuple[str, dict]:
@@ -144,6 +176,10 @@ def main() -> int:
     ap.add_argument("--base", default="http://127.0.0.1:8085")
     ap.add_argument("--items", type=int, default=30)
     ap.add_argument("--max-tokens", type=int, default=512)
+    ap.add_argument("--model", default="unknown",
+                    help="sonuç JSON'una yazılacak model etiketi")
+    ap.add_argument("--out", default=None,
+                    help="makine okunabilir sonuç JSON yolu (opsiyonel)")
     args = ap.parse_args()
 
     sys.path.insert(0, str(ROOT / "src"))
@@ -156,6 +192,7 @@ def main() -> int:
 
     ok = fail = err = 0
     misses = []
+    tool_stats: dict[str, dict[str, int]] = {}
     t_all = time.time()
     for i, it in enumerate(items):
         fns = it.get("function", [])
@@ -166,6 +203,8 @@ def main() -> int:
                  _SYS_TMPL.format(tools=tools_desc)}] + msgs
         gt_raw = it["ground_truth"][0]
         gt_name, gt_args = _parse_ground_truth(gt_raw)
+        stat = tool_stats.setdefault(gt_name, {"ok": 0, "total": 0})
+        stat["total"] += 1  # err dahil tüm denenmeler
         try:
             r = _chat(args.base, full, args.max_tokens)
         except Exception as e:
@@ -178,6 +217,7 @@ def main() -> int:
         good, why = _score(pred, gt_name, gt_args)
         if good:
             ok += 1
+            stat["ok"] += 1
         else:
             fail += 1
             misses.append((i, it.get("id"),
@@ -193,6 +233,17 @@ def main() -> int:
           f"sure={time.time() - t_all:.0f}s")
     for i, mid, why in misses[:15]:
         print(f"  [{i}] {mid}: {why}")
+    if args.out:
+        write_result(args.out, {
+            "model": args.model,
+            "ts": time.time(),
+            "items": total,
+            "ok": ok,
+            "fail": fail,
+            "err": err,
+            "accuracy": ok / max(total - err, 1),
+            "tool_stats": tool_stats,
+        })
     return 0
 
 

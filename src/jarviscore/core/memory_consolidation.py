@@ -1,16 +1,19 @@
 """Hafıza konsolidasyonu motoru — MemoryStore bütünselliği.
 
-* pruning: staleness/limits — son 30 gün değişmedi, refs < 2, confidence
-  < 0.25; 365 günden geçmiş değiştirilmemiş, confidence < 0.05; MAX_ENTRIES
-  12000 ustası.
-* merging: embeddings (dual encoder) ile 0.93 altında benzemeyen gruplar
-  — güvenli yükselteni (victim) silip en yüksek güveni kurban olarak
-  tutar, ref_count yükseltir, total merged/removed sayısı.
+* pruning: iki kademe — (1) 30 günden eski, refs<2 ve confidence<0.25,
+  (2) 365 günden eski confidence<0.05; ayrıca refs==0 ve conf==0 bozuk
+  kayıtlar. MAX_ENTRIES 12000 üstü en eskiler atılır.
+* merging: embeddings (dual encoder) ile cos_sim > 0.93 olan gruplar —
+  en yüksek güvenilirlikli kayıt hayatta kalır (survivor), diğerlerinin
+  ref_count'u ona devredilip silinir; toplam merged/removed sayılır.
 * summary journal: data/memory_summary.json — consolidate stats.
 * events journal: data/memory_events.jsonl — her consolidate.
 
 Consolidator:
     stats = consolidate(memory_store, embed_fn=dual_encoder, journal=True)
+
+API endpoint'i `default_embed_fn()` kullanır; embedding servisi yoksa
+semantik birleştirme atlanır ve pruning çalışmaya devam eder.
 """
 from __future__ import annotations
 
@@ -29,8 +32,10 @@ SUMMARY_FILE = ROOT / "data" / "memory_summary.json"
 
 PRUNE_DAYS = 365
 PRUNE_CONFIDENCE = 0.05
+MIN_DAYS = 30
 MIN_CONFIDENCE = 0.25
 MAX_ENTRIES = 12_000
+MERGE_SIMILARITY = 0.93
 
 
 def _cos_sim(a: list[float] | None, b: list[float] | None) -> float:
@@ -44,6 +49,33 @@ def _cos_sim(a: list[float] | None, b: list[float] | None) -> float:
 
 def _hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:12]
+
+
+def default_embed_fn():
+    """EmbedServer için süreç başına önbellekli text→vector çağırıcısı.
+
+    Embedding servisi kurulu değilse None döner; bu durumda konsolidasyon
+    yalnızca pruning/sayım yapar, hata fırlatmaz.
+    """
+    try:
+        from .embeddings import embedder
+        if not embedder.available():
+            return None
+    except Exception:
+        return None
+    cache: dict[str, list[float] | None] = {}
+
+    def _embed(text: str):
+        key = str(text or "")
+        if key not in cache:
+            try:
+                vecs = embedder.embed([key])
+                cache[key] = vecs[0] if vecs else None
+            except Exception:
+                cache[key] = None
+        return cache[key]
+
+    return _embed
 
 
 class MemoryConsolidator:
@@ -64,57 +96,97 @@ class MemoryConsolidator:
     # -- pruning -----------------------------------------------------------
 
     def _prune_stale(self, entries: list[dict[str, Any]]) -> list[str]:
+        """İki kademeli eskime kuralı + bozuk kayıt temizliği."""
         now = time.time()
         out = []
         for e in entries:
-            age_days = (now - float(e.get("ts", now))) / 86400
-            refs = int(e.get("ref_count", 0))
-            conf = float(e.get("confidence", 1.0))
-            if (age_days > self.prune_days and refs < 2
-                    and conf < PRUNE_CONFIDENCE) \
-                    or (refs == 0 and conf == 0):
+            try:
+                age_days = (now - float(e.get("ts", now))) / 86400
+                refs = int(e.get("ref_count", 0) or 0)
+                conf = float(e.get("confidence", 1.0) or 0.0)
+            except (TypeError, ValueError):
                 out.append(e.get("id", ""))
-        return out
+                continue
+            stale_recent = (age_days > MIN_DAYS and refs < 2
+                            and conf < MIN_CONFIDENCE)
+            stale_old = age_days > self.prune_days and conf < PRUNE_CONFIDENCE
+            broken = refs == 0 and conf == 0
+            if stale_recent or stale_old or broken:
+                out.append(e.get("id", ""))
+        return [rid for rid in out if rid]
 
     def _prune_excess(self, entries: list[dict[str, Any]]) -> list[str]:
         if len(entries) <= MAX_ENTRIES:
             return []
         entries.sort(key=lambda e: float(e.get("ts", 0)))
-        return [e.get("id", "") for e in entries[:len(entries) - MAX_ENTRIES]]
+        return [e.get("id", "") for e in entries[:len(entries) - MAX_ENTRIES]
+                if e.get("id")]
 
     # -- merging -----------------------------------------------------------
 
+    def _bump_refs(self, rid: str, amount: int) -> None:
+        """Hayatta kalan kaydın ref_count'unu kalıcı olarak artır."""
+        if not rid or amount <= 0:
+            return
+        try:
+            data = self.store._load()
+            for e in data.get("entries", []):
+                if e.get("id") == rid:
+                    e["ref_count"] = int(e.get("ref_count", 0) or 0) + amount
+                    self.store._save(data)
+                    return
+        except Exception:
+            pass
+
     def _merge_semantic(self, entries: list[dict[str, Any]],
                         embed_fn) -> list[str]:
-        """Döngüsel gruplandırma: 0.93 benzerlik üzeri gelenleri victim'a
-        birleştirir (en güvenli kurbanı seçer, ref_count'u yükseltir)."""
+        """cos_sim > 0.93 olan kümeleri tek kayda indirger.
+
+        En yüksek confidence'lı kayıt survivor olarak kalır; kurbanların
+        referans sayıları survivor'a devredilir ve kimlikleri silinmek
+        üzere döndürülür (silme `consolidate()` tarafından yapılır).
+        """
         by_kind: dict[str, list[dict]] = {}
         for e in entries:
             by_kind.setdefault(e.get("kind", "?"), []).append(e)
-        removed = []
+        removed: list[str] = []
         for group in by_kind.values():
             if len(group) < 2 or not embed_fn:
                 continue
-            embeds = [embed_fn(e.get("content", "")) for e in group]
+            embeds: list[list[float] | None] = []
+            for e in group:
+                try:
+                    embeds.append(embed_fn(e.get("content", "")))
+                except Exception:
+                    embeds.append(None)
             n = len(group)
-            done = set()
+            done: set[int] = set()
             for i in range(n):
                 if i in done or not embeds[i]:
                     continue
+                cluster = [i]
                 for j in range(i + 1, n):
                     if j in done or not embeds[j]:
                         continue
-                    if _cos_sim(embeds[i], embeds[j]) > 0.93:
-                        victim = group[j] if \
-                            group[j].get("confidence", 0) >= \
-                            group[i].get("confidence", 0) else group[i]
-                        if not victim.get("ref_count"):
-                            victim["ref_count"] = 1
-                        removed.append(victim.get("id", ""))
-                        done.add(j)
-        for rid in removed:
-            self.store.forget(rid)
-        return removed
+                    if _cos_sim(embeds[i], embeds[j]) > MERGE_SIMILARITY:
+                        cluster.append(j)
+                if len(cluster) < 2:
+                    continue
+                survivor_idx = max(
+                    cluster,
+                    key=lambda k: (float(group[k].get("confidence", 0) or 0), -k))
+                survivor = group[survivor_idx]
+                for k in cluster:
+                    done.add(k)
+                    if k == survivor_idx:
+                        continue
+                    victim = group[k]
+                    refs = max(1, int(victim.get("ref_count", 0) or 0))
+                    self._bump_refs(survivor.get("id", ""), refs)
+                    rid = victim.get("id", "")
+                    if rid:
+                        removed.append(rid)
+        return list(dict.fromkeys(removed))
 
     # -- journal -----------------------------------------------------------
 
@@ -130,13 +202,18 @@ class MemoryConsolidator:
     def consolidate(self, embed_fn=None, journal: bool = True) -> dict[str, Any]:
         entries = self.store.recall(limit=MAX_ENTRIES * 4)
         pruned = self._prune_stale(entries)
-        removed = self._merge_semantic(entries, embed_fn)
-        removed += [x for x in self._prune_excess(self.store.recall(limit=MAX_ENTRIES * 4)) if x not in removed]
+        merged = self._merge_semantic(entries, embed_fn)
+        excess = self._prune_excess(self.store.recall(limit=MAX_ENTRIES * 4))
+        removed = list(dict.fromkeys(pruned + merged + excess))
+        for rid in removed:
+            self.store.forget(rid)
 
         summary = {
             "total_entries": len(self.store.recall(limit=MAX_ENTRIES * 4)),
             "pruned": len(pruned),
-            "merged_removed": len(removed),
+            "merged_removed": len(merged),
+            "excess_removed": len(excess),
+            "semantic_merge": bool(embed_fn),
             "last_run": time.time(),
         }
         try:

@@ -1,0 +1,281 @@
+"""Ağ/git/tarayıcı araçları (ToolLayer mixin) — Faz C3."""
+
+from __future__ import annotations
+
+import contextvars
+import difflib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+from jarviscore.core.journal import Journal
+from jarviscore.policy.engine import PolicyEngine
+from jarviscore.policy.model import Action, ActionType, Decision
+
+from . import tools as _tools_mod  # _git_exe late binding (monkeypatch uyumu)
+from .tools_base import MAX_OUTPUT, MAX_READ_BYTES, ToolResult
+
+
+class ToolsWebMixin:
+    _GIT_ALLOWED = {"status", "diff", "log", "show", "branch", "rev-parse"}
+    # B4: `extra` ile gelen keyfi flag'ler (--output=, --exec= vb.)
+    # salt-okunur git komutunu dosya yazma/kod çalıştırmaya çevirebilir.
+    _GIT_SAFE_FLAGS = {
+        "-s", "--short", "-b", "--branch", "--porcelain", "--untracked-files",
+        "--stat", "--name-only", "--name-status", "--oneline", "--graph",
+        "--decorate", "--all", "--no-color", "--cached", "--staged",
+        "--check", "-n", "--max-count", "--since", "--until", "--author",
+        "--format", "--pretty", "--no-patch", "-a", "-v", "--verbose",
+        "--list",
+    }
+
+    def fetch_url(self, url: str, *, approved: bool = False,
+                  timeout: int = 30, max_chars: int = 20000) -> ToolResult:
+        """WEB okuma: URL'den içerik çeker, HTML'i metne indirger.
+
+        docs/08 ilkesi: internet 'araştır, değiştirme'. Yalnızca GET;
+        form gönderimi, giriş ve etkileşimli işlem yapılmaz.
+        """
+        import re
+        import urllib.request
+        action = Action(type=ActionType.NETWORK_READ, url=url,
+                        approved=approved)
+        d, early = self._gate(action)
+        if early:
+            return early
+        if not url.lower().startswith(("http://", "https://")):
+            return ToolResult(False, "fetch_url", d.to_dict(),
+                              {"error": "Yalnızca http/https desteklenir."})
+        try:
+            import ssl
+            try:
+                import certifi
+                ctx = ssl.create_default_context(cafile=certifi.where())
+            except ImportError:
+                ctx = ssl.create_default_context()
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "JarvisCore/0.1 (research)"})
+            opener = urllib.request.build_opener(
+                urllib.request.HTTPSHandler(context=ctx))
+            with opener.open(req, timeout=timeout) as r:
+                ctype = r.headers.get("Content-Type", "")
+                raw = r.read(MAX_READ_BYTES)
+            charset = "utf-8"
+            m = re.search(r"charset=([\w\-]+)", ctype, re.I)
+            if m:
+                charset = m.group(1)
+            html = raw.decode(charset, errors="replace")
+            title = ""
+            tm = re.search(r"<title[^>]*>(.*?)</title>", html,
+                           re.I | re.S)
+            if tm:
+                title = re.sub(r"\s+", " ", tm.group(1)).strip()[:200]
+            # script/style/nav temizle, etiketleri at
+            body = re.sub(r"(?is)<(script|style|noscript|svg|header|footer|nav)[^>]*>.*?</\1>",
+                          " ", html)
+            body = re.sub(r"(?s)<[^>]+>", " ", body)
+            body = re.sub(r"&nbsp;?", " ", body)
+            body = re.sub(r"&amp;", "&", body)
+            body = re.sub(r"&lt;", "<", body)
+            body = re.sub(r"&gt;", ">", body)
+            body = re.sub(r"&quot;", '"', body)
+            body = re.sub(r"&#39;|&apos;", "'", body)
+            body = re.sub(r"\s+", " ", body).strip()
+            truncated = len(body) > max_chars
+            self.journal.append("tool", f"Web okundu: {url[:120]}",
+                                data={"url": url, "title": title,
+                                      "chars": len(body)})
+            return ToolResult(True, "fetch_url", d.to_dict(), {
+                "url": url, "title": title, "content": body[:max_chars],
+                "truncated": truncated, "content_type": ctype,
+            })
+        except Exception as e:
+            return ToolResult(False, "fetch_url", d.to_dict(),
+                              {"error": str(e)})
+
+
+    @classmethod
+    def _git_extra_args(cls, extra: str) -> tuple[list[str], str | None]:
+        """Beyaz listedeki read-only flag'leri ayır; reddedilenleri bildir."""
+        out: list[str] = []
+        for tok in (extra or "").split():
+            if tok.startswith("--") and "=" in tok:
+                key = tok.split("=", 1)[0]
+                if key not in cls._GIT_SAFE_FLAGS:
+                    return [], f"İzin verilmeyen git seçeneği: {key}"
+            elif tok.startswith("-"):
+                if tok not in cls._GIT_SAFE_FLAGS \
+                        and not (tok.startswith("--max-count=")
+                                 and tok[12:].isdigit()) \
+                        and not (tok.startswith("-n") and tok[2:].isdigit()):
+                    return [], f"İzin verilmeyen git seçeneği: {tok}"
+            elif len(tok) > 500 or "\x00" in tok:
+                return [], "Geçersiz git argümanı"
+            out.append(tok)
+        return out, None
+
+
+    def git(self, repo: str, sub: str = "status", *,
+            extra: str = "", approved: bool = False) -> ToolResult:
+        """Salt-okunur git komutları: status/diff/log/show/branch.
+
+        Yalnızca beyaz listedeki alt komutlar çalışır; yazma yapan
+        git komutları (commit/push/reset) bu araçla yapılamaz.
+        """
+        p = self._resolve(repo or ".")
+        action = Action(type=ActionType.READ_LOCAL, path=str(p),
+                        approved=approved)
+        d, early = self._gate(action)
+        if early:
+            return early
+        if sub not in self._GIT_ALLOWED:
+            return ToolResult(False, "git", d.to_dict(), {
+                "error": f"İzin verilmeyen git komutu: {sub}. "
+                         f"Seçenekler: {sorted(self._GIT_ALLOWED)}"})
+        git_exe = _tools_mod._git_exe()
+        if not git_exe:
+            return ToolResult(False, "git", d.to_dict(), {
+                "error": "git bulunamadı (PATH'te yok)"})
+        extra_args, err = self._git_extra_args(extra)
+        if err:
+            return ToolResult(False, "git", d.to_dict(), {"error": err})
+        cmd = [git_exe, "-C", str(p)] + ([sub] if sub != "rev-parse"
+                                     else ["rev-parse", "--abbrev-ref", "HEAD"])
+        if extra_args:
+            cmd += extra_args
+        try:
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=30,
+                encoding="utf-8", errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            out = (proc.stdout or "") + (
+                ("\n[stderr]\n" + proc.stderr) if proc.stderr else "")
+            self.journal.append("tool", f"git {sub} @ {p.name}",
+                                data={"repo": str(p), "sub": sub,
+                                      "rc": proc.returncode})
+            return ToolResult(proc.returncode == 0, "git", d.to_dict(), {
+                "repo": str(p), "sub": sub, "returncode": proc.returncode,
+                "output": out[:MAX_OUTPUT],
+            })
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return ToolResult(False, "git", d.to_dict(), {"error": str(e)})
+
+
+    def browser_observe(self, url: str, *, approved: bool = False,
+                        timeout: int = 30) -> ToolResult:
+        """Headless tarayıcı ile sayfa gözlemi (JS'li sayfalar için).
+
+        fetch_url statik HTML okur; bu araç Playwright+Edge ile sayfayı
+        gerçekten render eder ve metin + etkileşimli elementleri döner.
+        Yalnızca gözlem — tıklama/form gönderimi YAPILMAZ.
+        """
+        from jarviscore.core import browser
+        action = Action(type=ActionType.NETWORK_READ, url=url,
+                        approved=approved)
+        d, early = self._gate(action)
+        if early:
+            return early
+        res = browser.observe(url, timeout_ms=min(timeout, 60) * 1000)
+        self.journal.append("tool", f"Tarayıcı gözlemi: {url[:120]}",
+                            data={"url": url, "ok": res.get("ok"),
+                                  "title": res.get("title", "")[:120]})
+        return ToolResult(bool(res.get("ok")), "browser_observe",
+                          d.to_dict(), res)
+
+
+    def web_search(self, query: str, *, approved: bool = False,
+                   max_results: int = 8) -> ToolResult:
+        """DuckDuckGo HTML araması → başlık+URL listesi.
+
+        Derin araştırmanın ilk adımı: sonuç URL'leri fetch_url ile
+        tek tek okunur. Yalnızca GET, oturum/giriş yok.
+        """
+        import re
+        import urllib.parse
+        import urllib.request
+        q = (query or "").strip()
+        if not q:
+            return ToolResult(False, "web_search", {"allowed": False},
+                              {"error": "Sorgu boş"})
+        url = ("https://lite.duckduckgo.com/lite/?q="
+               + urllib.parse.quote(q))
+        action = Action(type=ActionType.NETWORK_READ, url=url,
+                        approved=approved)
+        d, early = self._gate(action)
+        if early:
+            return early
+        try:
+            import ssl
+            try:
+                import certifi
+                ctx = ssl.create_default_context(cafile=certifi.where())
+            except ImportError:
+                ctx = ssl.create_default_context()
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "JarvisCore/0.1 (research)"})
+            opener = urllib.request.build_opener(
+                urllib.request.HTTPSHandler(context=ctx))
+            with opener.open(req, timeout=30) as r:
+                html = r.read(MAX_READ_BYTES).decode("utf-8", "replace")
+            # lite.duckduckgo.com: <a rel="nofollow" href="..."
+            #   class='result-link'>başlık</a>
+            results = []
+            for m in re.finditer(
+                    r"<a[^>]+class=['\"]result-link['\"][^>]*>"
+                    r"(.*?)</a>", html, re.S | re.I):
+                block = m.group(0)
+                hm = re.search(r'href="([^"]+)"', block)
+                if not hm:
+                    continue
+                href, title = hm.group(1), m.group(1)
+                title = re.sub(r"<[^>]+>", "", title).strip()
+                um = re.search(r"uddg=([^&]+)", href)
+                if um:
+                    href = urllib.parse.unquote(um.group(1))
+                if title and href.startswith("http"):
+                    results.append({"title": title[:200], "url": href})
+                if len(results) >= max_results:
+                    break
+            # result-link bulunamazsa bing b_algo'ya düş
+            if not results:
+                for m in re.finditer(
+                        r'<li class="b_algo".*?<h2><a href="([^"]+)"[^>]*>'
+                        r'(.*?)</a>', html, re.S):
+                    href = m.group(1)
+                    title = re.sub(r"<[^>]+>", "", m.group(2)).strip()
+                    if title and href.startswith("http"):
+                        results.append({"title": title[:200],
+                                        "url": href})
+                    if len(results) >= max_results:
+                        break
+            # lite.duckduckgo.com: sonuç başına result-snippet hücresi —
+            # kaynak kartlarında özet göstermek için eşleştir
+            snippets = []
+            for m in re.finditer(
+                    r"<td[^>]+class=['\"]result-snippet['\"][^>]*>"
+                    r"(.*?)</td>", html, re.S | re.I):
+                sn = re.sub(r"<[^>]+>", "", m.group(1))
+                sn = re.sub(r"\s+", " ", sn).strip()
+                if sn:
+                    snippets.append(sn[:300])
+            for i, r in enumerate(results):
+                if i < len(snippets):
+                    r["snippet"] = snippets[i]
+            self.journal.append("tool", f"Web arama: {q[:80]}",
+                                data={"query": q, "count": len(results)})
+            return ToolResult(True, "web_search", d.to_dict(), {
+                "query": q, "results": results,
+            })
+        except Exception as e:
+            return ToolResult(False, "web_search", d.to_dict(),
+                              {"error": str(e)})
+

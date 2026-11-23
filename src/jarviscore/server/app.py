@@ -234,118 +234,9 @@ MODEL_ROOTS = [
 
 # ---------- şemalar ----------
 
-class ChatIn(BaseModel):
-    message: str
-    project_id: str | None = None
-    mode: str | None = None
-    model: str | None = None          # envanter model id veya ollama adı
-    image_path: str | None = None     # görsel anlama için resim dosyası
-    image_paths: list[str] | None = None  # çoklu görsel (en fazla 4)
-    conversation_id: str | None = None  # sohbet oturumu
-    no_plan: bool = False             # plan modu içinde çağrıldı (özyineleme koruması)
-    resume_run_id: str | None = None  # agentruns kaydı — kesinti sonrası otomatik devam
-
-
-class ProjectIn(BaseModel):
-    name: str
-    root_path: str
-    description: str = ""
-
-
-class TaskIn(BaseModel):
-    title: str
-    description: str = ""
-    priority: str = "normal"
-
-
-class TaskStatusIn(BaseModel):
-    status: str
-
-
-class ModeIn(BaseModel):
-    mode: str
-    project_id: str | None = None
-
-
-class ActionIn(BaseModel):
-    type: str
-    path: str | None = None
-    url: str | None = None
-    command: str | None = None
-    detail: str = ""
-    approved: bool = False
-
-
-class ModelAddIn(BaseModel):
-    name: str
-    path: str
-    license: str = "unknown"
-    tasks: list[str] = ["chat"]
-    notes: str = ""
-    size_bytes: int | None = None
-    backend: str = "gguf"
-    runtime_ref: str = ""
-
-
-class ModelStartIn(BaseModel):
-    model_id: str
-    n_gpu_layers: int | None = None
-    ctx_size: int = 0          # 0 = ayarlardaki varsayılanı kullan
-
-
-class ToolCallIn(BaseModel):
-    tool: str                       # read_file | write_file | list_dir | run_command | search_files | fetch_url
-    path: str | None = None
-    content: str | None = None
-    command: str | None = None
-    pattern: str | None = None
-    url: str | None = None
-    cwd: str | None = None
-    old: str | None = None
-    new: str | None = None
-    replace_all: bool = False
-    sub: str | None = None
-    extra: str | None = None
-    query: str | None = None
-    edits: list | None = None
-    code: str | None = None
-    file_glob: str | None = None
-    patch: str | None = None
-    semantic: bool = False               # memory_search: anlamsal mod
-    arguments: dict | None = None     # MCP araç argümanları (JSON nesnesi)
-    approved: bool = False
-    timeout: int = 60
-
-
-class TtsIn(BaseModel):
-    text: str
-    out_path: str | None = None
-    voice: str | None = None
-
-
-class TranscribeIn(BaseModel):
-    path: str                       # ses dosyası yolu (wav/mp3/m4a...)
-    language: str | None = None     # örn. "tr"; boş = otomatik algıla
-    model: str | None = None        # whisper model dizini (hız/kalite)
-
-
-class VideoIn(BaseModel):
-    prompt: str
-    out_path: str | None = None
-    frames: int | None = None       # None → ayarlardaki varsayılan
-    steps: int | None = None
-    height: int | None = None
-    width: int | None = None
-    guidance: float | None = None
-
-
-class ImageIn(BaseModel):
-    prompt: str
-    out_path: str | None = None
-    width: int | None = None
-    height: int | None = None
-    steps: int | None = None
-    seed: int | None = None
+# Faz C3 — şemalar server/schemas.py'de; eski import yolları korunur.
+from .schemas import (  # noqa: F401
+ChatIn, ProjectIn, TaskIn, TaskStatusIn, ModeIn, ActionIn, ModelAddIn, ModelStartIn, ToolCallIn, TtsIn, TranscribeIn, VideoIn, ImageIn)
 
 
 
@@ -898,7 +789,7 @@ def _proactive_items() -> list[dict]:
         pass
     # 4) Bekleyen onaylar
     try:
-        n = len(_chat_routes._pending_tools)
+        n = len(_pending_tools)
         if n:
             items.append({"text": f"🛡 {n} işlem onayınızı bekliyor "
                                   "— `/onay` veya `/reddet`",
@@ -1181,6 +1072,11 @@ def _apply_settings(group: str, applied: dict) -> list[str]:
                            "video_width", "video_guidance")}
         media.vram_min_mb = int(mv.get("vram_min_mb", 9216))
         media.ram_min_mb = int(mv.get("ram_min_mb", 12288))
+        media.comfyui_configure(
+            autostart=mv.get("comfyui_autostart", True),
+            url=mv.get("comfyui_url"),
+            port=mv.get("comfyui_port", 8188),
+            extra_args=mv.get("comfyui_extra_args", ""))
     elif group == "policy":
         if "mode" in applied:
             try:
@@ -1208,6 +1104,44 @@ def _apply_all_settings() -> None:
     """Açılışta kayıtlı ayarları bileşenlere uygular."""
     for grp in SCHEMA_GROUPS:
         _apply_settings(grp, settings.all().get(grp, {}))
+
+
+_COMFY_STARTUP_DONE = False
+
+
+def startup_comfyui(*, background: bool = True) -> bool:
+    """Tek seferlik ComfyUI başlatma kısayolu (gerçek sunucu girişi).
+
+    Süreç başına yalnızca bir kez çalışır; import sırasında çağrılmaz.
+    FastAPI startup olayı bunu kullanır. pytest altında veya
+    JARVIS_SKIP_COMFY_START=1 iken hiçbir alt süreç oluşturmaz.
+    """
+    global _COMFY_STARTUP_DONE
+    if _COMFY_STARTUP_DONE:
+        return False
+    _COMFY_STARTUP_DONE = True
+    if (os.environ.get("JARVIS_SKIP_COMFY_START") == "1"
+            or "pytest" in sys.modules):
+        return False
+
+    def _go() -> None:
+        try:
+            media.comfyui_ensure_started()
+        except Exception as e:  # noqa: BLE001 — açılış engellenmemeli
+            journal.append("system", f"ComfyUI otomatik başlatma hatası: {e}")
+
+    if background:
+        threading.Thread(target=_go, daemon=True,
+                         name="comfyui-autostart").start()
+    else:
+        _go()
+    return True
+
+
+@app.on_event("startup")
+def _on_startup_comfyui() -> None:
+    """Uvicorn/desktop gerçek açılışında ComfyUI'yi hazırla (non-blocking)."""
+    startup_comfyui()
 
 
 def _list_models_reply() -> dict:
@@ -1939,81 +1873,21 @@ app.mount("/static", StaticFiles(directory=WEB), name="static")
 _apply_all_settings()
 
 
-@app.get("/")
-def index():
-    # no-cache: tarayıcı/WebView2 eski index.html'i cache'leyip
-    # güncellemeleri göstermiyordu — her açılışta ETag ile yeniden doğrula
-    return FileResponse(WEB / "index.html",
-                        headers={"Cache-Control": "no-cache"})
-
-
-@app.get("/m")
-def mobile():
-    """Hafif mobil arayüz — telefondan minimal sohbet."""
-    return FileResponse(WEB / "mobile.html",
-                        headers={"Cache-Control": "no-cache"})
-
-
-# ---------- niyet algılama (intent) + webresearch + hafıza ----------
-from jarviscore.core import intent as _intent                       # noqa: E402
-from jarviscore.core import websearch as _websearch                 # noqa: E402
-from jarviscore.core.memory_consolidation import MemoryConsolidator  # noqa: E402
-
-_memory_consolidator = MemoryConsolidator(memory)
-
-
-@app.post("/api/intent")
-def api_intent(body: dict):
-    """Niyet algılama — orkestratör/ajan modelleri icin."""
-    text = body.get("text", "")
-    intent = _intent.classify(text)
-    return {"intent": intent, "norm": _intent._norm(text),
-            "continue": _intent.resolve_intent(
-                text, body.get("last_intent"), body.get("last_topic"))}
-
-
-@app.post("/api/websearch")
-def api_websearch(body: dict):
-    query = body.get("query", "").strip()
-    results = _websearch.websearch.search(query, limit=int(body.get("limit", 5)))
-    return {"query": query, "results": results}
-
-
-@app.post("/api/webfetch")
-def api_webfetch(body: dict):
-    url = body.get("url", "")
-    out = _websearch.websearch.fetch_url(url)
-    journal.append("web", f"[webfetch] {url} — {out.get('title','?')[:80]}",
-                   data={"url": url, "title": out.get("title", ""),
-                         "text_len": len(out.get("text", ""))})
-    return out
-
-
-@app.get("/api/websearch/config")
-def api_websearch_config():
-    return _websearch.WebSearchEngine.get_config()
-
-
-@app.post("/api/websearch/config")
-def api_websearch_config_set(body: dict):
-    ok = _websearch.websearch.set_config(body.get("key", ""),
-                                         body.get("value"))
-    return {"ok": ok, "config": _websearch.WebSearchEngine.get_config()}
-
-
-@app.post("/api/memory/consolidate")
-def api_memory_consolidate():
-    stats = _memory_consolidator.consolidate(journal=True)
-    journal.append("memory", "[hafiza-konsolidasi]", data=stats)
-    return stats
-
-
+# ---------- niyet/web/hafıza endpoint'leri routes/research'de ----------
 # ---------- cekirdek endpoint'ler routes/status'da ----------
 from jarviscore.server.routes import status as _status_routes  # noqa: E402
+from jarviscore.server.routes import research as _research_routes  # noqa: E402
 app.include_router(_status_routes.router)
+app.include_router(_research_routes.router)
 
 # ---------- sohbet routes/chat'de ----------
-from jarviscore.server.routes import chat as _chat_routes  # noqa: E402,F401 — exec app global'lerine yazar
+from jarviscore.server.routes import chat as _chat_routes  # noqa: F401
+app.include_router(_chat_routes.router)
+# C1: _impl artık kendi modülünde; eski app global isimlerini koru.
+for _name in ('DEBATE_ROLES', 'SLASH_COMMANDS', 'SwarmIn', 'TEAM_ROLES', 'TeamIn', '_DEFAULT_CONV_ID', '_HELP_TEXT', '_REM_MUT_STRIP_RE', '_RULES_CACHE', '_WEEKDAY_ABBR', '_WEEKDAY_TR', '_chat_impl', '_compress_history', '_dispatch_intent', '_escalation_candidates', '_escalation_target', '_est_tokens', '_format_tool_result', '_format_tool_result_raw', '_hatirlat_command', '_mcp_invoke', '_mcp_missing', '_mcp_text', '_norm_special', '_parse_subtasks', '_persist_chat', '_project_rules', '_register_mcp_tools', '_reminder_mutation', '_reminder_when', '_req_mode_token', '_resolve_conv_id', '_route_model', '_ruh_command', '_rule_reply', '_run_plan', '_run_swarm', '_run_team', '_schedule_reminder_intent', '_sources_from_result', '_split_first_arg', '_tool_reply', '_verify_python', 'chat', 'chat_stream', 'datetime', 'swarm', 'swarm_stream', 'team', 'team_stream', 'timedelta'):
+    if _name not in globals():
+        globals()[_name] = getattr(_chat_routes, _name)
+  # noqa: E402,F401 — exec app global'lerine yazar
 
 # routes/* _srv uzerinden eristigi chat isimleri — app modulunde __getattr__
 # ile routes/chat'e delege edilir (ornegin _pending_tools rebound guvenli).

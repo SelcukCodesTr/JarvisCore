@@ -24,6 +24,9 @@ SHOW_SETTINGS = "show_settings"
 BACKFILL_PENDING = "backfill_pending"
 APPROVAL = "approval"
 MULTILINE = "multiline"
+QUESTION = "question"   # soru / şikayet — eylem niyeti değil (I2)
+COMPLAINT = "complaint"  # "çalışmadı / gelmedi" bildirimi (I2)
+PLOTLINE = "plotline"  # grafik / ekran çizim / spesifik
 CONTINUE = "continue"   # son konuşmadan devam et
 FALLBACK = "fallback"
 
@@ -89,8 +92,35 @@ def classify(user_text: str) -> str:
         return DEBUG
     if _has(n, "unut", "sil", "temizle"):
         return CLEAR_MEMORY
-    if _has(n, "onay bekleyenler", "onaykuyrug", "onay kuyrug"):
+
+    # I2 — şikayet/soru cümleleri otomasyon kurma emri DEĞİLDİR.
+    # "hatırlatıcı çalışmadı", "gelmedi", "neden 1 gün sonraya yapıldı?"
+    # gibi mesajlar_schedule_reminder'a dönüşmemeli; kullanıcı sorun
+    # bildiriyor ya da açıklama istiyor.
+    if _has(n, "hatirlat", "hatirlatici", "bildirim", "bildir",
+            "otomat", "reminder", "brifing", "ozet") and _has(
+            n, "calismadi", "calismiyor", "gelmedi", "olmadi",
+            "yapilmadi", "gonderilmedi", "gormedim", "gecikti",
+            "yanlis", "bozuk"):
+        return COMPLAINT
+    if _has(n, "hatirlat", "hatirlatici", "bildirim", "otomat",
+            "reminder") and _has(n, "niye", "neden", "nasil", "nerede"):
+        return QUESTION
+
+    # Dormant niyetleri erişilebilir kıl (Faz I):
+    if _has(n, "ayarlar", "settings", "tercihler") and _has(
+            n, "goster", "gore", "gor", "nedir", "listele", "ac", "bak"):
+        return SHOW_SETTINGS
+    if _has(n, "cok satirli", "multiline", "her satira", "satir satir",
+            "yeni satir", "satirlari"):
+        return MULTILINE
+    if _has(n, "onay bekleyenler", "onaykuyrug", "onay kuyrug",
+            "bekleyen onay", "onaylari goster", "onay listesi",
+            "onay bekliyor", "onay durum", "/onay"):
         return APPROVAL
+    if _has(n, "backfill", "gecmisi doldur", "eksik gecmis", "gecmis "
+            "verileri yukle", "gecmisi tamamla", "eski kayitlari getir"):
+        return BACKFILL_PENDING
     if _has(n, "baslat", "istersin", "duzelt", "ayir",
              "yapmaya devam", "baslam", "baslamiyor", "baslanamadi",
              "genel durum", "durum raporu", "sistem durumu", "log",
@@ -169,9 +199,6 @@ def resolve_intent(user_text: str, last_intent: str | None = None,
     if intent == FALLBACK and _has(n, "son konu"):
         return CONTINUE
     return intent
-
-
-PLOTLINE = "plotline"  # grafik / ekran çizim / spesifik
 
 
 def classify_with_context(user_text: str,

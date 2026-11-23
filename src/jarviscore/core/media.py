@@ -13,6 +13,7 @@ Video üretimi uzun sürdüğü için arka plan işçisiyle yürütülür;
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import threading
@@ -44,6 +45,14 @@ class MediaService:
         self.vram_min_mb: int = 9 * 1024
         self.image_vram_min_mb: int = 6 * 1024
         self.ram_min_mb: int = 12 * 1024
+        # ComfyUI servis ayarları (app.py _apply_settings doldurur)
+        self.comfyui_autostart: bool = True
+        self.comfyui_url: str = "http://127.0.0.1:8188"
+        self.comfyui_port: int = 8188
+        self.comfyui_extra_args: str = ""
+        self.comfyui_probe_timeout: float = 1.0
+        self._comfy_lock = threading.Lock()
+        self._comfy_checked = False
         self._jobs: dict[str, dict[str, Any]] = {}
         self._jobs_lock = threading.Lock()
         self._procs: dict[str, subprocess.Popen] = {}
@@ -54,6 +63,96 @@ class MediaService:
 
     def available(self) -> bool:
         return Path(self.python).exists() and Path(self.cli).exists()
+
+    # -- ComfyUI kalıcı servis --------------------------------------------
+
+    def comfyui_configure(self, *, autostart: bool | None = None,
+                          url: str | None = None,
+                          port: int | None = None,
+                          extra_args: str | None = None) -> dict[str, Any]:
+        """Ayarlardan gelen ComfyUI yapılandırmasını uygular.
+
+        Yapılandırma değiştiğinde tek-seferlik başlatma kilidi sıfırlanır;
+        böylece yeni adres/port ile yeniden yoklama yapılabilir.
+        """
+        if autostart is not None:
+            self.comfyui_autostart = bool(autostart)
+        if url:
+            cleaned = str(url).strip().rstrip("/")
+            if cleaned:
+                self.comfyui_url = cleaned
+        if port is not None:
+            try:
+                self.comfyui_port = int(port)
+            except (TypeError, ValueError):
+                pass
+        if extra_args is not None:
+            self.comfyui_extra_args = str(extra_args).strip()
+        with self._comfy_lock:
+            self._comfy_checked = False
+        return {"url": self.comfyui_url, "port": self.comfyui_port,
+                "autostart": self.comfyui_autostart,
+                "extra_args": self.comfyui_extra_args}
+
+    def comfyui_status(self) -> dict[str, Any]:
+        """ComfyUI sunucusunu yoklar — asla alt süreç başlatmaz.
+
+        Kısa zaman aşımlı GET /system_stats; erişilemezse reachable=False.
+        """
+        url = self.comfyui_url.rstrip("/")
+        reachable = False
+        try:
+            import urllib.request
+            with urllib.request.urlopen(
+                    url + "/system_stats",
+                    timeout=self.comfyui_probe_timeout) as resp:
+                code = getattr(resp, "status", 200) or 200
+                reachable = 200 <= int(code) < 400
+        except Exception:
+            reachable = False
+        return {"reachable": reachable, "url": url,
+                "autostart": self.comfyui_autostart,
+                "port": self.comfyui_port,
+                "extra_args": self.comfyui_extra_args}
+
+    def _comfy_env(self) -> dict[str, str]:
+        """media_cli alt sürecine ComfyUI yapılandırmasını ortamdan verir."""
+        env = os.environ.copy()
+        env.update({
+            "COMFY_URL": self.comfyui_url,
+            "COMFY_PORT": str(self.comfyui_port),
+            "COMFY_EXTRA_ARGS": self.comfyui_extra_args,
+            "COMFY_AUTOSTART": "1" if self.comfyui_autostart else "0",
+            "COMFY_PROBE_TIMEOUT": str(self.comfyui_probe_timeout),
+        })
+        return env
+
+    def comfyui_ensure_started(self, *, timeout: int = 180) -> dict[str, Any]:
+        """ComfyUI ayaktaysa dokunmaz; yoksa media_cli ile başlatır.
+
+        Süreç başına bir kez çalışır (ayar değişince kilit sıfırlanır).
+        Hata yutulur: görsel üretimi her koşuda denenebilir.
+        """
+        with self._comfy_lock:
+            if self._comfy_checked:
+                return {"ok": True, "status": "already_checked",
+                        "url": self.comfyui_url,
+                        "autostart": self.comfyui_autostart}
+            self._comfy_checked = True
+        try:
+            st = self.comfyui_status()
+            if st["reachable"]:
+                return {"ok": True, "status": "reachable", **st}
+            if not self.comfyui_autostart:
+                return {"ok": True, "status": "autostart_disabled", **st}
+            res = self._run(["comfy-start"], timeout=timeout)
+            return {"ok": bool(res.get("ok")),
+                    "status": "started" if res.get("ok") else "failed",
+                    "error": res.get("error"), **st}
+        except Exception as e:  # noqa: BLE001 — servis hatası üretimi engellemez
+            return {"ok": False, "status": "error", "error": str(e),
+                    "url": self.comfyui_url,
+                    "autostart": self.comfyui_autostart}
 
     def _run(self, args: list[str], timeout: int | None = None) -> dict[str, Any]:
         """media_cli.py'yi çalıştırır; __JC_RESULT__ JSON satırını ayrıştırır."""
@@ -66,6 +165,7 @@ class MediaService:
                 [self.python, self.cli, *args],
                 capture_output=True, text=True, timeout=timeout or self.timeout,
                 encoding="utf-8", errors="replace",
+                env=self._comfy_env(),
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired:
             return {"ok": False, "error": "İşlem zaman aşımına uğradı."}
@@ -85,6 +185,7 @@ class MediaService:
 
     def status(self) -> dict[str, Any]:
         """Hafif durum — alt süreç başlatmadan dosya varlığını yoklar."""
+        comfy = self.comfyui_status()  # salt yoklama, Popen yok
         media_root = Path(r"E:\JarvisCoreModels")
         whisper_dir = media_root / "audio" / "whisper"
         whisper = whisper_dir / "large-v3-turbo" / "model.bin"
@@ -118,7 +219,9 @@ class MediaService:
                       "path": str(wan)},
             "image": {"ready": self._image_ready(),
                       "model": "Z-Image-Turbo (ComfyUI)",
-                      "engine": "comfyui"},
+                      "engine": "comfyui",
+                      **{k: comfy[k]
+                         for k in ("reachable", "url", "autostart")}},
             "vram_free_mb": self._free_vram_mb(),
         }
 
@@ -325,6 +428,9 @@ class MediaService:
         """Metinden görsel üretimini arka planda başlatır (ComfyUI +
         Z-Image-Turbo); video işleriyle aynı job altyapısını kullanır."""
         d = self.defaults
+        # Tembel başlatma: /api/media/image yolunda ComfyUI ayaktaysa
+        # dokunulmaz; yoksa ayarlar açıksa tek seferlik start tetiklenir.
+        self.comfyui_ensure_started(timeout=120)
         free = self._free_vram_mb()
         if free is not None and free < self.image_vram_min_mb:
             return {"ok": False,
@@ -393,6 +499,7 @@ class MediaService:
                 [self.python, self.cli, *args],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace",
+                env=self._comfy_env(),
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self._procs[job_id] = proc
             for line in proc.stdout or []:

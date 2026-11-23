@@ -9,6 +9,12 @@ Kullanım:
   media_cli.py tts <metin> [--out <wav>] [--voice <onnx>]
   media_cli.py video <prompt> [--out <mp4>] [--frames N] [--steps N]
   media_cli.py status
+  media_cli.py comfy-status          # sadece yoklar, asla süreç başlatmaz
+  media_cli.py comfy-start           # gerekirse başlatır (autostart açıksa)
+
+ComfyUI yapılandırması ortam değişkenlerinden okunur (MediaService bunları
+ayarlardan besler): COMFY_URL, COMFY_PORT, COMFY_EXTRA_ARGS,
+COMFY_AUTOSTART, COMFY_PROBE_TIMEOUT.
 
 Çıktı: JSON (son satır) — {"ok": true, ...} veya {"ok": false, "error": ...}
 """
@@ -17,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -26,8 +33,36 @@ AUDIO_DIR = MEDIA_ROOT / "audio"
 VIDEO_DIR = MEDIA_ROOT / "video"
 IMAGE_DIR = MEDIA_ROOT / "image"
 COMFY_DIR = MEDIA_ROOT / "runtime" / "ComfyUI"
-COMFY_PORT = 8188
-COMFY_BASE = f"http://127.0.0.1:{COMFY_PORT}"
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_bool(name: str, default: bool = True) -> bool:
+    return str(os.environ.get(name, "1" if default else "0")).strip().lower() \
+        not in ("0", "false", "no", "off", "")
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return max(0.1, float(os.environ.get(name, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+# Host/port/bayraklar tamamen ortamdan gelir; varsayılanlar eski davranışla
+# aynıdır (127.0.0.1:8188, --lowvram --disable-auto-launch).
+COMFY_PORT = _env_int("COMFY_PORT", 8188)
+COMFY_URL = (os.environ.get("COMFY_URL") or "").strip().rstrip("/") \
+    or f"http://127.0.0.1:{COMFY_PORT}"
+COMFY_BASE = COMFY_URL  # geriye dönük uyumluluk için eski ad
+COMFY_EXTRA_ARGS = (os.environ.get("COMFY_EXTRA_ARGS") or "").strip()
+COMFY_AUTOSTART = _env_bool("COMFY_AUTOSTART", True)
+COMFY_PROBE_TIMEOUT = _env_float("COMFY_PROBE_TIMEOUT", 2.0)
 
 
 def _register_cuda_dlls() -> None:
@@ -221,18 +256,46 @@ def _http_json(method: str, path: str, payload: dict | None = None,
 
 
 def _comfy_up() -> bool:
+    """Yapılandırılmış ComfyUI adresine kısa bir sağlık kontrolü atar.
+
+    Saf yoklama: asla süreç başlatmaz; testler bu fonksiyonu doğrudan
+    çağırabilir (ağ erişimi mock'lanır)."""
     try:
-        _http_json("GET", "/system_stats", timeout=3)
+        _http_json("GET", "/system_stats", timeout=COMFY_PROBE_TIMEOUT)
         return True
     except Exception:
         return False
 
 
+def comfy_status() -> dict:
+    """ComfyUI servis durumu — salt okunur, yan etkisiz.
+
+    MediaService.status() / `media_cli.py comfy-status` bu fonksiyonu
+    kullanır; çağrı hiçbir koşuda Popen çağırmaz.
+    """
+    return {
+        "reachable": _comfy_up(),
+        "url": COMFY_BASE,
+        "port": COMFY_PORT,
+        "autostart": COMFY_AUTOSTART,
+        "extra_args": COMFY_EXTRA_ARGS,
+        "process_running": bool(_COMFY_PROC is not None
+                                and _COMFY_PROC.poll() is None),
+    }
+
+
 def _comfy_start() -> bool:
-    """ComfyUI sunucusunu yoksa başlatır; hazır olana dek bekler."""
+    """ComfyUI sunucusunu yoksa başlatır; hazır olana dek bekler.
+
+    Önce yapılandırılmış URL'ye bakar: erişilebiliyorsa (uzak servis,
+    kullanıcı tarafından elle başlatılmış örnek) *asla* yeni süreç
+    oluşturmaz. Otomatik başlatma kapalıysa da yalnızca yoklar.
+    """
     global _COMFY_PROC
     if _comfy_up():
         return True
+    if not COMFY_AUTOSTART:
+        return False
     main_py = COMFY_DIR / "main.py"
     if not main_py.exists():
         return False
@@ -240,11 +303,16 @@ def _comfy_start() -> bool:
     flags = (getattr(subprocess, "DETACHED_PROCESS", 0)
              | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
              | getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    cmd = [sys.executable, str(main_py), "--listen", "127.0.0.1",
+           "--port", str(COMFY_PORT), "--lowvram",
+           "--disable-auto-launch"]
+    if COMFY_EXTRA_ARGS:
+        try:
+            cmd += shlex.split(COMFY_EXTRA_ARGS)
+        except ValueError:
+            cmd += COMFY_EXTRA_ARGS.split()
     _COMFY_PROC = subprocess.Popen(
-        [sys.executable, str(main_py), "--listen", "127.0.0.1",
-         "--port", str(COMFY_PORT), "--lowvram",
-         "--disable-auto-launch"],
-        cwd=str(COMFY_DIR), stdout=log, stderr=subprocess.STDOUT,
+        cmd, cwd=str(COMFY_DIR), stdout=log, stderr=subprocess.STDOUT,
         stdin=subprocess.DEVNULL, creationflags=flags,
         close_fds=True)
     # Hazır olana kadar bekle (model yüklemesi prompt anında olur,
@@ -333,8 +401,11 @@ def cmd_image(args) -> int:
                      "olmalı.")
     if not _comfy_start():
         return _emit(ok=False,
-                     error="ComfyUI başlatılamadı — "
-                           f"{COMFY_DIR / 'comfyui_server.log'} log'una bakın.")
+                     error=(f"ComfyUI başlatılamadı — "
+                            f"{COMFY_DIR / 'comfyui_server.log'} log'una bakın."
+                            if COMFY_AUTOSTART else
+                            "ComfyUI çalışmıyor ve otomatik başlatma kapalı "
+                            "(Ayarlar > Medya > comfyui_autostart)."))
     import random
     import time as _t
     width = int(args.width or 1024)
@@ -413,6 +484,19 @@ def cmd_status(_args) -> int:
     )
 
 
+def cmd_comfy_status(_args) -> int:
+    """ComfyUI sağlığını bildirir — asla sunucu başlatmaz."""
+    st = comfy_status()
+    return _emit(ok=True, **st)
+
+
+def cmd_comfy_start(_args) -> int:
+    """Gerekirse ComfyUI'yi başlatır (zaten ayaktaysa dokunmaz)."""
+    started = _comfy_start()
+    st = comfy_status()
+    return _emit(ok=started, started=started, **st)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="media_cli")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -445,6 +529,9 @@ def main() -> int:
     p.set_defaults(fn=cmd_image)
 
     p = sub.add_parser("status"); p.set_defaults(fn=cmd_status)
+
+    p = sub.add_parser("comfy-status"); p.set_defaults(fn=cmd_comfy_status)
+    p = sub.add_parser("comfy-start"); p.set_defaults(fn=cmd_comfy_start)
 
     args = ap.parse_args()
     try:

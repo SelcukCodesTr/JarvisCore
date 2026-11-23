@@ -167,6 +167,29 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             help_text="Wan2.2 CPU offload ile ~10-12GB RAM yer; "
                       "bunun altındaysa video başlatılmaz.",
             options=[8192, 10240, 12288, 16384]),
+        "comfyui_autostart": SettingSpec(
+            "comfyui_autostart", type_="bool", default=True,
+            label="ComfyUI'yi otomatik başlat",
+            help_text="Görsel üretiminde / uygulama açılışında ComfyUI "
+                      "sunucusu erişilebilir değilse kendiliğinden "
+                      "başlatılır."),
+        "comfyui_url": SettingSpec(
+            "comfyui_url", type_="str",
+            default="http://127.0.0.1:8188",
+            label="ComfyUI sunucu adresi",
+            help_text="Sağlık kontrolü ve istekler için tam taban URL. "
+                      "Uzak bir ComfyUI örneğine bağlanmak için "
+                      "değiştirin."),
+        "comfyui_port": SettingSpec(
+            "comfyui_port", type_="int", default=8188,
+            label="ComfyUI portu",
+            help_text="Yerel sunucu başlatılacağında kullanılır.",
+            minimum=1, maximum=65535),
+        "comfyui_extra_args": SettingSpec(
+            "comfyui_extra_args", type_="str", default="",
+            label="ComfyUI ek argümanlar",
+            help_text="Boşlukla ayrılmış ek komut satırı bayrakları "
+                      "(örn. --normalvram --force-fp16)."),
     },
     "policy": {
         "mode": SettingSpec(

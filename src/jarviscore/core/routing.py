@@ -19,8 +19,91 @@ DATA = Path(__file__).resolve().parents[3] / "data"
 FILE = DATA / "routing.json"
 HEALTH_FILE = DATA / "model_health.json"
 LATENCY_FILE = DATA / "model_latency.json"
+EVAL_RESULT_FILE = DATA / "routing_eval_results.json"
+PROFILE_FILE = DATA / "routing_profiles.json"
 
 CATEGORIES = ("code", "deep", "vision", "light", "default")
+
+# BFCL araç adları → routing kategorileri. tools/eval_toolcall.py çıktısındaki
+# ground-truth araç adlarından model×kategori başarı profili çıkarılır.
+TOOL_CATEGORY_HINTS: dict[str, tuple[str, ...]] = {
+    "code": ("write", "edit", "patch", "python", "git", "compile",
+             "refactor", "test", "multi_edit", "apply_patch"),
+    "deep": ("analy", "plan", "reason", "compare", "debug", "review",
+             "summar", "explain", "solve"),
+    "vision": ("image", "screenshot", "ocr", "visual", "camera", "video"),
+    "light": ("search", "fetch", "weather", "time", "calc", "translate",
+              "web", "read"),
+}
+
+
+def tool_category(tool_name: str) -> str:
+    """BFCL araç adını bir routing kategorisine eşler."""
+    low = str(tool_name or "").lower()
+    for cat, hints in TOOL_CATEGORY_HINTS.items():
+        if any(h in low for h in hints):
+            return cat
+    return "default"
+
+
+def derive_profiles(records: list[dict[str, Any]] | dict[str, Any]) -> dict[str, Any]:
+    """Eval sonuçlarından ``model → kategori → başarı oranı`` profili üretir.
+
+    `tools/eval_toolcall.py --out` çıktısı tek kayıt veya kayıt listesi
+    olabilir. Her kayıt ``model`` ve ``tool_stats`` anahtarlarını içerir.
+    """
+    if isinstance(records, dict):
+        records = [records]
+    profiles: dict[str, dict[str, list[int]]] = {}
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        model = str(rec.get("model") or "unknown")
+        per = profiles.setdefault(model, {c: [0, 0] for c in CATEGORIES})
+        stats = rec.get("tool_stats") or {}
+        if not isinstance(stats, dict):
+            continue
+        for tool, st in stats.items():
+            cat = tool_category(tool)
+            try:
+                ok, total = int(st.get("ok", 0)), int(st.get("total", 0))
+            except (AttributeError, TypeError, ValueError):
+                continue
+            per[cat][0] += ok
+            per[cat][1] += total
+    return {
+        model: {
+            cat: round(ok / total, 4) if total else None
+            for cat, (ok, total) in cats.items()
+        }
+        for model, cats in profiles.items()
+    }
+
+
+def load_profiles() -> dict[str, Any]:
+    try:
+        d = json.loads(PROFILE_FILE.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_profiles(profiles: dict[str, Any]) -> None:
+    DATA.mkdir(parents=True, exist_ok=True)
+    PROFILE_FILE.write_text(
+        json.dumps(profiles, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def refresh_profiles(records=None) -> dict[str, Any]:
+    """Eval sonuçlarını (veya kaydedilmiş çıktıyı) profillere çevirir."""
+    if records is None:
+        try:
+            records = json.loads(EVAL_RESULT_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            return load_profiles()
+    profiles = derive_profiles(records)
+    save_profiles(profiles)
+    return profiles
 
 PRICE_USD = {
     "claude-opus-5.5": {"in": 15, "out": 75},
@@ -97,16 +180,21 @@ class RoutingTable:
 
     @staticmethod
     def model_cost(model_id: str, default: float = 5.0) -> float:
-        """Öncelik bazında X satış / 1M token — düşük = ucuz."""
+        """Yaklaşık 1M token başına USD maliyet — düşük = ucuz.
+
+        PRICE_USD anahtarları model adı önekidir; en uzun eşleşen önek
+        kazanır (ör. 'claude-opus-5.5' hem 'claude' hem kendi Anahtarı
+        ile eşleşebilir). Yerel/GGUF modelleri ücretsiz kabul edilir.
+        """
         mid = str(model_id)
-        # sondawldırlı olan, modeldir? price'a yerleş
+        match: tuple[int, dict[str, float]] | None = None
         for key, val in PRICE_USD.items():
-            if mid.startswith(key.split("-5.5")[0].split("5.5")[0].split("-5")[0]):
-                pass
-        for key, val in PRICE_USD.items():
-            if key in mid or mid in key:
-                return (val["in"] + val["out"]) / 2.0
-        if "local" in mid.lower() or "gguf" in mid.lower():
+            if (key in mid or mid in key) and (match is None or len(key) > match[0]):
+                match = (len(key), val)
+        if match is not None:
+            return (match[1]["in"] + match[1]["out"]) / 2.0
+        low = mid.lower()
+        if "local" in low or "gguf" in low or "lm_studio" in low:
             return 0.01
         return default
 
@@ -133,29 +221,55 @@ class RoutingTable:
     # -- scoring ----------------------------------------------------------
 
     @staticmethod
-    def base_score(category: str, preferred: str) -> float:
-        """Kategori tercihi: kod/derin = 3, görsel = 2, light/default = 1.
-        preferred boşsa defaulta da 1 verir."""
-        return 3.0 if category in ("code", "deep") else 2.0 if category == "vision" else 1.0
+    def base_score(category: str, is_preferred: bool = False) -> float:
+        """Kategori taban puanı: kod/derin = 3, görsel = 2, diğer = 1.
+
+        `is_preferred` bu modelin kategori için açıkça tercih edildiğini
+        belirtir; tercih bonusu (+2) tek yerde uygulanır.
+        """
+        base = (3.0 if category in ("code", "deep")
+                else 2.0 if category == "vision" else 1.0)
+        return base + (2.0 if is_preferred else 0.0)
+
+    @staticmethod
+    def profile_score(model_id: str, category: str) -> float:
+        """BFCL profilinden gelen 0..1 başarı oranı (veri yoksa 0)."""
+        prof = (load_profiles().get(str(model_id)) or {})
+        val = prof.get(category)
+        try:
+            return float(val or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
 
     def route(self, category: str, candidates: list[str] | None = None) -> str | None:
-        """Tercihli model ya da boş → None."""
+        """Önce sabitlenen tercih, yoksa adayları skora göre sırala."""
         d = self._load()
         preferred = d.get(category, "")
-        if preferred and (not candidates or preferred in candidates):
+        pool = list(candidates) if candidates else []
+        if preferred and (not pool or preferred in pool):
             return preferred
-        return None
+        if not pool:
+            return None
+        return max(pool, key=lambda m: self.score_model(m, category, preferred))
 
     def score_model(self, model_id: str, category: str,
-                    preferred: str = "") -> float:
-        """Score: (base + health*2 - cost/10 - latency/500 + burst) logit."""
-        base = 3.0 if category in ("code", "deep") else 1.0
+                    preferred: str = "", burst: float = 0.0) -> float:
+        """Score = taban + tercih + sağlık*2 + burst + profil*2
+                  − maliyet/10 − gecikme/500.
+
+        `burst` aynı anda çalışan yüksek öncelikli ajan sayısı gibi bir
+        eşzamanlılık göstergesidir; pozitif yönde skoru artırır (doküman
+        sözleşmesi). `profil`, BFCL eval sonuçlarından türetilen kategori
+        başarı oranıdır; veri yoksa 0. Öntanımlılar mevcut çağrıcıları
+        değiştirmez.
+        """
         health = self.get_health(model_id)
         cost = self.model_cost(model_id)
         lat = self.get_latency(model_id) or 500.0
-        burst = 1.0 if health > 0 and base > 1 and category in ("code", "deep") else 0.0
-        pref_boost = 2.0 if model_id == preferred else 0.0
-        return base + pref_boost + health * 2 - (cost / 10.0) - (lat / 500.0) - burst
+        return (self.base_score(category, model_id == preferred)
+                + health * 2.0 + float(burst)
+                + self.profile_score(model_id, category) * 2.0
+                - cost / 10.0 - lat / 500.0)
 
 
 ROUTING = RoutingTable()           # alias (routing.ROUTING bir andık)

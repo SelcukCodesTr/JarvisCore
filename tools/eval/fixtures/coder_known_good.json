@@ -1,0 +1,14 @@
+{
+  "coder_01_two_sum": "def two_sum(nums, target):\n    seen = {}\n    for i, n in enumerate(nums):\n        need = target - n\n        if need in seen:\n            return [seen[need], i]\n        seen[n] = i\n    return []\n",
+  "coder_02_is_palindrome": "def is_palindrome(text):\n    cleaned = \"\".join(c.lower() for c in text if c.isalnum())\n    return cleaned == cleaned[::-1]\n",
+  "coder_03_fibonacci": "def fib(n):\n    a, b = 0, 1\n    for _ in range(n):\n        a, b = b, a + b\n    return a\n",
+  "coder_04_reverse_words": "def reverse_words(text):\n    return \" \".join(reversed(text.split()))\n",
+  "coder_05_merge_sorted": "def merge_sorted(a, b):\n    out = []\n    i = j = 0\n    while i < len(a) and j < len(b):\n        if a[i] <= b[j]:\n            out.append(a[i]); i += 1\n        else:\n            out.append(b[j]); j += 1\n    out.extend(a[i:])\n    out.extend(b[j:])\n    return out\n",
+  "coder_06_valid_brackets": "def is_valid(s):\n    pairs = {\")\": \"(\", \"]\": \"[\", \"}\": \"{\"}\n    stack = []\n    for ch in s:\n        if ch in \"([{\":\n            stack.append(ch)\n        elif ch in pairs:\n            if not stack or stack.pop() != pairs[ch]:\n                return False\n    return not stack\n",
+  "coder_07_most_common_word": "def most_common_word(words):\n    counts = {}\n    for word in words:\n        counts[word] = counts.get(word, 0) + 1\n    if not counts:\n        return \"\"\n    return max(counts, key=counts.get)\n",
+  "coder_08_binary_search": "def binary_search(nums, target):\n    lo, hi = 0, len(nums) - 1\n    while lo <= hi:\n        mid = (lo + hi) // 2\n        if nums[mid] == target:\n            return mid\n        if nums[mid] < target:\n            lo = mid + 1\n        else:\n            hi = mid - 1\n    return -1\n",
+  "coder_09_flatten": "def flatten(value):\n    if not isinstance(value, list):\n        return [value]\n    out = []\n    for item in value:\n        out.extend(flatten(item))\n    return out\n",
+  "coder_10_rotate": "def rotate(nums, k):\n    if not nums:\n        return []\n    k %= len(nums)\n    if k == 0:\n        return list(nums)\n    return nums[-k:] + nums[:-k]\n",
+  "coder_11_longest_unique": "def length_of_longest_substring(s):\n    seen = {}\n    start = best = 0\n    for i, ch in enumerate(s):\n        if ch in seen and seen[ch] >= start:\n            start = seen[ch] + 1\n        seen[ch] = i\n        best = max(best, i - start + 1)\n    return best\n",
+  "coder_12_caesar": "def caesar(text, shift):\n    out = []\n    for ch in text:\n        if \"a\" <= ch <= \"z\":\n            out.append(chr((ord(ch) - 97 + shift) % 26 + 97))\n        elif \"A\" <= ch <= \"Z\":\n            out.append(chr((ord(ch) - 65 + shift) % 26 + 65))\n        else:\n            out.append(ch)\n    return \"\".join(out)\n"
+}

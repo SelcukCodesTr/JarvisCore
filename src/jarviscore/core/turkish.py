@@ -1,11 +1,13 @@
 """Turkce yazim denetimi — frekans sozlukluSuggestion.
 
 Sozluk: src/jarviscore/data/tr_50k.txt (hermitdave/FrequencyWords
-tr_50k, sira = frekans sirasi). Eslesme icin iki taraf da ASCII'ye
-katlanir (fold); oneriler sozlukteki asil Turkce yazimla doner.
+tr_50k, sira = frekans sirasi) + data/turkish_dict.json starter sozluk
+(agirlikli, JarvisCore domain kelimeleri). Eslesme icin iki taraf da
+ASCII'ye katlanir (fold); oneriler sozlukteki asil Turkce yazimla doner.
 """
 from __future__ import annotations
 
+import json
 import re
 from difflib import get_close_matches
 from pathlib import Path
@@ -16,6 +18,8 @@ _PKG_DATA = (Path(__file__).resolve().parents[1]
 _REPO_DATA = (Path(__file__).resolve().parents[3]
               / "data" / "tr_50k.txt")
 _DICT_FILE = _PKG_DATA if _PKG_DATA.exists() else _REPO_DATA
+_STARTER_FILE = (Path(__file__).resolve().parents[3]
+                 / "data" / "turkish_dict.json")
 _WORD_RE = re.compile(r"[A-Za-zÇĞÖŞİÜçğıöşüâîûÂÎÛ']+")
 _SKIP = {"api", "url", "id", "cpu", "gpu", "ai", "hdd", "ssd", "usb",
          "pdf", "json", "html", "css", "sql", "ios", "ok", "vs"}
@@ -77,6 +81,25 @@ def _load() -> dict[str, tuple[str, int]]:
             f = fold(w)
             if f not in idx:
                 idx[f] = (_tr_lower(w), rank)
+        # Starter sozluk: data/turkish_dict.json (agirlik = frekans).
+        # tr_50k'da bulunmayan domain kelimelerini de ekler; agirlikli
+        # kelimeler daha dusuk rank (daha sik) alir.
+        try:
+            starter = json.loads(_STARTER_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            starter = {}
+        for raw, weight in (starter.get("words") or {}).items():
+            w = str(raw).strip()
+            f = fold(w)
+            if len(f) < 2 or f in _SKIP:
+                continue
+            try:
+                s_rank = max(1, 2000 - int(weight) * 150)
+            except (TypeError, ValueError):
+                s_rank = 2000
+            prev = idx.get(f)
+            if prev is None or s_rank < prev[1]:
+                idx[f] = (_tr_lower(w), s_rank)
         _INDEX = idx
         _KEYS = list(idx)
     return _INDEX

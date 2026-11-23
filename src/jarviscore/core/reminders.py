@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import threading
 import time
 import uuid
@@ -327,6 +328,34 @@ def next_special_date(special_key: str, after: date) -> date | None:
 # Mağaza
 # ---------------------------------------------------------------------------
 
+_REMINDER_FOLD = str.maketrans("çğıöşüâîû", "cgiosuaiu")
+
+
+def _norm_reminder_text(text: str) -> str:
+    """Hatırlatma metnini karşılaştırma için normalize eder (I4)."""
+    return re.sub(r"\s+", " ", str(text).lower().translate(
+        _REMINDER_FOLD)).strip()
+
+
+def _schedule_key(schedule: dict | None) -> str:
+    """Zamanlamanın kanonik anahtarı — sözlük anahtar sırası ve liste
+    sırası (örn. days) aynı mantıksal zamanlamayı vermelidir (I4)."""
+    def canon(value):
+        if isinstance(value, dict):
+            return {k: canon(value[k]) for k in sorted(value)}
+        if isinstance(value, (list, tuple)):
+            items = [canon(v) for v in value]
+            try:
+                return sorted(items, key=lambda x: json.dumps(
+                    x, sort_keys=True, ensure_ascii=False, default=str))
+            except TypeError:
+                return items
+        return value
+
+    return json.dumps(canon(schedule or {}), sort_keys=True,
+                      ensure_ascii=False, separators=(",", ":"))
+
+
 class ReminderStore:
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
@@ -367,6 +396,20 @@ class ReminderStore:
             raise ValueError("Hatırlatma metni boş olamaz")
         with self._lock:
             data = self._load()
+            # I4 — aynı metin + aynı zamanlama zaten etkinse yeniden ekleme;
+            # mevcut kaydı ``deduped: True`` ile döndür (API uyumluluğu için
+            # dönüş şekli aynı: bir hatırlatma sözlüğü).
+            norm = _norm_reminder_text(text)
+            skey = _schedule_key(schedule)
+            for existing in data.get("reminders", []):
+                if (existing.get("enabled", True)
+                        and _norm_reminder_text(
+                            existing.get("text", "")) == norm
+                        and _schedule_key(
+                            existing.get("schedule")) == skey):
+                    out = dict(existing)
+                    out["deduped"] = True
+                    return out
             entry = {"id": uuid.uuid4().hex[:10], "text": text,
                      "schedule": schedule, "enabled": enabled,
                      "created": time.time(), "last_fired": None}
@@ -394,6 +437,71 @@ class ReminderStore:
                     self._save(data)
                     return r
         return None
+
+    @staticmethod
+    def _find_by_text(data: dict, text: str) -> dict | None:
+        """Normalize edilmiş metinle hedef kaydı bulur (I4).
+
+        Önce tam eşleşme, sonra kısmi eşleşme (kullanıcı metni kayıtlı
+        metnin içinde ya da tersi) denenir.
+        """
+        norm = _norm_reminder_text(text)
+        if not norm:
+            return None
+        rems = data.get("reminders", [])
+        for r in rems:
+            if _norm_reminder_text(r.get("text", "")) == norm:
+                return r
+        for r in rems:
+            rnorm = _norm_reminder_text(r.get("text", ""))
+            if rnorm and (norm in rnorm or rnorm in norm):
+                return r
+        return None
+
+    def find_by_text(self, text: str) -> dict | None:
+        """Metinle eşleşen hatırlatmayı döndürür (kopya)."""
+        with self._lock:
+            r = self._find_by_text(self._load(), text)
+            return dict(r) if r else None
+
+    def update_by_text(self, text: str, *, new_text: str | None = None,
+                       schedule: dict | None = None,
+                       enabled: bool | None = None) -> dict | None:
+        """Metinle hedef gösterilen hatırlatmayı günceller (I4).
+
+        "X hatırlatmasını güncelle/değiştir" gibi isteklerde id gerekmez.
+        """
+        with self._lock:
+            data = self._load()
+            r = self._find_by_text(data, text)
+            if r is None:
+                return None
+            if new_text is not None:
+                t = " ".join(str(new_text).split())[:300]
+                if not t:
+                    raise ValueError("Hatırlatma metni boş olamaz")
+                r["text"] = t
+            if schedule is not None:
+                r["schedule"] = schedule
+            if enabled is not None:
+                r["enabled"] = bool(enabled)
+            self._save(data)
+            return dict(r)
+
+    def cancel_by_text(self, text: str) -> dict | None:
+        """Metinle hedef gösterilen hatırlatmayı kaldırır (I4).
+
+        Kaldırılan kaydı döndürür; bulunamazsa None.
+        """
+        with self._lock:
+            data = self._load()
+            r = self._find_by_text(data, text)
+            if r is None:
+                return None
+            data["reminders"] = [x for x in data["reminders"]
+                                 if x.get("id") != r.get("id")]
+            self._save(data)
+            return dict(r)
 
     def list(self, *, enabled_only: bool = False) -> list[dict]:
         data = self._load()
