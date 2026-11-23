@@ -749,7 +749,8 @@ class LlamaCppServer:
         try:
             log_path = LlamaCppServer.RUNTIME_DIR / "llama_server.log"
             log_path.parent.mkdir(parents=True, exist_ok=True)
-            if log_path.stat().st_size > 2 * 1024 * 1024:
+            if (log_path.exists()
+                    and log_path.stat().st_size > 2 * 1024 * 1024):
                 log_path.replace(log_path.with_suffix(".log.1"))
             self._log_f = open(log_path, "ab", buffering=0)
         except OSError:
