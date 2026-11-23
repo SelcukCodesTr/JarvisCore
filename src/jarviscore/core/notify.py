@@ -22,7 +22,9 @@ def _toast_ps(title: str, body: str) -> str:
     xml = ("<?xml version=\"1.0\" encoding=\"utf-8\"?>"
            "<toast><visual><binding template=\"ToastGeneric\">"
            f"<text>{esc(title)}</text><text>{esc(body)}</text>"
-           "</binding></visual></toast>")
+           "</binding></visual>"
+           "<audio src=\"ms-winsoundevent:Notification.Default\" "
+           "silent=\"false\"/></toast>")
     # XML'i base64leyip PowerShell'e gömüyoruz — tırnak kaçışı yok.
     import base64
     b64 = base64.b64encode(xml.encode("utf-8")).decode()

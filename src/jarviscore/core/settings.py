@@ -258,6 +258,11 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             "os_notifications", type_="bool", default=False,
             label="Sistem bildirimi (Windows)",
             help_text="İş bitince Windows toast bildirimi göster."),
+        "reminder_voice": SettingSpec(
+            "reminder_voice", type_="bool", default=True,
+            label="Sesli hatırlatıcı",
+            help_text="Hatırlatma çaldığında önce bip, sonra metni "
+                      "Türkçe sesle okur (Piper TTS)."),
         "show_thumbnails": SettingSpec(
             "show_thumbnails", type_="bool", default=True,
             label="Görsel önizlemeleri",

@@ -1230,22 +1230,48 @@ app.include_router(_ui_routes.router)
 
 
 # ---------- bildirimler routes/reminders.py'de ----------
-def _voice_brief(text: str) -> None:
-    """Brifingi Piper TTS ile seslendirip arka planda oynatır."""
+def _voice_say(text: str, tag: str = "say") -> None:
+    """Metni Piper TTS ile seslendirip arka planda oynatır."""
     try:
         short = re.sub(r"[#*`\[\]]", "", text)[:600]
         out = str(Path(r"E:\JarvisCoreModels\out")
-                  / f"brief_{int(time.time())}.wav")
+                  / f"{tag}_{int(time.time())}.wav")
         res = media.synthesize(short, out_path=out, voice=_tts_voice())
         if res.get("ok") and Path(out).exists():
             subprocess.Popen(
                 ["powershell", "-NoProfile", "-Command",
                  f"(New-Object Media.SoundPlayer '{out}').PlaySync()"],
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            journal.append("media", "Sesli brifing oynatıldı",
+            journal.append("media", f"Sesli {tag} oynatıldı",
                            data={"path": out})
     except Exception:
         pass
+
+
+def _voice_brief(text: str) -> None:
+    """Brifingi Piper TTS ile seslendirip arka planda oynatır."""
+    _voice_say(text, "brief")
+
+
+def _reminder_sound(rem: dict) -> None:
+    """Hatırlatma için anında bip + (ayar açıksa) sesli anons.
+
+    Seslendirme arka plan thread'inde: TTS sentezi saniyeler sürebilir,
+    scheduler döngüsünü bloklamamalı.
+    """
+    try:
+        import winsound
+        winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+    except Exception:
+        pass
+    try:
+        if not settings.get("ui", "reminder_voice", True):
+            return
+    except Exception:
+        return
+    text = f"Hatırlatma: {rem.get('text', '')[:200]}"
+    threading.Thread(target=_voice_say, args=(text, "reminder"),
+                     daemon=True).start()
 
 
 def _gpu_busy_reply(force: bool = False) -> dict | None:
@@ -1532,6 +1558,7 @@ def _fire_reminder(rem: dict) -> None:
     journal.append("reminder", f"Hatırlatma ateşlendi: {rem['text'][:100]}",
                    data={"reminder_id": rem["id"]})
     reminders.mark_fired(rem["id"])
+    _reminder_sound(rem)
 
 
 def _video_done_hook(job: dict) -> None:

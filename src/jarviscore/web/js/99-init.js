@@ -492,6 +492,23 @@ checkVersion();  // açılışta tek seferlik güncelleme denetimi — periyodik
         if (ev.kind === "notify" && ev.data) {
           const d = ev.data;
           if (appSettings?.ui?.notifications !== false && d.title) {
+            // hatırlatmada kısa bip — Web Audio, dosya gerektirmez
+            if (d.kind === "reminder") {
+              try {
+                const AC = window.AudioContext || window.webkitAudioContext;
+                if (AC) {
+                  const ac = new AC();
+                  const o = ac.createOscillator(), g = ac.createGain();
+                  o.frequency.value = 880; o.type = "sine";
+                  g.gain.setValueAtTime(0.15, ac.currentTime);
+                  g.gain.exponentialRampToValueAtTime(0.001,
+                    ac.currentTime + 0.4);
+                  o.connect(g); g.connect(ac.destination);
+                  o.start(); o.stop(ac.currentTime + 0.4);
+                  o.onended = () => ac.close();
+                }
+              } catch (_) {}
+            }
             toast(`<b>${escapeHtml(d.title)}</b><br>
               <small>${escapeHtml((d.body || "").slice(0, 120))}</small>`,
               d.kind === "reminder" ? 12000 : 7000);
