@@ -64,6 +64,47 @@ class TestSettingsStore:
         assert st == {"require_approval_write": False}
         assert "require_approval_run_command" not in st
 
+    def test_get_returns_deepcopy(self, tmp_path):
+        """A1: liste/dict ayarlarında canlı referans sızmamalı."""
+        s = SettingsStore(tmp_path / "s.json")
+        s.update("takvim", {"custom_days": [{"ad": "Yildonumu",
+                                              "tarih": "11-23"}]})
+        got = s.get("takvim", "custom_days")
+        got[0]["ad"] = "Bozuldu"
+        got.append({"ad": "Ek", "tarih": "01-01"})
+        assert s.get("takvim", "custom_days") == [
+            {"ad": "Yildonumu", "tarih": "11-23"}]
+
+    def test_all_and_stored_return_deepcopies(self, tmp_path):
+        s = SettingsStore(tmp_path / "s.json")
+        s.update("ekip", {"roles": [{"ad": "Analist", "yonerge": "x"}]})
+        allv = s.all()
+        allv["ekip"]["roles"][0]["ad"] = "Bozuldu"
+        st = s.stored("ekip")
+        st["roles"].append({"ad": "Ek"})
+        assert s.get("ekip", "roles") == [
+            {"ad": "Analist", "yonerge": "x"}]
+
+    def test_schema_returns_deepcopy(self, tmp_path):
+        s = SettingsStore(tmp_path / "s.json")
+        sch = s.schema()
+        spec = next(x for x in sch["ui"] if x["key"] == "theme")
+        spec["options"].append("bozuk")
+        spec["default"] = "bozuk"
+        fresh = s.schema()
+        fresh_spec = next(x for x in fresh["ui"] if x["key"] == "theme")
+        assert fresh_spec["options"] == ["dark", "light"]
+        assert fresh_spec["default"] == "dark"
+
+    def test_update_does_not_alias_input_or_applied(self, tmp_path):
+        s = SettingsStore(tmp_path / "s.json")
+        raw = [{"ad": "Analist", "yonerge": "x"}]
+        res = s.update("ekip", {"roles": raw})
+        raw[0]["ad"] = "Disaridan bozuldu"
+        res["applied"]["roles"][0]["ad"] = "Applied bozuldu"
+        assert s.get("ekip", "roles") == [
+            {"ad": "Analist", "yonerge": "x"}]
+
 
 class TestSettingsEndpoints:
     def test_get_settings(self, client):

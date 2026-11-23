@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import time
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -329,11 +330,13 @@ class SettingsStore:
     def get(self, group: str, key: str, default: Any = None) -> Any:
         spec = SCHEMA.get(group, {}).get(key)
         fallback = spec.default if spec else default
-        return self._data.get(group, {}).get(key, fallback)
+        # Liste/dict ayarlarının çağrı yapan tarafça değiştirilmesi
+        # diske veya şemaya yansımasın — her çağrı bağımsız kopya döner.
+        return deepcopy(self._data.get(group, {}).get(key, fallback))
 
     def stored(self, group: str) -> dict[str, Any]:
         """Yalnızca diske açıkça yazılmış değerler (varsayılanlar hariç)."""
-        return dict(self._data.get(group, {}))
+        return deepcopy(self._data.get(group, {}))
 
     def all(self) -> dict[str, dict[str, Any]]:
         """Varsayılanlar + kayıtlı değerler birleşik görünüm."""
@@ -344,7 +347,7 @@ class SettingsStore:
                 val = self._data.get(grp, {}).get(key, spec.default)
                 if val is None and spec.default is None:
                     val = spec.default
-                out[grp][key] = val
+                out[grp][key] = deepcopy(val)
         return out
 
     def schema(self) -> dict[str, Any]:
@@ -353,9 +356,9 @@ class SettingsStore:
         for grp, specs in SCHEMA.items():
             out[grp] = [
                 {"key": s.key, "type": s.type, "label": s.label,
-                 "help": s.help, "default": s.default,
+                 "help": s.help, "default": deepcopy(s.default),
                  "min": s.minimum, "max": s.maximum,
-                 "options": s.options, "readonly": s.readonly,
+                 "options": deepcopy(s.options), "readonly": s.readonly,
                  "restart": s.restart}
                 for s in specs.values()
             ]
@@ -377,12 +380,14 @@ class SettingsStore:
             if spec.readonly:
                 errors[key] = "Bu ayar değiştirilemez"
                 continue
-            val, err = self._coerce(spec, raw)
+            # Gelen nesneleri kopyala: çağrı yapanın referansı store'a
+            # sızmasın; dönen "applied" da aynı kopyadan ayrılsın.
+            val, err = self._coerce(spec, deepcopy(raw))
             if err:
                 errors[key] = err
                 continue
             grp_data[key] = val
-            applied[key] = val
+            applied[key] = deepcopy(val)
         if applied:
             self._save()
         return {"ok": not errors, "applied": applied, "errors": errors}

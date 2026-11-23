@@ -673,6 +673,34 @@ class TestInfoAndMediaAPI:
         assert client.post("/api/fs/open", json={
             "path": str(tmp_path / "yok")}).status_code == 404
 
+    def test_fs_file_goes_through_policy_gate(self, client, tmp_path):
+        """A2: ikili önizleme ToolLayer'ı bypass etmemeli."""
+        import jarviscore.server.app as srv
+        png = tmp_path / "onizleme.png"
+        png.write_bytes(b"\x89PNG\r\n\x1a\n")
+        r = client.get("/api/fs/file", params={"path": str(png)})
+        assert r.status_code == 200
+        # karar journal'a yazılmış olmalı
+        kinds = [e.get("kind") for e in srv.journal.tail(50)]
+        assert "policy_decision" in kinds
+
+        finance = tmp_path / "banka.png"
+        finance.write_bytes(b"\x89PNG\r\n\x1a\n")
+        r2 = client.get("/api/fs/file", params={"path": str(finance)})
+        assert r2.status_code == 403
+
+    def test_fs_file_pending_approval(self, client, tmp_path, monkeypatch):
+        import jarviscore.server.app as srv
+        from jarviscore.core.tools import ToolResult
+        png = tmp_path / "kilitli.png"
+        png.write_bytes(b"\x89PNG\r\n\x1a\n")
+        monkeypatch.setattr(srv.tools, "check_read", lambda *a, **k: ToolResult(
+            False, "read_local", {}, {"pending_approval": True,
+                                      "reason": "Onay gerekli"}))
+        r = client.get("/api/fs/file", params={"path": str(png)})
+        assert r.status_code == 409
+        assert "Onay" in r.text
+
     def test_bench_and_team_validation(self, client):
         assert client.post("/api/bench",
                            json={"model_ids": []}).status_code == 400

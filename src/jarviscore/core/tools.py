@@ -213,6 +213,20 @@ class ToolLayer:
 
     # -- araçlar -----------------------------------------------------------------
 
+    def check_read(self, path: str, *, approved: bool = False
+                   ) -> ToolResult | None:
+        """Dosya okuma için politika kapısı; izin verilirse None döner.
+
+        İkili dosya (görsel/PDF/video) servis eden endpoint'ler içerik
+        okumadan bu kapıdan geçmelidir — aksi halde ToolLayer bypass
+        edilmiş olur. Finans engeli, mod yasakları ve journal burada da
+        uygulanır.
+        """
+        p = self._resolve(path)
+        _, early = self._gate(Action(type=ActionType.READ_LOCAL,
+                                     path=str(p), approved=approved))
+        return early
+
     def read_file(self, path: str, *, approved: bool = False) -> ToolResult:
         p = self._resolve(path)
         action = Action(type=ActionType.READ_LOCAL, path=str(p), approved=approved)

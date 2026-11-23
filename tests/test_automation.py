@@ -26,6 +26,10 @@ def env(tmp_path, monkeypatch):
     srv.models = ModelInventory(tmp_path / "models.json")
     srv.reminders = ReminderStore(tmp_path / "reminders.json")
     srv._pending_tools = []
+    # A3: _escalation_target gerçek GGUF dosyalarını/preflight'ı okuyordu —
+    # test ortamında model kurulumuna bağlı olmasın.
+    monkeypatch.setattr(srv.llm, "_preflight",
+                        lambda *a, **k: {"ok": True, "need_mb": 0})
     return tmp_path
 
 

@@ -46,15 +46,19 @@ def fs_open(body: OpenPathIn):
 
 
 @router.get("/api/fs/file")
-def fs_file(path: str):
+def fs_file(path: str, approved: bool = False):
     """Dosya gezginindeki ikili dosyaları (görsel/PDF) önizleme için servis eder.
 
-    Finansal hedefler reddedilir; okuma politikası INFO risklidir."""
-    from jarviscore.policy.finance import finance_hit
+    Doğrudan FileResponse dönmek ToolLayer'ı bypass ederdi; önce okuma
+    politika kapısından (finans engeli + mod + konum + journal) geçilir.
+    """
+    early = _srv.tools.check_read(path, approved=approved)
+    if early is not None:
+        detail = early.data or {}
+        if detail.get("pending_approval"):
+            raise HTTPException(409, detail.get("reason") or "Onay gerekli")
+        raise HTTPException(403, detail.get("error") or "Okuma reddedildi")
     p = Path(path).expanduser().resolve()
-    hit, _ = finance_hit(path=str(p))
-    if hit:
-        raise HTTPException(403, "Finansal hedefe erişim yasak")
     if not p.is_file():
         raise HTTPException(404, "Dosya bulunamadı")
     return FileResponse(p)
