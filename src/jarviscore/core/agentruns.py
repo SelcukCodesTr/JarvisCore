@@ -6,11 +6,11 @@ bitişte 'done' olur. Süreç beklenmedik şekilde ölürse kayıt 'running'
 kalır; açılışta `recover()` bunları 'interrupted' yapar ve otomatik
 devam mekanizması (app.py) kaldığı yerden yeniden koşturur.
 
-Not: bu katman yalnızca 'çalışma devam ediyor muydu?' sorusunu
-cevaplar — kesinti anındaki araç mesajları diske yazılmaz; devam
-eden çalıştırma orijinal istekten yeniden başlar (idempotent olmayan
-adımların tekrarlanabileceği kabul edilir, dosya araçları üzerine
-yazar).
+Not: bu katman çalışma durumunu diske yazar; OpenCode'un
+step-snapshot deseninin hafif karşılığı olarak her tamamlanan araç
+çağrısı `progress()` ile kısa özeti kaydedilir — resume notuna
+enjekte edilip modelin aynı adımları tekrarlaması önlenir.
+Kesinti anındaki tam araç mesajları yine diske yazılmaz.
 """
 
 from __future__ import annotations
@@ -110,6 +110,25 @@ class AgentRuns:
                 r["error"] = error[:300]
             self._save(data)
             return dict(r)
+
+    def progress(self, rid: str, *, tool: str,
+                 out: str = "", round_no: int | None = None) -> None:
+        """Tamamlanan araç çağrısının kısa özetini kayda ekler.
+
+        Resume sırasında modele 'bunlar zaten yapıldı' diye gösterilir;
+        son 15 adım tutulur, dosya şişmesin.
+        """
+        with self._lock:
+            data = self._load()
+            r = data["runs"].get(rid)
+            if not r:
+                return
+            steps = r.setdefault("progress", [])
+            steps.append({"tool": str(tool or "")[:60],
+                          "out": str(out or "")[:200],
+                          "round": round_no, "ts": time.time()})
+            del steps[:-15]
+            self._save(data)
 
     def recover(self) -> list[dict]:
         """Açılışta 'running' kalan kayıtları 'interrupted' yapar."""

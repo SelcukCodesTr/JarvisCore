@@ -91,3 +91,28 @@ def test_corrupt_file_recovers(tmp_path):
     assert r.list() == []
     run = r.begin("taze")
     assert run["status"] == "running"
+
+
+def test_progress_records_tool_steps(runs):
+    r = runs.begin("cok adimli is")
+    runs.progress(r["id"], tool="write_file",
+                  out="dosya yazildi", round_no=1)
+    runs.progress(r["id"], tool="run_command",
+                  out="pytest 5 yesil", round_no=2)
+    got = runs.get(r["id"])
+    assert len(got["progress"]) == 2
+    assert got["progress"][0]["tool"] == "write_file"
+    assert got["progress"][1]["round"] == 2
+
+
+def test_progress_capped_at_15(runs):
+    r = runs.begin("is")
+    for i in range(20):
+        runs.progress(r["id"], tool=f"t{i}", out="x")
+    got = runs.get(r["id"])
+    assert len(got["progress"]) == 15
+    assert got["progress"][-1]["tool"] == "t19"
+
+
+def test_progress_unknown_run_noop(runs):
+    runs.progress("yokboyle", tool="x")  # hata firlatmamali

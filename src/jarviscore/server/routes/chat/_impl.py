@@ -1670,11 +1670,25 @@ def _chat_impl(body: ChatIn, on_delta=None):
     if prep_note:
         messages.append({"role": "user", "content": prep_note})
     if getattr(body, "resume_run_id", None):
+        _prog = ""
+        try:
+            _old = agentruns.runs.get(body.resume_run_id)
+            _steps = (_old or {}).get("progress") or []
+            if _steps:
+                _prog = ("\nKesintiden önce tamamlanan adımlar "
+                         "(tekrar etme — önce durumlarını kontrol et):\n"
+                         + "\n".join(
+                             f"- {_s.get('tool')}: "
+                             f"{str(_s.get('out') or '')[:120]}"
+                             for _s in _steps[-10:]))
+        except Exception:
+            pass
         messages.append({"role": "user", "content":
             "[SİSTEM: Bu çalışma önceki bir oturumda kesintiye uğrayıp "
             "otomatik devam ettiriliyor. Kullanıcının orijinal isteği "
             "yukarıdaki mesajda; dosya/komut durumunu kontrol et, "
-            "tamamlanan adımları tekrarlama, eksik kalanları bitir."})
+            "tamamlanan adımları tekrarlama, eksik kalanları bitir."
+            + _prog + "]"})
 
     # Görsel(ler) eklendiyse son kullanıcı mesajını çok parçalı içeriğe çevir
     img_paths = []
@@ -1773,6 +1787,17 @@ def _chat_impl(body: ChatIn, on_delta=None):
         elif ev["type"] == "continuation":
             _activity("llm", f"Yanıt kesildi — devam turu "
                              f"{ev['n']}/{ev['max']}")
+        elif ev["type"] == "tool_done":
+            # OpenCode step-kayıt deseninin karşılığı: tamamlanan
+            # araç adımını çalışmaya yaz — kesintide resume notuna
+            # girer, model aynı adımı tekrarlamaz.
+            try:
+                agentruns.runs.progress(
+                    _ar["id"], tool=str(ev.get("tool") or ""),
+                    out=str(ev.get("output") or "")[:200],
+                    round_no=ev.get("round"))
+            except Exception:
+                pass
 
     def _overflow_retry(agent: dict, retry_fn) -> dict:
         """Context taşmasında ajan mesajlarını sıkıştırıp bir kez dener.

@@ -1079,7 +1079,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
             results.append((name or "araç", o))
             if on_event:
                 on_event({"type": "tool_done", "tool": tc.get("tool"),
-                          "round": rounds + 1})
+                          "round": rounds + 1,
+                          "output": str(o)[:300]})
         rounds += 1
         if rounds > max_rounds:
             # limit aşıldı: son turun çıktısını özetle (OpenCode
