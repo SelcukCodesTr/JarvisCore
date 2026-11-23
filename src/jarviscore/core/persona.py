@@ -82,28 +82,71 @@ class PersonaStore:
             return True
         return False
 
+    def cleanup_junk(self) -> int:
+        """K1 - gecerli olmayan ad kayitlarini temizler; dondurdugu sayiyi
+        dondurur. Extractor sikildirildi; learn() artik bunlari almamaya
+        devam eder; bu metod mevcut veriyi tasfiye eder."""
+        data = self._load()
+        entries = data.get("entries") or []
+        kept: list[dict] = []
+        removed = 0
+        for e in entries:
+            drop = False
+            if e.get("scope") == "user" and e.get("kind") == "ad":
+                m = re.match(r"(?i)^ad:\s*(.+)$", str(e.get("text") or ""))
+                if m:
+                    val = m.group(1).strip(" .,:;")
+                    v = val.strip().lower()
+                    first_word = v.split(" ")[0] if v else ""
+                    if (not v or v in self._AD_JUNK_VALUES
+                            or v in self._AD_STOPWORDS
+                            or first_word in self._AD_STOPWORDS):
+                        drop = True
+            if not drop:
+                kept.append(e)
+        if len(kept) != len(entries):
+            data["entries"] = kept
+            self._save(data)
+            removed = len(entries) - len(kept)
+        return removed
+
     # -- öğrenme çıkarımı ------------------------------------------------------
 
     _USER_FACT_RES = [
         # açık tercih/gerçek kalıpları — ilk eşleşen grup kazanır
-        (re.compile(r"(?i)\badım\s+([\wçğıöşüÇĞİÖŞÜ\- ]{2,40})"), "ad"),
+        (re.compile(r"(?i)\bad[iı]m\b\s+([a-zçğıöşü]{2,40})"), "ad"),
         (re.compile(r"(?i)\b(?:bana göre|tercihim|sevdiğim|seviyorum|"
                     r"istemiyorum|hoşlanmıyorum|istemezdim)\b[:：]?\s*"
                     r"(.{4,160})"), "tercih"),
         (re.compile(r"(?i)\b(?:benim|ben)\s+(?:bir\s+)?"
-                    r"(\w[\wçğıöşü\- ]{2,40}?)\s+(?:çalışıyorum|"
+                    r"(\w[\wçığıöşü\- ]{2,40}?)\s+(?:çalışıyorum|"
                     r"okuyorum|yazıyorum|kullanıyorum|yapıyorum|"
                     r"öğreniyorum|geliştiriyorum)"), "iş"),
         (re.compile(r"(?i)\b(?:doğum|yaşım|memleket|şehir|dil)\b[:：]?\s*"
                     r"(.{2,80})"), "bilgi"),
     ]
+
+    _AD_STOPWORDS = frozenset({
+        "ne", "kim", "nedir", "neden", "nedence", "meslek", "isim", "soyisim",
+        "bana", "benden", "benim", "ben", "ad", "tamam", "bitti", "tamamland",
+        "tamamlandı", "tamamlandim", "net", "çıkar", "cikar", "plan", "planı",
+        "planın", "planını", "strateji", "fikir", "oneri", "gore",
+    })
+    _AD_JUNK_VALUES = frozenset({
+        "ne", "kim", "nedir", "neden", "nedence", "meslek", "isim", "soyisim",
+        "bana", "benden", "benim", "ben", "ad", "tamam", "bitti", "tamamland",
+        "tamamlandı", "tamamlandim", "net", "çıkar", "cikar", "plan", "planı",
+        "planın", "planını", "strateji", "fikir", "oneri", "gore",
+        "planını net çıkar", "planın net çıkar", "plan net çıkar", "plan net cikar",
+    })
     _CORRECT_RE = re.compile(
         r"(?i)\b(yanlış|yanlis|hata|hatalı|olmaz|hayır|degil|değil|"
         r"tekrar|bunu demedim|kastım|kastettim|anlamadın|düzelt)\b")
     _REMEMBER_RE = re.compile(
         r"(?i)(?:bunu\s+)?(?:hatırla|öğren|aklında\s+tut|kaydet)\b"
         r"[:：]?\s*(.{4,300})")
-    _URL_RE = re.compile(r"https?://[^\s\"'<>\)\]]+")
+    _URL_RE = re.compile(r"https?://[^\s\"'<>\)]]+")
+
 
     def learn_from_exchange(self, user_msg: str, reply: str,
                             sources: list[dict] | None = None,
@@ -135,9 +178,13 @@ class PersonaStore:
             m = rx.search(user_msg)
             if m:
                 val = (m.group(1) if m.lastindex else m.group(0)).strip(" .,:;")
+                if kind == "ad" and (
+                        not val or val.lower() in self._AD_STOPWORDS
+                        or val.lower() in self._AD_JUNK_VALUES):
+                    val = ""
                 fact = f"{kind}: {val[:160]}"
-                if self.learn("user", kind, fact,
-                              source="chat", confidence=0.65):
+                if val and self.learn("user", kind, fact,
+                                      source="chat", confidence=0.65):
                     n += 1
                 break
 

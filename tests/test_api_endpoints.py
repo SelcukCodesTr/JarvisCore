@@ -715,6 +715,20 @@ class TestInfoAndMediaAPI:
             text = srv._format_tool_result_raw(ToolResult(True, tool, {}, data))
             assert "GÜVENİLMEYEN WEB İÇERİĞİ" in text
 
+    def test_web_search_empty_result_is_explicit(self, client):
+        """K4 - bos web arama sonrunda model'e net '0 sonuc' mesaji verir."""
+        import jarviscore.server.app as srv
+        from jarviscore.core.tools import ToolResult
+
+        text = srv._format_tool_result_raw(
+            ToolResult(True, "web_search", {}, {"query": "xyzzy", "results": []}))
+        assert "0 sonuç bulundu" in text
+        assert "GUVENILMEYEN" not in text
+
+        srcs = srv._sources_from_result(
+            ToolResult(True, "web_search", {}, {"query": "xyzzy", "results": []}))
+        assert srcs == []
+
     def test_fs_file_pending_approval(self, client, tmp_path, monkeypatch):
         import jarviscore.server.app as srv
         from jarviscore.core.tools import ToolResult

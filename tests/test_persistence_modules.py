@@ -198,6 +198,25 @@ class TestPersona:
         assert len(entries) == 1
         assert entries[0].get("seen") == 2
 
+    def test_ad_junk_not_learned(self, persona):
+        # K1 - 'Adim ne?' -> ad: ne cozenseli; stopword/cop degerler reddedilir
+        assert persona.learn_from_exchange("Adım ne?", "sorun sordun.") == 0
+        assert persona.learn_from_exchange(
+            "Adım tamamlandı", "tamamlandı gibi oldu.") == 0
+
+    def test_ad_valid_name_learned(self, persona):
+        n = persona.learn_from_exchange("Adım Kullanici", "Kullanici.")
+        assert n == 1
+        assert any(e.get("kind") == "ad" and "selçuk" in e["text"].lower()
+                   for e in persona.entries(scope="user"))
+
+    def test_cleanup_junk_removes_ad_garbage(self, persona):
+        persona.learn("user", "ad", "ad: ne", source="chat")
+        persona.learn("user", "ad", "ad: planın net çıkar", source="chat")
+        removed = persona.cleanup_junk()
+        assert removed >= 2
+        assert not any(e.get("kind") == "ad" for e in persona.entries())
+
     def test_code_delta_cumulative(self, persona):
         persona.note_code_delta(added=10, removed=3)
         persona.note_code_delta(added=5, removed=1)
