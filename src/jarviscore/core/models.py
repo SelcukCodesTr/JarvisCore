@@ -237,6 +237,7 @@ class LlamaCppServer:
         self.port = port
         self.idle_unload_seconds = idle_unload_seconds
         self._proc: subprocess.Popen | None = None
+        self._log_f = None   # llama-server stdout/stderr günlük dosyası
         self._model_path: str | None = None
         # 0.0 "hiç kullanılmadı" demek — maybe_unload'da devasa idle
         # hesaplayıp modeli anında atmasın diye şimdiye sabitle
@@ -742,11 +743,26 @@ class LlamaCppServer:
         self._extra_args = list(extra_args or [])
         self._write_sig(self._sig(model_path, ctx_size, n_gpu_layers,
                                   extra_args))
+        # stdout/stderr'i günlüğe yönlendir — "erken kapandı" gibi
+        # sessiz çökmelerin sebebi (OOM, bind hatası, arch uyumsuzluğu)
+        # artık data/llama_server.log'da görünür.
+        try:
+            log_path = RUNTIME_DIR / "llama_server.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            if log_path.stat().st_size > 2 * 1024 * 1024:
+                log_path.replace(log_path.with_suffix(".log.1"))
+            self._log_f = open(log_path, "ab", buffering=0)
+        except OSError:
+            self._log_f = None
         try:
             self._proc = subprocess.Popen(
-                cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                cmd, stdout=self._log_f or subprocess.DEVNULL,
+                stderr=self._log_f or subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except OSError as e:
+            if self._log_f:
+                self._log_f.close()
+                self._log_f = None
             return {"ok": False, "error": f"Başlatılamadı: {e}"}
         self._model_path = str(model_path)
         proc = self._proc   # idle-watcher stop() _proc'i None yapabilir —
@@ -760,7 +776,19 @@ class LlamaCppServer:
                 return {"ok": True, "status": self.status()}
             if proc.poll() is not None or self._proc is None:
                 self._model_path = None
+                if self._log_f:
+                    try:
+                        self._log_f.close()
+                    except OSError:
+                        pass
+                    self._log_f = None
                 return {"ok": False, "error": "llama-server erken kapandı."}
+        if self._log_f:
+            try:
+                self._log_f.close()
+            except OSError:
+                pass
+            self._log_f = None
         return {"ok": False, "error": "Sunucu zamanında ayağa kalkmadı."}
 
     def stop(self) -> dict[str, Any]:
@@ -773,6 +801,12 @@ class LlamaCppServer:
             self._proc = None
             self._model_path = None
             self._extra_args = []
+            if self._log_f:
+                try:
+                    self._log_f.close()
+                except OSError:
+                    pass
+                self._log_f = None
             return {"ok": True, "stopped": True}
         # Yönetilmeyen sunucu da bizim özel portta dinliyorsa kapat —
         # aksi halde idle-unload asla çalışmaz ve RAM/VRAM kilitli kalır
