@@ -477,8 +477,14 @@ checkVersion();  // açılışta tek seferlik güncelleme denetimi — periyodik
       requestAnimationFrame(() => { $("#panel").scrollTop = st; });
     }, 600);
   };
-  try {
-    const es = new EventSource("/api/events");
+  // E2: EventSource kendiliğinden yeniden bağlanır ama üstel backoff yok ve
+  // kalıcı kesintide arayüz sessiz kalır. Kontrollü reconnect + backoff ekle.
+  let es = null, backoff = 1000, retryTimer = null;
+  const MAX_BACKOFF = 30000;
+  function connect() {
+    if (es) { try { es.close(); } catch (_) {} es = null; }
+    es = new EventSource("/api/events");
+    es.onopen = () => { backoff = 1000; };  // bağlantı kuruldu → sayacı sıfırla
     es.onmessage = e => {
       try {
         const ev = JSON.parse(e.data);
@@ -488,7 +494,17 @@ checkVersion();  // açılışta tek seferlik güncelleme denetimi — periyodik
         if (sec && activeSec === sec && AUTO.includes(sec)) refresh(sec);
       } catch (_) {}
     };
-  } catch (_) {}
+    es.onerror = () => {
+      try { es.close(); } catch (_) {}
+      es = null;
+      if (retryTimer) clearTimeout(retryTimer);
+      // üstel backoff + jitter (eşzamanlı istemcilerde thundering herd önlenir)
+      retryTimer = setTimeout(connect, backoff);
+      backoff = Math.min(MAX_BACKOFF,
+                         Math.round(backoff * 1.7) + Math.floor(Math.random() * 500));
+    };
+  }
+  try { connect(); } catch (_) {}
 })();
 // Faz 17: proaktif şerit — bugünün programı/onay/yarım görevler.
 // Günde bir kez kapatılabilir; tıklayınca tam brifing (/ozet) gelir.

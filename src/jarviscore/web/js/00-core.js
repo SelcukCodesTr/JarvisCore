@@ -21,6 +21,14 @@ function apiErr(r) {
   return null;
 }
 
+// E1: tek HTML-kaçış kaynağı. Tüm modüller bu global fonksiyonu kullanır
+// (10-chat.js'den taşındı). Sunucu/ model kaynaklı metinler içinnerHTML'e
+// girmeden önce mutlaka buradan geçmeli.
+function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g,
+    ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+}
+
 // uygulama içi onay kartı — window.confirm yerine (async)
 let _confirmResolve = null;
 function uiConfirm(msg, opts) {

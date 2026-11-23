@@ -7,7 +7,7 @@ async function fsOpen(path) {
     await api("/api/fs/open", {method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({path})});
-  } catch (e) { toast("Klasör açılamadı: " + e); }
+  } catch (e) { toast("Klasör açılamadı: " + escapeHtml(String(e))); }
 }
 
 // ---------- dosya gezgini (genişletilebilir ağaç) ----------
@@ -21,7 +21,7 @@ async function fsTree(path, depth, container) {
   const r = await api("/api/fs/list?path=" + encodeURIComponent(path));
   if (!r.ok) {
     container.innerHTML =
-      `<div class="warn-box" style="margin-left:${depth*16}px">${r.data?.error || r.decision?.reason || "Hata"}</div>`;
+      `<div class="warn-box" style="margin-left:${depth*16}px">${escapeHtml(r.data?.error || r.decision?.reason || "Hata")}</div>`;
     return;
   }
   const entries = (r.data.entries || [])
@@ -116,7 +116,7 @@ async function fsRead(path) {
   const r = await api("/api/fs/read?path=" + encodeURIComponent(path));
   if (!r.ok) {
     $("#fs-preview").innerHTML =
-      `<div class="warn-box">${r.data?.error || "Okunamadı"}</div>`;
+      `<div class="warn-box">${escapeHtml(r.data?.error || "Okunamadı")}</div>`;
     return;
   }
   const mediaExt = /\.(png|jpe?g|gif|webp|bmp|svg|pdf|mp4|webm|mp3|wav)$/i.test(path);
@@ -239,8 +239,8 @@ function renderDosyalar() {
           body: JSON.stringify({path, content: "", approved: true})});
       }
     }
-    toast(wr.ok ? `✓ ${name.trim()}` :
-      "❌ " + (wr.data?.error || wr.decision?.reason || "hata"));
+    toast(wr.ok ? `✓ ${escapeHtml(name.trim())}` :
+      "❌ " + escapeHtml(wr.data?.error || wr.decision?.reason || "hata"));
     fsTree(fsPath, 0, $("#fs-tree"));
   };
   $("#fs-newdir").onclick = async () => {
@@ -258,7 +258,8 @@ function renderDosyalar() {
                   "\n\nYine de yapılsın mı?")) r = await call(true);
     }
     const rd = r.data || r;
-    toast(rd?.ok === false ? "❌ " + (rd.error || "hata") : `📁 ${name.trim()}`);
+    toast(rd?.ok === false ? "❌ " + escapeHtml(rd.error || "hata")
+                           : `📁 ${escapeHtml(name.trim())}`);
     fsTree(fsPath, 0, $("#fs-tree"));
   };
 }
@@ -314,7 +315,7 @@ async function renderKarantina() {
       const fd = new FormData(); fd.append("file", f);
       const r = await fetch("/api/quarantine/upload", {method: "POST", body: fd});
       const j = await r.json();
-      if (!j.ok && !j.record) toast("❌ Karantina yüklenemedi: " + (j.detail || "hata"));
+      if (!j.ok && !j.record) toast("❌ Karantina yüklenemedi: " + escapeHtml(j.detail || "hata"));
       renderKarantina();
     };
     dz.onclick = () => $("#quar-file").click();
@@ -348,6 +349,6 @@ async function renderKarantina() {
         }
       });
     }
-  } catch (e) { p.innerHTML = "Karantina alınamadı: " + e; }
+  } catch (e) { p.innerHTML = "Karantina alınamadı: " + escapeHtml(String(e)); }
 }
 // ---------- yetenekler (capabilities) ----------

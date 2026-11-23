@@ -126,7 +126,7 @@ async function renderCockpit() {
     $("#ck-name").textContent = c.project.name;
     $("#ck-path").textContent = c.project.root_path;
     if (c.project.color) $("#ck-color").value = c.project.color;
-    const esc = s => (s || "").replace(/</g, "&lt;");
+    const esc = s => escapeHtml(s);  // E1: tek kaçış kaynağı (00-core.js)
 
     const tasks = c.tasks.items.map(t => `
       <div class="task-row ${t.status === "tamamlandi" ? "done" : ""}">

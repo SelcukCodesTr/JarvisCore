@@ -339,10 +339,7 @@ async function loadOlderMessages() {
   }
 }
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g,
-    ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
-}
+// escapeHtml artık 00-core.js'de (E1: tek kaynak).
 
 // ---------- sohbet ----------
 function fileUrl(path) {
