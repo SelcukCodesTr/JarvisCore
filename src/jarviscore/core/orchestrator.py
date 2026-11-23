@@ -370,6 +370,18 @@ def _reminder_text(msg: str, low: str) -> str:
     return t or "Hatırlatma"
 
 
+def _model_name_ok(cand: str) -> bool:
+    """switch_model adayının gerçek bir model adına benzeyip
+    benzemediğini denetler — uzun doğal cümleler intent'i
+    yanlışlıkla tetiklemesin ('hızlı sistem...' → model arama)."""
+    c = (cand or "").strip()
+    if not (2 <= len(c) <= 40):
+        return False
+    if len(c.split()) > 5:
+        return False
+    return True
+
+
 def rule_intent(message: str) -> dict[str, Any] | None:
     """Belirgin komut kalıplarını araç çağrısına çevirir.
 
@@ -453,14 +465,15 @@ def rule_intent(message: str) -> dict[str, Any] | None:
             parts = [p.strip() for p in re.split(seps, low) if p.strip()]
             name = parts[-1] if parts else ""
             name = re.sub(r"[^\w.\- ]", "", name).strip()[:60]
-            return {"tool": "switch_model", "model": name}
+            if _model_name_ok(name):
+                return {"tool": "switch_model", "model": name}
 
     # "model" kelimesi geçmeden: "qwen 3 14b yi aktif et" kalıbı
     if "aktif" in low and re.search(r"\b(yi|i|u|ü|si|ı)\s+aktif|aktif\s+(et|yap|ol)\b", low):
         cand = re.split(r"\baktif\b", low)[0]
         cand = re.sub(r"\b(yi|i|u|ü|si|ı)\s*$", "", cand).strip()
         cand = re.sub(r"[^\w.\- ]", "", cand).strip()[:60]
-        if cand:
+        if _model_name_ok(cand):
             return {"tool": "switch_model", "model": cand}
 
     # "<model> bağla/seç/yükle" — "model" kelimesi olmadan da yakala
@@ -473,8 +486,9 @@ def rule_intent(message: str) -> dict[str, Any] | None:
                               low):
         cand = (msg[:m_sw.start()] + " " + msg[m_sw.end():])
         cand = re.sub(r"(?i)\b(lutfen|bana|simdi|bir|ve|ile|icin)\b", " ", cand)
+        cand = re.sub(r"(?i)\s+(yi|i|u|ü|si|ı)\s*$", "", cand)
         cand = re.sub(r"[^\w.\- ]", "", cand).strip()[:60]
-        if len(cand) >= 3:
+        if _model_name_ok(cand):
             return {"tool": "switch_model", "model": cand}
 
     # --- medya niyetleri ---------------------------------------------------
