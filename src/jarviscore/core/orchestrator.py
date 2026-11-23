@@ -653,23 +653,60 @@ def rule_intent(message: str) -> dict[str, Any] | None:
 
 
 _TOOL_JSON_RE = re.compile(r"```tool\s*(\{.*?\})\s*```", re.DOTALL)
+# Kapanış çiti olmayan ```tool bloğu — model bazen fence'i unutur.
+_TOOL_OPEN_RE = re.compile(r"```tool\s*(\{.*)", re.DOTALL)
+
+
+def _loads_tool_json(raw: str) -> dict[str, Any] | None:
+    """Tool JSON'unu toleranslı parse eder.
+
+    Sıra: json.loads → sondaki } onarımı → Python-dict (tek tırnak)
+    literal_eval → sondaki } kırpması. Hiçbiri olmazsa None.
+    """
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        data = None
+    if data is None:
+        # sondaki } eksik/eksik kapanışlar — kaba onarım
+        for cand in (raw.rstrip().rstrip(","),
+                     raw.rstrip().rstrip(",").rsplit("}", 1)[0] + "}"):
+            try:
+                data = json.loads(cand)
+                break
+            except json.JSONDecodeError:
+                continue
+    if data is None:
+        # model tek tırnaklı Python-dict yazmış olabilir — literal_eval
+        # güvenli (kod çalıştırmaz)
+        try:
+            import ast
+            v = ast.literal_eval(raw.strip().rstrip(","))
+            if isinstance(v, dict):
+                data = dict(v)
+        except (ValueError, SyntaxError):
+            pass
+    if isinstance(data, dict) and data.get("tool"):
+        return data
+    return None
 
 
 def parse_model_tool_call(text: str) -> dict[str, Any] | None:
-    """Model çıktısındaki ```tool {...}``` bloğunu ayıklar."""
+    """Model çıktısındaki ```tool {...}``` bloğunu ayıklar.
+
+    OpenCode tool-input-repair deseninin hafif karşılığı: bozuk JSON,
+    eksik kapanış çiti ve tek tırnaklı dict yazımlarını onarmaya
+    çalışır; onarılamazsa None döner (model çıktısı düz metin sayılır).
+    """
     m = _TOOL_JSON_RE.search(text)
-    if not m:
-        return None
-    try:
-        data = json.loads(m.group(1))
-    except json.JSONDecodeError:
-        # sondaki } eksik olabilir — kaba onarım
-        try:
-            data = json.loads(m.group(1).rsplit("}", 1)[0] + "}")
-        except json.JSONDecodeError:
-            return None
-    if isinstance(data, dict) and data.get("tool"):
-        return data
+    if m:
+        tc = _loads_tool_json(m.group(1))
+        if tc is not None:
+            return tc
+    # fence'siz/ kapanışsız varyant: "```tool {json..." (sonuna kadar)
+    m = _TOOL_OPEN_RE.search(text)
+    if m:
+        return _loads_tool_json(m.group(1))
     return None
 
 
@@ -886,6 +923,21 @@ def compress_agent_messages(messages: list[dict[str, Any]],
     return True
 
 
+# Tool çıktısı modele beslenirken üst sınır — OpenCode'un
+# ToolOutput.truncate deseninin karşılığı; dev çıktılar (dir /
+# find / uzun dosya) context'i şişirip overflow'a yol açmasın.
+_TOOL_FEED_LIMIT = 6000
+
+
+def _feed_text(out: Any) -> str:
+    s = str(out)
+    if len(s) <= _TOOL_FEED_LIMIT:
+        return s
+    return (s[:_TOOL_FEED_LIMIT]
+            + f"\n...[çıktı kısaltıldı — toplam {len(s)} karakter; "
+              "tamamı işlem günlüğünde]")
+
+
 def run_agent(messages: list[dict[str, str]], model_call,
               dispatch, max_rounds: int = MAX_TOOL_ROUNDS,
               on_event=None, max_retries: int = _MODEL_RETRIES,
@@ -979,7 +1031,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 messages.append({"role": "assistant",
                                  "content": raw})
                 messages.append({"role": "user", "content":
-                    f"ARAÇ SONUCU (araç: {tc.get('tool')}):\n{out}\n\n"
+                    f"ARAÇ SONUCU (araç: {tc.get('tool')}):\n"
+                    f"{_feed_text(out)}\n\n"
                     "[SİSTEM: Araç turu limiti doldu — artık araç çağıramazsın. "
                     "Şimdiye kadar yaptıklarını ve kalan işi kısa Türkçe "
                     "özetle; araç bloğu üretme."})
@@ -1009,7 +1062,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
                       "round": rounds})
         messages.append({"role": "assistant", "content": raw})
         messages.append({"role": "user",
-                         "content": f"ARAÇ SONUCU (araç: {tc.get('tool')}):\n{out}\n\n"
+                         "content": f"ARAÇ SONUCU (araç: {tc.get('tool')}):\n"
+                                    f"{_feed_text(out)}\n\n"
                                     "Devam et veya sonucu kullanıcıya özetle."})
 
 

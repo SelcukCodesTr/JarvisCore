@@ -8,7 +8,8 @@ import pytest
 
 from jarviscore.core import orchestrator
 from jarviscore.core.orchestrator import (
-    compress_agent_messages, run_agent)
+    _feed_text, compress_agent_messages, parse_model_tool_call,
+    run_agent)
 
 
 @pytest.fixture
@@ -181,6 +182,59 @@ class TestLimitSummary:
                         summarize_on_limit=False)
         assert out["reply"] == "ham çıktı"
         assert calls["n"] == 2  # limit dispatch + normal tur, özet yok
+
+
+class TestToolCallRepair:
+    def test_nested_json_parses(self):
+        tc = parse_model_tool_call(
+            '```tool\n{"tool":"multi_edit","path":"a.py",'
+            '"edits":[{"old":"x","new":"y"},{"old":"p","new":"q"}]}\n```')
+        assert tc and tc["tool"] == "multi_edit"
+        assert len(tc["edits"]) == 2
+
+    def test_missing_closing_fence(self):
+        tc = parse_model_tool_call(
+            'Şöyle yapıyorum:\n```tool\n{"tool":"list_dir","path":"."}')
+        assert tc and tc["tool"] == "list_dir"
+
+    def test_trailing_comma_repaired(self):
+        tc = parse_model_tool_call(
+            '```tool\n{"tool":"list_dir","path":".",}\n```')
+        assert tc and tc["tool"] == "list_dir"
+
+    def test_single_quote_dict(self):
+        tc = parse_model_tool_call(
+            "```tool\n{'tool':'list_dir','path':'.'}\n```")
+        assert tc and tc["tool"] == "list_dir"
+
+    def test_garbage_returns_none(self):
+        assert parse_model_tool_call("```tool\n{bozuk json") is None
+        assert parse_model_tool_call("düz metin") is None
+
+
+class TestFeedTruncation:
+    def test_short_output_untouched(self):
+        assert _feed_text("kısa") == "kısa"
+
+    def test_long_output_truncated(self):
+        out = _feed_text("x" * 20000)
+        assert len(out) < 7000
+        assert "kısaltıldı" in out
+
+    def test_truncation_applied_in_loop(self):
+        seen = []
+
+        def model(m):
+            seen.append([str(mm.get("content")) for mm in m])
+            if len(seen) == 1:
+                return '```tool\n{"tool":"run_command","command":"dir"}\n```'
+            return "bitti"
+
+        run_agent([{"role": "user", "content": "x"}], model,
+                  lambda t: "y" * 20000)
+        fed = " ".join(seen[1])
+        assert "kısaltıldı" in fed
+        assert len(fed) < 9000
 
 
 class TestCompressAgentMessages:
