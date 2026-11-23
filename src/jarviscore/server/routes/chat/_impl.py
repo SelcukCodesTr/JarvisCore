@@ -104,10 +104,11 @@ def _tool_reply(msg: str, project_id: str | None = None):
         result = _TOOL_MAP[body.tool](tools, body)
         data = result.data
         if data.get("pending_approval"):
-            _pending_tools.append({k: v for k, v in kw.items()
-                                   if v is not None})
-            _pending_tools[-1]["_ts"] = time.time()
-            _pending_save()
+            with _PENDING_LOCK:
+                _pending_tools.append({k: v for k, v in kw.items()
+                                       if v is not None})
+                _pending_tools[-1]["_ts"] = time.time()
+                _pending_save()
         return {"reply": _format_tool_result(result), "backend": "arac",
                 "tool": result.to_dict()}
 
@@ -551,9 +552,10 @@ def _schedule_reminder_intent(intent: dict):
     reminders.remove(probe["id"])
     when = nf.strftime("%d.%m.%Y %H:%M") if nf else "(hesaplanamadı)"
 
-    _pending_tools.append({"kind": "reminder", "spec": spec,
-                           "_ts": time.time()})
-    _pending_save()
+    with _PENDING_LOCK:
+        _pending_tools.append({"kind": "reminder", "spec": spec,
+                               "_ts": time.time()})
+        _pending_save()
     return {"reply": (f"⏰ Otomasyon önerisi — onayınızı bekliyor:\n"
                       f"• Metin: {text[:120]}\n"
                       f"• Tür: {typ} · Saat: {hm}\n"
@@ -944,10 +946,11 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
                   else _mcp_missing(body.tool))
         reply_txt = _format_tool_result(result)
         if result.data.get("pending_approval"):
-            _pending_tools.append(
-                {"tool": body.tool, "arguments": body.arguments,
-                 "_ts": time.time()})
-            _pending_save()
+            with _PENDING_LOCK:
+                _pending_tools.append(
+                    {"tool": body.tool, "arguments": body.arguments,
+                     "_ts": time.time()})
+                _pending_save()
             reply_txt += (f"\n_(bekleyen onay sayısı: {len(_pending_tools)} — "
                           "`/onay` onaylar)_")
         reply = {"reply": reply_txt, "backend": "mcp",
@@ -981,11 +984,12 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
         result = _TOOL_MAP[tool](tools, body)
         reply_txt = _format_tool_result(result)
         if result.data.get("pending_approval"):
-            _pending_tools.append({k: v for k, v in kw.items()
-                                   if v is not None})
-            _pending_tools[-1]["_ts"] = time.time()
-            _pending_tools[-1]["tool"] = tool
-            _pending_save()
+            with _PENDING_LOCK:
+                _pending_tools.append({k: v for k, v in kw.items()
+                                       if v is not None})
+                _pending_tools[-1]["_ts"] = time.time()
+                _pending_tools[-1]["tool"] = tool
+                _pending_save()
             reply_txt += (f"\n_(bekleyen onay sayısı: {len(_pending_tools)} — "
                           "`/onay` hepsini onaylar)_")
         reply = {"reply": reply_txt,
@@ -2323,6 +2327,7 @@ def _parse_subtasks(text: str, limit: int = 3) -> list[str]:
 
 
 def _run_swarm(task: str, project_id: str | None = None,
+               conversation_id: str | None = None,
                on_event=None) -> dict:
     """Planlayıcı → alt görevler → izole alt-ajanlar → sentez.
 
@@ -2335,8 +2340,8 @@ def _run_swarm(task: str, project_id: str | None = None,
     task = (task or "").strip()
     if not task:
         raise HTTPException(400, "Görev gerekli")
-    conv_id = _resolve_conv_id(ChatIn(message=task,
-                                      project_id=project_id))
+    conv_id = conversation_id or _resolve_conv_id(
+        ChatIn(message=task, project_id=project_id))
 
     def _emit(ev):
         if on_event:
@@ -2525,6 +2530,62 @@ def team_stream(body: TeamIn):
         except HTTPException as e:
             emit({"done": True, "payload": {
                 "reply": f"Ekip hatası: {e.detail}", "ok": False}})
+        except Exception as e:  # noqa: BLE001
+            emit({"done": True, "payload": {
+                "reply": f"Sunucu hatası: {e}", "ok": False}})
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def gen():
+        while True:
+            payload = q.get()
+            yield f"data: {payload}\n\n"
+            try:
+                if json.loads(payload).get("done"):
+                    break
+            except json.JSONDecodeError:
+                continue
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+class SwarmIn(BaseModel):
+    task: str
+    project_id: str | None = None
+    conversation_id: str | None = None
+
+
+@app.post("/api/swarm")
+def swarm(body: SwarmIn):
+    """Swarm-lite orkestrasyonu (slash'sız erişim): planlayıcı görevi
+    böler, her alt görevi izole bağlamla sıralı ajan turu çalıştırır,
+    sentezci birleştirir. `/bol` komutunun API karşılığı."""
+    return _run_swarm(body.task, project_id=body.project_id,
+                      conversation_id=body.conversation_id)
+
+
+@app.post("/api/swarm/stream")
+def swarm_stream(body: SwarmIn):
+    """Swarm görevini SSE ile akıtır: pass geçişleri + final payload.
+
+    Satırlar: {"pass": {...}}, {"done": true, "payload": {...}} —
+    /api/team/stream ile aynı biçim."""
+    q: queue.Queue = queue.Queue()
+
+    def emit(obj):
+        q.put(json.dumps(obj, ensure_ascii=False))
+
+    emit({"start": True})
+
+    def worker():
+        try:
+            res = _run_swarm(body.task, project_id=body.project_id,
+                             conversation_id=body.conversation_id,
+                             on_event=emit)
+            emit({"done": True, "payload": res})
+        except HTTPException as e:
+            emit({"done": True, "payload": {
+                "reply": f"Swarm hatası: {e.detail}", "ok": False}})
         except Exception as e:  # noqa: BLE001
             emit({"done": True, "payload": {
                 "reply": f"Sunucu hatası: {e}", "ok": False}})

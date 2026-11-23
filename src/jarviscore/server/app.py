@@ -343,6 +343,8 @@ class VideoIn(BaseModel):
 # ---------- onay bekleyen arac cagrilari (paylasilan) ----------
 
 _pending_tools: list[dict] = []   # onay bekleyen araç çağrıları (kuyruk)
+_PENDING_LOCK = threading.RLock()  # kuyruk mutasyonları (SSE thread'leri
+                                   # + istek thread'leri çakışabilir)
 _PENDING_FILE = DATA / "pending_approvals.json"
 _PENDING_TTL_S = 30 * 60          # 30 dk sonra bekleyen onaylar düşer
 
@@ -353,10 +355,11 @@ def _pending_load() -> None:
     try:
         raw = json.loads(_PENDING_FILE.read_text(encoding="utf-8"))
         if isinstance(raw, list):
-            _pending_tools = [p for p in raw
-                              if isinstance(p, dict)
-                              and time.time() - float(
-                                  p.get("_ts", 0)) < _PENDING_TTL_S]
+            with _PENDING_LOCK:
+                _pending_tools = [p for p in raw
+                                  if isinstance(p, dict)
+                                  and time.time() - float(
+                                      p.get("_ts", 0)) < _PENDING_TTL_S]
     except (OSError, ValueError):
         pass
 
@@ -366,39 +369,42 @@ _PENDING_LAST_COUNT = 0
 
 def _pending_save() -> None:
     global _PENDING_LAST_COUNT
-    try:
-        _PENDING_FILE.write_text(
-            json.dumps(_pending_tools, ensure_ascii=False, indent=1),
-            encoding="utf-8")
-    except OSError:
-        pass
-    # Yeni onay kuyruğa girdiğinde kullanıcıyı haberdar et — uygulama
-    # kapalı/odakta değilken bile Windows toast + uygulama bildirimi.
-    n = len(_pending_tools)
-    if n > _PENDING_LAST_COUNT and n > 0:
+    with _PENDING_LOCK:
         try:
-            reminders.notify(
-                "🔐 Onay bekliyor",
-                f"{n} işlem onayınızı bekliyor — sohbette `/onay` "
-                "onaylar, `/reddet` reddeder.", kind="approval")
-            _notify.toast("JarvisCore",
-                          f"{n} onay bekliyor — /onay veya /reddet")
-        except Exception:
+            _PENDING_FILE.write_text(
+                json.dumps(_pending_tools, ensure_ascii=False, indent=1),
+                encoding="utf-8")
+        except OSError:
             pass
-    _PENDING_LAST_COUNT = n
+        # Yeni onay kuyruğa girdiğinde kullanıcıyı haberdar et —
+        # uygulama kapalı/odakta değilken bile Windows toast +
+        # uygulama bildirimi.
+        n = len(_pending_tools)
+        if n > _PENDING_LAST_COUNT and n > 0:
+            try:
+                reminders.notify(
+                    "🔐 Onay bekliyor",
+                    f"{n} işlem onayınızı bekliyor — sohbette `/onay` "
+                    "onaylar, `/reddet` reddeder.", kind="approval")
+                _notify.toast("JarvisCore",
+                              f"{n} onay bekliyor — /onay veya /reddet")
+            except Exception:
+                pass
+        _PENDING_LAST_COUNT = n
 
 
 def _pending_prune() -> int:
     """Süresi dolmuş onayları düşür; düşen sayısını döndür."""
     global _pending_tools
-    now = time.time()
-    keep = [p for p in _pending_tools
-            if now - float(p.get("_ts", now)) < _PENDING_TTL_S]
-    n = len(_pending_tools) - len(keep)
-    if n:
-        _pending_tools = keep
-        _pending_save()
-    return n
+    with _PENDING_LOCK:
+        now = time.time()
+        keep = [p for p in _pending_tools
+                if now - float(p.get("_ts", now)) < _PENDING_TTL_S]
+        n = len(_pending_tools) - len(keep)
+        if n:
+            _pending_tools = keep
+            _pending_save()
+        return n
 
 
 _pending_load()
@@ -424,12 +430,14 @@ def _exec_pending_kw(kw: dict) -> str:
 def _approve_pending() -> str:
     """Kuyruktaki tüm bekleyen işlemleri onaylar; özet metin döner."""
     global _pending_tools
-    _pending_prune()
-    if not _pending_tools:
-        return "Onay bekleyen bir işlem yok. `/yardim` ile komutlara bakabilirsiniz."
-    pending = list(_pending_tools)
-    _pending_tools = []
-    _pending_save()
+    with _PENDING_LOCK:
+        _pending_prune()
+        if not _pending_tools:
+            return ("Onay bekleyen bir işlem yok. `/yardim` ile "
+                    "komutlara bakabilirsiniz.")
+        pending = list(_pending_tools)
+        _pending_tools = []
+        _pending_save()
     lines = [_exec_pending_kw(kw) for kw in pending]
     head = (f"✅ {len(pending)} onaylı işlem:" if len(pending) > 1 else "")
     return head + "\n".join(lines)
@@ -437,12 +445,13 @@ def _approve_pending() -> str:
 
 def _reject_pending() -> str:
     global _pending_tools
-    _pending_prune()
-    if not _pending_tools:
-        return "Reddedilecek bekleyen işlem yok."
-    n = len(_pending_tools)
-    _pending_tools = []
-    _pending_save()
+    with _PENDING_LOCK:
+        _pending_prune()
+        if not _pending_tools:
+            return "Reddedilecek bekleyen işlem yok."
+        n = len(_pending_tools)
+        _pending_tools = []
+        _pending_save()
     return (f"{n} bekleyen işlem reddedildi." if n > 1
             else "İşlem reddedildi.")
 
@@ -450,19 +459,22 @@ def _reject_pending() -> str:
 def _pending_pop(idx: int) -> dict | None:
     """idx. bekleyen işlemi kuyruktan çıkarır (onay/red için)."""
     global _pending_tools
-    _pending_prune()
-    if not (0 <= idx < len(_pending_tools)):
-        return None
-    kw = _pending_tools.pop(idx)
-    _pending_save()
-    return kw
+    with _PENDING_LOCK:
+        _pending_prune()
+        if not (0 <= idx < len(_pending_tools)):
+            return None
+        kw = _pending_tools.pop(idx)
+        _pending_save()
+        return kw
 
 
 def _pending_summary() -> list[dict]:
     """UI onay butonları için bekleyen işlemlerin özeti."""
     _pending_prune()
     out = []
-    for i, kw in enumerate(_pending_tools):
+    with _PENDING_LOCK:
+        items = list(_pending_tools)
+    for i, kw in enumerate(items):
         if kw.get("kind") == "reminder":
             spec = kw.get("spec") or {}
             out.append({"kind": "reminder", "idx": i,
@@ -506,9 +518,10 @@ def _checkpoint_reply(arg: str, project_id: str | None = None):
     result = _TOOL_MAP["run_command"](tools, body)
     out = _format_tool_result(result)
     if result.data.get("pending_approval"):
-        _pending_tools.append({"tool": "run_command", "command": cmd,
-                               "_ts": time.time()})
-        _pending_save()
+        with _PENDING_LOCK:
+            _pending_tools.append({"tool": "run_command", "command": cmd,
+                                   "_ts": time.time()})
+            _pending_save()
         out += (f"\n_(bekleyen onay: {len(_pending_tools)} — "
                 "`/onay` onaylar)_")
     journal.append("system", f"Git checkpoint: {repo}",

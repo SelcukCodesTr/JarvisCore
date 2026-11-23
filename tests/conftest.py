@@ -40,6 +40,22 @@ def _isolate_server_journal(tmp_path, monkeypatch):
     monkeypatch.setattr(srv.quarantine, "journal", j)
 
 
+@pytest.fixture(autouse=True)
+def _restore_engine_mode():
+    """C2: global PolicyEngine modu testler arası sızmasın — her test
+    öncesi modu hatırla, sonra geri yükle."""
+    if "jarviscore.server.app" not in sys.modules:
+        yield
+        return
+    import jarviscore.server.app as srv
+    old = srv.engine.mode
+    yield
+    try:
+        srv.engine.set_mode(old)
+    except Exception:
+        pass
+
+
 def pytest_sessionfinish(session, exitstatus):
     try:
         stats = session.config.pluginmanager.getplugin("terminalreporter")
