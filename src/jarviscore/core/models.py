@@ -799,6 +799,8 @@ class LlamaCppServer:
             msg = data["choices"][0]["message"]
             return {"ok": True, "reply": msg.get("content") or "",
                     "reasoning": msg.get("reasoning_content") or "",
+                    "finish_reason": data["choices"][0].get(
+                        "finish_reason"),
                     "usage": data.get("usage", {})}
         except Exception as e:
             return {"ok": False, "error": str(e)}
@@ -815,6 +817,7 @@ class LlamaCppServer:
         req = urllib.request.Request(
             f"{self.base_url}/v1/chat/completions", data=payload,
             headers={"Content-Type": "application/json"})
+        finish_reason = ""
         try:
             with urllib.request.urlopen(req, timeout=900) as r:
                 for raw in r:
@@ -826,7 +829,11 @@ class LlamaCppServer:
                         break
                     try:
                         obj = json.loads(data)
-                        delta = obj["choices"][0].get("delta", {})
+                        choice = obj["choices"][0]
+                        fr = choice.get("finish_reason")
+                        if fr:
+                            finish_reason = str(fr)
+                        delta = choice.get("delta", {})
                         # Akıl yürütme deltalarını da ilet — "Düşünce"
                         # kutusu stream yolunda da dolsun.
                         chunk = delta.get("reasoning_content") or ""
@@ -838,6 +845,11 @@ class LlamaCppServer:
                             yield chunk
                     except (json.JSONDecodeError, KeyError, IndexError):
                         continue
+            # finish_reason'ı ayrı sentinel ile bildir — tüketici
+            # (orchestrator) token-limit kesilmesini tespit edip
+            # otomatik devam ettirir.
+            if finish_reason:
+                yield "\x00FINISH\x00" + finish_reason
         except Exception as e:
             yield f"\n\n[akış hatası: {e}]"
 

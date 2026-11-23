@@ -1,0 +1,202 @@
+"""Ajan döngüsü dayanıklılık katmanları — OpenCode runner portu.
+
+Geçici hata retry'ı, finish_reason=length devamı, context-overflow
+bayrağı, tur limiti özet turu ve mesaj sıkıştırma testleri.
+"""
+
+import pytest
+
+from jarviscore.core import orchestrator
+from jarviscore.core.orchestrator import (
+    compress_agent_messages, run_agent)
+
+
+@pytest.fixture
+def no_sleep(monkeypatch):
+    """Retry backoff'unu testlerde no-op yap."""
+    class _T:
+        @staticmethod
+        def sleep(_s):
+            return None
+    monkeypatch.setattr(orchestrator, "time", _T)
+
+
+class TestTransientRetry:
+    def test_transient_error_retried_then_ok(self, no_sleep):
+        seq = iter([
+            {"error": "connection refused", "text": ""},
+            {"error": "timeout", "text": ""},
+            {"text": "Sonunda cevap.", "finish_reason": "stop"},
+        ])
+        events = []
+        out = run_agent([{"role": "user", "content": "selam"}],
+                        lambda m: next(seq), lambda t: "x",
+                        on_event=events.append)
+        assert out["reply"] == "Sonunda cevap."
+        assert out["final"]
+        assert sum(1 for e in events if e["type"] == "retry") == 2
+
+    def test_transient_error_exhausts_retries(self, no_sleep):
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            return {"error": "connection refused", "text": ""}
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "x")
+        # 1 ilk + 2 retry = 3 deneme
+        assert calls["n"] == 3
+        assert out["reply"].startswith("Model hatası")
+        assert out["final"]
+
+    def test_permanent_error_no_retry(self, no_sleep):
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            return {"error": "invalid api key", "text": ""}
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "x")
+        assert calls["n"] == 1
+        assert out["reply"].startswith("Model hatası")
+
+    def test_exception_in_model_call_retried(self, no_sleep):
+        seq = iter([RuntimeError("boom"), "Tamam."])
+
+        def model(m):
+            v = next(seq)
+            if isinstance(v, Exception):
+                raise v
+            return v
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "x")
+        assert out["reply"] == "Tamam."
+
+    def test_legacy_error_string_retried(self, no_sleep):
+        seq = iter([
+            "Model hatası: connection reset by peer",
+            "İyi cevap.",
+        ])
+        out = run_agent([{"role": "user", "content": "x"}],
+                        lambda m: next(seq), lambda t: "x")
+        assert out["reply"] == "İyi cevap."
+
+
+class TestLengthContinuation:
+    def test_length_finish_continues(self):
+        seq = iter([
+            {"text": "Birinci kısım ", "finish_reason": "length"},
+            {"text": "ikinci kısım.", "finish_reason": "stop"},
+        ])
+        msgs_seen = []
+
+        def model(m):
+            msgs_seen.append(list(m))
+            return next(seq)
+
+        out = run_agent([{"role": "user", "content": "uzun yaz"}],
+                        model, lambda t: "x")
+        assert out["reply"] == "ikinci kısım."
+        assert out["final"]
+        # devam notu ikinci çağrıdan önce eklenmiş olmalı
+        assert any("token limitinde kesildi" in str(mm.get("content"))
+                   for mm in msgs_seen[1])
+
+    def test_continuation_capped(self):
+        def model(m):
+            return {"text": "parça", "finish_reason": "length"}
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "x", max_continuations=2)
+        # 1 ilk + 2 devam = 3 çağrı, sonra final döner
+        assert out["final"]
+        assert out["reply"] == "parça"
+
+    def test_stop_finish_no_continuation(self):
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            return {"text": "tamam", "finish_reason": "stop"}
+
+        run_agent([{"role": "user", "content": "x"}], model, lambda t: "x")
+        assert calls["n"] == 1
+
+
+class TestContextOverflow:
+    def test_overflow_flag_returned(self, no_sleep):
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            return {"error": "context length exceeded",
+                    "text": "Model hatası: context length exceeded"}
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "x")
+        assert out["context_overflow"] is True
+        assert out["final"] is False
+        # overflow'da retry yapılmaz
+        assert calls["n"] == 1
+
+
+class TestLimitSummary:
+    def test_limit_produces_summary_not_raw_output(self):
+        def model(m):
+            flat = " ".join(str(mm.get("content")) for mm in m)
+            if "limiti doldu" in flat:
+                return "ÖZET: 2 dosya yazıldı, testler geçti."
+            return '```tool\n{"tool":"list_dir","path":"."}\n```'
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "dizin içeriği", max_rounds=1)
+        assert out["limit_reached"]
+        assert out["reply"] == "ÖZET: 2 dosya yazıldı, testler geçti."
+
+    def test_limit_summary_falls_back_on_error(self, no_sleep):
+        def model(m):
+            flat = " ".join(str(mm.get("content")) for mm in m)
+            if "limiti doldu" in flat:
+                return {"error": "connection refused", "text": ""}
+            return '```tool\n{"tool":"list_dir","path":"."}\n```'
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "ham çıktı", max_rounds=1)
+        assert out["limit_reached"]
+        # özet alınamadı → eski davranış: araç çıktısı reply'de
+        assert "ham çıktı" in out["reply"]
+
+    def test_summarize_on_limit_disabled(self):
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            return '```tool\n{"tool":"list_dir","path":"."}\n```'
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "ham çıktı", max_rounds=1,
+                        summarize_on_limit=False)
+        assert out["reply"] == "ham çıktı"
+        assert calls["n"] == 2  # limit dispatch + normal tur, özet yok
+
+
+class TestCompressAgentMessages:
+    def test_compress_keeps_system_and_tail(self):
+        msgs = [{"role": "system", "content": "SYS"}]
+        msgs += [{"role": "user" if i % 2 == 0 else "assistant",
+                  "content": f"mesaj {i} " + "x" * 50}
+                 for i in range(30)]
+        assert compress_agent_messages(msgs, keep_last=6)
+        assert msgs[0]["content"] == "SYS"
+        assert len(msgs) == 1 + 1 + 6
+        assert "sıkıştırıldı" in msgs[1]["content"]
+        assert msgs[-1]["content"].startswith("mesaj 29")
+
+    def test_compress_noop_when_short(self):
+        msgs = [{"role": "system", "content": "S"},
+                {"role": "user", "content": "kısa"}]
+        assert not compress_agent_messages(msgs)
+        assert len(msgs) == 2

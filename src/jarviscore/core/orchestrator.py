@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -756,27 +757,177 @@ def _looks_like_fake_tool_output(text: str) -> bool:
     return bool(_FAKE_TOOL_RE.search(text))
 
 
+# --- OpenCode runner'dan uyarlanan dayanıklılık katmanları ---
+# opencode packages/core/src/session/runner/{step,retry,max-steps}.ts
+# desenleri: geçici hatada üstel geri-çekilmeli retry, token-limit
+# kesilmesinde otomatik devam, context taşmasında sıkıştırma bayrağı,
+# tur limitinde araçsız özet turu.
+
+_MODEL_RETRIES = 2            # toplam deneme = 1 + bu sayı
+_LENGTH_FINISHES = {"length", "max_tokens"}
+_CONTINUATION_LIMIT = 2       # aynı yanıtta en fazla bu kadar devam turu
+
+# Geçici sayılan hatalar — retry değer; kalıcı hatalar (model yok,
+# dosya hatası) hemen döner.
+_TRANSIENT_ERR_RE = re.compile(
+    r"timeout|timed out|connection|refused|reset by peer|unreachable|"
+    r"econn|temporarily|try again|503|502|500|429|rate.?limit|"
+    r"overloaded|broken pipe|name resolution|dns",
+    re.IGNORECASE)
+
+# Context taşması — retry yerine geçmiş sıkıştırma gerekir.
+_OVERFLOW_ERR_RE = re.compile(
+    r"context.{0,30}(length|window|limit|exceed|full)|"
+    r"too many tokens|maximum context|n_ctx|ctx.{0,10}(size|exceed)|"
+    r"prompt is too long|exceeds? (the )?(maximum|context)|"
+    r"reduce (the )?(prompt|input|context)|input length",
+    re.IGNORECASE)
+
+
+def _is_transient_error(err: str) -> bool:
+    return bool(_TRANSIENT_ERR_RE.search(err or ""))
+
+
+def _is_overflow_error(err: str) -> bool:
+    return bool(_OVERFLOW_ERR_RE.search(err or ""))
+
+
+def _norm_model_result(res) -> dict[str, Any]:
+    """model_call dönüşünü tek biçime indirger.
+
+    Kabul edilen biçimler:
+      str                        → {"text": str}
+      {"text"/"reply": ..., "finish_reason": ..., "error": ...}
+    """
+    if isinstance(res, dict):
+        text = str(res.get("text") or res.get("reply") or "")
+        err = res.get("error")
+        return {"text": text,
+                "finish_reason": res.get("finish_reason"),
+                "error": str(err) if err else "",
+                "overflow": bool(res.get("overflow"))}
+    return {"text": str(res or ""), "finish_reason": None,
+            "error": "", "overflow": False}
+
+
+def _call_model(model_call, messages: list[dict[str, str]],
+                on_event=None,
+                max_retries: int = _MODEL_RETRIES) -> dict[str, Any]:
+    """model_call'ı geçici hatalarda retry'li çağırır.
+
+    Dönen dict: {"text", "finish_reason", "error", "overflow",
+    "attempts"}. Context taşması 'overflow'=True ile hemen döner —
+    retry anlamsızdır, geçmiş sıkıştırılmalıdır.
+    """
+    last_err = ""
+    for attempt in range(max_retries + 1):
+        exc = False
+        try:
+            res = model_call(messages)
+        except Exception as e:  # model_call'ın kendisi patladı —
+            res = {"error": str(e)}  # transport kaynaklı olabilir,
+            exc = True               # bir kez retry dene
+        n = _norm_model_result(res)
+        err = n.get("error") or ""
+        # Metin "Model hatası:" öneki taşıyorsa da hata say —
+        # _impl.py backend'leri hata metnini böyle döndürüyor.
+        if not err and n["text"].startswith("Model hatası"):
+            err = n["text"].split(":", 1)[-1].strip()
+        n["attempts"] = attempt + 1
+        if not err:
+            return n
+        last_err = err
+        if _is_overflow_error(err):
+            n["overflow"] = True
+            if not n["text"]:
+                n["text"] = f"Model hatası: {err}"
+            return n
+        if attempt < max_retries and (exc or _is_transient_error(err)):
+            delay = 1.5 * (attempt + 1)
+            if on_event:
+                on_event({"type": "retry", "attempt": attempt + 1,
+                          "max_retries": max_retries,
+                          "delay": round(delay, 1),
+                          "error": err[:160]})
+            time.sleep(delay)
+            continue
+        # Kalıcı hata veya retry hakkı bitti — hata metnini koru
+        n["error"] = err
+        if not n["text"]:
+            n["text"] = f"Model hatası: {err}"
+        return n
+    return {"text": f"Model hatası: {last_err}", "finish_reason": None,
+            "error": last_err, "overflow": False,
+            "attempts": max_retries + 1}
+
+
+def compress_agent_messages(messages: list[dict[str, Any]],
+                            keep_last: int = 10) -> bool:
+    """Ajan döngüsü içinde şişen mesaj listesini yerinde sıkıştırır.
+
+    [system, ...eski turlar..., ...son turlar...] → sistem + özet notu
+    + son keep_last mesaj. Tool-result çiftlerini ortadan bölmemek için
+    yalnızca baş/son korunur. Değişiklik yapıldıysa True döner.
+    """
+    if len(messages) <= keep_last + 3:
+        return False
+    head = messages[:1]                      # system prompt
+    tail = messages[-keep_last:]
+    dropped = messages[1:-keep_last]
+    parts = []
+    for m in dropped[-12:]:
+        c = str(m.get("content") or "").strip().replace("\n", " ")
+        if c:
+            parts.append(f"{m.get('role','?')}: {c[:100]}")
+    summary = ("[SİSTEM: Bağlam sınırı aşıldığı için önceki "
+               f"{len(dropped)} mesaj sıkıştırıldı. Özet: "
+               + " | ".join(parts)[-600:] + "]")
+    messages[:] = head + [{"role": "user", "content": summary}] + tail
+    return True
+
+
 def run_agent(messages: list[dict[str, str]], model_call,
               dispatch, max_rounds: int = MAX_TOOL_ROUNDS,
-              on_event=None) -> dict[str, Any]:
+              on_event=None, max_retries: int = _MODEL_RETRIES,
+              max_continuations: int = _CONTINUATION_LIMIT,
+              summarize_on_limit: bool = True) -> dict[str, Any]:
     """Çok turlu ajan döngüsü.
 
-    model_call(messages) -> modelin ham metin yanıtı
+    model_call(messages) -> modelin ham metin yanıtı (str) veya
+        {"text","finish_reason","error"} dict'i
     dispatch(tool_dict)  -> çalıştırılmış sonucun metin özeti
 
     Model ```tool``` bloğu üretirse çalıştırır, sonucu "ARAÇ SONUCU"
     olarak geri besler ve en fazla max_rounds tur devam eder.
+
+    Dayanıklılık (OpenCode portu):
+    - Geçici model hatalarında üstel geri-çekilmeli retry.
+    - finish_reason=length/max_tokens → otomatik devam turu (en fazla
+      max_continuations kez).
+    - Context taşması → {"context_overflow": True} döner; çağıran
+      compress_agent_messages() ile geçmişi sıkıştırıp tekrar deneyebilir.
+    - Tur limiti → son araç çağrısı çalışır, ardından bir kez
+      araç-sız özet turu istenir (ham araç çıktısı yerine özet döner).
     """
     rounds = 0
     raw = ""
     fake_retry = False
+    continuations = 0
     tool_names: list[str] = []
     tool_outputs: list[dict[str, str]] = []
     while True:
         if on_event:
             on_event({"type": "llm", "round": rounds + 1,
                       "max_rounds": max_rounds})
-        raw = model_call(messages)
+        res = _call_model(model_call, messages, on_event=on_event,
+                          max_retries=max_retries)
+        if res.get("overflow"):
+            return {"reply": res["text"] or "Bağlam sınırı aşıldı.",
+                    "tool_calls": rounds, "final": False,
+                    "context_overflow": True,
+                    "tools": tool_names,
+                    "tool_outputs": tool_outputs}
+        raw = res["text"]
         tc = parse_model_tool_call(raw)
         if tc is None:
             # Model araç çıktısını uydurmuş olabilir — bir kez düzelt
@@ -791,10 +942,28 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "delete_path, list_dir, run_command); sadece "
                     "bilgi sorusuna metinle cevap ver."})
                 continue
+            # Token limitinde kesilen yanıtta araç yoksa devam ettir —
+            # OpenCode'un OutputLimit→needsContinuation deseninin
+            # text-protokol karşılığı.
+            if (res.get("finish_reason") in _LENGTH_FINISHES
+                    and continuations < max_continuations
+                    and raw.strip()):
+                continuations += 1
+                messages.append({"role": "assistant", "content": raw})
+                messages.append({"role": "user", "content":
+                    "[SİSTEM: Yanıtın token limitinde kesildi. Kaldığın "
+                    "yerden devam et; aynı metni baştan tekrar etme, "
+                    "araç gerekiyorsa ```tool``` bloğunu kullan."})
+                if on_event:
+                    on_event({"type": "continuation",
+                              "n": continuations,
+                              "max": max_continuations})
+                continue
             return {"reply": raw, "tool_calls": rounds, "final": True,
-                    "tools": tool_names, "tool_outputs": tool_outputs}
+                    "tools": tool_names, "tool_outputs": tool_outputs,
+                    "finish_reason": res.get("finish_reason")}
         if rounds >= max_rounds:
-            # limit doldu: son çağrıyı yine de çalıştırıp özetle
+            # limit doldu: son çağrıyı yine de çalıştır
             name = str(tc.get("tool") or "")
             if name and name not in tool_names:
                 tool_names.append(name)
@@ -802,9 +971,31 @@ def run_agent(messages: list[dict[str, str]], model_call,
             tool_outputs.append({"tool": str(tc.get("tool") or ""),
                                  "text": str(out)[:800]})
             pre = raw.split("```tool")[0].strip()
-            return {"reply": (pre + "\n\n" if pre else "") + out,
-                    "tool_calls": rounds + 1, "final": False,
-                    "limit_reached": True, "tools": tool_names,
+            reply = (pre + "\n\n" if pre else "") + out
+            # OpenCode MAX_STEPS_PROMPT uyarlaması: limit dolunca bir
+            # kez araç-sız özet turu — kullanıcıya ham araç çıktısı
+            # yerine düzgün özet döner.
+            if summarize_on_limit:
+                messages.append({"role": "assistant",
+                                 "content": raw})
+                messages.append({"role": "user", "content":
+                    f"ARAÇ SONUCU (araç: {tc.get('tool')}):\n{out}\n\n"
+                    "[SİSTEM: Araç turu limiti doldu — artık araç çağıramazsın. "
+                    "Şimdiye kadar yaptıklarını ve kalan işi kısa Türkçe "
+                    "özetle; araç bloğu üretme."})
+                sres = _call_model(model_call, messages,
+                                   on_event=on_event,
+                                   max_retries=max(0, max_retries - 1))
+                sraw = (sres.get("text") or "").strip()
+                if sraw and not sraw.startswith("Model hatası"):
+                    stc = parse_model_tool_call(sraw)
+                    summary = (sraw.split("```tool")[0].strip()
+                               if stc else sraw)
+                    if summary:
+                        reply = summary
+            return {"reply": reply, "tool_calls": rounds + 1,
+                    "final": False, "limit_reached": True,
+                    "tools": tool_names,
                     "tool_outputs": tool_outputs}
         name = str(tc.get("tool") or "")
         if name and name not in tool_names:

@@ -1766,6 +1766,37 @@ def _chat_impl(body: ChatIn, on_delta=None):
         if ev["type"] == "llm":
             _activity("llm", f"Model düşünüyor: {_llm_label['name']} "
                              f"(tur {ev['round']}/{ev['max_rounds']})")
+        elif ev["type"] == "retry":
+            _activity("llm", f"Model hatası — {ev['attempt']}. deneme, "
+                             f"{ev['delay']}sn sonra "
+                             f"({str(ev.get('error'))[:60]})")
+        elif ev["type"] == "continuation":
+            _activity("llm", f"Yanıt kesildi — devam turu "
+                             f"{ev['n']}/{ev['max']}")
+
+    def _overflow_retry(agent: dict, retry_fn) -> dict:
+        """Context taşmasında ajan mesajlarını sıkıştırıp bir kez dener.
+
+        OpenCode'un recoverOverflow deseninin karşılığı: model
+        'context too long' dönerse geçmişi yerinde sıkıştırır
+        (compress_agent_messages) ve ajan döngüsünü yeniden koşturur.
+        """
+        if not agent.get("context_overflow"):
+            return agent
+        if not compress_agent_messages(messages):
+            return agent
+        try:
+            journal.append("system",
+                           "Bağlam taşması: ajan mesajları sıkıştırılıp "
+                           "yeniden başlatıldı")
+        except Exception:
+            pass
+        _activity("llm", "Bağlam taşması — geçmiş sıkıştırılıyor, "
+                         "ajan yeniden deneniyor")
+        try:
+            return retry_fn()
+        finally:
+            _activity_done("llm")
 
     # 1) Etkin gguf modeli → llama.cpp (gerekirse ihtiyaç halinde yükle)
     t_load_ms = 0
@@ -1804,16 +1835,25 @@ def _chat_impl(body: ChatIn, on_delta=None):
             try:
                 if on_delta is not None:
                     parts = []
+                    finish = ""
                     for ch in llm.chat_stream(msgs):
                         if ch.startswith("\x00THINK\x00"):
                             _llm_meta["reasoning"] += ch[8:]
                             continue
+                        if ch.startswith("\x00FINISH\x00"):
+                            finish = ch[9:]
+                            continue
                         parts.append(ch)
                         on_delta(ch)
-                    return "".join(parts)
+                    return {"text": "".join(parts),
+                            "finish_reason": finish or None}
                 r = llm.chat(msgs)
                 _llm_meta["reasoning"] = r.get("reasoning", "")
-                return r["reply"] if r["ok"] else f"Model hatası: {r['error']}"
+                if r["ok"]:
+                    return {"text": r["reply"],
+                            "finish_reason": r.get("finish_reason")}
+                return {"error": str(r.get("error") or "bilinmeyen hata"),
+                        "text": f"Model hatası: {r.get('error')}"}
             finally:
                 _activity_done("llm")
 
@@ -1847,7 +1887,8 @@ def _chat_impl(body: ChatIn, on_delta=None):
             ag["load_ms"] = load_ms
             return ag
 
-        agent = _run_gguf(active)
+        agent = _overflow_retry(
+            _run_gguf(active), lambda: _run_gguf(active))
         t_load_ms = agent.get("load_ms", 0)
         escalated = None
 
@@ -1865,7 +1906,8 @@ def _chat_impl(body: ChatIn, on_delta=None):
                     "model",
                     f"Oto-eskalasyon: {active.name} → {esc_to.name}",
                     data={"reason": "hizli model basarisiz"})
-                agent2 = _run_gguf(esc_to)
+                agent2 = _overflow_retry(
+                    _run_gguf(esc_to), lambda: _run_gguf(esc_to))
                 t_load_ms += agent2.get("load_ms", 0)
                 ok2 = (agent2.get("final", True)
                        and not str(agent2.get("reply", "")).startswith(
@@ -1899,11 +1941,16 @@ def _chat_impl(body: ChatIn, on_delta=None):
         def _ollama_call(msgs):
             r = ollama.chat(model_name, msgs)
             if "error" in r:
-                return f"Model hatası: {r['error']}"
-            return r.get("message", {}).get("content", "(boş yanıt)")
+                return {"error": str(r["error"]),
+                        "text": f"Model hatası: {r['error']}"}
+            return {"text": r.get("message", {}).get(
+                "content", "(boş yanıt)")}
 
-        agent = run_agent(messages, _ollama_call, _dispatch_text,
-                          max_rounds=_rounds, on_event=_agent_event)
+        agent = _overflow_retry(
+            run_agent(messages, _ollama_call, _dispatch_text,
+                      max_rounds=_rounds, on_event=_agent_event),
+            lambda: run_agent(messages, _ollama_call, _dispatch_text,
+                              max_rounds=_rounds, on_event=_agent_event))
         reply, used = agent["reply"], f"ollama:{model_name}"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
@@ -1913,9 +1960,16 @@ def _chat_impl(body: ChatIn, on_delta=None):
     elif st["reachable"]:
         def _llm_call(msgs):
             r = llm.chat(msgs)
-            return r["reply"] if r["ok"] else f"Model hatası: {r['error']}"
-        agent = run_agent(messages, _llm_call, _dispatch_text,
-                          max_rounds=_rounds, on_event=_agent_event)
+            if r["ok"]:
+                return {"text": r["reply"],
+                        "finish_reason": r.get("finish_reason")}
+            return {"error": str(r.get("error") or "bilinmeyen hata"),
+                    "text": f"Model hatası: {r.get('error')}"}
+        agent = _overflow_retry(
+            run_agent(messages, _llm_call, _dispatch_text,
+                      max_rounds=_rounds, on_event=_agent_event),
+            lambda: run_agent(messages, _llm_call, _dispatch_text,
+                              max_rounds=_rounds, on_event=_agent_event))
         reply, used = agent["reply"], "llama.cpp"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"

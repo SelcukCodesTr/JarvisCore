@@ -36,8 +36,9 @@ from jarviscore.core.models import (                             # noqa: E402
 )
 from jarviscore.core.media import MediaService                     # noqa: E402
 from jarviscore.core.orchestrator import (                          # noqa: E402
-    MAX_TOOL_ROUNDS, devam_note, model_messages, normalize_path,
-    parse_model_tool_call, rule_intent, run_agent, verify_claims,
+    MAX_TOOL_ROUNDS, compress_agent_messages, devam_note,
+    model_messages, normalize_path, parse_model_tool_call, rule_intent,
+    run_agent, verify_claims,
 )
 from jarviscore.core.quarantine import quarantine                   # noqa: E402
 from jarviscore.core.taskqueue import queue as task_queue           # noqa: E402
