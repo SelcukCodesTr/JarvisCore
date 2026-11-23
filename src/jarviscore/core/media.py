@@ -42,6 +42,7 @@ class MediaService:
         # Ayarlardan gelen varsayılanlar (app.py _apply_settings doldurur)
         self.defaults: dict[str, Any] = {}
         self.vram_min_mb: int = 9 * 1024
+        self.image_vram_min_mb: int = 6 * 1024
         self.ram_min_mb: int = 12 * 1024
         self._jobs: dict[str, dict[str, Any]] = {}
         self._jobs_lock = threading.Lock()
@@ -115,8 +116,29 @@ class MediaService:
             "video": {"ready": wan_ready,
                       "model": "Wan2.2-TI2V-5B-Diffusers",
                       "path": str(wan)},
+            "image": {"ready": self._image_ready(),
+                      "model": "Z-Image-Turbo (ComfyUI)",
+                      "engine": "comfyui"},
             "vram_free_mb": self._free_vram_mb(),
         }
+
+    @staticmethod
+    def _image_ready() -> bool:
+        """Z-Image-Turbo seti + ComfyUI mevcut mu (dosya varlığı)."""
+        img = Path(r"E:\JarvisCoreModels\image")
+        dm = img / "split_files" / "diffusion_models"
+        te = img / "split_files" / "text_encoders"
+        va = img / "split_files" / "vae"
+        unet = any((dm / n).exists() for n in
+                   ("z_image_turbo_int8_convrot.safetensors",
+                    "z_image_turbo_bf16.safetensors"))
+        clip = any((te / n).exists() for n in
+                   ("qwen_3_4b_fp8_mixed.safetensors",
+                    "qwen_3_4b.safetensors"))
+        vae = (va / "ae.safetensors").exists()
+        comfy = (Path(r"E:\JarvisCoreModels\runtime\ComfyUI")
+                 / "main.py").exists()
+        return bool(unet and clip and vae and comfy)
 
     def transcribe(self, audio_path: str, language: str | None = None,
                    model: str | None = None) -> dict[str, Any]:
@@ -285,9 +307,59 @@ class MediaService:
             pass
         with self._jobs_lock:
             self._jobs[job_id] = {
-                "id": job_id, "status": "running", "prompt": prompt,
+                "id": job_id, "kind": "video", "status": "running",
+                "prompt": prompt,
                 "out": str(out), "started_at": time.time(),
                 "task_id": task_id,
+            }
+        threading.Thread(target=self._video_worker,
+                         args=(job_id, args), daemon=True).start()
+        return {"ok": True, "job_id": job_id, "status": "running",
+                "out": str(out)}
+
+    def generate_image(self, prompt: str, *, out_path: str | None = None,
+                       width: int | None = None,
+                       height: int | None = None,
+                       steps: int | None = None,
+                       seed: int | None = None) -> dict[str, Any]:
+        """Metinden görsel üretimini arka planda başlatır (ComfyUI +
+        Z-Image-Turbo); video işleriyle aynı job altyapısını kullanır."""
+        d = self.defaults
+        free = self._free_vram_mb()
+        if free is not None and free < self.image_vram_min_mb:
+            return {"ok": False,
+                    "error": f"Yetersiz VRAM: {free} MB boş "
+                             f"(görsel eşiği: {self.image_vram_min_mb} MB). "
+                             "Bellekteki modeli /model ile değiştirin."}
+        ram_free = LlamaCppServer._free_ram_mb()
+        if ram_free is not None and ram_free < self.ram_min_mb:
+            return {"ok": False,
+                    "error": f"Yetersiz RAM: {ram_free} MB boş "
+                             f"(eşik: {self.ram_min_mb} MB)."}
+        job_id = uuid.uuid4().hex[:12]
+        out = Path(out_path) if out_path else \
+            OUT_DIR / "image" / f"{job_id}.png"
+        args = ["image", prompt, "--out", str(out)]
+        if width:
+            args += ["--width", str(width)]
+        if height:
+            args += ["--height", str(height)]
+        args += ["--steps", str(steps or int(d.get("image_steps", 8)))]
+        if seed is not None:
+            args += ["--seed", str(seed)]
+        task_id = None
+        try:
+            from .taskqueue import queue as _tq
+            task = _tq.enqueue("image", {"job_id": job_id, "args": args},
+                               priority=3)
+            task_id = task["id"]
+        except Exception:
+            pass
+        with self._jobs_lock:
+            self._jobs[job_id] = {
+                "id": job_id, "kind": "image", "status": "running",
+                "prompt": prompt, "out": str(out),
+                "started_at": time.time(), "task_id": task_id,
             }
         threading.Thread(target=self._video_worker,
                          args=(job_id, args), daemon=True).start()
@@ -302,7 +374,8 @@ class MediaService:
             if job_id in self._jobs:
                 return {"ok": False, "error": "İş zaten kayıtlı"}
             self._jobs[job_id] = {
-                "id": job_id, "status": "running", "prompt": "",
+                "id": job_id, "kind": "video", "status": "running",
+                "prompt": "",
                 "out": args[args.index("--out") + 1]
                 if "--out" in args else "",
                 "started_at": time.time(), "resumed": True,

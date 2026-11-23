@@ -254,6 +254,33 @@ def media_video(body: _srv.VideoIn):
     return result
 
 
+@router.post("/api/media/image")
+def media_image(body: _srv.ImageIn):
+    """Metinden görsel üretimini arka planda başlatır (ComfyUI +
+    Z-Image-Turbo)."""
+    action = Action(type=ActionType.RUN_COMMAND,
+                    command=f"image:{body.prompt[:80]}",
+                    detail="Görsel üretimi", approved=True)
+    decision = _srv.engine.evaluate(action)
+    if not decision.allowed:
+        _srv._journal_decision(action, decision)
+        raise HTTPException(403, decision.reason)
+    gate = _srv._gpu_busy_reply(force=bool(getattr(body, "force", False)))
+    if gate:
+        raise HTTPException(409, gate["reply"])
+    result = _srv.media.generate_image(
+        body.prompt, out_path=body.out_path, width=body.width,
+        height=body.height, steps=body.steps, seed=body.seed)
+    if not result.get("ok"):
+        raise HTTPException(409,
+                            result.get("error", "Görsel başlatılamadı"))
+    _srv.journal.append("media",
+                        f"Görsel üretimi başlatıldı: {body.prompt[:80]}",
+                        data={"job_id": result.get("job_id"),
+                              "kind": "image"})
+    return result
+
+
 @router.get("/api/media/video/{job_id}")
 def media_video_status(job_id: str):
     job = _srv.media.job_status(job_id)

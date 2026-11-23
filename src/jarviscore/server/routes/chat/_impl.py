@@ -17,6 +17,7 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
 • `/konus <metin>` — metni Türkçe sesle WAV'e çevir (Piper TTS)
 • `/dinle <ses-yolu>` — ses dosyasını metne çevir (Whisper STT)
 • `/video <prompt>` — metinden kısa video üretimini başlat (Wan2.2)
+• `/resim <prompt>` — metinden görsel üret (Z-Image-Turbo, ComfyUI)
 • `/model <ad>` — aktif modeli değiştir. Ör: `/model ornith`
 • `/modeller` — model envanterini listele
 • `/onay` / `/onay-tum` / `/reddet` — onay bekleyen işlemleri onayla veya iptal et.
@@ -56,7 +57,7 @@ SLASH_COMMANDS = [
     "/ozet", "/rapor", "/plan",
     "/hatirlat", "/hatirla", "/ruh", "/checkpoint", "/test",
     "/oku", "/yaz", "/ls", "/calistir", "/ara",
-    "/konus", "/dinle", "/video",
+    "/konus", "/dinle", "/video", "/resim",
     "/site", "/pano", "/arastir", "/bol",
 ]
 
@@ -258,6 +259,30 @@ def _tool_reply(msg: str, project_id: str | None = None):
                          "birkaç dakika sürebilir.",
                 "backend": "medya",
                 "artifacts": [{"type": "video_job",
+                               "job_id": res.get("job_id")}]}
+    if cmd == "/resim":
+        if not arg:
+            return usage("`/resim <prompt>` — metinden görsel üret "
+                         "(Z-Image-Turbo). Ör: `/resim neon şehir, "
+                         "siberpunk tarzı`")
+        if not (media.status().get("image") or {}).get("ready"):
+            return {"reply": "Görsel modeli hazır değil — Z-Image-Turbo "
+                             "dosyaları veya ComfyUI eksik.",
+                    "backend": "medya"}
+        gate = _gpu_busy_reply(force="zorla" in arg.lower())
+        if gate:
+            return gate
+        res = media.generate_image(arg)
+        if not res.get("ok"):
+            return {"reply": f"Görsel başlatılamadı: {res.get('error')}",
+                    "backend": "medya"}
+        journal.append("media", f"Görsel komutu: {arg[:80]}",
+                       data={"job_id": res.get("job_id")})
+        return {"reply": f"🖼️ Görsel üretimi başlatıldı (iş: "
+                         f"`{res.get('job_id')}`). Durum: "
+                         f"`/api/media/jobs` — birkaç dakika sürebilir.",
+                "backend": "medya",
+                "artifacts": [{"type": "image_job",
                                "job_id": res.get("job_id")}]}
     if cmd in ("/arastir", "/arastirma", "/research",
                "/araştır", "/araştırma"):
@@ -899,6 +924,30 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
                          f"`/api/media/video/{res.get('job_id')}`",
                 "backend": "medya",
                 "artifacts": [{"type": "video_job",
+                               "job_id": res.get("job_id")}]}
+
+    if tool == "image":
+        prompt = (intent.get("prompt") or intent.get("query")
+                  or intent.get("text") or "").strip()
+        if not prompt:
+            return {"reply": "Görsel prompt'u boş.", "backend": "medya"}
+        if not (media.status().get("image") or {}).get("ready"):
+            return {"reply": "Görsel modeli hazır değil — Z-Image-Turbo "
+                             "dosyaları veya ComfyUI eksik.",
+                    "backend": "medya"}
+        gate = _gpu_busy_reply(force=bool(intent.get("force")))
+        if gate:
+            return gate
+        res = media.generate_image(prompt)
+        if not res.get("ok"):
+            return {"reply": f"Görsel başlatılamadı: {res.get('error')}",
+                    "backend": "medya"}
+        journal.append("media", f"Görsel (doğal dil): {prompt[:80]}",
+                       data={"job_id": res.get("job_id")})
+        return {"reply": f"🖼️ Görsel işi `{res.get('job_id')}` — durum: "
+                         f"`/api/media/jobs` (kind=image)",
+                "backend": "medya",
+                "artifacts": [{"type": "image_job",
                                "job_id": res.get("job_id")}]}
 
     # custom:<ad> — kullanıcı tanımlı komut şablonu → run_command'a

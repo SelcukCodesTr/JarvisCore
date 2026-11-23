@@ -17,12 +17,17 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 MEDIA_ROOT = Path(os.environ.get("JARVIS_MEDIA_ROOT", r"E:\JarvisCoreModels"))
 AUDIO_DIR = MEDIA_ROOT / "audio"
 VIDEO_DIR = MEDIA_ROOT / "video"
+IMAGE_DIR = MEDIA_ROOT / "image"
+COMFY_DIR = MEDIA_ROOT / "runtime" / "ComfyUI"
+COMFY_PORT = 8188
+COMFY_BASE = f"http://127.0.0.1:{COMFY_PORT}"
 
 
 def _register_cuda_dlls() -> None:
@@ -190,6 +195,208 @@ def cmd_video(args) -> int:
                  prompt=prompt)
 
 
+# --- ComfyUI (Z-Image-Turbo image üretimi) -------------------------------
+
+_COMFY_PROC = None  # bu süreçte başlattığımız sunucu (zombi kalmasın)
+
+
+def _http_json(method: str, path: str, payload: dict | None = None,
+               timeout: float = 10.0, raw: bool = False):
+    """ComfyUI HTTP API — stdlib urllib (medya-venv'e aiohttp bağımlılığı
+    eklemek yerine)."""
+    import urllib.request
+    url = COMFY_BASE + path
+    data = None
+    headers = {}
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers,
+                                 method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        body = r.read()
+    if raw:
+        return body
+    return json.loads(body.decode("utf-8"))
+
+
+def _comfy_up() -> bool:
+    try:
+        _http_json("GET", "/system_stats", timeout=3)
+        return True
+    except Exception:
+        return False
+
+
+def _comfy_start() -> bool:
+    """ComfyUI sunucusunu yoksa başlatır; hazır olana dek bekler."""
+    global _COMFY_PROC
+    if _comfy_up():
+        return True
+    main_py = COMFY_DIR / "main.py"
+    if not main_py.exists():
+        return False
+    log = open(COMFY_DIR / "comfyui_server.log", "ab")
+    flags = (getattr(subprocess, "DETACHED_PROCESS", 0)
+             | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+             | getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    _COMFY_PROC = subprocess.Popen(
+        [sys.executable, str(main_py), "--listen", "127.0.0.1",
+         "--port", str(COMFY_PORT), "--lowvram",
+         "--disable-auto-launch"],
+        cwd=str(COMFY_DIR), stdout=log, stderr=subprocess.STDOUT,
+        stdin=subprocess.DEVNULL, creationflags=flags,
+        close_fds=True)
+    # Hazır olana kadar bekle (model yüklemesi prompt anında olur,
+    # sunucu kendisi hızlı açılır)
+    import time as _t
+    for _ in range(60):
+        if _comfy_up():
+            return True
+        if _COMFY_PROC.poll() is not None:
+            return False
+        _t.sleep(2)
+    return _comfy_up()
+
+
+def _zimage_files() -> dict[str, str] | None:
+    """split_files düzeninden mevcut model dosyalarını seçer."""
+    dm = IMAGE_DIR / "split_files" / "diffusion_models"
+    te = IMAGE_DIR / "split_files" / "text_encoders"
+    va = IMAGE_DIR / "split_files" / "vae"
+    unet = None
+    for cand in ("z_image_turbo_int8_convrot.safetensors",
+                 "z_image_turbo_bf16.safetensors"):
+        if (dm / cand).exists():
+            unet = cand
+            break
+    clip = None
+    for cand in ("qwen_3_4b_fp8_mixed.safetensors", "qwen_3_4b.safetensors"):
+        if (te / cand).exists():
+            clip = cand
+            break
+    vae = "ae.safetensors" if (va / "ae.safetensors").exists() else None
+    if not (unet and clip and vae):
+        return None
+    return {"unet": unet, "clip": clip, "vae": vae}
+
+
+def _zimage_workflow(files: dict[str, str], prompt: str,
+                     negative: str, width: int, height: int,
+                     steps: int, seed: int) -> dict:
+    """ComfyUI API formatı — workflow_templates/image_z_image_turbo
+    subgraph'ının eşdeğeri (UNET→ModelSamplingAuraFlow(shift=3)→
+    KSampler(res_multistep/simple, cfg=1, 8 adım)→VAE decode)."""
+    return {
+        "unet": {"class_type": "UNETLoader",
+                 "inputs": {"unet_name": files["unet"],
+                            "weight_dtype": "default"}},
+        "clip": {"class_type": "CLIPLoader",
+                 "inputs": {"clip_name": files["clip"], "type": "lumina2",
+                            "device": "default"}},
+        "vae": {"class_type": "VAELoader",
+                "inputs": {"vae_name": files["vae"]}},
+        "pos": {"class_type": "CLIPTextEncode",
+                "inputs": {"clip": ["clip", 0], "text": prompt}},
+        "neg": {"class_type": "ConditioningZeroOut",
+                "inputs": {"conditioning": ["pos", 0]}},
+        "latent": {"class_type": "EmptySD3LatentImage",
+                   "inputs": {"width": width, "height": height,
+                              "batch_size": 1}},
+        "ms": {"class_type": "ModelSamplingAuraFlow",
+               "inputs": {"shift": 3.0, "model": ["unet", 0]}},
+        "samp": {"class_type": "KSampler",
+                 "inputs": {"seed": seed, "steps": steps, "cfg": 1.0,
+                            "sampler_name": "res_multistep",
+                            "scheduler": "simple", "denoise": 1.0,
+                            "model": ["ms", 0], "positive": ["pos", 0],
+                            "negative": ["neg", 0],
+                            "latent_image": ["latent", 0]}},
+        "dec": {"class_type": "VAEDecode",
+                "inputs": {"samples": ["samp", 0], "vae": ["vae", 0]}},
+        "save": {"class_type": "SaveImage",
+                 "inputs": {"filename_prefix": "jarvis/zimage",
+                            "images": ["dec", 0]}},
+    }
+
+
+def cmd_image(args) -> int:
+    """Z-Image-Turbo ile metinden görsel üretimi (ComfyUI backend)."""
+    prompt = args.prompt.strip()
+    if not prompt:
+        return _emit(ok=False, error="Prompt boş")
+    files = _zimage_files()
+    if files is None:
+        return _emit(ok=False, error="Z-Image modeli eksik — "
+                     "split_files/{diffusion_models,text_encoders,vae} "
+                     "altında z_image_turbo + qwen_3_4b + ae.safetensors "
+                     "olmalı.")
+    if not _comfy_start():
+        return _emit(ok=False,
+                     error="ComfyUI başlatılamadı — "
+                           f"{COMFY_DIR / 'comfyui_server.log'} log'una bakın.")
+    import random
+    import time as _t
+    width = int(args.width or 1024)
+    height = int(args.height or 1024)
+    steps = int(args.steps or 8)
+    seed = int(args.seed) if args.seed is not None else random.randint(
+        0, 2**31 - 1)
+    wf = _zimage_workflow(files, prompt, args.negative or "",
+                          width, height, steps, seed)
+    try:
+        resp = _http_json("POST", "/prompt", {"prompt": wf}, timeout=30)
+    except Exception as e:
+        return _emit(ok=False, error=f"ComfyUI prompt hatası: {e}")
+    pid = resp.get("prompt_id")
+    if not pid:
+        return _emit(ok=False,
+                     error=f"Prompt kabul edilmedi: {str(resp)[:300]}")
+    deadline = _t.time() + float(args.timeout or 600)
+    entry = None
+    while _t.time() < deadline:
+        try:
+            hist = _http_json("GET", f"/history/{pid}", timeout=10)
+        except Exception:
+            hist = {}
+        entry = (hist.get(pid) or {})
+        status = (entry.get("status") or {})
+        if status.get("completed") or status.get("status_str") == "error":
+            break
+        _t.sleep(2)
+    if not entry:
+        return _emit(ok=False, error="ComfyUI yanıt vermedi (zaman aşımı).")
+    st = entry.get("status") or {}
+    if st.get("status_str") == "error":
+        msgs = st.get("messages") or []
+        err = next((m[1].get("exception_message", str(m[1]))[:300]
+                    for m in msgs
+                    if isinstance(m, list) and len(m) > 1
+                    and isinstance(m[1], dict)
+                    and m[1].get("exception_message")), "bilinmeyen hata")
+        return _emit(ok=False, error=f"Üretim hatası: {err}")
+    outs = ((entry.get("outputs") or {}).get("save") or {}).get("images") \
+        or []
+    if not outs:
+        return _emit(ok=False, error="Görsel çıktısı bulunamadı.")
+    img = outs[0]
+    try:
+        data = _http_json("GET",
+                          "/view?filename=" + img["filename"]
+                          + "&subfolder=" + img.get("subfolder", "")
+                          + "&type=" + img.get("type", "output"),
+                          timeout=60, raw=True)
+    except Exception as e:
+        return _emit(ok=False, error=f"Görsel indirilemedi: {e}")
+    out = Path(args.out) if args.out else \
+        IMAGE_DIR / "out" / f"zimage_{int(_t.time())}.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(data)
+    return _emit(ok=True, path=str(out), bytes=out.stat().st_size,
+                 prompt=prompt, seed=seed,
+                 model=files["unet"])
+
+
 def cmd_status(_args) -> int:
     def size(p: Path) -> int:
         return p.stat().st_size if p.exists() else 0
@@ -227,6 +434,15 @@ def main() -> int:
     p.add_argument("--scale-to", type=int, default=None,
                    help="hedef yükseklik (px) — altındaysa ffmpeg ile küçült")
     p.set_defaults(fn=cmd_video)
+
+    p = sub.add_parser("image"); p.add_argument("prompt")
+    p.add_argument("--out"); p.add_argument("--width", type=int)
+    p.add_argument("--height", type=int)
+    p.add_argument("--steps", type=int, default=8)
+    p.add_argument("--seed", type=int, default=None)
+    p.add_argument("--negative", default="")
+    p.add_argument("--timeout", type=float, default=600)
+    p.set_defaults(fn=cmd_image)
 
     p = sub.add_parser("status"); p.set_defaults(fn=cmd_status)
 

@@ -17,7 +17,7 @@ async function renderMedya() {
       const dur = j.finished_at ? fmtDur(j.finished_at - j.started_at)
               : j.started_at ? fmtDur(now - j.started_at) : "";
       const outDir = (j.out || "").replace(/[\\/][^\\/]*$/, "");
-      return `<div class="kv"><span>${(j.prompt || j.id || "").slice(0, 40)}</span>
+      return `<div class="kv"><span>${j.kind === "image" ? "🖼" : "🎬"} ${(j.prompt || j.id || "").slice(0, 40)}</span>
        <b>${j.status}${dur ? " · " + dur : ""}
          ${outDir ? ` <button style="padding:1px 8px;font-size:11px" title="Klasörü aç" onclick="fsOpen(decodeURIComponent('${encodeURIComponent(outDir)}'))">📂</button>` : ""}
          ${j.status === "running" || j.status === "queued"
@@ -66,6 +66,7 @@ async function renderMedya() {
           </select></b></div>
         <div class="kv"><span>TTS (piper)</span><b>${m.tts?.ready ? "✓ hazır" : "—"}</b></div>
         <div class="kv"><span>Video (wan)</span><b>${m.video?.ready ? "✓ hazır" : "iniyor"}</b></div>
+        <div class="kv"><span>Görsel (z-image)</span><b>${m.image?.ready ? "✓ hazır" : "—"}</b></div>
       </div>
       <div class="panel-section"><h3>Video işleri</h3>${jobRows}
         ${promptChips ? `<div style="margin-top:6px">${promptChips}</div>` : ""}</div>
@@ -74,7 +75,8 @@ async function renderMedya() {
         <small style="color:var(--text-dim);display:block;margin-top:6px">
         Restart'ta 'interrupted' işler otomatik yeniden başlar.</small></div>
       <div class="readonly-note">Komutlar: <code>/konus</code>, <code>/dinle</code>,
-        <code>/video</code> — ya da doğal dil: "seslendir …", "video oluştur …"</div>`;
+        <code>/video</code>, <code>/resim</code> — ya da doğal dil:
+        "seslendir …", "video oluştur …", "görsel çiz …"</div>`;
     const sm = $("#stt-model");
     if (sm) sm.onchange = () =>
       localStorage.setItem("jc_stt_model", sm.value);
@@ -136,9 +138,16 @@ function videoJobCard(jobId) {
       if (j.status === "done" || j.status === "error") {
         clearInterval(poll);
         if (j.status === "done" && j.result?.path) {
-          const v = document.createElement("video");
-          v.controls = true; v.src = fileUrl(j.result.path);
-          card.appendChild(v);
+          if (j.kind === "image") {
+            const im = document.createElement("img");
+            im.src = fileUrl(j.result.path);
+            im.style.cssText = "max-width:100%;border-radius:8px;display:block;margin-top:6px";
+            card.appendChild(im);
+          } else {
+            const v = document.createElement("video");
+            v.controls = true; v.src = fileUrl(j.result.path);
+            card.appendChild(v);
+          }
         }
       }
     } catch (e) {}
@@ -162,7 +171,8 @@ function addArtifacts(msgEl, artifacts) {
       const au = document.createElement("audio");
       au.controls = true; au.src = fileUrl(a.path);
       wrap.appendChild(au);
-    } else if (a.type === "video_job" && a.job_id) {
+    } else if ((a.type === "video_job" || a.type === "image_job")
+               && a.job_id) {
       wrap.appendChild(videoJobCard(a.job_id));
     } else if (a.type === "preview" && a.path) {
       const btn = document.createElement("button");

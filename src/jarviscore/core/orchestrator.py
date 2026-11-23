@@ -88,6 +88,13 @@ veya birden çok makul yorum varsa kullanıcıya TEK net soru sor.
 Çağırdığında tur SONLANIR — cevap kullanıcıdan gelir, sen bir
 sonraki turda devam edersin. Bilgi toplamaktan kaçınmak için değil,
 gerçekten belirsizlik varken kullan; gereksiz soru sorma.
+image — METİNDEN GÖRSEL ÜRET (Z-Image-Turbo): kullanıcı "resim/ görsel/
+fotoğraf/illüstrasyon çiz-yap-üret" dediğinde kullan.
+{"tool":"image","prompt":"<görsel tarifi, İngilizce tercih edilir>"}
+İsteğe bağlı: "width","height" (varsayılan 1024), "steps" (varsayılan 8),
+"seed". Üretim arka planda iş olarak başlar; sana job_id döner, sonucu
+bekleme — kullanıcıya işin başladığını söyle. Video için "video" aracını
+kullan; ikisini karıştırma.
 Mevcut dosyada küçük değişiklik için write_file yerine edit_file kullan:
 "old" dosyadaki metnin BİREBİR kopyası olmalı (read_file ile doğrula).
 Yapılandırılmış özet/kart gerektiğinde (durum raporu, karşılaştırma,

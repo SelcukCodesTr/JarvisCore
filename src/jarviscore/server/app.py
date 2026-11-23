@@ -339,6 +339,15 @@ class VideoIn(BaseModel):
     guidance: float | None = None
 
 
+class ImageIn(BaseModel):
+    prompt: str
+    out_path: str | None = None
+    width: int | None = None
+    height: int | None = None
+    steps: int | None = None
+    seed: int | None = None
+
+
 
 # ---------- onay bekleyen arac cagrilari (paylasilan) ----------
 
