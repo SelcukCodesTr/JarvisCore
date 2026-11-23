@@ -751,7 +751,7 @@ class LlamaCppServer:
                                   extra_args))
         # stdout/stderr'i günlüğe yönlendir — "erken kapandı" gibi
         # sessiz çökmelerin sebebi (OOM, bind hatası, arch uyumsuzluğu)
-        # artık data/llama_server.log'da görünür.
+        # artık runtime/llama.cpp/llama_server.log'da görünür.
         try:
             log_path = LlamaCppServer.RUNTIME_DIR / "llama_server.log"
             log_path.parent.mkdir(parents=True, exist_ok=True)
