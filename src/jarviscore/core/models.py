@@ -747,7 +747,7 @@ class LlamaCppServer:
         # sessiz çökmelerin sebebi (OOM, bind hatası, arch uyumsuzluğu)
         # artık data/llama_server.log'da görünür.
         try:
-            log_path = RUNTIME_DIR / "llama_server.log"
+            log_path = LlamaCppServer.RUNTIME_DIR / "llama_server.log"
             log_path.parent.mkdir(parents=True, exist_ok=True)
             if log_path.stat().st_size > 2 * 1024 * 1024:
                 log_path.replace(log_path.with_suffix(".log.1"))
