@@ -24,7 +24,7 @@ from typing import Any
 TOOL_CONTRACT = """\
 Araç çağrısı gerekiyorsa yanıtını YALNIZCA şu blokla bitir:
 ```tool
-{"tool": "<ad>", "path": "<yol>", "content": "<içerik>", "command": "<komut>", "pattern": "<desen>", "cwd": "<klasor>", "url": "<adres>", "old": "<eski metin>", "new": "<yeni metin>", "replace_all": false, "sub": "<git-alt-komut>", "extra": "<ek argüman>", "query": "<arama>"}
+{"tool": "<ad>", "path": "<yol>", "content": "<içerik>", "command": "<komut>", "pattern": "<desen>", "cwd": "<klasor>", "url": "<adres>", "old": "<eski metin>", "new": "<yeni metin>", "replace_all": false, "sub": "<git-alt-komut>", "extra": "<ek argüman>", "query": "<arama>", "question": "<soru>"}
 ```
 Kullanılabilir araçlar: read_file, write_file, edit_file, list_dir,
 run_command, search_files, fetch_url (web sayfası okuma — yalnızca http/https),
@@ -82,6 +82,12 @@ stdlib dışı kütüphane KULLANMA; eval/exec/subprocess/soket/ağ
 girişimi YAZMA (karantina reddeder); en fazla ~60 satır. Araç
 kaydedilince custom:<ad> olarak çağrılır ve her çalışma run_command
 onayından geçer. Kullanıcı açıkça istemedikçe forge etme.
+ask_user — NETLEŞTİRME: görev belirsizse, kritik bir detay eksikse
+veya birden çok makul yorum varsa kullanıcıya TEK net soru sor.
+{"tool":"ask_user","question":"<kullanıcıya sorulacak soru>"}
+Çağırdığında tur SONLANIR — cevap kullanıcıdan gelir, sen bir
+sonraki turda devam edersin. Bilgi toplamaktan kaçınmak için değil,
+gerçekten belirsizlik varken kullan; gereksiz soru sorma.
 Mevcut dosyada küçük değişiklik için write_file yerine edit_file kullan:
 "old" dosyadaki metnin BİREBİR kopyası olmalı (read_file ile doğrula).
 Yapılandırılmış özet/kart gerektiğinde (durum raporu, karşılaştırma,
@@ -1012,7 +1018,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
               dispatch, max_rounds: int = MAX_TOOL_ROUNDS,
               on_event=None, max_retries: int = _MODEL_RETRIES,
               max_continuations: int = _CONTINUATION_LIMIT,
-              summarize_on_limit: bool = True) -> dict[str, Any]:
+              summarize_on_limit: bool = True,
+              final_tools: set | None = None) -> dict[str, Any]:
     """Çok turlu ajan döngüsü.
 
     model_call(messages) -> modelin ham metin yanıtı (str) veya
@@ -1030,6 +1037,9 @@ def run_agent(messages: list[dict[str, str]], model_call,
       compress_agent_messages() ile geçmişi sıkıştırıp tekrar deneyebilir.
     - Tur limiti → son araç çağrısı çalışır, ardından bir kez
       araç-sız özet turu istenir (ham araç çıktısı yerine özet döner).
+    - final_tools verilirse, bu isimde bir araç çağrıldığında döngü
+      normal akış yerine erken sonlanır: aracın çıktısı "reply"
+      olur ve "needs_input": True döner (ör. ask_user netleştirmesi).
     """
     rounds = 0
     exec_total = 0
@@ -1122,6 +1132,14 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 on_event({"type": "tool_done", "tool": tc.get("tool"),
                           "round": rounds + 1,
                           "output": str(o)[:300]})
+            if final_tools and name in final_tools:
+                # Netleştirme/soru aracı: turu burada kapat, çıktıyı
+                # kullanıcıya soru olarak döndür. Kullanıcının cevabı
+                # bir sonraki /api/chat turunda gelir.
+                return {"reply": str(o), "tool_calls": exec_total,
+                        "final": True, "needs_input": True,
+                        "tools": tool_names,
+                        "tool_outputs": tool_outputs}
         rounds += 1
         if rounds > max_rounds:
             # limit aşıldı: son turun çıktısını özetle (OpenCode

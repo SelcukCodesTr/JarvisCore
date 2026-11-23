@@ -31,6 +31,8 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
 • `/checkpoint [klasör]` — git reposunda değişiklikleri commit'le.
 • `/ruh [mod]` — kişilik/mizah modu: kuru, normal, espri, resmi, ruh.
 • `/plan <istek>` — çok adımlı işi alt adımlara bölüp sırayla çalıştır.
+• `/bol <görev>` — görevi planlayıcıya böldürür; her alt görevi izole
+  bağlamlı ayrı bir alt-ajan yapar, sonra sentezler (swarm-lite).
   Tipler: `gunluk`, `haftalik` (ek: gun listesi "0-4" veya "pzt,car"),
   `yillik` (ek: "AA-GG"), `birkez` (ek: "YYYY-MM-DD"),
   `ozel:<gun-adi>` (örn. `ozel:ramazan_bayrami`), `brifing` (günlük özet),
@@ -55,7 +57,7 @@ SLASH_COMMANDS = [
     "/hatirlat", "/hatirla", "/ruh", "/checkpoint", "/test",
     "/oku", "/yaz", "/ls", "/calistir", "/ara",
     "/konus", "/dinle", "/video",
-    "/site", "/pano", "/arastir",
+    "/site", "/pano", "/arastir", "/bol",
 ]
 
 
@@ -259,6 +261,14 @@ def _tool_reply(msg: str, project_id: str | None = None):
     if cmd in ("/arastir", "/arastirma", "/research",
                "/araştır", "/araştırma"):
         return None  # araştırma modu normal akışta yakalanır (Faz 18)
+    if cmd in ("/bol", "/parcala", "/parçala", "/swarm"):
+        if not arg:
+            return usage("`/bol <görev>` — görevi planlayıcı alt "
+                         "görevlere böler, her birini ayrı ajana "
+                         "sırayla yaptırır ve sentezler. Ör: "
+                         "`/bol C:\\proje için README + testler + "
+                         "CI dosyası hazırla`")
+        return _run_swarm(arg, project_id=project_id)
     if cmd.startswith("/"):
         return {"reply": f"Bilinmeyen komut: {cmd}. `/yardim` yazın.", "backend": "arac"}
     return None
@@ -681,6 +691,18 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
     """Orkestratör/kural niyetini çalıştırılabilir sonuca çevirir."""
     global _pending_tools
     tool = intent.get("tool")
+
+    # Netleştirme pseudo-aracı: run_agent final_tools ile turu erken
+    # kapatır; çıktı kullanıcıya soru olarak döner. Sonraki kullanıcı
+    # mesajı normal bir sohbet turu olarak devam eder.
+    if tool == "ask_user":
+        q = str(intent.get("question") or intent.get("query")
+                or intent.get("text") or "").strip()
+        if not q:
+            q = "Devam etmeden önce bir şeyi netleştirmem gerekiyor — " \
+                "ne yapmamı istiyorsun?"
+        return {"reply": q, "backend": "orchestrator",
+                "needs_input": True}
 
     if tool == "schedule_reminder":
         return _schedule_reminder_intent(intent)
@@ -1918,7 +1940,8 @@ def _chat_impl(body: ChatIn, on_delta=None):
                            f"Model yüklendi (on-demand): {model_rec.name}",
                            data={"model_id": model_rec.id, "ensure": ens})
             ag = run_agent(messages, _llm_call, _dispatch_text,
-                           max_rounds=_rounds, on_event=_agent_event)
+                           max_rounds=_rounds, on_event=_agent_event,
+                           final_tools={"ask_user"})
             ag["load_ms"] = load_ms
             return ag
 
@@ -1983,9 +2006,11 @@ def _chat_impl(body: ChatIn, on_delta=None):
 
         agent = _overflow_retry(
             run_agent(messages, _ollama_call, _dispatch_text,
-                      max_rounds=_rounds, on_event=_agent_event),
+                      max_rounds=_rounds, on_event=_agent_event,
+                      final_tools={"ask_user"}),
             lambda: run_agent(messages, _ollama_call, _dispatch_text,
-                              max_rounds=_rounds, on_event=_agent_event))
+                              max_rounds=_rounds, on_event=_agent_event,
+                              final_tools={"ask_user"}))
         reply, used = agent["reply"], f"ollama:{model_name}"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
@@ -2002,9 +2027,11 @@ def _chat_impl(body: ChatIn, on_delta=None):
                     "text": f"Model hatası: {r.get('error')}"}
         agent = _overflow_retry(
             run_agent(messages, _llm_call, _dispatch_text,
-                      max_rounds=_rounds, on_event=_agent_event),
+                      max_rounds=_rounds, on_event=_agent_event,
+                      final_tools={"ask_user"}),
             lambda: run_agent(messages, _llm_call, _dispatch_text,
-                              max_rounds=_rounds, on_event=_agent_event))
+                              max_rounds=_rounds, on_event=_agent_event,
+                              final_tools={"ask_user"}))
         reply, used = agent["reply"], "llama.cpp"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
@@ -2135,7 +2162,9 @@ def _chat_impl(body: ChatIn, on_delta=None):
             "load_ms": t_load_ms,
             "tools": agent.get("tools") if "agent" in locals() else None,
             "checkpoint": _ckpt,
-            "checkpoint_task": body.message[:160] if _ckpt else None}
+            "checkpoint_task": body.message[:160] if _ckpt else None,
+            "needs_input": bool(
+                "agent" in locals() and agent.get("needs_input"))}
 
 
 def _req_mode_token(body: ChatIn):
@@ -2276,6 +2305,116 @@ DEBATE_ROLES = [
      "en güçlü noktaları sentezle, kullanıcının karar vermesi "
      "gerekenleri net listele ve önerilen final yaklaşımı ver."),
 ]
+
+
+def _parse_subtasks(text: str, limit: int = 3) -> list[str]:
+    """Planlayıcı çıktısından numaralı alt görevleri çıkarır."""
+    subs: list[str] = []
+    for line in (text or "").splitlines():
+        m = re.match(r"^\s*(?:\d{1,2}[.)]|[-•*])\s+(.+)", line)
+        if m:
+            t = m.group(1).strip().strip("`")
+            if len(t) > 10:
+                subs.append(t)
+    if not subs:
+        subs = [l.strip() for l in (text or "").splitlines()
+                if len(l.strip()) > 15 and not l.strip().startswith("```")]
+    return subs[:limit]
+
+
+def _run_swarm(task: str, project_id: str | None = None,
+               on_event=None) -> dict:
+    """Planlayıcı → alt görevler → izole alt-ajanlar → sentez.
+
+    Donanım kısıtı (tek llama-server, sınırlı VRAM) nedeniyle alt
+    ajanlar SIRAYLA çalışır. Her alt görev _chat_impl üzerinden tam
+    bir ajan turu yapar — araçlar ve politika kapıları aynen geçerli.
+    İç plan/sentez turları konuşma arşivine yazılmaz; yalnızca final
+    sentez kullanıcıya döner (geçmiş temiz kalır).
+    """
+    task = (task or "").strip()
+    if not task:
+        raise HTTPException(400, "Görev gerekli")
+    conv_id = _resolve_conv_id(ChatIn(message=task,
+                                      project_id=project_id))
+
+    def _emit(ev):
+        if on_event:
+            on_event(ev)
+
+    def _run(msg: str, role: str = ""):
+        if role:
+            _emit({"type": "pass", "role": role})
+        sub = ChatIn(message=msg, project_id=project_id,
+                     conversation_id=conv_id)
+        return _chat_impl(sub)
+
+    # 1) Planlayıcı: görevi bağımsız alt görevlere böl
+    _emit({"type": "pass", "role": "Planlayıcı"})
+    plan_res = _run(
+        "[GÖREV BÖLME — PLANLAYICI]\n"
+        "Aşağıdaki kullanıcı görevini 2-4 bağımsız, somut alt göreve "
+        "böl. Her satıra '1) ...', '2) ...' formatında yaz; numaralı "
+        "liste dışında hiçbir şey yazma. Araç KULLANMA, sadece planı "
+        "ver.\n\nGörev:\n" + task)
+    subs = _parse_subtasks(plan_res.get("reply") or "")
+    if len(subs) < 2:
+        # Bölünemedi → tek ajan turuyla normal akışa düş
+        res = _run("[ALT GÖREV — tek parça]\n" + task,
+                   role="Uygulayıcı")
+        return {"ok": True, "conversation_id": conv_id,
+                "passes": [{"role": "Uygulayıcı",
+                            "reply": (res.get("reply") or "")[:4000],
+                            "tools": res.get("tools") or []}],
+                "reply": res.get("reply") or "(boş yanıt)",
+                "used": "swarm:tek",
+                "note": "Görev planlayıcı tarafından bölünemedi; "
+                        "tek ajanla çalıştırıldı."}
+
+    # 2) Alt ajanlar: izole bağlam, sıralı icra, birikimli özet
+    passes: list[dict] = []
+    ctx = ""
+    for i, sub_task in enumerate(subs, 1):
+        role = f"Alt görev {i}/{len(subs)}"
+        _emit({"type": "pass", "role": role})
+        prev = ("\n\nÖnceki alt görev sonuçları (bağlam — tekrar "
+                "etme, üzerine inşa et):\n" + ctx[-3000:]) if ctx else ""
+        res = _run(
+            f"[ALT GÖREV {i}/{len(subs)}]\n{sub_task}\n{prev}\n\n"
+            "Bu alt görevi tamamla; gereken araçları kullan. Kısa ve "
+            "net sonuç ver.", role=role)
+        out = (res.get("reply") or "(boş yanıt)")[:4000]
+        tools_used = res.get("tools") or []
+        passes.append({"role": role, "task": sub_task[:300],
+                       "reply": out, "tools": tools_used})
+        _emit({"type": "pass_done", "role": role,
+               "tools": tools_used})
+        ctx += f"\n### {role}: {sub_task}\n{out[:1200]}\n"
+
+    # 3) Sentez: tüm alt görev çıktılarını tek final yanıtta birleştir
+    _emit({"type": "pass", "role": "Sentezci"})
+    syn_res = _run(
+        "[SENTEZ — FİNAL YANIT]\n"
+        "Aşağıdaki alt görev sonuçlarını tek bir tutarlı Türkçe final "
+        "yanıtında birleştir: ne yapıldı, sonuçlar, varsa riskler/"
+        "eksikler. Araç çıktısı dökme, ham liste basma — okunabilir "
+        "özet ver.\n\nOrijinal görev:\n" + task + "\n\n"
+        "Alt görev sonuçları:\n" + ctx[-6000:])
+    final = syn_res.get("reply") or "(sentez boş döndü)"
+    journal.append("agent",
+                   f"Swarm görevi: {task[:80]}",
+                   data={"subtasks": len(subs),
+                         "conversation_id": conv_id})
+    card = {"title": "🧩 Swarm Özeti", "badge": f"{len(subs)} alt görev",
+            "rows": [{"k": p["role"],
+                      "v": (p["task"][:90] +
+                            (f" · araçlar: {', '.join(p['tools'][:5])}"
+                             if p.get("tools") else ""))}
+                     for p in passes]}
+    card_json = json.dumps(card, ensure_ascii=False)
+    return {"ok": True, "conversation_id": conv_id, "passes": passes,
+            "reply": final + f"\n\n```uicard\n{card_json}\n```",
+            "used": "swarm:" + "+".join(p["role"] for p in passes)}
 
 
 def _run_team(body: TeamIn, on_event=None) -> dict:
