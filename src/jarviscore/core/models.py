@@ -246,6 +246,8 @@ class LlamaCppServer:
         self._idle_thread: Any = None
         self._loading = False   # ensure_model yükleme sürerken True —
                                 # idle-watcher yüklemeyi yarıda kesmesin
+        self._busy = 0          # süren chat isteği sayısı — watcher
+                                # üretim ortasında modeli öldürmesin
         import threading
         self._ensure_lock = threading.Lock()
 
@@ -370,7 +372,7 @@ class LlamaCppServer:
         """Boşta kalma süresi dolduysa sunucuyu kapatır."""
         if self.idle_unload_seconds <= 0:
             return {"ok": True, "unloaded": False}
-        if self._loading:
+        if self._loading or self._busy:
             return {"ok": True, "unloaded": False}
         if not self.loaded_model():
             return {"ok": True, "unloaded": False}
@@ -839,6 +841,13 @@ class LlamaCppServer:
     def chat(self, messages: list[dict[str, str]], *,
              temperature: float = 0.7, max_tokens: int = 4096) -> dict[str, Any]:
         self._last_used = time.time()
+        self._busy += 1
+        try:
+            return self._chat_inner(messages, temperature, max_tokens)
+        finally:
+            self._busy -= 1
+
+    def _chat_inner(self, messages, temperature, max_tokens):
         payload = json.dumps({
             "messages": messages, "temperature": temperature,
             "max_tokens": max_tokens, "stream": False,
@@ -863,6 +872,14 @@ class LlamaCppServer:
                     max_tokens: int = 4096):
         """SSE akışı: içerik deltalarını yield eder (server /v1/chat/completions)."""
         self._last_used = time.time()
+        self._busy += 1
+        try:
+            yield from self._chat_stream_inner(
+                messages, temperature, max_tokens)
+        finally:
+            self._busy -= 1
+
+    def _chat_stream_inner(self, messages, temperature, max_tokens):
         payload = json.dumps({
             "messages": messages, "temperature": temperature,
             "max_tokens": max_tokens, "stream": True,
