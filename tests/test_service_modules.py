@@ -161,6 +161,62 @@ class TestQuarantine:
         # reddedilen dosya karantinadan silinir
         assert not __import__("pathlib").Path(rec["path"]).exists()
 
+    def test_ast_scan_catches_dynamic_code(self, tmp_path, journal,
+                                           monkeypatch):
+        """B2: regex ile yakalanmayan AST desenleri bulgu üretmeli."""
+        import jarviscore.core.quarantine as qmod
+        monkeypatch.setattr(qmod, "QUAR_DIR", tmp_path / "quar")
+        monkeypatch.setattr(qmod, "META_FILE",
+                            tmp_path / "quar" / "_meta.json")
+        src = tmp_path / "arac.py"
+        src.write_text("kod = compile('print(1)', '<s>', 'exec')\n"
+                       "kod\n", encoding="utf-8")
+        rec = Quarantine(journal=journal).submit(src)["record"]
+        assert rec["verdict"] == "pending"
+        assert any("dinamik kod" in f for f in rec["findings"])
+
+    def test_ast_scan_catches_module_import(self, tmp_path, journal,
+                                            monkeypatch):
+        import jarviscore.core.quarantine as qmod
+        monkeypatch.setattr(qmod, "QUAR_DIR", tmp_path / "quar")
+        monkeypatch.setattr(qmod, "META_FILE",
+                            tmp_path / "quar" / "_meta.json")
+        src = tmp_path / "ag.py"
+        src.write_text("import socket\ns = socket.socket()\n",
+                       encoding="utf-8")
+        rec = Quarantine(journal=journal).submit(src)["record"]
+        assert rec["verdict"] == "pending"
+        assert any("socket" in f for f in rec["findings"])
+
+    def test_binary_and_syntax_error_need_human_approval(
+            self, tmp_path, journal, monkeypatch):
+        import jarviscore.core.quarantine as qmod
+        monkeypatch.setattr(qmod, "QUAR_DIR", tmp_path / "quar")
+        monkeypatch.setattr(qmod, "META_FILE",
+                            tmp_path / "quar" / "_meta.json")
+        q = Quarantine(journal=journal)
+        binary = tmp_path / "gorsel.png"
+        binary.write_bytes(b"\x89PNG\r\n\x1a\n")
+        assert q.submit(binary)["record"]["verdict"] == "pending"
+
+        broken = tmp_path / "bozuk.py"
+        broken.write_text("def x(:\n", encoding="utf-8")
+        rec = q.submit(broken)["record"]
+        assert rec["verdict"] == "pending"
+        assert rec["findings"]
+
+    def test_clean_python_still_auto_approved(self, tmp_path, journal,
+                                              monkeypatch):
+        import jarviscore.core.quarantine as qmod
+        monkeypatch.setattr(qmod, "QUAR_DIR", tmp_path / "quar")
+        monkeypatch.setattr(qmod, "META_FILE",
+                            tmp_path / "quar" / "_meta.json")
+        src = tmp_path / "temiz.py"
+        src.write_text("import sys\nprint(' '.join(sys.argv[1:]))\n",
+                       encoding="utf-8")
+        rec = Quarantine(journal=journal).submit(src)["record"]
+        assert rec["verdict"] == "approved"
+
     def test_approve_keeps_file_marks_verdict(self, tmp_path, journal,
                                               monkeypatch):
         import jarviscore.core.quarantine as qmod

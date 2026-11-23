@@ -34,12 +34,21 @@ def fs_read(path: str):
     return _srv.tools.read_file(path).to_dict()
 
 
+# B4: kısayol/betik dosyalarını explorer ile açmak keyfi kod çalıştırabilir.
+_EXECUTABLE_SUFFIXES = {".lnk", ".url", ".exe", ".bat", ".cmd", ".ps1",
+                        ".hta", ".scr", ".js", ".vbs", ".wsf", ".jar",
+                        ".msi", ".reg"}
+
+
 @router.post("/api/fs/open")
 def fs_open(body: OpenPathIn):
     """Klasörü/dosyayı Windows Gezgini'nde açar (çıktı klasörü vb.)."""
-    p = Path(body.path).expanduser()
+    p = Path(body.path).expanduser().resolve()
     if not p.exists():
         raise HTTPException(404, "Yol bulunamadı")
+    if p.is_file() and p.suffix.lower() in _EXECUTABLE_SUFFIXES:
+        _srv.journal.append("security", f"Tehlikeli dosya açma reddedildi: {p}")
+        raise HTTPException(403, "Kısayol/betik dosyaları açılamaz")
     subprocess.Popen(["explorer", str(p)])
     _srv.journal.append("system", f"Geçiş açıldı: {p}")
     return {"ok": True}

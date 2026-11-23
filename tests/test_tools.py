@@ -168,6 +168,46 @@ class TestJournal:
         assert "tool" in kinds
 
 
+class TestGitFlagWhitelist:
+    def test_read_only_extra_flags_ok(self, tools, monkeypatch):
+        tl, tmp, _ = tools
+        seen = []
+
+        def _run(cmd, **kw):
+            seen.append(cmd)
+            class _P:
+                returncode = 0
+                stdout = "ok"
+                stderr = ""
+            return _P()
+
+        monkeypatch.setattr("jarviscore.core.tools.subprocess.run", _run)
+        monkeypatch.setattr("jarviscore.core.tools._git_exe",
+                            lambda: "git")
+        r = tl.git(str(tmp), "log", extra="--oneline -n 5")
+        assert r.ok and "--oneline" in seen[0]
+
+    def test_arbitrary_flags_rejected(self, tools, monkeypatch):
+        tl, tmp, _ = tools
+        seen = []
+
+        def _run(cmd, **kw):
+            seen.append(cmd)
+            class _P:
+                returncode = 0
+                stdout = ""
+                stderr = ""
+            return _P()
+
+        monkeypatch.setattr("jarviscore.core.tools.subprocess.run", _run)
+        monkeypatch.setattr("jarviscore.core.tools._git_exe",
+                            lambda: "git")
+        for flag in ("--output=C:\\x.txt", "--exec=calc", "-c core.hooksPath=x"):
+            r = tl.git(str(tmp), "log", extra=flag)
+            assert not r.ok and "verilmeyen" in r.data["error"].lower()
+        assert not seen
+
+
 class TestMemorySearch:
     def test_fts_returns_items(self, tools, monkeypatch):
         tl, _, _ = tools
@@ -185,6 +225,21 @@ class TestMemorySearch:
         r = tl.memory_search("test", approved=True)
         assert r.ok and r.data["items"][0]["content"].startswith("eski")
 
+    def test_memory_search_goes_through_gate(self, tools, monkeypatch):
+        """B4: artık hardcoded approved=True yok — karar journal'a düşer."""
+        tl, _, journal = tools
+        import jarviscore.core.archive as arcmod
+        class _Fake:
+            def search(self, q, *, limit=20, conversation_id=None):
+                return []
+            def semantic_search(self, vec, *, limit=10, conversation_id=None):
+                return []
+        monkeypatch.setattr(arcmod, "archive", _Fake())
+        r = tl.memory_search("test")
+        assert r.ok
+        assert any(e["kind"] == "policy_decision"
+                   for e in journal.iter_all())
+
     def test_semantic_fallback_when_no_embedder(self, tools, monkeypatch):
         tl, _, _ = tools
         import jarviscore.core.archive as arcmod
@@ -198,6 +253,16 @@ class TestMemorySearch:
         monkeypatch.setattr(emb, "embedder", _NoEmb())
         r = tl.memory_search("x", semantic=True, approved=True)
         assert r.ok and "note" in r.data
+
+
+class TestPythonExecApproval:
+    def test_python_exec_always_needs_approval(self, tools):
+        """B3: RUN_COMMAND override'ı açık olsa bile snippet onay ister."""
+        tl, _, _ = tools
+        from jarviscore.policy.model import ActionType
+        tl.engine.set_approval_overrides({ActionType.RUN_COMMAND: False})
+        r = tl.python_exec("print(1)")
+        assert not r.ok and r.data.get("pending_approval")
 
 
 class TestForge:

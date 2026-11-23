@@ -112,6 +112,26 @@ _DANGER_PATTERNS: tuple[tuple[re.Pattern, RiskLevel, str], ...] = tuple(
          RiskLevel.HIGH, "danger:net-config"),
         (r"\b(setx|set|reg\s+add)\b[^\n]*\b(path|pathext)\b",
          RiskLevel.HIGH, "danger:env-path"),
+        # B3 — uzaktan kod çalıştırma / yıkıcı git / gizli kabuk kaçamağı
+        (r"(curl|wget|iwr|invoke-webrequest)[^\n]*\|\s*"
+         r"(bash|sh|python|python3|pwsh|powershell|iex)",
+         RiskLevel.CRITICAL, "danger:remote-script"),
+        (r"\b(iex|invoke-expression)\b", RiskLevel.HIGH,
+         "danger:invoke-expression"),
+        (r"\bgit\s+(push[^\n]*--force|reset\s+--hard|clean\s+-[a-z]*f)",
+         RiskLevel.HIGH, "danger:git-destructive"),
+        (r"\b(taskkill[^\n]*/f|stop-process[^\n]*-force)\b",
+         RiskLevel.HIGH, "danger:force-kill"),
+        (r"\bset-executionpolicy\b", RiskLevel.HIGH,
+         "danger:execution-policy"),
+        (r"\b(del|erase)[^\n]*/[fsq]", RiskLevel.HIGH,
+         "danger:force-delete"),
+        (r"\brmdir\b[^\n]*/s", RiskLevel.HIGH, "danger:recursive-delete"),
+        (r"\bvssadmin\b[^\n]*delete[^\n]*shadows", RiskLevel.CRITICAL,
+         "danger:shadow-delete"),
+        # python_exec her durumda onay ister — kullanıcı override'ı
+        # (require_approval_run_command=False) bu deseni asla aşamaz.
+        (r"^python_exec:", RiskLevel.HIGH, "danger:python-exec"),
     ])
 
 
@@ -313,7 +333,9 @@ class PolicyEngine:
         # onay mekanizması içindir, risk yükseltmesi değil).
         if danger_hit:
             approval = True
-            loc_rule_name = loc_rule_name or f"danger:{drank}"
+            # Kural adları zaten "danger:" önekli — çift önek üretme.
+            loc_rule_name = loc_rule_name or (
+                drank if drank.startswith("danger:") else f"danger:{drank}")
 
         # 5c) Kullanıcı ayarı geçersiz kılması — yalnızca onay bayrağı;
         # mod yasağı (adım 3), finans (adım 0) ve tehlike (5b) üstte,

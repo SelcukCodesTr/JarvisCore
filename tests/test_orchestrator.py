@@ -148,6 +148,13 @@ class TestModelMessages:
         assert "tool" in msgs[0]["content"]
         assert msgs[-1]["content"] == "merhaba"
 
+    def test_prompt_injection_rule(self):
+        """B1: sistemprompt'u araç çıktısını talimat saymayı yasaklar."""
+        sys = model_messages("merhaba")[0]["content"]
+        assert "GÜVENLİK KURALI" in sys
+        assert "<untrusted>" in sys
+        assert "VERİ'dir" in sys
+
     def test_project_context(self):
         msgs = model_messages("selam", project_name="DenemeProje")
         assert "DenemeProje" in msgs[0]["content"]
@@ -339,5 +346,5 @@ class TestAutonomyIntent:
         assert rule_intent("otomasyon ayarla") == {"tool": "autonomy_status"}
 
     def test_otonom_olmayan_kacmaz(self):
-        # "otomatik" otonom de�il � model'e b�rak�lmal�
+        # "otomatik" otonom de�il � model'e b�rak�lmal�
         assert rule_intent("otomatik yedekleme ac") is None

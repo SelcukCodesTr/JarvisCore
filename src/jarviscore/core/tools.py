@@ -529,6 +529,36 @@ class ToolLayer:
                               {"error": str(e)})
 
     _GIT_ALLOWED = {"status", "diff", "log", "show", "branch", "rev-parse"}
+    # B4: `extra` ile gelen keyfi flag'ler (--output=, --exec= vb.)
+    # salt-okunur git komutunu dosya yazma/kod çalıştırmaya çevirebilir.
+    _GIT_SAFE_FLAGS = {
+        "-s", "--short", "-b", "--branch", "--porcelain", "--untracked-files",
+        "--stat", "--name-only", "--name-status", "--oneline", "--graph",
+        "--decorate", "--all", "--no-color", "--cached", "--staged",
+        "--check", "-n", "--max-count", "--since", "--until", "--author",
+        "--format", "--pretty", "--no-patch", "-a", "-v", "--verbose",
+        "--list",
+    }
+
+    @classmethod
+    def _git_extra_args(cls, extra: str) -> tuple[list[str], str | None]:
+        """Beyaz listedeki read-only flag'leri ayır; reddedilenleri bildir."""
+        out: list[str] = []
+        for tok in (extra or "").split():
+            if tok.startswith("--") and "=" in tok:
+                key = tok.split("=", 1)[0]
+                if key not in cls._GIT_SAFE_FLAGS:
+                    return [], f"İzin verilmeyen git seçeneği: {key}"
+            elif tok.startswith("-"):
+                if tok not in cls._GIT_SAFE_FLAGS \
+                        and not (tok.startswith("--max-count=")
+                                 and tok[12:].isdigit()) \
+                        and not (tok.startswith("-n") and tok[2:].isdigit()):
+                    return [], f"İzin verilmeyen git seçeneği: {tok}"
+            elif len(tok) > 500 or "\x00" in tok:
+                return [], "Geçersiz git argümanı"
+            out.append(tok)
+        return out, None
 
     def git(self, repo: str, sub: str = "status", *,
             extra: str = "", approved: bool = False) -> ToolResult:
@@ -551,10 +581,13 @@ class ToolLayer:
         if not git_exe:
             return ToolResult(False, "git", d.to_dict(), {
                 "error": "git bulunamadı (PATH'te yok)"})
+        extra_args, err = self._git_extra_args(extra)
+        if err:
+            return ToolResult(False, "git", d.to_dict(), {"error": err})
         cmd = [git_exe, "-C", str(p)] + ([sub] if sub != "rev-parse"
                                      else ["rev-parse", "--abbrev-ref", "HEAD"])
-        if extra:
-            cmd += extra.split()
+        if extra_args:
+            cmd += extra_args
         try:
             proc = subprocess.run(
                 cmd, capture_output=True, text=True, timeout=30,
@@ -859,8 +892,12 @@ class ToolLayer:
         if len(code) > 50_000:
             return ToolResult(False, "python_exec", {"allowed": False},
                               {"error": "Kod çok büyük (50KB sınırı)"})
+        # B3: kodu komut alanına da koy — politika motoru tehlike/finans
+        # taramasını gerçek içerik üzerinde yapsın. `python_exec:` öneki
+        # ayrıca override edilemez onay kuralını tetikler.
         action = Action(type=ActionType.RUN_COMMAND,
-                        command=f"python_exec:{len(code)} karakter",
+                        command=f"python_exec:{len(code)} karakter\n"
+                                f"{code[:4000]}",
                         detail="Python snippet", approved=approved)
         d, early = self._gate(action)
         if early:
@@ -917,11 +954,12 @@ class ToolLayer:
                       approved: bool = False) -> ToolResult:
         """Sohbet arşivinde arama — FTS5 tam metin; semantic=True ise
         bge-m3 vektör benzerliği (anlam bazlı). Salt-okunur."""
-        action = Action(type=ActionType.READ_LOCAL, approved=True)
-        d = self.engine.evaluate(action)
-        if not d.allowed:
-            return ToolResult(False, "memory_search", d.to_dict(),
-                              {"error": d.reason})
+        # B4: hardcoded approved=True kaldırıldı — diğer okuma araçları
+        # gibi aynı politika kapısından geçer (ve journal'a yazılır).
+        d, early = self._gate(Action(type=ActionType.READ_LOCAL,
+                                     approved=approved))
+        if early:
+            return early
         try:
             from .archive import archive as _arch
             if semantic:

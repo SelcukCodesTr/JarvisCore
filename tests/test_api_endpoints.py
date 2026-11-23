@@ -673,6 +673,16 @@ class TestInfoAndMediaAPI:
         assert client.post("/api/fs/open", json={
             "path": str(tmp_path / "yok")}).status_code == 404
 
+    def test_fs_open_blocks_shortcut_files(self, client, tmp_path):
+        """B4: .lnk/betik dosyasını explorer ile açmak kod çalıştırır."""
+        import jarviscore.server.app as srv
+        lnk = tmp_path / "kisa.lnk"
+        lnk.write_bytes(b"\x4c\x00\x00\x00")
+        r = client.post("/api/fs/open", json={"path": str(lnk)})
+        assert r.status_code == 403
+        assert any("reddedildi" in e.get("summary", "")
+                   for e in srv.journal.tail(20))
+
     def test_fs_file_goes_through_policy_gate(self, client, tmp_path):
         """A2: ikili önizleme ToolLayer'ı bypass etmemeli."""
         import jarviscore.server.app as srv
@@ -688,6 +698,22 @@ class TestInfoAndMediaAPI:
         finance.write_bytes(b"\x89PNG\r\n\x1a\n")
         r2 = client.get("/api/fs/file", params={"path": str(finance)})
         assert r2.status_code == 403
+
+    def test_web_tool_results_marked_untrusted(self, client):
+        """B1: web/fetch/tarayıcı çıktısı model bağlamına işaretli girer."""
+        import jarviscore.server.app as srv
+        from jarviscore.core.tools import ToolResult
+
+        cases = [
+            ("web_search", {"query": "x", "results": [
+                {"title": "t", "url": "https://x"}]}),
+            ("fetch_url", {"url": "https://x", "content": "merhaba"}),
+            ("browser_observe", {"url": "https://x", "text": "merhaba",
+                                 "elements": []}),
+        ]
+        for tool, data in cases:
+            text = srv._format_tool_result_raw(ToolResult(True, tool, {}, data))
+            assert "GÜVENİLMEYEN WEB İÇERİĞİ" in text
 
     def test_fs_file_pending_approval(self, client, tmp_path, monkeypatch):
         import jarviscore.server.app as srv

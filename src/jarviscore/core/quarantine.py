@@ -8,6 +8,7 @@ yazılır; kararlar geri alınabilir (reject dosyayı siler).
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
@@ -40,6 +41,51 @@ _TEXT_EXT = {".py", ".js", ".ts", ".ps1", ".bat", ".cmd", ".sh", ".rb",
              ".php", ".java", ".cs", ".go", ".rs", ".txt", ".md", ".json"}
 _MAX_BYTES = 512 * 1024  # tarama için üst sınır
 
+# B2 — regex tabanlı tarama kolayca atlatılıyordu. Python dosyalarında
+# AST ile çağrı/import düğümlerini de denetle.
+_PY_DANGEROUS_NAMES = {"eval", "exec", "compile", "__import__"}
+_PY_DANGEROUS_MODULES = {
+    "subprocess", "socket", "urllib", "requests", "http", "ftplib",
+    "smtplib", "pickle", "marshal", "importlib", "base64", "ctypes",
+    "multiprocessing", "webbrowser",
+}
+_PY_DANGEROUS_METHODS = {
+    "system", "popen", "run", "Popen", "call", "check_output",
+    "check_call", "spawn", "spawnl", "urlopen", "loads", "load",
+    "urlretrieve", "Request", "create_connection",
+}
+
+
+def _ast_root(node: ast.AST) -> str:
+    """`a.b.c` zincirinin kök ismi (örn. subprocess.run → subprocess)."""
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+def _ast_findings(tree: ast.AST) -> list[str]:
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            fn = node.func
+            if isinstance(fn, ast.Name) and fn.id in _PY_DANGEROUS_NAMES:
+                found.append(f"dinamik kod çağrısı: {fn.id}()")
+            elif isinstance(fn, ast.Attribute):
+                root = _ast_root(fn.value)
+                if (root in _PY_DANGEROUS_MODULES
+                        and fn.attr in _PY_DANGEROUS_METHODS):
+                    found.append(f"tehlikeli çağrı: {root}.{fn.attr}()")
+        elif isinstance(node, ast.Import):
+            for mod in (a.name for a in node.names):
+                root = mod.split(".")[0]
+                if root in _PY_DANGEROUS_MODULES:
+                    found.append(f"tehlikeli modül importu: {root}")
+        elif isinstance(node, ast.ImportFrom):
+            root = (node.module or "").split(".")[0]
+            if root in _PY_DANGEROUS_MODULES:
+                found.append(f"tehlikeli modül importu: {root}")
+    return list(dict.fromkeys(found))
+
 
 def _meta_load() -> dict[str, Any]:
     if META_FILE.exists():
@@ -57,18 +103,34 @@ def _meta_save(meta: dict[str, Any]) -> None:
 
 
 def _scan(path: Path) -> list[str]:
-    """Dosyada banned-pattern taraması; bulgu listesi döndürür."""
+    """Statik tarama: regex + (Python için) AST; bulgu listesi döndürür.
+
+    Tarama yapılamayan dosyalar (ikili/çok büyük/okunamayan) artık
+    'temiz' sayılmaz — insan onayı zorunludur.
+    """
     findings: list[str] = []
-    if path.suffix.lower() not in _TEXT_EXT or path.stat().st_size > _MAX_BYTES:
-        return findings
+    suffix = path.suffix.lower()
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return ["dosya okunamadı — insan onayı gerekli"]
+    if suffix not in _TEXT_EXT or size > _MAX_BYTES:
+        return ["ikili/büyük dosya — statik tarama yapılamadı, "
+                "insan onayı gerekli"]
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return findings
+        return ["dosya okunamadı — insan onayı gerekli"]
     for pat, label in _BANNED_PATTERNS:
         if re.search(pat, text, re.IGNORECASE):
             findings.append(label)
-    return findings
+    if suffix == ".py":
+        try:
+            findings.extend(_ast_findings(ast.parse(text)))
+        except SyntaxError as e:
+            findings.append(f"Python sözdizimi hatası (satır {e.lineno}) — "
+                            "statik tarama doğrulanamadı")
+    return list(dict.fromkeys(findings))
 
 
 class Quarantine:
