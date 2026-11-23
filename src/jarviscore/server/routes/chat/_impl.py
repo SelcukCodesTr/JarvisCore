@@ -18,6 +18,7 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
 • `/dinle <ses-yolu>` — ses dosyasını metne çevir (Whisper STT)
 • `/video <prompt>` — metinden kısa video üretimini başlat (Wan2.2)
 • `/resim <prompt>` — metinden görsel üret (Z-Image-Turbo, ComfyUI)
+• `/yazim <metin>` — Türkçe yazım denetimi (öneri üretir, değiştirmez)
 • `/model <ad>` — aktif modeli değiştir. Ör: `/model ornith`
 • `/modeller` — model envanterini listele
 • `/onay` / `/onay-tum` / `/reddet` — onay bekleyen işlemleri onayla veya iptal et.
@@ -57,7 +58,7 @@ SLASH_COMMANDS = [
     "/ozet", "/rapor", "/plan",
     "/hatirlat", "/hatirla", "/ruh", "/checkpoint", "/test",
     "/oku", "/yaz", "/ls", "/calistir", "/ara",
-    "/konus", "/dinle", "/video", "/resim",
+    "/konus", "/dinle", "/video", "/resim", "/yazim",
     "/site", "/pano", "/arastir", "/bol",
 ]
 
@@ -284,6 +285,12 @@ def _tool_reply(msg: str, project_id: str | None = None):
                 "backend": "medya",
                 "artifacts": [{"type": "image_job",
                                "job_id": res.get("job_id")}]}
+    if cmd == "/yazim":
+        if not arg:
+            return usage("`/yazim <metin>` — Türkçe yazım denetimi: "
+                         "olası hataları ve önerilen düzeltmeyi "
+                         "listeler (metni değiştirmez).")
+        return _dispatch_intent({"tool": "spellcheck", "text": arg})
     if cmd in ("/arastir", "/arastirma", "/research",
                "/araştır", "/araştırma"):
         return None  # araştırma modu normal akışta yakalanır (Faz 18)
@@ -949,6 +956,29 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
                 "backend": "medya",
                 "artifacts": [{"type": "image_job",
                                "job_id": res.get("job_id")}]}
+
+    if tool == "spellcheck":
+        from jarviscore.core import turkish as _tr
+        text = (intent.get("text") or intent.get("query")
+                or intent.get("content") or "").strip()
+        if not text:
+            return {"reply": "Denetlenecek metin boş — neyi kontrol "
+                    "etmemi istiyorsun?", "backend": "orchestrator"}
+        rep = _tr.analyze(text)
+        fixed = _tr.correct(text)
+        if rep["ok"]:
+            return {"reply": f"✅ Yazım denetimi temiz görünüyor "
+                    f"({rep['dict_size']} kelimelik sözlük).",
+                    "backend": "orchestrator"}
+        lines = ["**Yazım denetimi** — olası hatalar:\n"]
+        for e in rep["errors"][:10]:
+            sug = ", ".join(f"`{s}`" for s in e["suggestions"])
+            lines.append(f"- `{e['word']}` → {sug}")
+        if fixed != text:
+            lines += ["", f"**Önerilen düzeltme:**\n```\n{fixed}\n```",
+                      "\n> Düzeltmeyi onaylarsan uygulayabilirim — "
+                      "Türkçe eklemeli dilde nadiren hata olabilir."]
+        return {"reply": "\n".join(lines), "backend": "orchestrator"}
 
     # custom:<ad> — kullanıcı tanımlı komut şablonu → run_command'a
     # genişletilir; böylece onay/politika/kuyruk akışı aynen çalışır.

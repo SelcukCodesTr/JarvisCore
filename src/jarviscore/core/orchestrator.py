@@ -88,6 +88,12 @@ veya birden çok makul yorum varsa kullanıcıya TEK net soru sor.
 Çağırdığında tur SONLANIR — cevap kullanıcıdan gelir, sen bir
 sonraki turda devam edersin. Bilgi toplamaktan kaçınmak için değil,
 gerçekten belirsizlik varken kullan; gereksiz soru sorma.
+spellcheck — TÜRKÇE YAZIM DENETİMİ: kullanıcı "yazım denetle/düzelt,
+imla, spell check" dediğinde veya metinde yazım hatasından şüphe
+edildiğinde kullan.
+{"tool":"spellcheck","text":"<denetlenecek metin>"}
+Sonuç bilgilendiricidir — düzeltmeyi kullanıcı onayına sun, metni
+sessizce değiştirme.
 image — METİNDEN GÖRSEL ÜRET (Z-Image-Turbo): kullanıcı "resim/ görsel/
 fotoğraf/illüstrasyon çiz-yap-üret" dediğinde kullan.
 {"tool":"image","prompt":"<görsel tarifi, İngilizce tercih edilir>"}
@@ -506,8 +512,17 @@ def rule_intent(message: str) -> dict[str, Any] | None:
 
     # --- medya niyetleri ---------------------------------------------------
     # "seslendir/söyle/konuş <metin>" → TTS; "dinle <yol>" → STT;
-    # "video oluştur/üret <prompt>" → video işi
-    # _fold uzunluğu korur: low üzerinde bulunan konum msg'de de geçerlidir
+    # "video oluştur/üret <prompt>" → video işi; "yazım denetle <metin>"
+    # → spellcheck. _fold uzunluğu korur: low üzerinde bulunan konum
+    # msg'de de geçerlidir
+    m_sc = re.search(
+        r"\b(yaz[iı]m\s+(?:denetle|denetimi|kontrol|hatasi|hatası)|"
+        r"imla\s+denetle|spell\s*check|yazimi\s+duzelt)\b", low)
+    if m_sc:
+        txt = msg[m_sc.end():].lstrip(":： \t\"'").strip()[:1000]
+        if txt:
+            return {"tool": "spellcheck", "text": txt}
+
     tts_triggers = (r"\bseslendir\w*", r"\bsoyle\w*", r"\bsesli\b",
                     r"\b(?:bunu|sunu|su)\s+konus\w*", r"\bkonusur\s+musun\b",
                     r"\bseslendirir\s+misin\b")
