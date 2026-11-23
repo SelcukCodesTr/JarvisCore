@@ -1953,6 +1953,61 @@ def mobile():
     return FileResponse(WEB / "mobile.html",
                         headers={"Cache-Control": "no-cache"})
 
+
+# ---------- niyet algılama (intent) + webresearch + hafıza ----------
+from jarviscore.core import intent as _intent                       # noqa: E402
+from jarviscore.core import websearch as _websearch                 # noqa: E402
+from jarviscore.core.memory_consolidation import MemoryConsolidator  # noqa: E402
+
+_memory_consolidator = MemoryConsolidator(memory)
+
+
+@app.post("/api/intent")
+def api_intent(body: dict):
+    """Niyet algılama — orkestratör/ajan modelleri icin."""
+    text = body.get("text", "")
+    intent = _intent.classify(text)
+    return {"intent": intent, "norm": _intent._norm(text),
+            "continue": _intent.resolve_intent(
+                text, body.get("last_intent"), body.get("last_topic"))}
+
+
+@app.post("/api/websearch")
+def api_websearch(body: dict):
+    query = body.get("query", "").strip()
+    results = _websearch.websearch.search(query, limit=int(body.get("limit", 5)))
+    return {"query": query, "results": results}
+
+
+@app.post("/api/webfetch")
+def api_webfetch(body: dict):
+    url = body.get("url", "")
+    out = _websearch.websearch.fetch_url(url)
+    journal.append("web", f"[webfetch] {url} — {out.get('title','?')[:80]}",
+                   data={"url": url, "title": out.get("title", ""),
+                         "text_len": len(out.get("text", ""))})
+    return out
+
+
+@app.get("/api/websearch/config")
+def api_websearch_config():
+    return _websearch.WebSearchEngine.get_config()
+
+
+@app.post("/api/websearch/config")
+def api_websearch_config_set(body: dict):
+    ok = _websearch.websearch.set_config(body.get("key", ""),
+                                         body.get("value"))
+    return {"ok": ok, "config": _websearch.WebSearchEngine.get_config()}
+
+
+@app.post("/api/memory/consolidate")
+def api_memory_consolidate():
+    stats = _memory_consolidator.consolidate(journal=True)
+    journal.append("memory", "[hafiza-konsolidasi]", data=stats)
+    return stats
+
+
 # ---------- cekirdek endpoint'ler routes/status'da ----------
 from jarviscore.server.routes import status as _status_routes  # noqa: E402
 app.include_router(_status_routes.router)
