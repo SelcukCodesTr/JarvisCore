@@ -105,8 +105,9 @@ Komut gerekiyorsa kullanıcının istediği komutu AYNEN kullan.
 
 ÖNEMLİ: Kullanıcı bir şey OLUŞTURMANI/HAZIRLAMANI istiyorsa (dosya,
 proje, oyun, kod, belge) AÇIKLAMA YAPMA — ÖNCE araç çağır, işi yap,
-SONRA kısa özet ver. Birden fazla dosya gerekiyorsa her turda bir
-```tool``` bloğu üret; hepsi bitince özetle.
+SONRA kısa özet ver. Birden fazla bağımsız iş gerekiyorsa AYNI turda
+birden çok ```tool``` bloğu üretebilirsin (her blok ayrı araç çağrısı,
+sırayla çalışır); hepsi bitince özetle.
 "buraya", "buna", "bu klasöre", "bu dizine", "projeye" gibi ifadeler
 seçili projenin kök klasörünü kasteder — path alanına proje kökünü yaz.
 
@@ -692,22 +693,50 @@ def _loads_tool_json(raw: str) -> dict[str, Any] | None:
 
 
 def parse_model_tool_call(text: str) -> dict[str, Any] | None:
-    """Model çıktısındaki ```tool {...}``` bloğunu ayıklar.
+    """Model çıktısındaki İLK ```tool {...}`` bloğunu ayıklar.
 
-    OpenCode tool-input-repair deseninin hafif karşılığı: bozuk JSON,
-    eksik kapanış çiti ve tek tırnaklı dict yazımlarını onarmaya
-    çalışır; onarılamazsa None döner (model çıktısı düz metin sayılır).
+    Geriye uyumluluk için tekil API; çoklu bloklar için
+    parse_model_tool_calls kullanılır.
     """
-    m = _TOOL_JSON_RE.search(text)
-    if m:
+    tcs = parse_model_tool_calls(text)
+    return tcs[0] if tcs else None
+
+
+# ```tool açılışları — kapanış çiti olsun/olmasın tüm blokları bul.
+_TOOL_BLOCK_RE = re.compile(r"```tool\s*(\{.*?\})\s*(?:```|$)", re.DOTALL)
+
+
+def parse_model_tool_calls(text: str) -> list[dict[str, Any]]:
+    """Model çıktısındaki TÜM ```tool {...}`` bloklarını ayıklar.
+
+    OpenCode'un aynı turda birden çok tool_call çalıştırmasına
+    karşılık gelir: model tek turda birden çok bağımsız işi
+    (örn. 3 dosya yazma) listeleyebilir; hepsi sırayla çalışır.
+    Bozuk bloklar atlanır, hiç geçerli blok yoksa boş liste döner.
+    """
+    if not text:
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for m in _TOOL_BLOCK_RE.finditer(text):
         tc = _loads_tool_json(m.group(1))
-        if tc is not None:
-            return tc
-    # fence'siz/ kapanışsız varyant: "```tool {json..." (sonuna kadar)
-    m = _TOOL_OPEN_RE.search(text)
-    if m:
-        return _loads_tool_json(m.group(1))
-    return None
+        if tc is None:
+            continue
+        key = json.dumps(tc, sort_keys=True, ensure_ascii=False,
+                         default=str)
+        if key in seen:      # aynı çağrının tekrarı — tekilleştir
+            continue
+        seen.add(key)
+        out.append(tc)
+    if not out:
+        # JSON'un kendisi de kesikse (son } bile yok) — son çite kadar
+        # olan gövdeyi onarım denemesiyle al.
+        m = _TOOL_OPEN_RE.search(text)
+        if m:
+            tc = _loads_tool_json(m.group(1))
+            if tc is not None:
+                out.append(tc)
+    return out
 
 
 def model_messages(user_text: str, history: list[dict[str, str]] | None = None,
@@ -962,6 +991,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
       araç-sız özet turu istenir (ham araç çıktısı yerine özet döner).
     """
     rounds = 0
+    exec_total = 0
     raw = ""
     fake_retry = False
     continuations = 0
@@ -975,13 +1005,13 @@ def run_agent(messages: list[dict[str, str]], model_call,
                           max_retries=max_retries)
         if res.get("overflow"):
             return {"reply": res["text"] or "Bağlam sınırı aşıldı.",
-                    "tool_calls": rounds, "final": False,
+                    "tool_calls": exec_total, "final": False,
                     "context_overflow": True,
                     "tools": tool_names,
                     "tool_outputs": tool_outputs}
         raw = res["text"]
-        tc = parse_model_tool_call(raw)
-        if tc is None:
+        tcs = parse_model_tool_calls(raw)
+        if not tcs:
             # Model araç çıktısını uydurmuş olabilir — bir kez düzelt
             if (not fake_retry and rounds == 0
                     and _looks_like_fake_tool_output(raw)):
@@ -1011,59 +1041,66 @@ def run_agent(messages: list[dict[str, str]], model_call,
                               "n": continuations,
                               "max": max_continuations})
                 continue
-            return {"reply": raw, "tool_calls": rounds, "final": True,
-                    "tools": tool_names, "tool_outputs": tool_outputs,
+            return {"reply": raw, "tool_calls": exec_total,
+                    "final": True, "tools": tool_names,
+                    "tool_outputs": tool_outputs,
                     "finish_reason": res.get("finish_reason")}
-        if rounds >= max_rounds:
-            # limit doldu: son çağrıyı yine de çalıştır
+        # Bu turdaki TÜM araç çağrılarını çalıştır — OpenCode'un
+        # aynı step'te paralel tool fiber'larının sıralı karşılığı.
+        # Bozuk çağrı diğerlerini durdurmaz; hatası araç çıktısı olur.
+        results: list[tuple[str, Any]] = []
+        for tc in tcs:
             name = str(tc.get("tool") or "")
             if name and name not in tool_names:
                 tool_names.append(name)
-            out = dispatch(tc)
-            tool_outputs.append({"tool": str(tc.get("tool") or ""),
-                                 "text": str(out)[:800]})
+            try:
+                o = dispatch(tc)
+            except Exception as e:
+                o = f"Araç hatası ({name or 'bilinmeyen'}): {e}"
+            exec_total += 1
+            tool_outputs.append({"tool": name or "araç",
+                                 "text": str(o)[:800]})
+            results.append((name or "araç", o))
+            if on_event:
+                on_event({"type": "tool_done", "tool": tc.get("tool"),
+                          "round": rounds + 1})
+        rounds += 1
+        if rounds > max_rounds:
+            # limit aşıldı: son turun çıktısını özetle (OpenCode
+            # MAX_STEPS_PROMPT deseninin karşılığı)
+            feed = "\n\n".join(
+                f"ARAÇ SONUCU (araç: {n}):\n{_feed_text(o)}"
+                for n, o in results)
             pre = raw.split("```tool")[0].strip()
-            reply = (pre + "\n\n" if pre else "") + out
-            # OpenCode MAX_STEPS_PROMPT uyarlaması: limit dolunca bir
-            # kez araç-sız özet turu — kullanıcıya ham araç çıktısı
-            # yerine düzgün özet döner.
+            reply = (pre + "\n\n" if pre else "") + "\n\n".join(
+                str(o) for _, o in results)
             if summarize_on_limit:
                 messages.append({"role": "assistant",
                                  "content": raw})
                 messages.append({"role": "user", "content":
-                    f"ARAÇ SONUCU (araç: {tc.get('tool')}):\n"
-                    f"{_feed_text(out)}\n\n"
-                    "[SİSTEM: Araç turu limiti doldu — artık araç çağıramazsın. "
-                    "Şimdiye kadar yaptıklarını ve kalan işi kısa Türkçe "
-                    "özetle; araç bloğu üretme."})
+                    feed + "\n\n[SİSTEM: Araç turu limiti doldu — artık "
+                    "araç çağıramazsın. Şimdiye kadar yaptıklarını ve "
+                    "kalan işi kısa Türkçe özetle; araç bloğu üretme."})
                 sres = _call_model(model_call, messages,
                                    on_event=on_event,
                                    max_retries=max(0, max_retries - 1))
                 sraw = (sres.get("text") or "").strip()
                 if sraw and not sraw.startswith("Model hatası"):
-                    stc = parse_model_tool_call(sraw)
+                    stc = parse_model_tool_calls(sraw)
                     summary = (sraw.split("```tool")[0].strip()
                                if stc else sraw)
                     if summary:
                         reply = summary
-            return {"reply": reply, "tool_calls": rounds + 1,
+            return {"reply": reply, "tool_calls": exec_total,
                     "final": False, "limit_reached": True,
                     "tools": tool_names,
                     "tool_outputs": tool_outputs}
-        name = str(tc.get("tool") or "")
-        if name and name not in tool_names:
-            tool_names.append(name)
-        out = dispatch(tc)
-        tool_outputs.append({"tool": str(tc.get("tool") or ""),
-                             "text": str(out)[:800]})
-        rounds += 1
-        if on_event:
-            on_event({"type": "tool_done", "tool": tc.get("tool"),
-                      "round": rounds})
+        feed = "\n\n".join(
+            f"ARAÇ SONUCU (araç: {n}):\n{_feed_text(o)}"
+            for n, o in results)
         messages.append({"role": "assistant", "content": raw})
         messages.append({"role": "user",
-                         "content": f"ARAÇ SONUCU (araç: {tc.get('tool')}):\n"
-                                    f"{_feed_text(out)}\n\n"
+                         "content": feed + "\n\n"
                                     "Devam et veya sonucu kullanıcıya özetle."})
 
 

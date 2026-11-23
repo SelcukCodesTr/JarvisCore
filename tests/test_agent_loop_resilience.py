@@ -184,6 +184,82 @@ class TestLimitSummary:
         assert calls["n"] == 2  # limit dispatch + normal tur, özet yok
 
 
+class TestMultiTool:
+    def test_multiple_blocks_all_dispatched(self):
+        dispatched = []
+
+        def model(m):
+            if len(dispatched) == 0:
+                return ('Birincisini yazıyorum.\n'
+                        '```tool\n{"tool":"write_file","path":"a.txt",'
+                        '"content":"A"}\n```\n'
+                        '```tool\n{"tool":"write_file","path":"b.txt",'
+                        '"content":"B"}\n```\n'
+                        '```tool\n{"tool":"list_dir","path":"."}\n```')
+            return "Üçü de tamam."
+
+        def dispatch(tc):
+            dispatched.append(tc["tool"])
+            return f"OK {tc['tool']}"
+
+        out = run_agent([{"role": "user", "content": "3 iş yap"}],
+                        model, dispatch)
+        assert dispatched == ["write_file", "write_file", "list_dir"]
+        assert out["tool_calls"] == 3
+        assert out["final"]
+        # tek turda 3 araç → sadece 1 model turu + final turu
+        assert out["tool_calls"] == 3
+
+    def test_multi_results_fed_in_one_message(self):
+        seen = []
+
+        def model(m):
+            seen.append([str(mm.get("content")) for mm in m])
+            if len(seen) == 1:
+                return ('```tool\n{"tool":"a","x":1}\n```\n'
+                        '```tool\n{"tool":"b","x":2}\n```')
+            return "bitti"
+
+        run_agent([{"role": "user", "content": "x"}], model,
+                  lambda t: f"sonuç-{t['tool']}")
+        fed = "\n".join(seen[1])
+        assert fed.count("ARAÇ SONUCU") == 2
+        assert "sonuç-a" in fed and "sonuç-b" in fed
+
+    def test_dispatch_exception_isolated(self):
+        def model(m):
+            flat = " ".join(str(mm.get("content")) for mm in m)
+            if "sonuç-1" not in flat:
+                return ('```tool\n{"tool":"ok1"}\n```\n'
+                        '```tool\n{"tool":"bad"}\n```\n'
+                        '```tool\n{"tool":"ok2"}\n```')
+            return "devam"
+
+        def dispatch(tc):
+            if tc["tool"] == "bad":
+                raise RuntimeError("patladı")
+            return "sonuç-1"
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        dispatch, max_rounds=3)
+        assert out["tool_calls"] == 3
+        assert any("patladı" in str(o["text"]) for o in out["tool_outputs"])
+
+    def test_duplicate_blocks_deduped(self):
+        n = {"d": 0}
+
+        def model(m):
+            if n["d"] == 0:
+                n["d"] += 1
+                return ('```tool\n{"tool":"list_dir","path":"."}\n```\n'
+                        '```tool\n{"tool":"list_dir","path":"."}\n```')
+            return "tamam"
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "içerik")
+        assert out["tool_calls"] == 1
+
+
 class TestToolCallRepair:
     def test_nested_json_parses(self):
         tc = parse_model_tool_call(
