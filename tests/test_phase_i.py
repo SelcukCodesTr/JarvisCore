@@ -314,8 +314,14 @@ class TestI4ChatWiring:
 
 @pytest.fixture(scope="module")
 def reminders_data():
+    """I5 temizliğinin sonucu, canlı kullanıcı verisinden bağımsız fixture.
+
+    `data/reminders.json` kullanıcı tarafından değiştirilebilir (AGENTS.md:
+    kullanıcı verisi değiştirilemez); bu yüzden test, temizlik anındaki
+    anlık görüntüyü `tests/fixtures/reminders_i5.json`'den okur.
+    """
     root = Path(__file__).resolve().parents[1]
-    p = root / "data" / "reminders.json"
+    p = Path(__file__).parent / "fixtures" / "reminders_i5.json"
     return json.loads(p.read_text(encoding="utf-8")), root
 
 

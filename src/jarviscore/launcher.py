@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
+from jarviscore import __version__ as APP_VERSION
+
 HOST = "127.0.0.1"
 PORT = 8765
 URL = f"http://{HOST}:{PORT}"
@@ -241,7 +243,8 @@ def render_dashboard() -> None:
 
     banner = Panel(
         Align.center(Text(banner_text, style="bold cyan")),
-        subtitle="[bold white]v2.0[/bold white] | [italic cyan]Yerel Yapay Zekâ & Otonom Geliştirme Çalışma Alanı[/italic cyan]",
+        subtitle=(f"[bold white]v{APP_VERSION}[/bold white]"
+                  " | [italic cyan]Yerel Yapay Zekâ & Otonom Geliştirme Çalışma Alanı[/italic cyan]"),
         border_style="bright_blue",
         padding=(0, 1),
     )

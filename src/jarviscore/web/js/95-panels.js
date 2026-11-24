@@ -478,6 +478,29 @@ async function palOpen() {
     ({label, hint: "bölüm", run: () => openSection(sec)}));
   palItems.push({label: "+ Yeni sohbet", hint: "eylem",
     run: () => { openSection("sohbetler"); setTimeout(() => $("#conv-new")?.click(), 300); }});
+  // N7/Q2 — ayar şeması + capabilities + yeni eylemler
+  if (typeof uxPaletteActions === "function") {
+    uxPaletteActions().forEach(a => palItems.push({label: a.title, hint: a.hint, run: a.run}));
+  }
+  // N7 — ayar şeması + capabilities'den türetilen eylemler
+  try {
+    const [st, caps] = await Promise.all([api("/api/settings"), api("/api/capabilities")]);
+    const schema = st.schema || st.values_schema || {};
+    Object.entries(schema).slice(0, 8).forEach(([grp, fields]) => {
+      const first = Array.isArray(fields) ? fields[0] : null;
+      palItems.push({label: `⚙️ Ayar: ${grp}`, hint: "ayar",
+        run: () => { openSection("ayarlar"); setTimeout(() => {
+          const el = first && document.querySelector(`[data-key="${first.key}"]`);
+          el?.scrollIntoView?.({block: "center"});
+        }, 250); }});
+    });
+    (caps.slash_commands || []).slice(0, 12).forEach(c => {
+      const name = typeof c === "string" ? c : (c.cmd || c.name || "");
+      if (!name) return;
+      palItems.push({label: name, hint: "komut",
+        run: () => { openSection("chat"); $("#input").value = name; $("#input").focus(); }});
+    });
+  } catch (e) { /* palet statik eylemlerle çalışmaya devam eder */ }
   // eylemler
   palItems.push({label: "✉ Mesaja odaklan", hint: "eylem",
     run: () => openSection("chat")});

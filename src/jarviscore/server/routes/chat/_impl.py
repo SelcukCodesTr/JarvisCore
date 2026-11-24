@@ -229,6 +229,13 @@ def _tool_reply(msg: str, project_id: str | None = None):
             with _PENDING_LOCK:
                 _pending_tools.append({k: v for k, v in kw.items()
                                        if v is not None})
+                # O3 — politika motorunun gerekçesi/risk sınıfı kartta gösterilir
+                _pending_tools[-1].update({
+                    "reason": str(data.get("reason") or "")[:300],
+                    "risk": str(data.get("risk") or data.get("risk_class")
+                                or data.get("location_class") or "")[:60],
+                    "rule": str(data.get("policy_rule") or "")[:120],
+                })
                 _pending_tools[-1]["_ts"] = time.time()
                 _pending_save()
         return {"reply": _format_tool_result(result), "backend": "arac",
@@ -832,7 +839,10 @@ def _schedule_reminder_intent(intent: dict):
 
     with _PENDING_LOCK:
         _pending_tools.append({"kind": "reminder", "spec": spec,
-                               "_ts": time.time()})
+                               "_ts": time.time(),
+                               "reason": "Zamanlayıcı oluşturulacak; "
+                                         "kullanıcı onayı gerekiyor.",
+                               "risk": "düşük", "rule": "reminder-approval"})
         _pending_save()
     return {"reply": (f"⏰ Otomasyon önerisi — onayınızı bekliyor:\n"
                       f"• Metin: {text[:120]}\n"
@@ -1274,7 +1284,12 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
             with _PENDING_LOCK:
                 _pending_tools.append(
                     {"tool": body.tool, "arguments": body.arguments,
-                     "_ts": time.time()})
+                     "_ts": time.time(),
+                     "reason": str(result.data.get("reason") or
+                                   "Dış dünya aracı — açık onay gerekli.")[:300],
+                     "risk": str(result.data.get("risk") or
+                                 result.data.get("risk_class") or "orta")[:60],
+                     "rule": str(result.data.get("policy_rule") or "")[:120]})
                 _pending_save()
             reply_txt += (f"\n_(bekleyen onay sayısı: {len(_pending_tools)} — "
                           "`/onay` onaylar)_")
@@ -1314,6 +1329,14 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
                                        if v is not None})
                 _pending_tools[-1]["_ts"] = time.time()
                 _pending_tools[-1]["tool"] = tool
+                _pending_tools[-1]["reason"] = str(
+                    result.data.get("reason") or
+                    "Politika kuralı gereği onay gerekiyor.")[:300]
+                _pending_tools[-1]["risk"] = str(
+                    result.data.get("risk") or
+                    result.data.get("location_class") or "orta")[:60]
+                _pending_tools[-1]["rule"] = str(
+                    result.data.get("policy_rule") or "")[:120]
                 _pending_save()
             reply_txt += (f"\n_(bekleyen onay sayısı: {len(_pending_tools)} — "
                           "`/onay` hepsini onaylar)_")
@@ -1670,13 +1693,17 @@ def _resolve_conv_id(body) -> str | None:
     return c["id"]
 
 
-def _chat_impl(body: ChatIn, on_delta=None):
+def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
     """Sohbet akışı: model sunucusu çalışıyorsa ona iletir, değilse
     politika-farkında kural tabanlı yanıt verir.
 
     on_delta verilirse model içerik deltaları çağrı anında iletilir
-    (SSE akışı için)."""
+    (SSE akışı için). `cancel` bir threading.Event ise N3 akış iptali
+    tur/araç sınırlarında nazikçe uygulanır (model süreci öldürülmez)."""
     t0 = time.perf_counter()
+
+    def _should_stop() -> bool:
+        return bool(cancel is not None and getattr(cancel, "is_set", lambda: False)())
     req_mode = None
     if body.mode:
         try:
@@ -1987,6 +2014,16 @@ def _chat_impl(body: ChatIn, on_delta=None):
     except Exception:
         pers = "kuru"
     rt_lines.append(_RUH.get(pers, _RUH["kuru"]))
+    # Q5 — kullanıcının karakter tonu tercihleri (persona grubu)
+    try:
+        _tone = [f"{k}={settings.get('persona', k, '')}"
+                 for k in ("hitap", "emoji", "uzunluk", "ses_tonu")]
+        if any("=" in t and not t.endswith("=") for t in _tone):
+            rt_lines.append(
+                "KARAKTER TONU (Q5): " + ", ".join(_tone) +
+                " — kullanıcının hitap/emoji/uzunluk/ton tercihine uy.")
+    except Exception:
+        pass
     # Sesli asistan tonu — tts_persona/tts_style ayarları metin
     # tarzına da yansır (TTS aynı metni okur; ton uyumu için).
     try:
@@ -2182,7 +2219,9 @@ def _chat_impl(body: ChatIn, on_delta=None):
                 agentruns.runs.progress(
                     _ar["id"], tool=str(ev.get("tool") or ""),
                     out=str(ev.get("output") or "")[:200],
-                    round_no=ev.get("round"))
+                    round_no=ev.get("round"),
+                    duration_ms=int(ev.get("duration_ms") or 0),
+                    started_ts=time.time())
             except Exception:
                 pass
 
@@ -2298,7 +2337,7 @@ def _chat_impl(body: ChatIn, on_delta=None):
                            data={"model_id": model_rec.id, "ensure": ens})
             ag = run_agent(messages, _llm_call, _dispatch_text,
                            max_rounds=_rounds, on_event=_agent_event,
-                           final_tools={"ask_user"})
+                           final_tools={"ask_user"}, should_stop=_should_stop)
             ag["load_ms"] = load_ms
             return ag
 
@@ -2364,10 +2403,10 @@ def _chat_impl(body: ChatIn, on_delta=None):
         agent = _overflow_retry(
             run_agent(messages, _ollama_call, _dispatch_text,
                       max_rounds=_rounds, on_event=_agent_event,
-                      final_tools={"ask_user"}),
+                      final_tools={"ask_user"}, should_stop=_should_stop),
             lambda: run_agent(messages, _ollama_call, _dispatch_text,
                               max_rounds=_rounds, on_event=_agent_event,
-                              final_tools={"ask_user"}))
+                              final_tools={"ask_user"}, should_stop=_should_stop))
         reply, used = agent["reply"], f"ollama:{model_name}"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
@@ -2385,10 +2424,10 @@ def _chat_impl(body: ChatIn, on_delta=None):
         agent = _overflow_retry(
             run_agent(messages, _llm_call, _dispatch_text,
                       max_rounds=_rounds, on_event=_agent_event,
-                      final_tools={"ask_user"}),
+                      final_tools={"ask_user"}, should_stop=_should_stop),
             lambda: run_agent(messages, _llm_call, _dispatch_text,
                               max_rounds=_rounds, on_event=_agent_event,
-                              final_tools={"ask_user"}))
+                              final_tools={"ask_user"}, should_stop=_should_stop))
         reply, used = agent["reply"], "llama.cpp"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
@@ -2498,6 +2537,31 @@ def _chat_impl(body: ChatIn, on_delta=None):
     except Exception:
         pass
 
+    # P7 — tekrarlanan niyet izleme + proaktif öneri (onay anında kayıt
+    # /api/intent-suggestions/confirm ucunda yapılır).
+    try:
+        from jarviscore.core.intentsuggest import store as _intent_store
+        _irec = _intent_store.observe(body.message)
+        if _irec and _intent_store.should_suggest(body.message):
+            _itxt = _intent_store.suggest(body.message)
+            if _itxt:
+                reply += ("\n\n💡 " + _itxt +
+                          "\n_(Kabul etmek için 'evet/kabul/olur', "
+                          "reddetmek için 'hayır' yaz.)_")
+    except Exception:
+        pass
+    # P2 — ilk öğrenilen adda görünür onay sorusu
+    try:
+        import re as _re
+        _name_m = _re.search(
+            r"(?:benim adım|adım|ben\s+)\s+([A-ZÇĞİÖŞÜ][a-zçğıöşü]{1,20})\b",
+            body.message or "")
+        if _name_m and not (_re.search(r"doğru mu|değil mi", reply or "", re.I)):
+            reply += (f"\n\n😊 Adını **{_name_m.group(1)}** olarak kaydettim, "
+                      "doğru mu?")
+    except Exception:
+        pass
+
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
     ctx_used = _est_tokens(messages)
     ctx_limit = int(settings.get("models", "ctx_size", 8192))
@@ -2508,6 +2572,32 @@ def _chat_impl(body: ChatIn, on_delta=None):
                  and (agent.get("limit_reached")
                       or agent.get("final") is False))
     _ar_finish()
+    _agent = agent if "agent" in locals() else {}
+    # O1/O2 — gerçek araç adımları (süre + çıktı), ajan kaydından gelir.
+    _durations = _agent.get("tool_durations") or []
+    _steps = [{"label": str(o.get("tool") or "araç"),
+               "status": "done",
+               "duration_ms": int(_durations[i]) if i < len(_durations) else 0,
+               "detail": str(o.get("text") or "")[:300]}
+              for i, o in enumerate(_agent.get("tool_outputs") or [])
+              if isinstance(o, dict)]
+    _timeline = {"steps": _steps,
+                 "elapsed_ms": sum(s["duration_ms"] for s in _steps)}
+    _tools = _agent.get("tools") or None
+    _report = None
+    if _steps or collected_sources:
+        try:
+            from jarviscore.core.runreport import build_result_report
+            _report = build_result_report(
+                _steps, {"sources": len(collected_sources),
+                         "tools": len(_steps)})
+        except Exception:
+            _report = {"files": 0, "tests": 0,
+                       "warnings": 0, "sources": len(collected_sources),
+                       "tools": len(_steps), "changed_files": [],
+                       "text": f"✅ {len(_steps)} adım · "
+                               f"{len(collected_sources)} kaynak",
+                       "undo_available": False}
     return {"reply": reply, "llm": llm.status()["reachable"]
             or used.startswith(("llama.cpp", "ollama")),
             "mode": eff_mode, "backend": used,
@@ -2518,11 +2608,13 @@ def _chat_impl(body: ChatIn, on_delta=None):
             "sources": collected_sources[:12],
             "thinking": thinking[:4000] if thinking else "",
             "load_ms": t_load_ms,
-            "tools": agent.get("tools") if "agent" in locals() else None,
+            "tools": _tools,
+            "run_id": _ar.get("id"),
+            "steps": _steps, "timeline": _timeline, "report": _report,
+            "stopped": bool(_agent.get("stopped")),
             "checkpoint": _ckpt,
             "checkpoint_task": body.message[:160] if _ckpt else None,
-            "needs_input": bool(
-                "agent" in locals() and agent.get("needs_input"))}
+            "needs_input": bool(_agent.get("needs_input"))}
 
 
 def _req_mode_token(body: ChatIn):
@@ -2549,6 +2641,13 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
         conversations.append(conv_id, "user", body.message)
         srcs = (res.get("sources") or [])[:12]
         _meta = {"sources": srcs} if srcs else {}
+        _tools = res.get("tools") or []
+        if _tools:
+            _meta["tools"] = _tools
+        # N2/O1/O2/O4 — provenance, adım zaman çizelgesi ve sonuç raporu
+        for _k in ("run_id", "steps", "timeline", "report", "stopped"):
+            if res.get(_k):
+                _meta[_k] = res[_k]
         if res.get("checkpoint_task"):
             _meta["checkpoint"] = res["checkpoint_task"]
         reply = (res.get("reply") or "")[:2000]
@@ -2580,14 +2679,62 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
     return res
 
 
+def _honest_error(e: Exception) -> dict:
+    """P4 — hata mesajında neden + kullanıcının yapabileceği şey."""
+    reason = str(e)[:300]
+    low = reason.lower()
+    if "disk" in low or "space" in low or "enum" in low and "no space" in low:
+        action = "Diskte yer açıp yeniden dene (Ayarlar › Yedekleme)."
+    elif "model" in low or "llama" in low or "connection" in low:
+        action = "Modelin hazır olduğundan emin ol; Ayarlar › Modeller'i kontrol et."
+    elif "permission" in low or "access" in low or "yetki" in low:
+        action = "Dosya iznini veya yetki modunu kontrol et (/mod kisitli)."
+    else:
+        action = "İşlemi tekrar dene; sürekli olursa günlüğü (/gunluk) kontrol et."
+    return {"reply": f"⚠️ Bir hata oluştu: {reason}\n\n**Ne yapmalısın:** {action}",
+            "llm": False, "backend": "hata", "ok": False,
+            "error": {"reason": reason, "action": action}}
+
+
 @router.post("/api/chat")
 def chat(body: ChatIn):
     tok = _req_mode_token(body)
     try:
         return _persist_chat(body, _srv._chat_impl(body))
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001 — P4: dürüst hata kartı
+        return _honest_error(e)
     finally:
         if tok is not None:
             _tools_mod.REQUEST_MODE.reset(tok)
+
+
+# N3 — aktif SSE akışları ve iptal olayları (stream_id → threading.Event)
+_STREAM_LOCK = threading.Lock()
+_STREAMS: dict[str, threading.Event] = {}
+
+
+class StopIn(BaseModel):
+    stream_id: str = ""
+
+
+@router.post("/api/chat/stop")
+def chat_stop(body: StopIn):
+    """N3 — çalışan akışı tur/araç sınırında durdurur.
+
+    Model süreci öldürülmez (AGENTS.md: tek backend kuralı); yalnızca
+    isteğe özel iptal bayrağı kurulur ve istemci SSE'yi kapatır.
+    """
+    sid = (body.stream_id or "").strip()
+    with _STREAM_LOCK:
+        ev = _STREAMS.get(sid)
+        if ev is None:
+            return {"ok": False, "stream_id": sid,
+                    "message": "Aktif akış bulunamadı"}
+        ev.set()
+    return {"ok": True, "stream_id": sid, "stopping": True,
+            "message": "Akış durduruluyor…"}
 
 
 @router.post("/api/chat/stream")
@@ -2598,26 +2745,43 @@ def chat_stream(body: ChatIn):
     içerir. Ajan turu/araç çağrıları şeffaf çalışır; istemci delta'ları
     canlı gösterir, done geldiğinde tam yanıtı yeniden işler.
     """
+    import uuid as _uuid
+
     q: queue.Queue = queue.Queue()
+    stream_id = _uuid.uuid4().hex[:12]
+    cancel = threading.Event()
+    with _STREAM_LOCK:
+        _STREAMS[stream_id] = cancel
 
     def emit(obj):
         q.put(json.dumps(obj, ensure_ascii=False))
 
-    emit({"start": True})
+    emit({"start": True, "stream_id": stream_id})
 
     def worker():
         tok = _req_mode_token(body)
         try:
-            res = _srv._chat_impl(body, on_delta=lambda c: emit({"delta": c}))
+            res = _srv._chat_impl(body, on_delta=lambda c: emit({"delta": c}),
+                                  cancel=cancel)
+            if cancel.is_set():
+                res["stopped"] = True
+                res["reply"] = (res.get("reply") or "") + \
+                    "\n\n_(İş durduruldu — kaldığın yerden devam edebilirsin.)_"
             emit({"done": True,
                   "payload": _persist_chat(body, res)})
         except Exception as e:  # noqa: BLE001 — akış sınırı: hatayı yanıta çevir
-            emit({"done": True, "payload": {
-                "reply": f"Sunucu hatası: {e}", "llm": False,
-                "mode": engine.mode.value, "backend": "hata"}})
+            # P4 — dürüst hata: neden + kullanıcının yapabileceği şey.
+            _payload = _honest_error(e)
+            _emit_err = {"type": "error", **_payload["error"]}
+            emit(_emit_err)
+            _payload["mode"] = engine.mode.value
+            _payload["error"] = _emit_err
+            emit({"done": True, "payload": _payload})
         finally:
             if tok is not None:
                 _tools_mod.REQUEST_MODE.reset(tok)
+            with _STREAM_LOCK:
+                _STREAMS.pop(stream_id, None)
 
     threading.Thread(target=worker, daemon=True).start()
 
@@ -2885,8 +3049,7 @@ def team_stream(body: TeamIn):
             emit({"done": True, "payload": {
                 "reply": f"Ekip hatası: {e.detail}", "ok": False}})
         except Exception as e:  # noqa: BLE001
-            emit({"done": True, "payload": {
-                "reply": f"Sunucu hatası: {e}", "ok": False}})
+            emit({"done": True, "payload": _honest_error(e)})
 
     threading.Thread(target=worker, daemon=True).start()
 
@@ -2941,8 +3104,7 @@ def swarm_stream(body: SwarmIn):
             emit({"done": True, "payload": {
                 "reply": f"Swarm hatası: {e.detail}", "ok": False}})
         except Exception as e:  # noqa: BLE001
-            emit({"done": True, "payload": {
-                "reply": f"Sunucu hatası: {e}", "ok": False}})
+            emit({"done": True, "payload": _honest_error(e)})
 
     threading.Thread(target=worker, daemon=True).start()
 

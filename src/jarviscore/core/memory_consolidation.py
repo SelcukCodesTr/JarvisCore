@@ -28,6 +28,39 @@ from .memory import MemoryStore
 
 ROOT = Path(__file__).resolve().parents[3]
 EVENTS_FILE = ROOT / "data" / "memory_events.jsonl"
+FEEDBACK_FILE = ROOT / "data" / "feedback.jsonl"
+
+
+def record_feedback(vote: str, text: str = "", detail: str = "") -> None:
+    """O6 — sonuç geri bildirimini konsolidasyona sinyal olarak yazar.
+
+    Her satır bir oy kaydıdır; `consolidate()` çağrısı bu dosyayı okuyup
+    olumlu/olumsuz eğilimi özetleyebilir. Kullanıcı verisi silinmez.
+    """
+    try:
+        rec = {"ts": time.time(), "vote": "up" if vote == "up" else "down",
+               "text": str(text)[:300], "detail": str(detail)[:300]}
+        FEEDBACK_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with FEEDBACK_FILE.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def feedback_summary(limit: int = 200) -> dict[str, int]:
+    """Son oy kayıtlarının özeti (konsolidasyon sinyali)."""
+    up = down = 0
+    try:
+        lines = FEEDBACK_FILE.read_text(encoding="utf-8").splitlines()[-limit:]
+        for line in lines:
+            r = json.loads(line)
+            if r.get("vote") == "up":
+                up += 1
+            else:
+                down += 1
+    except Exception:
+        pass
+    return {"up": up, "down": down, "total": up + down}
 SUMMARY_FILE = ROOT / "data" / "memory_summary.json"
 
 PRUNE_DAYS = 365

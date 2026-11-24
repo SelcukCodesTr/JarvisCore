@@ -3,6 +3,7 @@
 // arasinda global kapsamda paylasilir; yukleme sirasi onemli.
 
 let activeConvId = null;
+let activeStream = null;   // N3 — aktif SSE akışı (AbortController + stream_id)
 let _convShown = 5;   // M7: ilk 5 sohbet, fazlası "daha fazla göster"
 
 async function renderSohbetler() {
@@ -263,6 +264,10 @@ function renderMsgEl(m) {
   if (m.role === "assistant") {
     applyRich(el);
     if (m.meta?.sources?.length) attachSources(el, m.meta.sources);
+    attachToolsBadges(el, m.meta?.tools, m.meta?.sources);
+    const _mh = {tools: m.meta?.tools, sources: m.meta?.sources,
+                 report: m.meta?.report, timeline: m.meta?.timeline};
+    attachSteps(el, _mh); attachTimeline(el, _mh); attachResultReport(el, _mh);
   }
   return el;
 }
@@ -342,6 +347,233 @@ function openSourcesPanel(sources, focus) {
   }
 }
 
+// ---------- bağlam paneli (N1) + araç rozetleri (N2) ----------
+// ---------- N2 — kanıt/provenance rozetleri ----------
+const TOOL_KINDS = [
+  { key: "web", icon: "🌐", label: "arama",
+    match: /web|search|ara|fetch|url|research|linkpreview/i },
+  { key: "source", icon: "🔍", label: "kaynak" },
+  { key: "file", icon: "📄", label: "dosya",
+    match: /file|dosya|edit|write|read|ls|diff|git|code/i },
+  { key: "cmd", icon: "⚙️", label: "komut",
+    match: /cmd|command|shell|terminal|calistir|run/i },
+  { key: "media", icon: "🎬", label: "medya",
+    match: /media|stt|tts|video|image|gorsel|audio|transcri/i },
+];
+function _toolKind(name) {
+  const s = String(name || "");
+  return (TOOL_KINDS.find(k => k.match && k.match.test(s)) || {key: "other", icon: "🧩", label: "araç"});
+}
+function attachToolsBadges(el, tools, sources) {
+  if (!el || el.querySelector(".tool-badges")) return;
+  const arr = Array.isArray(tools) ? tools.filter(v => v != null).map(String) : [];
+  const srcN = Array.isArray(sources) ? sources.length : 0;
+  if (!arr.length && !srcN) return;
+  const groups = new Map();
+  arr.forEach(t => {
+    const k = _toolKind(t);
+    if (!groups.has(k.key)) groups.set(k.key, {icon: k.icon, label: k.label, names: [], n: 0});
+    const g = groups.get(k.key); g.n++; g.names.push(t);
+  });
+  if (srcN) groups.set("source", {icon: "🔍", label: "kaynak", names: [], n: srcN});
+  const bar = document.createElement("div");
+  bar.className = "tool-badges";
+  groups.forEach(g => {
+    const b = document.createElement("span");
+    b.className = "tool-badge";
+    b.textContent = `${g.icon} ${g.n} ${g.label}`;
+    b.title = g.names.length ? g.names.join("\n") : `${g.n} web kaynağı`;
+    b.dataset.timeline = "1";
+    bar.appendChild(b);
+  });
+  const meta = el.querySelector(".meta");
+  (meta || el).appendChild(bar);
+}
+
+// ---------- N1 — bağlam paneli (tıklanabilir mesajlar, geri alma) ----------
+let _ctxState = null;
+async function openCtxPanel() {
+  const p = $("#ctx-panel");
+  if (!p) return;
+  p.classList.add("open");
+  const forgetBtn = $("#ctx-forget"), fog = $("#ctx-fog-msg");
+  forgetBtn.style.display = "none"; fog.textContent = "";
+  try {
+    const r = await api("/api/context");
+    _ctxState = {data: r, selected: new Set()};
+    const excl = new Set(r.excluded_indexes || []);
+    $("#ctx-tokens").textContent =
+      `~${r.tokens || 0} token · ${r.message_count || 0} mesaj` +
+      (excl.size ? ` · ${excl.size} düşürülmüş` : "") +
+      ` · sınır ${r.limit || 8192}`;
+    const fl = $("#ctx-files");
+    fl.innerHTML = "";
+    (r.files || []).forEach(f => {
+      const s = document.createElement("span"); s.textContent = f; fl.appendChild(s);
+    });
+    fl.classList.toggle("on", !!(r.files || []).length);
+    const ml = $("#ctx-msgs"); ml.innerHTML = "";
+    (r.msgs || []).forEach(m => {
+      const d = document.createElement("button");
+      d.type = "button";
+      d.className = `ctx-m ${m.role}${excl.has(m.i) ? " excluded" : ""}`;
+      d.textContent = `${m.role === "user" ? "👤" : "🤖"} ${m.text || ""}`.trim();
+      d.title = excl.has(m.i) ? "Bağlamdan düşürüldü — geri eklemek için tıkla"
+                              : "Bağlamdan düşürmek için tıkla";
+      d.onclick = () => {
+        const st = _ctxState.selected;
+        if (st.has(m.i)) st.delete(m.i); else st.add(m.i);
+        d.classList.toggle("selected", st.has(m.i));
+        forgetBtn.style.display = st.size ? "inline-block" : "none";
+        forgetBtn.textContent = st.size === 1 ? "Şunu unut / geri getir"
+                                              : `${st.size} mesajı değiştir`;
+      };
+      ml.appendChild(d);
+    });
+  } catch (err) {
+    toast("Bağlam yüklenemedi: " + (err?.message || "?"));
+  }
+}
+$("#ctx-x")?.addEventListener("click", () => $("#ctx-panel").classList.remove("open"));
+$("#ctx-chip")?.addEventListener("click", openCtxPanel);
+document.addEventListener("click", async (ev) => {
+  if (ev.target?.id === "ctx-forget") {
+    if (!_ctxState || !_ctxState.selected.size) return;
+    const {data, selected} = _ctxState;
+    const excl = new Set(data.excluded_indexes || []);
+    selected.forEach(i => { if (excl.has(i)) excl.delete(i); else excl.add(i); });
+    try {
+      const out = await api("/api/context/drop", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({conversation_id: data.conversation_id,
+                              indexes: [...excl]})});
+      $("#ctx-fog-msg").textContent = out.message || "Bağlam güncellendi.";
+      openCtxPanel();
+    } catch (err) { toast("Bağlam güncellenemedi: " + (err?.message || "?")); }
+  }
+  if (ev.target?.dataset?.timeline) {
+    ev.target.closest(".msg")?.querySelector(".timeline")?.classList.toggle("open");
+  }
+  const ctrl = ev.target?.closest?.("[data-step-cancel],[data-step-skip]");
+  if (ctrl && r_steps_run_id) {
+    const kind = ctrl.dataset.stepCancel ? "cancel" : "skip";
+    const url = `/api/agentruns/${encodeURIComponent(r_steps_run_id)}/steps/${ctrl.dataset.idx}/${kind}`;
+    try { await api(url, {method: "POST"}); ctrl.textContent = kind === "skip" ? "⏭ atlandı" : "⏹ iptal"; }
+    catch (e) { toast("Adım güncellenemedi"); }
+  }
+});
+let r_steps_run_id = "";
+
+// ---------- O1/O2 — adım durumu ve zaman çizelgesi ----------
+function _normSteps(r) {
+  if (Array.isArray(r?.timeline?.steps)) return r.timeline.steps;
+  if (Array.isArray(r?.steps)) return r.steps;
+  if (Array.isArray(r?.plan?.steps)) return r.plan.steps;
+  const tools = Array.isArray(r?.tools) ? r.tools : [];
+  if (!tools.length) return [];
+  return tools.map(t => ({label: String(t), title: String(t), status: "done"}));
+}
+function _stepText(s) {
+  return String(s.label || s.title || s.tool || s.name || "adım");
+}
+function attachSteps(el, r) {
+  if (!el || el.querySelector(".steps-bar")) return;
+  const steps = _normSteps(r);
+  if (!steps.length) return;
+  if (r.run_id) r_steps_run_id = r.run_id;
+  const bar = document.createElement("div");
+  bar.className = "steps-bar";
+  steps.slice(0, 12).forEach((s, i) => {
+    const d = document.createElement("div");
+    const done = s.status === "done" || s.done === true || s.ended_ts;
+    d.className = "step-item" + (done ? " done" : "") +
+      (s.skipped ? " skipped" : "") + (s.cancelled ? " cancelled" : "");
+    const dur = s.duration_ms ? ` · ${Math.round(s.duration_ms)}ms` : "";
+    d.textContent = `${done ? "✓" : (s.cancelled ? "⏹" : (s.skipped ? "⏭" : "○"))} ` +
+      `${_stepText(s).slice(0, 52)}${dur}`;
+    if (r.run_id && !done) {
+      d.dataset.run = r.run_id; d.dataset.idx = String(i);
+      const skip = document.createElement("button");
+      skip.textContent = "atla"; skip.dataset.stepSkip = "1"; skip.dataset.idx = String(i);
+      skip.className = "step-ctrl";
+      const cancel = document.createElement("button");
+      cancel.textContent = "iptal"; cancel.dataset.stepCancel = "1"; cancel.dataset.idx = String(i);
+      cancel.className = "step-ctrl";
+      d.append(" ", skip, " ", cancel);
+    }
+    bar.appendChild(d);
+  });
+  el.appendChild(bar);
+}
+function attachTimeline(el, r) {
+  if (!el || el.querySelector(".timeline")) return;
+  const steps = _normSteps(r);
+  if (!steps.length) return;
+  const box = document.createElement("details");
+  box.className = "timeline";
+  const ms = r.timeline?.elapsed_ms || steps.reduce((a, s) => a + (s.duration_ms || 0), 0);
+  box.innerHTML = `<summary>🔧 ${steps.length} adım${ms ? ` · ${(ms / 1000).toFixed(1)}sn` : ""}</summary>`;
+  const ul = document.createElement("div");
+  ul.className = "timeline-list";
+  steps.forEach((s, i) => {
+    const row = document.createElement("div");
+    row.className = "timeline-row";
+    const dur = s.duration_ms ? ` (${Math.round(s.duration_ms)}ms)` : "";
+    row.innerHTML = `<b>${i + 1}.</b> ${escapeHtml(_stepText(s))}${escapeHtml(dur)}` +
+      (s.detail ? `<div class="timeline-detail">${escapeHtml(String(s.detail).slice(0, 300))}</div>` : "");
+    ul.appendChild(row);
+  });
+  box.appendChild(ul); el.appendChild(box);
+}
+
+// ---------- O4 — sonuç raporu ----------
+function attachResultReport(el, r) {
+  if (!el || el.querySelector(".result-card")) return;
+  const rep = r.report;
+  let lines = [];
+  if (rep && typeof rep === "object") {
+    if (rep.text) lines.push(rep.text);
+    else lines.push(`✅ ${rep.files || 0} dosya · ${rep.tests || 0} test · ${rep.warnings || 0} uyarı`);
+    if ((rep.changed_files || []).length)
+      lines.push("📝 " + rep.changed_files.slice(0, 5).join(", "));
+  } else {
+    const n = Array.isArray(r.tools) ? r.tools.length : 0;
+    const s = Array.isArray(r.sources) ? r.sources.length : 0;
+    if (n) lines.push(`✅ ${n} araç kullanıldı`);
+    if (s) lines.push(`📚 ${s} kaynak`);
+  }
+  if (!lines.length) return;
+  const card = document.createElement("div");
+  card.className = "result-card";
+  card.innerHTML = `<b>İş tamamlandı</b><div class="result-steps">` +
+    lines.map(l => `<div class="result-step">${escapeHtml(l)}</div>`).join("") + `</div>`;
+  if (rep?.undo_available) {
+    const undo = document.createElement("button");
+    undo.className = "result-undo"; undo.textContent = "↩ Geri al";
+    undo.onclick = () => api("/api/snapshots", {method: "GET"}).then(() =>
+      toast("Geri alma için Durum › Anlık görüntüler bölümünü aç."));
+    card.appendChild(undo);
+  }
+  if (r.run_id) {
+    const fb = document.createElement("div");
+    fb.className = "result-feedback";
+    [["👍", "up"], ["👎", "down"]].forEach(([icon, vote]) => {
+      const b = document.createElement("button");
+      b.textContent = icon; b.title = "Bu sonucu değerlendir";
+      b.onclick = async () => {
+        try { await api(`/api/agentruns/${encodeURIComponent(r.run_id)}/feedback`, {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({vote, detail: "result-card"})});
+          fb.textContent = "Teşekkürler"; } catch (e) { toast("Geri bildirim kaydedilemedi"); }
+      };
+      fb.appendChild(b);
+    });
+    card.appendChild(fb);
+  }
+  el.appendChild(card);
+}
+
+
 // ---------- docked tarayıcı paneli ----------
 // Web URL → %60, lokal dosya/önizleme → %30. Genişlik ve taraf
 // localStorage'da kalıcı; kenar drag ile ayarlanır (99-init).
@@ -382,6 +614,7 @@ async function openConversation(cid) {
     messages.appendChild(b);
   }
   for (const m of (page.items || [])) renderMsgEl(m);
+  if (!(page.items || []).length) renderEmptyStates?.();
   renderPins();
   closePanel();
 }
@@ -576,6 +809,10 @@ function addMsg(text, who, imgPath, ts) {
     .toLocaleTimeString("tr-TR", {hour: "2-digit", minute: "2-digit"});
   d.appendChild(tm);
   messages.appendChild(d);
+  // N5 — mesaj bazlı bağlam aksiyonları (seçili metin + mesaj indeksi)
+  if (typeof attachMessageActions === "function") {
+    attachMessageActions(d, messages.querySelectorAll(".msg").length - 1);
+  }
   messages.scrollTop = messages.scrollHeight;
   return d;
 }
@@ -1026,6 +1263,10 @@ function botExtras(bot, r, replyText) {
     chip.title = `Bağlam: ~${r.ctx_used} / ${r.ctx_limit} token`;
   }
   bot.appendChild(meta);
+  attachToolsBadges(bot, r.tools, r.sources);
+  attachSteps(bot, r);
+  attachTimeline(bot, r);
+  attachResultReport(bot, r);
   const sb = document.createElement("button");
   sb.className = "speak-btn"; sb.textContent = "🔊"; sb.title = "Seslendir";
   sb.onclick = () => speakText(sb, replyText);
@@ -1055,7 +1296,24 @@ async function maybePendingBar(bot) {
       s.style.display = "flex"; s.style.alignItems = "center";
       s.style.gap = "6px";
       const t = document.createElement("span");
-      t.style.flex = "1"; t.textContent = it.desc || it.tool || "işlem";
+      t.style.flex = "1";
+      t.textContent = it.desc || it.tool || "işlem";
+      if (it.reason || it.risk || it.rule) {
+        t.title = [`Neden: ${it.reason || "—"}`,
+                   `Risk: ${it.risk || "—"}`,
+                   it.rule ? `Kural: ${it.rule}` : ""].filter(Boolean).join("\n");
+        const why = document.createElement("small");
+        why.style.cssText = "display:block;color:var(--text-dim);font-size:10.5px";
+        why.textContent = `ⓘ ${it.risk || "risk yok"}` +
+          (it.rule ? ` · ${it.rule}` : "") +
+          (it.reason ? ` — ${it.reason.slice(0, 90)}` : "");
+        t.appendChild(why);
+      }
+      if (it.diff) {
+        const d = document.createElement("pre");
+        d.className = "approval-diff"; d.textContent = it.diff.slice(0, 400);
+        t.appendChild(d);
+      }
       s.appendChild(t);
       if (p.count > 1 && it.idx !== undefined) {
         const mk = (label, fn, title) => {
@@ -1133,6 +1391,11 @@ async function send() {
   lastUserMsg = $("#input").value.trim() ||
     (pendingImages.length ? `(görsel${pendingImages.length > 1 ? " x" + pendingImages.length : ""})` : "") +
     (files.length ? ` +${files.length} dosya` : "");
+  // N5 — seçili mesaj bağlamı payload'a eklenir, sonra temizlenir
+  if (typeof _selectedCtx !== "undefined" && _selectedCtx) {
+    text = `[seçili mesaj #${_selectedCtx.index}]\n${_selectedCtx.text}\n\n---\n` + text;
+    clearComposerCtx();
+  }
   addDateSep(Date.now() / 1000);
   $("#input").value = "";
   const imgs = pendingImages.splice(0);
@@ -1310,16 +1573,19 @@ async function send() {
                    project_id: $("#project-select").value || null,
                    conversation_id: activeConvId};
   let streamed = false;
+  const abort = new AbortController();
+  activeStream = {abort, stream_id: ""};
+  $("#stream-stop")?.classList.add("on");
   try {
     // 1) SSE akışı — model çıktısı delta delta gelir
     const resp = await fetch("/api/chat/stream", {
       method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(payload)});
+      body: JSON.stringify(payload), signal: abort.signal});
     if (resp.ok && resp.body) {
       streamed = true;
       const bot = addMsg("", "bot");
       const node = bot.firstChild;
-      let acc = "", buf = "", final = null;
+      let acc = "", buf = "", final = null, errInfo = null;
       const reader = resp.body.getReader(), dec = new TextDecoder();
       while (true) {
         const rd = await reader.read();
@@ -1331,9 +1597,20 @@ async function send() {
           for (const line of evt.split("\n")) {
             if (!line.startsWith("data:")) continue;
             let d; try { d = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
+            if (d.start && d.stream_id && activeStream) activeStream.stream_id = d.stream_id;
+            if (d.type === "error") {
+              errInfo = d;
+              const card = document.createElement("div");
+              card.className = "error-card";
+              card.innerHTML = `<b>⚠️ ${escapeHtml(d.reason || "Hata")}</b>` +
+                `<div>${escapeHtml(d.action || "")}</div>`;
+              node.appendChild(card);
+            }
             if (d.delta) {
               acc += d.delta;
               node.textContent = stripToolBlocks(acc);
+              if (errInfo) node.appendChild(Object.assign(document.createElement("div"),
+                {className: "error-card", textContent: errInfo.action || ""}));
               if (stickBottom) messages.scrollTop = messages.scrollHeight;
             }
             if (d.done) final = d.payload;
@@ -1343,10 +1620,23 @@ async function send() {
       const replyText = (final && final.reply) || acc || "(boş yanıt)";
       bot.dataset.full = replyText;
       node.textContent = replyText;
+      if (errInfo) {
+        const card = document.createElement("div");
+        card.className = "error-card";
+        card.innerHTML = `<b>⚠️ Ne oldu?</b><div>${escapeHtml(errInfo.reason || "")}</div>` +
+          `<div><b>Ne yapmalısın:</b> ${escapeHtml(errInfo.action || "")}</div>`;
+        node.appendChild(card);
+      }
       if (stickBottom) messages.scrollTop = messages.scrollHeight;
       if (final) { botExtras(bot, final, replyText); stampMsgNow(bot); }
     }
-  } catch (e) { streamed = false; }
+  } catch (e) {
+    if (e.name !== "AbortError") streamed = false;
+    else streamed = true;
+  } finally {
+    activeStream = null;
+    $("#stream-stop")?.classList.remove("on");
+  }
   try {
     if (!streamed) {
       // 2) Eski tam-yanıt ucu (akış desteklenmiyorsa)

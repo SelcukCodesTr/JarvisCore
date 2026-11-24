@@ -87,6 +87,10 @@ function openSection(name) {
     b.classList.toggle("active", b.dataset.sec === name));
   $("#panel").classList.add("open");
   SECTIONS[name]();
+  // N4 — boş panellere "ilk yapılacak 3 şey" önerisi
+  if (typeof injectEmptyState === "function") {
+    setTimeout(() => injectEmptyState(name), 120);
+  }
 }
 function closePanel() {
   activeSec = null;

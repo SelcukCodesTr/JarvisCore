@@ -244,12 +244,27 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
     "ui": {
         "theme": SettingSpec(
             "theme", type_="str", default="dark",
-            label="Tema", options=["dark", "light"],
-            restart=True),
+            label="Tema (Q3)",
+            options=["dark", "light", "morlak", "okyanus", "sepya"],
+            help_text="Hazır paletler: gece(koyu)/gün(light)/morlak/"
+                      "okyanus/sepya. Anında uygulanır."),
+        "accent_color": SettingSpec(
+            "accent_color", type_="str", default="",
+            label="Vurgu rengi (Q3)",
+            help_text="Özel hex renk, örn. #7aa2f7. Boş bırakırsan "
+                      "paletin varsayılan rengi kullanılır."),
+        "density": SettingSpec(
+            "density", type_="str", default="rahat",
+            label="Yoğunluk (Q3)", options=["rahat", "kompakt"],
+            help_text="Kompakt: daha küçük boşluklar, daha fazla içerik."),
+        "font_family": SettingSpec(
+            "font_family", type_="str", default="system",
+            label="Yazı tipi (Q3)", options=["system", "mono"],
+            help_text="system: arayüz yazı tipi, mono: kod yazı tipi."),
         "font_scale": SettingSpec(
             "font_scale", type_="float", default=1.0,
             label="Yazı boyutu",
-            options=[0.9, 1.0, 1.1, 1.25], restart=True),
+            options=[0.9, 1.0, 1.1, 1.25]),
         "notifications": SettingSpec(
             "notifications", type_="bool", default=True,
             label="Uygulama içi bildirimler",
@@ -267,6 +282,26 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             "show_thumbnails", type_="bool", default=True,
             label="Görsel önizlemeleri",
             help_text="Eklenen görsellerin küçük halini göster."),
+    },
+    # Q5 — karakter tonu (system prompt'a yansır, persona.json'dan ayrı)
+    "persona": {
+        "hitap": SettingSpec(
+            "hitap", type_="str", default="sen",
+            label="Hitap şekli", options=["sen", "siz"],
+            help_text="Jarvis sana nasıl hitap etsin?"),
+        "emoji": SettingSpec(
+            "emoji", type_="str", default="orta",
+            label="Emoji yoğunluğu", options=["az", "orta", "çok"],
+            help_text="Yanıtlarda emoji kullanım sıklığı."),
+        "uzunluk": SettingSpec(
+            "uzunluk", type_="str", default="dengeli",
+            label="Cevap uzunluğu",
+            options=["kısa", "dengeli", "detaylı"],
+            help_text="Kısa: net tek paragraf; detaylı: adım adım."),
+        "ses_tonu": SettingSpec(
+            "ses_tonu", type_="str", default="ciddi",
+            label="Ses tonu", options=["ciddi", "neşeli", "kısa"],
+            help_text="Konuşma üslubu etiketi; TTS ve metne yansır."),
     },
     "system": {
         "autostart": SettingSpec(

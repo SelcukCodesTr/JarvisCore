@@ -1,0 +1,413 @@
+// JarvisCore — Faz N/P/Q arayüz davranışları (klasik script, global kapsam).
+// 99-init.js bu modülün init fonksiyonlarını açılışta çağırır.
+
+// ---------- P1 — ilk çalıştırma sihirbazı ----------
+let _wizStep = 0;
+async function initWizard(close, always) {
+  const land = $("#landing");
+  const body = $("#wizard-body"), steps = $("#wizard-steps");
+  if (!body || !land) return;
+  const setStep = n => {
+    _wizStep = n;
+    steps?.querySelectorAll("i").forEach((el, i) => el.classList.toggle("on", i <= n));
+  };
+  const finish = async () => {
+    land.classList.remove("show");
+    $("#land-actions").style.display = "flex";
+    try { await api("/api/first-run/done", {method: "POST"}); } catch (e) { /* yerel bayraq */ }
+    localStorage.setItem("jc_land_seen", "1");
+    close();
+  };
+  const modelStep = async () => {
+    setStep(1);
+    let opts = [];
+    try {
+      const [s, ms] = await Promise.all([api("/api/status"), api("/api/models")]);
+      const free = s.resources?.vram_free_mb || 0;
+      const models = (ms.models || ms.items || []).slice(0, 4);
+      opts = models.map(m => ({id: m.id || m.name,
+        label: `${m.name || m.id}${m.size_gb ? ` · ~${Math.round(m.size_gb)}GB` : ""}`,
+        fit: free >= (m.min_vram_mb || 0)}));
+    } catch (e) { /* model listesi yoksa adımı geç */ }
+    body.innerHTML = `<div class="land-logo" style="font-size:30px">🧠</div>
+      <div style="font-size:14px">Boş VRAM’e göre bir model önerelim</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center" id="wiz-models"></div>
+      <button class="wizard-opt" id="wiz-skip-model">Şimdilik geç</button>`;
+    const host = $("#wiz-models");
+    (opts.length ? opts : [{id: "", label: "Öneri bulunamadı — Ayarlar’dan seç", fit: false}])
+      .forEach(o => {
+        const b = document.createElement("button");
+        b.className = "wizard-opt"; b.textContent = (o.fit ? "✨ " : "") + o.label;
+        b.onclick = async () => {
+          if (o.id) { try { await api("/api/models/active", {method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({id: o.id})}); } catch (e) { /* yoksay */ } }
+          taskStep();
+        };
+        host.appendChild(b);
+      });
+    $("#wiz-skip-model").onclick = taskStep;
+  };
+  const taskStep = () => {
+    setStep(2);
+    body.innerHTML = `<div class="land-logo" style="font-size:30px">🚀</div>
+      <div style="font-size:14px">İlk görevini seç</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+        <button class="wizard-opt" data-task="Bugün ne yapalım?">📅 Günün özeti</button>
+        <button class="wizard-opt" data-task="Bana kısa bir Python betiği yaz.">💻 Kod yaz</button>
+        <button class="wizard-opt" data-task="Yarın sabah 09:00 için hatırlatıcı kur.">⏰ Hatırlatıcı</button>
+      </div>`;
+    body.querySelectorAll("[data-task]").forEach(b => b.onclick = () => {
+      $("#input").value = b.dataset.task; finish(); $("#input").focus();
+    });
+  };
+  $("#wiz-mic-yes").onclick = async () => {
+    try { await navigator.mediaDevices.getUserMedia({audio: true}); }
+    catch (e) { toast("Mikrofon izni verilmedi — daha sonra Ayarlar’dan açabilirsin."); }
+    modelStep();
+  };
+  $("#wiz-mic-no").onclick = modelStep;
+}
+
+// ---------- P3 + N4 — boş durumlar ve ilk görev chip'leri ----------
+function starterChips(host, items, autoSend) {
+  if (!host) return;
+  host.innerHTML = "";
+  const wrap = document.createElement("div");
+  wrap.className = "msg-sugg";
+  items.forEach(([label, text]) => {
+    const b = document.createElement("button");
+    b.className = "sugg-chip"; b.textContent = label;
+    b.onclick = () => {
+      $("#input").value = text;
+      if (autoSend && typeof send === "function") send();
+      else $("#input").focus();
+    };
+    wrap.appendChild(b);
+  });
+  host.appendChild(wrap);
+}
+function renderEmptyStates() {
+  const firstMsg = messages?.querySelector(".msg");
+  if (!firstMsg && typeof activeConvId !== "undefined" && !activeConvId) {
+    const host = document.createElement("div");
+    host.className = "empty-state";
+    host.innerHTML = `<h4>Ne yapmak istersin?</h4>
+      <p>Birkaç öneriyle başlayabilirsin.</p>`;
+    const chips = document.createElement("div");
+    host.appendChild(chips); messages?.appendChild(host);
+    starterChips(chips, [
+      ["📅 Günün özeti", "Bugün ne yapalım?"],
+      ["💻 Kod yaz", "Bana kısa bir Python betiği yaz."],
+      ["⏰ Hatırlatıcı kur", "Yarın sabah 09:00 için hatırlatıcı kur."],
+    ], false);
+  }
+}
+
+// N4 — panel boşsa "ilk yapılacak 3 şey" kartı (tek tık aksiyon)
+function injectEmptyState(sec) {
+  const p = $("#panel");
+  if (!p || p.querySelector(".empty-state")) return;
+  const text = p.textContent || "";
+  const plans = {
+    medya: ["İlk görselini üret", "İlk sesini kaydet", "Medya durumunu gör"],
+    gunluk: ["Bugün ne yapalım?", "Son işleri göster", "Yedek al"],
+    projeler: ["Yeni proje aç", "Proje klasörü seç", "Görev ekle"],
+  };
+  if (!plans[sec]) return;
+  const emptyMarkers = ["İş yok", "Kuyruk boş", "Henüz proje yok",
+                        "Kayıt yok", "proje yok", "görüntü yok"];
+  if (!emptyMarkers.some(m => text.includes(m))) {
+    // panelde içerik var — yine de öneri isteyebilir; yalnızca çok kısa
+    // metinli panellere ekle
+    if (text.trim().length > 220) return;
+  }
+  const card = document.createElement("div");
+  card.className = "empty-state";
+  card.innerHTML = `<h4>İlk yapılacak 3 şey</h4><p>${escapeHtml(sec)} paneline başla</p>`;
+  const acts = document.createElement("div");
+  acts.className = "empty-acts";
+  const cmds = {
+    "İlk görselini üret": "Bana bir görsel üret: yıldızlı gece manzarası",
+    "İlk sesini kaydet": "Sesli komut modunu aç",
+    "Medya durumunu gör": "/durum",
+    "Bugün ne yapalım?": "Bugün ne yapalım?",
+    "Son işleri göster": "/gunluk",
+    "Yedek al": "/yedekle",
+    "Yeni proje aç": "/proje",
+    "Proje klasörü seç": "/durum",
+    "Görev ekle": "Bu projeye bir görev ekle",
+  };
+  plans[sec].forEach(label => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.onclick = () => {
+      const t = cmds[label] || label;
+      if (t.startsWith("/")) { closePanel(); openSection("chat"); $("#input").value = t; }
+      else { closePanel(); openSection("chat"); $("#input").value = t; }
+      $("#input").focus();
+    };
+    acts.appendChild(b);
+  });
+  card.appendChild(acts);
+  p.appendChild(card);
+}
+
+// ---------- N5 — seçili metin + mesaj aksiyonları ----------
+let _selectedCtx = null;
+function attachMessageActions(el, index) {
+  if (!el || el.querySelector(".msg-actions")) return;
+  const bar = document.createElement("div");
+  bar.className = "msg-actions";
+  [["özetle", "özetle"], ["kısalt", "kısalt"],
+   ["açıkla", "açıkla"], ["kodla", "kodla"]].forEach(([label, verb]) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.onclick = () => {
+      const full = el.dataset.full || el.querySelector(".msg-text")?.textContent || "";
+      const sel = window.getSelection()?.toString() || "";
+      const src = sel && full.includes(sel) ? sel : full;
+      _selectedCtx = {text: src.slice(0, 2000), index};
+      $("#composer-ctx")?.classList.add("on");
+      $("#composer-ctx").textContent = "📌 " + src.slice(0, 60);
+      const q = $("#input");
+      q.value = `${verb} şunu: `;
+      q.focus();
+    };
+    bar.appendChild(b);
+  });
+  el.appendChild(bar);
+}
+function clearComposerCtx() {
+  _selectedCtx = null;
+  $("#composer-ctx")?.classList.remove("on");
+}
+
+// ---------- N6 — sesli mod görsel durum makinesi ----------
+function setVoiceState(state) {
+  const box = $("#voice-status"), txt = $("#voice-status-text");
+  if (!box) return;
+  if (!state) { box.classList.remove("on"); return; }
+  box.classList.add("on");
+  const map = {
+    listening: "🎙️ dinliyorum…",
+    transcribing: "📝 yazıya dökülüyor…",
+    answering: "🤖 cevaplanıyor…",
+    idle: "💤 sessizlik",
+  };
+  txt.textContent = map[state] || state;
+  box.classList.toggle("silence", state === "idle");
+}
+
+// ---------- Q1/Q2 — sürüm rozeti + sürüm notları ----------
+async function initVersionBadge() {
+  const b = $("#version-badge");
+  if (!b) return;
+  try {
+    const v = await api("/api/version");
+    b.textContent = "v" + v.version;
+    b.title = `Sürüm ${v.version}\nBuild ${v.build}\nUI ${v.ui}\n(tıkla: yenilikler)`;
+    b.onclick = async () => {
+      let md = "";
+      try {
+        const r = await fetch("/api/releases/v2.0");
+        if (r.ok) md = await r.text();
+      } catch (e) { /* dosya yok */ }
+      const host = $("#messages");
+      if (!host || !md) return;
+      const card = document.createElement("div");
+      card.className = "release-card";
+      card.innerHTML = `<b>🆕 v${escapeHtml(v.version)} yenilikleri</b>` +
+        `<pre style="white-space:pre-wrap;max-height:260px;overflow:auto">` +
+        escapeHtml(md.slice(0, 4000)) + `</pre>`;
+      host.appendChild(card);
+      host.scrollTop = host.scrollHeight;
+      try { await api("/api/releases/seen", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({version: v.version})}); } catch (e) { /* yoksay */ }
+    };
+  } catch (e) { /* sürüm bilgisi alınamadı */ }
+  // ilk açılışta bir kez "yenilikler" kartı
+  try {
+    const seen = localStorage.getItem("jc_seen_release");
+    if (!seen) {
+      localStorage.setItem("jc_seen_release", "1");
+      b.click();
+    }
+  } catch (e) { /* yoksay */ }
+}
+
+// ---------- Q6 — kısayol overlay'i ----------
+const SHORTCUT_GROUPS = [
+  ["Genel", [["Ctrl+K", "Komut paleti"], ["?", "Bu yardım"],
+             ["Esc", "Açık paneli kapat"], ["Ctrl+.", "Çalışan işi durdur"]]],
+  ["Paneller", [["Alt+1..9", "Panel değiştir"], ["Ctrl+1..9", "Proje değiştir"],
+                ["Ctrl+F", "Sohbet içi ara"]]],
+  ["Sohbet", [["Enter", "Gönder"], ["Shift+Enter", "Satır sonu"],
+              ["Tab", "Tamamla / öneri"], ["↑", "Son mesajı düzenle"]]],
+  ["Ses", [["🎤", "Sesli komut"], ["🔁", "Sürekli sesli sohbet"]]],
+];
+function openShortcuts() {
+  const ov = $("#shortcut-ov"), host = $("#shortcut-list");
+  if (!ov || !host) return;
+  if (!host.childElementCount) {
+    host.innerHTML = SHORTCUT_GROUPS.map(([g, rows]) =>
+      `<div class="shortcut-group"><h4>${escapeHtml(g)}</h4>` +
+      rows.map(([k, d]) => `<div class="shortcut-row"><span>${escapeHtml(d)}</span>` +
+        `<kbd>${escapeHtml(k)}</kbd></div>`).join("") + `</div>`).join("");
+  }
+  ov.classList.add("open");
+}
+function closeShortcuts() { $("#shortcut-ov")?.classList.remove("open"); }
+function initShortcuts() {
+  $("#shortcut-x")?.addEventListener("click", closeShortcuts);
+  $("#shortcut-ov")?.addEventListener("click", e => {
+    if (e.target.id === "shortcut-ov") closeShortcuts();
+  });
+}
+
+// ---------- Q4 — panel/rail düzeni (localStorage) ----------
+const RAIL_KEY = "jc_rail_order", RAIL_HIDE = "jc_rail_hidden";
+function initRailLayout() {
+  const rail = $("#rail");
+  if (!rail) return;
+  const order = JSON.parse(localStorage.getItem(RAIL_KEY) || "[]");
+  const hidden = new Set(JSON.parse(localStorage.getItem(RAIL_HIDE) || "[]"));
+  const btns = [...rail.querySelectorAll(".rail-btn[data-sec]")];
+  order.forEach(sec => {
+    const b = btns.find(x => x.dataset.sec === sec);
+    if (b) rail.insertBefore(b, rail.querySelector(".rail-spacer"));
+  });
+  btns.forEach(b => {
+    b.draggable = true;
+    b.classList.toggle("hidden", hidden.has(b.dataset.sec));
+    b.addEventListener("dragstart", () => b.classList.add("dragging"));
+    b.addEventListener("dragend", () => {
+      b.classList.remove("dragging");
+      const cur = [...rail.querySelectorAll(".rail-btn[data-sec]")]
+        .map(x => x.dataset.sec);
+      localStorage.setItem(RAIL_KEY, JSON.stringify(cur));
+    });
+    b.addEventListener("dragover", e => { e.preventDefault(); b.classList.add("drop-target"); });
+    b.addEventListener("dragleave", () => b.classList.remove("drop-target"));
+    b.addEventListener("drop", e => {
+      e.preventDefault(); b.classList.remove("drop-target");
+      const src = rail.querySelector(".dragging");
+      if (src && src !== b) b.parentNode.insertBefore(src, b);
+    });
+    b.addEventListener("contextmenu", e => {
+      e.preventDefault();
+      if (hidden.has(b.dataset.sec)) { hidden.delete(b.dataset.sec); b.classList.remove("hidden"); }
+      else { hidden.add(b.dataset.sec); b.classList.add("hidden"); }
+      localStorage.setItem(RAIL_HIDE, JSON.stringify([...hidden]));
+      toast(hidden.has(b.dataset.sec) ? "Bölüm gizlendi" : "Bölüm geri getirildi");
+    });
+  });
+}
+
+// ---------- Q3 — tema stüdyosu (canlı önizleme) ----------
+function applyThemePreset(name, density, font) {
+  document.documentElement.dataset.theme = name;
+  document.body.classList.toggle("density-compact", density === "kompakt");
+  document.body.dataset.font = font || "system";
+  document.body.style.fontFamily = font === "mono"
+    ? 'ui-monospace, "Cascadia Code", Consolas, monospace' : "";
+}
+
+// ---------- P6 — birleşik brifing kartı ----------
+async function renderBriefCard() {
+  const host = $("#brief-card-host");
+  if (!host) return;
+  const day = new Date().toDateString();
+  if (localStorage.getItem("jc_brief_day") === day) return;
+  try {
+    const [brief, pro] = await Promise.all([api("/api/brief"), api("/api/proactive")]);
+    const items = pro.items || [];
+    const weather = items.find(i => /hava/i.test(i.text || ""));
+    const reminders = items.filter(i => /hatırlat|bugün|program/i.test(i.text || ""));
+    const pending = items.filter(i => i.action === "pending");
+    const cells = [
+      ["🌤️ Hava", weather?.text || "—"],
+      ["📅 Bugün", reminders.slice(0, 3).map(i => i.text).join(" · ") || "Program yok"],
+      ["⏳ Onay", pending.length ? `${pending.length} bekleyen` : "Yok"],
+      ["📰 Dünün özeti", (brief.reply || brief.summary || "—").slice(0, 160)],
+    ];
+    host.innerHTML = `<div class="brief-card"><h4>☀️ Günlük brifing</h4>` +
+      `<div class="brief-grid">` + cells.map(([k, v]) =>
+        `<div class="brief-cell"><b>${escapeHtml(k)}</b>${escapeHtml(v || "—")}</div>`
+      ).join("") + `</div></div>`;
+    localStorage.setItem("jc_brief_day", day);
+  } catch (e) { /* brifing yoksa kart gösterilmez */ }
+}
+
+// ---------- N7 — palet eylemleri ----------
+function uxPaletteActions() {
+  return [
+    {title: "⏰ Hatırlatıcı kur", hint: "görev", run: () => {
+      openSection("hatirlatıcı");
+      setTimeout(() => $("#nr-text")?.focus(), 80);
+    }},
+    {title: "💾 Yedek al", hint: "yedekleme", run: async () => {
+      try { const r = await api("/api/backup", {method: "POST"});
+        toast("Yedek alındı: " + (r.file || r.path || "tamam")); }
+      catch (e) { toast("Yedek alınamadı"); }
+    }},
+    {title: "⌨️ Kısayollar", hint: "kısayol", run: openShortcuts},
+    {title: "🆕 Yenilikler", hint: "sürüm", run: () => $("#version-badge")?.click()},
+  ];
+}
+
+// ---------- P5 — yedekleme hatırlatıcısı ----------
+async function renderBackupReminder() {
+  const host = $("#brief-card-host");
+  if (!host) return;
+  try {
+    const s = await api("/api/first-run");
+    if (!s.need_backup_reminder) return;
+    if (localStorage.getItem("jc_backup_reminder_day") === new Date().toDateString()) return;
+    api("/api/first-run/backup/suggested", {method: "POST"}).catch(() => {});
+    const card = document.createElement("div");
+    card.className = "brief-card";
+    card.innerHTML = `<b>💾 Verini yedekle</b><div style="margin:6px 0;font-size:12px;color:var(--text-dim)">İlk gün ` +
+      `data/ klasörünün bir yedeğini almanı öneririm.</div>`;
+    const row = document.createElement("div");
+    row.className = "empty-acts"; row.style.justifyContent = "flex-start";
+    const now = document.createElement("button");
+    now.textContent = "Şimdi yedek al";
+    now.onclick = async () => {
+      try { await api("/api/backup", {method: "POST"}); toast("💾 Yedek alındı"); }
+      catch (e) { toast("Yedekleme başarısız"); }
+      card.remove();
+    };
+    const later = document.createElement("button");
+    later.textContent = "Sonra";
+    later.onclick = () => {
+      api("/api/first-run/backup/dismissed", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({interval_days: 30})}).catch(() => {});
+      card.remove();
+    };
+    row.append(now, later); card.appendChild(row);
+    host.appendChild(card);
+    localStorage.setItem("jc_backup_reminder_day", new Date().toDateString());
+  } catch (e) { /* sunucu yoksa kart gösterilmez */ }
+}
+
+function initUX() {
+  initShortcuts();
+  initVersionBadge();
+  initRailLayout();
+  renderBriefCard();
+  renderBackupReminder();
+  $("#stream-stop")?.addEventListener("click", async () => {
+    if (!activeStream) return;
+    if (activeStream.stream_id) {
+      try { await api("/api/chat/stop", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({stream_id: activeStream.stream_id})}); }
+      catch (e) { /* yoksay */ }
+    }
+    activeStream.abort.abort();
+    toast("⏹ İş durduruldu");
+  });
+}

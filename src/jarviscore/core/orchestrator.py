@@ -714,7 +714,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
               on_event=None, max_retries: int = _MODEL_RETRIES,
               max_continuations: int = _CONTINUATION_LIMIT,
               summarize_on_limit: bool = True,
-              final_tools: set | None = None) -> dict[str, Any]:
+              final_tools: set | None = None,
+              should_stop=None) -> dict[str, Any]:
     """Çok turlu ajan döngüsü.
 
     model_call(messages) -> modelin ham metin yanıtı (str) veya
@@ -735,6 +736,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
     - final_tools verilirse, bu isimde bir araç çağrıldığında döngü
       normal akış yerine erken sonlanır: aracın çıktısı "reply"
       olur ve "needs_input": True döner (ör. ask_user netleştirmesi).
+    - should_stop verilirse her tur başında ve araç çalıştırılmadan önce
+      sorgulanır; True dönerse döngü nazikçe durur (N3 akış iptali).
     """
     rounds = 0
     exec_total = 0
@@ -744,7 +747,20 @@ def run_agent(messages: list[dict[str, str]], model_call,
     empty_retried = False
     tool_names: list[str] = []
     tool_outputs: list[dict[str, str]] = []
+    tool_durations: list[int] = []
+
+    def _perf() -> float:
+        """Testler `time` modülünü taklit edebilir — güvenli süre okuma."""
+        try:
+            return float(time.perf_counter())
+        except Exception:
+            return 0.0
+
     while True:
+        if should_stop and should_stop():
+            return {"reply": "İş durduruldu.", "final": False,
+                    "stopped": True, "tool_calls": exec_total,
+                    "tools": tool_names}
         if on_event:
             on_event({"type": "llm", "round": rounds + 1,
                       "max_rounds": max_rounds})
@@ -755,7 +771,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "tool_calls": exec_total, "final": False,
                     "context_overflow": True,
                     "tools": tool_names,
-                    "tool_outputs": tool_outputs}
+                    "tool_outputs": tool_outputs,
+                    "tool_durations": tool_durations}
         raw = res["text"]
         tcs = parse_model_tool_calls(raw)
         if not tcs:
@@ -806,27 +823,36 @@ def run_agent(messages: list[dict[str, str]], model_call,
             return {"reply": raw, "tool_calls": exec_total,
                     "final": True, "tools": tool_names,
                     "tool_outputs": tool_outputs,
+                    "tool_durations": tool_durations,
                     "finish_reason": res.get("finish_reason")}
         # Bu turdaki TÜM araç çağrılarını çalıştır — OpenCode'un
         # aynı step'te paralel tool fiber'larının sıralı karşılığı.
         # Bozuk çağrı diğerlerini durdurmaz; hatası araç çıktısı olur.
         results: list[tuple[str, Any]] = []
         for tc in tcs:
+            if should_stop and should_stop():
+                return {"reply": "İş durduruldu.", "final": False,
+                        "stopped": True, "tool_calls": exec_total,
+                        "tools": tool_names, "tool_outputs": tool_outputs,
+                    "tool_durations": tool_durations}
             name = str(tc.get("tool") or "")
             if name and name not in tool_names:
                 tool_names.append(name)
+            _t0 = _perf()
             try:
                 o = dispatch(tc)
             except Exception as e:
                 o = f"Araç hatası ({name or 'bilinmeyen'}): {e}"
+            _ms = int((_perf() - _t0) * 1000)
             exec_total += 1
             tool_outputs.append({"tool": name or "araç",
                                  "text": str(o)[:800]})
+            tool_durations.append(_ms)
             results.append((name or "araç", o))
             if on_event:
                 on_event({"type": "tool_done", "tool": tc.get("tool"),
                           "round": rounds + 1,
-                          "output": str(o)[:300]})
+                          "output": str(o)[:300], "duration_ms": _ms})
             if final_tools and name in final_tools:
                 # Netleştirme/soru aracı: turu burada kapat, çıktıyı
                 # kullanıcıya soru olarak döndür. Kullanıcının cevabı
@@ -834,7 +860,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 return {"reply": str(o), "tool_calls": exec_total,
                         "final": True, "needs_input": True,
                         "tools": tool_names,
-                        "tool_outputs": tool_outputs}
+                        "tool_outputs": tool_outputs,
+                    "tool_durations": tool_durations}
         rounds += 1
         if rounds > max_rounds:
             # limit aşıldı: son turun çıktısını özetle (OpenCode
@@ -863,7 +890,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
             return {"reply": reply, "tool_calls": exec_total,
                     "final": False, "limit_reached": True,
                     "tools": tool_names,
-                    "tool_outputs": tool_outputs}
+                    "tool_outputs": tool_outputs,
+                    "tool_durations": tool_durations}
         feed = "\n\n".join(_tool_feed(n, o) for n, o in results)
         messages.append({"role": "assistant", "content": raw})
         messages.append({"role": "user",

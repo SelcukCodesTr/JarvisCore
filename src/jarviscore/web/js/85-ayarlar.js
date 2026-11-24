@@ -229,6 +229,16 @@ function applyThemeAndScale() {
   if (u.theme) document.documentElement.dataset.theme = u.theme;
   else delete document.documentElement.dataset.theme;
   document.body.style.setProperty("--font-scale", u.font_scale || 1);
+  // Q3 — canlı önizleme: yoğunluk, yazı tipi, vurgu rengi
+  document.body.classList.toggle("density-compact", u.density === "kompakt");
+  document.body.dataset.font = u.font_family || "system";
+  document.body.style.fontFamily = u.font_family === "mono"
+    ? 'ui-monospace, "Cascadia Code", Consolas, monospace' : "";
+  if (u.accent_color && /^#[0-9a-fA-F]{3,8}$/.test(u.accent_color)) {
+    document.documentElement.style.setProperty("--accent", u.accent_color);
+  } else {
+    document.documentElement.style.removeProperty("--accent");
+  }
 }
 
 // ---------- durum + bildirim ----------
@@ -257,6 +267,25 @@ async function checkVersion() {
     if ((uiChanged || codeChanged) && !_updateToast) {
       if (uiChanged && !codeChanged) showUiToast();
       else showUpdateToast();
+    }
+    // Q8 — yerel sürüm/migasyon uyumluluğu (ağ yok, git tag / dosya)
+    const u = await api("/api/update/check");
+    if (u.schema_ok === false) {
+      toast("⚠️ Veri şeması bu sürümden daha yeni — güncelleme gerekli");
+    } else if (u.update_available && !_updateToast) {
+      _updateToast = document.createElement("div");
+      _updateToast.className = "jc-toast";
+      _updateToast.innerHTML = `<b>🆕 ${escapeHtml(u.latest || "Yeni sürüm")} mevcut</b><br>
+        <small>${escapeHtml(u.changelog || "")}</small>
+        <div style="margin-top:8px;display:flex;gap:8px">
+          <button id="upd-changelog" class="primary" style="padding:4px 12px">Yenilikler</button>
+          <button id="upd-later" style="padding:4px 12px">Daha sonra</button>
+        </div>`;
+      $("#toast-stack").appendChild(_updateToast);
+      $("#upd-changelog").onclick = () => $("#version-badge")?.click();
+      $("#upd-later").onclick = () => {
+        _updateToast?.remove(); _updateToast = null;
+      };
     }
   } catch (e) { /* sunucu meşgul olabilir */ }
 }

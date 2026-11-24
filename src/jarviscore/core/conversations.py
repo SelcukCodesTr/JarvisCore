@@ -123,6 +123,32 @@ class ConversationStore:
         self.append(c["id"], "user", text)
         return c
 
+    def add_excluded_indexes(self, cid: str, indexes) -> list[int]:
+        """Kullanıcı için dışarı atılan mesaj indeksleri (N1 drop)."""
+        c = self.get(cid)
+        if not c:
+            return []
+        have = {i for i in c.get("excluded_indexes", [])
+                if isinstance(i, int) and 0 <= i < len(c["messages"])}
+        for i in indexes or []:
+            if isinstance(i, int) and 0 <= i < len(c["messages"]):
+                have.add(i)
+        c["excluded_indexes"] = sorted(have)
+        self._save()
+        return c["excluded_indexes"]
+
+    def remove_excluded_indexes(self, cid: str, indexes) -> list[int]:
+        """N1 — düşürülen mesajları bağlama geri ekler."""
+        c = self.get(cid)
+        if not c:
+            return []
+        have = {i for i in c.get("excluded_indexes", [])
+                if isinstance(i, int)}
+        have -= {int(i) for i in (indexes or []) if isinstance(i, int)}
+        c["excluded_indexes"] = sorted(have)
+        self._save()
+        return c["excluded_indexes"]
+
     def update_message(self, cid: str, index: int,
                        content: str) -> bool:
         """Mesaj içeriğini yerinde günceller (kullanıcı düzeltmesi)."""
@@ -209,10 +235,17 @@ class ConversationStore:
         return str((c or {}).get("summary") or "")
 
     def history(self, cid: str, limit: int = 10) -> list[dict[str, str]]:
-        """Son turları model_messages biçimine çevir."""
+        """Son turları model_messages biçimine çevir.
+
+        N1: kullanıcının bağlamdan düşürdüğü mesaj indeksleri (`excluded_indexes`)
+        burada elenir; indeksler konuşmadaki ham mesaj listesine göredir.
+        """
         c = self.get(cid)
         if not c:
             return []
+        excluded = {i for i in c.get("excluded_indexes", [])
+                    if isinstance(i, int)}
         return [{"role": m["role"], "content": m["content"]}
-                for m in c["messages"][-(limit * 2):]
-                if m["role"] in ("user", "assistant")]
+                for i, m in enumerate(c["messages"])
+                if i not in excluded and i >= len(c["messages"]) - limit * 2
+                and m["role"] in ("user", "assistant")]

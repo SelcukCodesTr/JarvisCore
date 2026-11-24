@@ -1,0 +1,177 @@
+"""agentruns endpoint testleri — sahte store + journal, gerçek veri yazılmaz.
+
+Router henüz ana app'e bağlanmamış olabileceğinden testler kendi küçük
+FastAPI uygulamasına router'ı dahil eder; parent bağlantısı yapıldıktan
+sonra da aynı testler çalışmaya devam eder.
+"""
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from jarviscore.server.routes import agentruns as mod
+
+
+class FakeStore:
+    """Bellekte çalışan, AgentRuns ile aynı arayüzlü depo."""
+
+    def __init__(self, runs):
+        self._data = {"runs": {k: dict(v) for k, v in runs.items()}}
+
+    def get(self, rid):
+        r = self._data["runs"].get(rid)
+        return dict(r) if r else None
+
+    def list(self, status=None, limit=50):
+        items = list(self._data["runs"].values())
+        if status:
+            items = [r for r in items if r.get("status") == status]
+        items.sort(key=lambda r: r.get("created_at") or 0, reverse=True)
+        return [dict(r) for r in items[:limit]]
+
+    def _load(self):
+        return self._data
+
+    def _save(self, data):
+        self._data = data
+
+
+class FakeJournal:
+    def __init__(self):
+        self.entries = []
+
+    def append(self, kind, summary="", *, actor="jarviscore", data=None):
+        self.entries.append({"kind": kind, "summary": summary,
+                             "actor": actor, "data": data or {}})
+
+
+BASE_RUNS = {
+    "r1": {
+        "id": "r1", "status": "running", "created_at": 3,
+        "progress": [
+            {"tool": "file_read", "out": "ok", "ts": 100.0},
+            {"tool": "cmd", "out": "ls -la", "ts": 101.0},
+        ],
+    },
+    "r2": {
+        "id": "r2", "status": "done", "created_at": 1, "progress": [],
+        "events": [
+            {"kind": "file_change", "tool": "file_write",
+             "data": {"changed_files": ["a.py"]}},
+        ],
+    },
+    "r3": {"id": "r3", "status": "failed", "created_at": 2, "progress": []},
+}
+
+
+@pytest.fixture
+def client(monkeypatch):
+    app = FastAPI()
+    app.include_router(mod.router)
+    store = FakeStore(BASE_RUNS)
+    journal = FakeJournal()
+    monkeypatch.setattr(mod, "get_store", lambda: store)
+    monkeypatch.setattr(mod, "_get_journal", lambda: journal)
+    monkeypatch.setattr(mod, "_STEP_FLAGS", {})
+    client = TestClient(app)
+    client.store = store
+    client.journal = journal
+    return client
+
+
+class TestAgentRunsListAndDetail:
+    def test_list_filter_and_limit(self, client):
+        data = client.get("/api/agentruns").json()
+        assert [r["id"] for r in data["runs"]] == ["r1", "r3", "r2"]
+        done = client.get("/api/agentruns", params={"status": "done"}).json()
+        assert [r["id"] for r in done["runs"]] == ["r2"]
+        limited = client.get("/api/agentruns", params={"limit": 1}).json()
+        assert len(limited["runs"]) == 1
+
+    def test_detail_has_timeline_and_report(self, client):
+        r = client.get("/api/agentruns/r2")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["id"] == "r2"
+        assert body["timeline"]["n"] == 1
+        assert body["timeline"]["steps"][0]["label"] == "Dosya yazıldı"
+        assert body["report"]["files"] == 1
+        assert body["report"]["changed_files"] == ["a.py"]
+        assert client.get("/api/agentruns/yok").status_code == 404
+
+    def test_events_poll_done_flag(self, client):
+        r = client.get("/api/agentruns/r1/events").json()
+        assert r["status"] == "running"
+        assert r["done"] is False
+        assert len(r["steps"]) == 2
+        assert r["steps"][0]["tool"] == "file_read"
+
+        client.store._data["runs"]["r1"]["status"] = "done"
+        r = client.get("/api/agentruns/r1/events").json()
+        assert r["done"] is True
+        assert r["status"] == "done"
+
+
+class TestStepControl:
+    def test_skip_sets_persisted_flag(self, client):
+        r = client.post("/api/agentruns/r1/steps/0/skip")
+        assert r.status_code == 200
+        assert r.json()["step"]["skipped"] is True
+        assert client.store._data["runs"]["r1"]["progress"][0]["skipped"] is True
+        steps = client.get("/api/agentruns/r1/events").json()["steps"]
+        assert steps[0]["skipped"] is True
+        assert "skipped" not in steps[1]
+
+    def test_cancel_sets_persisted_flag(self, client):
+        r = client.post("/api/agentruns/r1/steps/1/cancel")
+        assert r.status_code == 200
+        assert r.json()["step"]["cancelled"] is True
+        assert client.store._data["runs"]["r1"]["progress"][1]["cancelled"] is True
+
+    @pytest.mark.parametrize("idx", [-1, 2, 99])
+    def test_invalid_index_rejected(self, client, idx):
+        assert client.post(f"/api/agentruns/r1/steps/{idx}/skip").status_code == 404
+        assert client.post(f"/api/agentruns/r1/steps/{idx}/cancel").status_code == 404
+
+    def test_unknown_run_rejected(self, client):
+        assert client.post("/api/agentruns/yok/steps/0/skip").status_code == 404
+
+
+class TestPlanUpdate:
+    def test_replace_then_extend(self, client):
+        r = client.put("/api/agentruns/r1/plan", json={"steps": ["A", "B"]})
+        assert r.status_code == 200
+        assert r.json()["plan"] == ["A", "B"]
+        assert client.store._data["runs"]["r1"]["plan"] == ["A", "B"]
+
+        r = client.put("/api/agentruns/r1/plan",
+                       json={"steps": ["C"], "extend": True})
+        assert r.json()["plan"] == ["A", "B", "C"]
+        assert client.store._data["runs"]["r1"]["plan"] == ["A", "B", "C"]
+
+    def test_unknown_run_rejected(self, client):
+        assert client.put("/api/agentruns/yok/plan",
+                          json={"steps": ["A"]}).status_code == 404
+
+
+class TestFeedback:
+    def test_feedback_journaled(self, client):
+        r = client.post("/api/agentruns/r2/feedback",
+                        json={"vote": "down", "detail": "eksik kaynak"})
+        assert r.status_code == 200
+        assert r.json() == {"ok": True}
+        assert len(client.journal.entries) == 1
+        entry = client.journal.entries[0]
+        assert entry["kind"] == "feedback"
+        assert entry["data"]["run_id"] == "r2"
+        assert entry["data"]["vote"] == "down"
+        assert entry["data"]["detail"] == "eksik kaynak"
+
+    def test_invalid_vote_rejected(self, client):
+        r = client.post("/api/agentruns/r2/feedback", json={"vote": "sideways"})
+        assert r.status_code == 400
+        assert client.journal.entries == []
+
+    def test_unknown_run_rejected(self, client):
+        assert client.post("/api/agentruns/yok/feedback",
+                           json={"vote": "up"}).status_code == 404

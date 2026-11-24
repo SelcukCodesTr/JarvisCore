@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from jarviscore import __version__ as APP_VERSION
 from jarviscore.server import app as _srv
 
 router = APIRouter()
@@ -181,7 +182,10 @@ def _build_id() -> dict[str, str]:
     if now - _BUILD_CACHE["ts"] < 10:
         return {"ui": _BUILD_CACHE["ui"], "code": _BUILD_CACHE["code"]}
     src = list((_srv.ROOT / "src").rglob("*.py"))
-    _BUILD_CACHE["ui"] = _hash_paths([_srv.WEB / "index.html"])
+    ui_files = [_srv.WEB / "index.html",
+                *(_srv.WEB / "js").glob("*.js")] if (_srv.WEB / "js").exists() \
+        else [_srv.WEB / "index.html"]
+    _BUILD_CACHE["ui"] = _hash_paths(ui_files)
     _BUILD_CACHE["code"] = _hash_paths(src)
     _BUILD_CACHE["ts"] = now
     return {"ui": _BUILD_CACHE["ui"], "code": _BUILD_CACHE["code"]}
@@ -189,8 +193,10 @@ def _build_id() -> dict[str, str]:
 
 @router.get("/api/version")
 def version():
+    """Q1 — tek kaynaktan sürüm + build/UI parmak izi."""
     b = _build_id()
-    return {"build": b["code"], "ui": b["ui"], "version": "0.1"}
+    return {"version": APP_VERSION, "build": b["code"], "ui": b["ui"],
+            "api_version": 2}
 
 
 @router.post("/api/system/restart")

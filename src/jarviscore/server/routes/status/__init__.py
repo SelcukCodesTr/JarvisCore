@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
+from jarviscore import __version__ as APP_VERSION
 from jarviscore.server import app as _srv
 from jarviscore.server.app import ActionIn, ModeIn  # noqa: F401 — şema tipleri
 
@@ -42,7 +43,7 @@ def status():
                                    "installed": bool(_srv.ollama.exe)}
     return {
         "name": "JarvisCore",
-        "version": "0.1.0",
+        "version": APP_VERSION,
         "mode": _srv.engine.mode.value,
         "llm": llm_st,
         "ollama": oll_st,

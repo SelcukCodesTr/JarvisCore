@@ -103,6 +103,13 @@ def feedback(body: FeedbackIn):
     """Mesaj beğen/beğenme geri bildirimi — günlüğe 'feedback' kaydı düşer."""
     _srv.journal.append("feedback", body.text[:300],
                         data={"detail": body.detail[:500]})
+    # O6 — olumlu/olumsuz sinyali hafıza konsolidasyonuna besle
+    try:
+        from jarviscore.core.memory_consolidation import record_feedback
+        record_feedback("up" if body.text.strip().startswith("👍") else "down",
+                        body.text, body.detail)
+    except Exception:
+        pass
     return {"ok": True}
 
 

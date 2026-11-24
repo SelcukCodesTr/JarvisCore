@@ -76,7 +76,9 @@ def _save_session_history(history: list[dict[str, str]]) -> None:
         json.dumps(history[-20:], ensure_ascii=False, indent=1),
         encoding="utf-8")
 
-app = FastAPI(title="JarvisCore", version="0.1.0")
+from jarviscore import __version__ as APP_VERSION
+
+app = FastAPI(title="JarvisCore", version=APP_VERSION)
 
 # --- Yerel güvenlik ---------------------------------------------------------
 # DNS rebinding koruması: Host başlığı yalnızca localhost alias'larına
@@ -437,15 +439,20 @@ def _pending_summary() -> list[dict]:
     with _PENDING_LOCK:
         items = list(_pending_tools)
     for i, kw in enumerate(items):
+        # O3 — neden + risk sınıfı + politika kuralı (varsa)
+        why = {"reason": str(kw.get("reason") or "")[:300],
+               "risk": str(kw.get("risk") or kw.get("risk_class") or "")[:60],
+               "rule": str(kw.get("rule") or kw.get("policy_rule") or "")[:120],
+               "diff": str(kw.get("diff") or "")[:600]}
         if kw.get("kind") == "reminder":
             spec = kw.get("spec") or {}
             out.append({"kind": "reminder", "idx": i,
-                        "desc": f"⏰ {spec.get('text', '')[:100]}"})
+                        "desc": f"⏰ {spec.get('text', '')[:100]}", **why})
         else:
             out.append({"kind": "tool", "idx": i,
                         "tool": kw.get("tool"),
                         "desc": (kw.get("path") or kw.get("command")
-                                 or kw.get("url") or "")[:120]})
+                                 or kw.get("url") or "")[:120], **why})
     return out
 
 
@@ -481,8 +488,12 @@ def _checkpoint_reply(arg: str, project_id: str | None = None):
     out = _format_tool_result(result)
     if result.data.get("pending_approval"):
         with _PENDING_LOCK:
-            _pending_tools.append({"tool": "run_command", "command": cmd,
-                                   "_ts": time.time()})
+            _pending_tools.append({
+                "tool": "run_command", "command": cmd, "_ts": time.time(),
+                "reason": str(result.data.get("reason") or "")[:300],
+                "risk": str(result.data.get("risk")
+                            or result.data.get("location_class") or "")[:60],
+                "rule": str(result.data.get("policy_rule") or "")[:120]})
             _pending_save()
         out += (f"\n_(bekleyen onay: {len(_pending_tools)} — "
                 "`/onay` onaylar)_")
@@ -1242,8 +1253,18 @@ app.include_router(_sys_routes.router)
 # ---------- bot/admin endpoint'leri routes/{bots,admin}'de ----------
 from jarviscore.server.routes import bots as _bots_routes  # noqa: E402
 from jarviscore.server.routes import admin as _admin_routes  # noqa: E402
+from jarviscore.server.routes import context as _ctx_routes  # noqa: E402
+from jarviscore.server.routes import agentruns as _ar_routes  # noqa: E402
+from jarviscore.server.routes import releases as _rel_routes  # noqa: E402
+from jarviscore.server.routes import intentsuggest as _is_routes  # noqa: E402
+from jarviscore.server.routes import onboarding as _onb_routes  # noqa: E402
 app.include_router(_bots_routes.router)
 app.include_router(_admin_routes.router)
+app.include_router(_ctx_routes.router)
+app.include_router(_ar_routes.router)
+app.include_router(_rel_routes.router)
+app.include_router(_is_routes.router)
+app.include_router(_onb_routes.router)
 
 # ---------- proje/arsiv/karantina routes/{projects,archive,quarantine}'da ----------
 from jarviscore.server.routes import projects as _proj_routes  # noqa: E402
@@ -1963,6 +1984,50 @@ WEB = ROOT / "src" / "jarviscore" / "web"
 # --- Sohbet oturumları -------------------------------------------------------
 
 app.mount("/static", StaticFiles(directory=WEB), name="static")
+
+# Q7 — açılışta veri şeması migrasyonu (her adımdan önce yedek alınır).
+# pytest altında/bozuk veride uygulama açılmaya devam eder; hata journal'a
+# yazılır ve /api/update/check üzerinden görünür.
+_MIGRATION_RESULT = None
+
+
+def _pre_migrate_backup(root, version):
+    """Q7 — migrate öncesi yalnızca etkilenen ayar dosyasını yedekler."""
+    import os as _os
+    import shutil as _shutil
+    import time as _time
+    if _os.environ.get("PYTEST_CURRENT_TEST") or _os.environ.get("JARVIS_SKIP_COMFY_START"):
+        return None
+    src = Path(root) / "settings.json"
+    if not src.exists():
+        return None
+    bdir = Path(root) / "backups"
+    try:
+        bdir.mkdir(parents=True, exist_ok=True)
+        dst = bdir / f"pre-migrate-v{version}-{int(_time.time())}.json"
+        _shutil.copy2(src, dst)
+        return str(dst)
+    except Exception:
+        return None
+
+
+try:
+    from jarviscore.core.migrations import migrate as _migrate_data
+except ImportError:
+    _migrate_data = None
+import os as _os_env  # noqa: E402
+
+if _migrate_data is not None and not _os_env.environ.get("PYTEST_CURRENT_TEST"):
+    try:
+        _MIGRATION_RESULT = _migrate_data(DATA, backup_fn=_pre_migrate_backup)
+        if _MIGRATION_RESULT.get("error"):
+            journal.append("system",
+                           f"Veri migrasyonu hatası: {_MIGRATION_RESULT['error']}")
+    except Exception as _me:
+        try:
+            journal.append("system", f"Veri migrasyonu hatası: {_me}")
+        except Exception:
+            pass
 
 _apply_all_settings()
 

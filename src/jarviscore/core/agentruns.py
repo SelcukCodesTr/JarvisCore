@@ -111,12 +111,16 @@ class AgentRuns:
             self._save(data)
             return dict(r)
 
-    def progress(self, rid: str, *, tool: str,
-                 out: str = "", round_no: int | None = None) -> None:
+    def progress(self, rid: str, *, tool: str, out: str = "",
+                 round_no: int | None = None, duration_ms: int = 0,
+                 started_ts: float | None = None,
+                 label: str = "", status: str = "done") -> None:
         """Tamamlanan araç çağrısının kısa özetini kayda ekler.
 
         Resume sırasında modele 'bunlar zaten yapıldı' diye gösterilir;
-        son 15 adım tutulur, dosya şişmesin.
+        son 15 adım tutulur, dosya şişmesin. O1/O2: adım süresi, durumu
+        ve etiketi de kaydedilir; O5: skip/cancel bayrakları step
+        üzerinde tutulur (API katmanı yazar).
         """
         with self._lock:
             data = self._load()
@@ -125,10 +129,41 @@ class AgentRuns:
                 return
             steps = r.setdefault("progress", [])
             steps.append({"tool": str(tool or "")[:60],
+                          "label": str(label or tool or "")[:80],
                           "out": str(out or "")[:200],
-                          "round": round_no, "ts": time.time()})
+                          "round": round_no, "ts": time.time(),
+                          "started_ts": started_ts,
+                          "duration_ms": int(duration_ms or 0),
+                          "status": status})
             del steps[:-15]
             self._save(data)
+
+    def set_step_flag(self, rid: str, idx: int, key: str, value=True):
+        """O5 — adım düzeyinde iptal/atla bayrağı (işbirlikçi)."""
+        if key not in ("skipped", "cancelled"):
+            raise ValueError("geçersiz adım bayrağı")
+        with self._lock:
+            data = self._load()
+            r = data["runs"].get(rid)
+            if not r:
+                return None
+            steps = r.setdefault("progress", [])
+            if idx < 0 or idx >= len(steps):
+                return None
+            steps[idx][key] = bool(value)
+            self._save(data)
+            return steps[idx]
+
+    def set_plan(self, rid: str, steps: list[str]) -> dict | None:
+        """O1 — çalışma planını kayda ekler/günceller."""
+        with self._lock:
+            data = self._load()
+            r = data["runs"].get(rid)
+            if not r:
+                return None
+            r["plan"] = [str(s)[:160] for s in (steps or [])][:20]
+            self._save(data)
+            return r
 
     def recover(self) -> list[dict]:
         """Açılışta 'running' kalan kayıtları 'interrupted' yapar."""

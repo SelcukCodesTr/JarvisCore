@@ -295,6 +295,7 @@ async function voiceRecordOnce() {
   actx.createMediaStreamSource(stream).connect(an);
   const buf = new Uint8Array(an.frequencyBinCount);
   rec.start();
+  setVoiceState?.("listening");
   let speaking = false, silentMs = 0;
   const t0 = Date.now();
   await new Promise(res => {
@@ -311,6 +312,7 @@ async function voiceRecordOnce() {
     }, 100);
   });
   rec.stop();
+  setVoiceState?.("transcribing");
   await stopped;
   voiceRec = null;
   stream.getTracks().forEach(t => t.stop());
@@ -340,6 +342,7 @@ async function voiceLoopStep() {
       $("#input").value = text.trim();
       send();
     } else {
+      setVoiceState?.("idle");
       voiceLoopStep();   // boş/gürültülü kayıt — tekrar dinle
     }
   } catch (e) {
@@ -354,8 +357,9 @@ async function voiceLoopStep() {
 function voiceReplyHook(replyText) {
   if (!voiceMode || !voiceAwaitReply || !replyText) return;
   voiceAwaitReply = false;
+  setVoiceState?.("answering");
   const au = speakText(null, replyText);
-  const next = () => { if (voiceMode) voiceLoopStep(); };
+  const next = () => { if (voiceMode) voiceLoopStep(); else setVoiceState?.(null); };
   if (au && au.addEventListener) {
     au.addEventListener("ended", next, {once: true});
     au.addEventListener("error", next, {once: true});
@@ -375,6 +379,7 @@ $("#voice-mode").onclick = async () => {
     voiceLoopStep();
   } else {
     voiceAwaitReply = false;
+    setVoiceState?.(null);
     if (voiceRec && voiceRec.state === "recording") voiceRec.stop();
   }
 };
@@ -520,13 +525,19 @@ document.addEventListener("keydown", e => {
     if (bar.style.display === "flex") $("#conv-search-q").focus();
     return;
   }
-  // "?" → kısayol yardımı (input dışındayken)
+  // Ctrl+. → çalışan akışı durdur (N3)
+  if ((e.ctrlKey || e.metaKey) && e.key === ".") {
+    e.preventDefault(); $("#stream-stop")?.click(); return;
+  }
+  // "?" → kısayol overlay'i (Q6)
   if (e.key === "?" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) {
     e.preventDefault();
-    palOpen();
-    $("#palette-q").value = "kısayol";
-    palRender("kısayol");
+    if (typeof openShortcuts === "function") openShortcuts();
+    else { palOpen(); $("#palette-q").value = "kısayol"; palRender("kısayol"); }
     return;
+  }
+  if (e.key === "Escape" && $("#shortcut-ov")?.classList.contains("open")) {
+    closeShortcuts?.(); return;
   }
   // Alt+1..9 → panel geçişi (sol ray sırası)
   if (e.altKey && /^[1-9]$/.test(e.key)) {
@@ -571,8 +582,11 @@ $("#conv-search-x")?.addEventListener("click",
   land.addEventListener("click", e => { if (e.target === land) close(); });
   document.addEventListener("keydown", function esc(e) {
     if (land.classList.contains("show") &&
+        !["INPUT", "BUTTON", "TEXTAREA"].includes(document.activeElement?.tagName || "") &&
         ["Enter", "Escape", " "].includes(e.key)) { close(); }
   });
+  // P1 — sihirbaz akışı (eski statik landing yerine)
+  if (typeof initWizard === "function") initWizard(close, always);
   $$("#landing .land-btn[data-cmd]").forEach(b => b.onclick = () => {
     close();
     const cmd = b.dataset.cmd;
@@ -616,6 +630,7 @@ $("#conv-search-x")?.addEventListener("click",
   })();
 })();
 
+initUX?.();      // N/P/Q arayüz davranışları (98-ux.js)
 checkVersion();  // açılışta tek seferlik güncelleme denetimi — periyodik yok
 // olay güdümlü tazeleme — sunucu değişince SSE ile haber verir,
 // istemci yalnızca ilgili açık paneli yeniden çizer (periyodik yok)

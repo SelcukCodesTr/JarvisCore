@@ -93,7 +93,10 @@ class TestSettingsStore:
         spec["default"] = "bozuk"
         fresh = s.schema()
         fresh_spec = next(x for x in fresh["ui"] if x["key"] == "theme")
-        assert fresh_spec["options"] == ["dark", "light"]
+        # Q3: tema artık 5 preset içeriyor (değişiklik şemaya yansır)
+        assert fresh_spec["options"][:2] == ["dark", "light"]
+        assert "morlak" in fresh_spec["options"]
+        assert "bozuk" not in fresh_spec["options"]
         assert fresh_spec["default"] == "dark"
 
     def test_update_does_not_alias_input_or_applied(self, tmp_path):

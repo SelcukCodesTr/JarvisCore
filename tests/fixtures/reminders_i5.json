@@ -1,0 +1,2532 @@
+{
+  "reminders": [
+    {
+      "id": "afe4561c16",
+      "text": "Günün özetini gönder",
+      "schedule": {
+        "type": "daily",
+        "time": "08:00",
+        "briefing": true
+      },
+      "enabled": true,
+      "created": 1795228987.1609843,
+      "last_fired": 1795410002.3647034
+    },
+    {
+      "id": "8b0b9d45dc",
+      "text": "Gunluk aktivite raporu",
+      "schedule": {
+        "type": "daily",
+        "time": "08:30",
+        "action": "agent",
+        "prompt": "Son 24 saatin aktivite raporunu hazirla: sohbet mesaji sayisi, dosya degisiklikleri, politika kararlari, dikkat ceken olaylar ve bekleyen onaylar. Kisa ve net ozet ver."
+      },
+      "enabled": true,
+      "created": 1795313652.88354,
+      "last_fired": 1795411804.6506476
+    },
+    {
+      "id": "60583408d0",
+      "text": "sistemi kontrol et",
+      "schedule": {
+        "type": "once",
+        "time": "09:00",
+        "action": "agent",
+        "prompt": "sistemi kontrol et",
+        "date": "2030-01-01"
+      },
+      "enabled": true,
+      "created": 1795332809.52115,
+      "last_fired": null
+    },
+    {
+      "id": "ed94caea8a",
+      "text": "her sabah özet",
+      "schedule": {
+        "type": "daily",
+        "time": "09:00",
+        "action": "agent",
+        "prompt": "her sabah özet"
+      },
+      "enabled": true,
+      "created": 1795332835.0249557,
+      "last_fired": 1795413604.0999815
+    },
+    {
+      "id": "401f542b45",
+      "text": "haftalık rapor",
+      "schedule": {
+        "type": "weekly",
+        "time": "09:00",
+        "action": "agent",
+        "prompt": "haftalık rapor",
+        "days": [
+          1,
+          3,
+          5
+        ]
+      },
+      "enabled": true,
+      "created": 1795332835.0319617,
+      "last_fired": null
+    },
+    {
+      "id": "b84864ee9b",
+      "text": "Haftalik brifing",
+      "schedule": {
+        "type": "weekly",
+        "time": "09:00",
+        "days": [
+          0
+        ],
+        "action": "chain"
+      },
+      "enabled": true,
+      "created": 1795332841.6795754,
+      "last_fired": 1795413604.195518
+    },
+    {
+      "id": "ee95698d95",
+      "text": "Ozet",
+      "schedule": {
+        "type": "weekly",
+        "time": "08:30",
+        "days": [
+          0,
+          2
+        ],
+        "action": "chain"
+      },
+      "enabled": true,
+      "created": 1795332841.69858,
+      "last_fired": 1795411804.7431495
+    },
+    {
+      "id": "2d588b4e9f",
+      "text": "gece videom",
+      "schedule": {
+        "type": "daily",
+        "time": "03:00",
+        "action": "video",
+        "prompt": "guvesli batimi timelapse"
+      },
+      "enabled": true,
+      "created": 1795332841.7170932,
+      "last_fired": 1795392005.21842
+    },
+    {
+      "id": "c18bf6d19a",
+      "text": "Sabah ozeti",
+      "schedule": {
+        "type": "daily",
+        "time": "08:00",
+        "briefing": true
+      },
+      "enabled": true,
+      "created": 1795332841.7384672,
+      "last_fired": 1795410002.8121295
+    }
+  ],
+  "notifications": [
+    {
+      "id": "5016d989a2",
+      "ts": 1795379166.3774872,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 2 değişiklik: app.py, _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "db4d29406d",
+      "ts": 1795379166.6618361,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: app.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "93210671cc",
+      "ts": 1795379172.573275,
+      "title": "ğŸ“ SÄ±cak klasÃ¶r",
+      "body": "C:\\JarvisCore\\src iÃ§inde 2 deÄŸiÅŸiklik: app.py, _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "95c47e4f42",
+      "ts": 1795379172.8749707,
+      "title": "ğŸ›¡ Watch: ÅŸÃ¼pheli kod deseni",
+      "body": "C:\\JarvisCore\\src: app.py (1 bulgu) â€” karantinayÄ± gÃ¶zden geÃ§irin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "c93eb8e70f",
+      "ts": 1795379173.2828321,
+      "title": "ğŸ”§ Self-improve Ã¶nerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\nâ€¢ sÄ±k politika reddi â€” mod/izin ayarlarÄ±nÄ± veya onay kurallarÄ±nÄ± gÃ¶zden geÃ§ir (10Ã—)\n\nBunlar Ã¶neridir â€” uygulanmasÄ± iÃ§in onayÄ±nÄ±z gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "f6c494f531",
+      "ts": 1795379234.6469004,
+      "title": "ğŸ”§ Self-improve Ã¶nerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\nâ€¢ sÄ±k politika reddi â€” mod/izin ayarlarÄ±nÄ± veya onay kurallarÄ±nÄ± gÃ¶zden geÃ§ir (10Ã—)\n\nBunlar Ã¶neridir â€” uygulanmasÄ± iÃ§in onayÄ±nÄ±z gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "003dd6040f",
+      "ts": 1795379234.7240217,
+      "title": "ğŸ” Onay bekliyor",
+      "body": "1 iÅŸlem onayÄ±nÄ±zÄ± bekliyor â€” sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "d831c4d5b9",
+      "ts": 1795379303.5946398,
+      "title": "ğŸ“ SÄ±cak klasÃ¶r",
+      "body": "C:\\Users\\selcu\\projects iÃ§inde 5 deÄŸiÅŸiklik: .gitignore, README.md, .gitkeep, .gitkeep, .gitkeep",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "1d3bfffd5f",
+      "ts": 1795379317.705503,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 5 değişiklik: .gitignore, README.md, .gitkeep, .gitkeep, .gitkeep",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "f227ec0449",
+      "ts": 1795379408.3843658,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 2 değişiklik: app.py, _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "d395008bb1",
+      "ts": 1795379408.6536756,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: app.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "15abd0584b",
+      "ts": 1795379417.2150474,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: app.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "dff929c43f",
+      "ts": 1795379417.48828,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: app.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "7cbf46340f",
+      "ts": 1795379417.867573,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "3d82675143",
+      "ts": 1795379453.2309055,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "193954f0f8",
+      "ts": 1795379453.2815545,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "a91c333a43",
+      "ts": 1795379533.533906,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "5e9515b06d",
+      "ts": 1795381221.6886506,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "60f3bf9c05",
+      "ts": 1795381752.5602837,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "7fc4bad32f",
+      "ts": 1795392005.2887576,
+      "title": "🎬 Zamanlanmış video",
+      "body": "Video işi başlatıldı: f7fab173594a",
+      "kind": "media",
+      "read": false
+    },
+    {
+      "id": "b3da365de7",
+      "ts": 1795392005.2997587,
+      "title": "🎬 Zamanlanmış video",
+      "body": "Video işi başlatıldı: e15c6a2555ae",
+      "kind": "media",
+      "read": false
+    },
+    {
+      "id": "b5a653fd21",
+      "ts": 1795392815.3151224,
+      "title": "🎬 Video başarısız",
+      "body": "İş e15c6a2555ae: Çıktı ayrıştırılamadı.",
+      "kind": "media",
+      "read": false
+    },
+    {
+      "id": "9c1bff8fc8",
+      "ts": 1795392816.4299006,
+      "title": "🎬 Video başarısız",
+      "body": "İş f7fab173594a: Çıktı ayrıştırılamadı.",
+      "kind": "media",
+      "read": false
+    },
+    {
+      "id": "bfcf1bf4ab",
+      "ts": 1795399240.0425072,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: models.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "1a8e406af2",
+      "ts": 1795399240.331506,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: models.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "4d1ef4517f",
+      "ts": 1795399270.7646866,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: orchestrator.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "37f977887d",
+      "ts": 1795399301.2112458,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 3 değişiklik: orchestrator.py, app.py, _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "f0b17d9458",
+      "ts": 1795399301.5267231,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: app.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "6dc18b7c73",
+      "ts": 1795399331.9494305,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 2 değişiklik: orchestrator.py, _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "6000b8e573",
+      "ts": 1795399362.3952348,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: orchestrator.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "ef4d807040",
+      "ts": 1795399392.7811275,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: orchestrator.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "d227a85433",
+      "ts": 1795399418.0583143,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "66b5b1e841",
+      "ts": 1795399450.712678,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "78887e7ee5",
+      "ts": 1795399450.8165522,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "3bc9a84b5f",
+      "ts": 1795399513.6782248,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 5 değişiklik: .gitignore, README.md, .gitkeep, .gitkeep, .gitkeep",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "5d616ceaa8",
+      "ts": 1795399574.2559536,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: orchestrator.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "87ba2524fe",
+      "ts": 1795399604.6568828,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: orchestrator.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "b715e7259e",
+      "ts": 1795399635.0540736,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: orchestrator.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "73894dd713",
+      "ts": 1795399665.5047958,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: orchestrator.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "c413f66cef",
+      "ts": 1795399695.827987,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: orchestrator.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "fe0d48e629",
+      "ts": 1795399696.0666623,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "6346e5159d",
+      "ts": 1795399786.441914,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 5 değişiklik: .gitignore, README.md, .gitkeep, .gitkeep, .gitkeep",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "8c1c6af4d4",
+      "ts": 1795399877.1670246,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: orchestrator.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "ceafb6fea1",
+      "ts": 1795399967.9055429,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: agentruns.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "6dd4473c86",
+      "ts": 1795399968.2085602,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: agentruns.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "13785e0d26",
+      "ts": 1795399998.6187174,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 2 değişiklik: orchestrator.py, _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "3cbac6260f",
+      "ts": 1795400098.729352,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "cb9ab0473c",
+      "ts": 1795400098.8476698,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "675d215fae",
+      "ts": 1795400179.7595253,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 5 değişiklik: .gitignore, README.md, .gitkeep, .gitkeep, .gitkeep",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "889dd177c4",
+      "ts": 1795400526.2453089,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "8cb1d6bbe3",
+      "ts": 1795400677.4836302,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba inkling — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "8989ba4394",
+      "ts": 1795401257.0920532,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 4 değişiklik: models.py, app.py, _impl.py, __init__.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "f6660932fb",
+      "ts": 1795401257.3306282,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "f2dbc1d035",
+      "ts": 1795401257.4004636,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: models.py (1 bulgu), app.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "a0f6833f3e",
+      "ts": 1795401257.7797787,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: test — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "85a621495c",
+      "ts": 1795401697.344151,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: test — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "7fa88825cc",
+      "ts": 1795401697.8563888,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "595e49c5e6",
+      "ts": 1795402019.4478478,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: models.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "5a2a45e6aa",
+      "ts": 1795402019.7053747,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: models.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "3b1713f540",
+      "ts": 1795402026.5862362,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: models.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "2adf4bbff2",
+      "ts": 1795402257.4294217,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba · test — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "042f52ce43",
+      "ts": 1795402257.9293835,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "2b177ccee8",
+      "ts": 1795402340.7090554,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba · test — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "8f88639178",
+      "ts": 1795402341.261092,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "897015e67c",
+      "ts": 1795402381.7534618,
+      "title": "Otomatik devam",
+      "body": "Hata: name 'RUNTIME_DIR' is not defined",
+      "kind": "agent",
+      "read": false
+    },
+    {
+      "id": "cc4a7ad986",
+      "ts": 1795402387.9704907,
+      "title": "Otomatik devam",
+      "body": "Hata: name 'RUNTIME_DIR' is not defined",
+      "kind": "agent",
+      "read": false
+    },
+    {
+      "id": "9954aaf325",
+      "ts": 1795402462.3401089,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: models.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "2ad58cab51",
+      "ts": 1795402462.6436324,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: models.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "403293e850",
+      "ts": 1795402463.0234704,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba · test — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "f0b7fd682b",
+      "ts": 1795402463.5654058,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "0001200775",
+      "ts": 1795402554.4246476,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: desktop.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "dea1f42fc0",
+      "ts": 1795402554.7984066,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: desktop.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "805b42514c",
+      "ts": 1795402718.1639323,
+      "title": "Otomatik devam",
+      "body": "Model hatası: [WinError 10054] Varolan bir bağlantı uzaktaki bir ana bilgisayar tarafından zorla kapatıldı",
+      "kind": "agent",
+      "read": false
+    },
+    {
+      "id": "884b36b1bd",
+      "ts": 1795402718.1865273,
+      "title": "Otomatik devam",
+      "body": "Model hatası: [WinError 10054] Varolan bir bağlantı uzaktaki bir ana bilgisayar tarafından zorla kapatıldı",
+      "kind": "agent",
+      "read": false
+    },
+    {
+      "id": "db0ff4db9c",
+      "ts": 1795402718.2030563,
+      "title": "Otomatik devam",
+      "body": "Model hatası: [WinError 10054] Varolan bir bağlantı uzaktaki bir ana bilgisayar tarafından zorla kapatıldı",
+      "kind": "agent",
+      "read": false
+    },
+    {
+      "id": "680cddd262",
+      "ts": 1795403072.523688,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba · test — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "13839a67ba",
+      "ts": 1795403073.085445,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "bfaa2e8360",
+      "ts": 1795403484.428402,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba · test — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "bcb8de34b8",
+      "ts": 1795403485.0385902,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "347bb5bdd1",
+      "ts": 1795403682.668673,
+      "title": "Otomatik devam",
+      "body": "Model hatası: [WinError 10054] Varolan bir bağlantı uzaktaki bir ana bilgisayar tarafından zorla kapatıldı",
+      "kind": "agent",
+      "read": false
+    },
+    {
+      "id": "4666f29d42",
+      "ts": 1795403999.0542939,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "255a67f789",
+      "ts": 1795404372.5828722,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: models.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "549505fcb1",
+      "ts": 1795404372.8443322,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: models.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "dcb1127073",
+      "ts": 1795404373.252705,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "d81e2d61e9",
+      "ts": 1795404978.9228265,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "814009d6b3",
+      "ts": 1795404991.8219469,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "3085680744",
+      "ts": 1795405025.124987,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "1ac50d0ad7",
+      "ts": 1795405043.0569935,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "16505228cb",
+      "ts": 1795405099.973755,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: models.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "9f1c81398f",
+      "ts": 1795405100.247732,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: models.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "c40f3f410f",
+      "ts": 1795405398.4692335,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "7367ce1925",
+      "ts": 1795409526.8526146,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "8451da1696",
+      "ts": 1795409648.3585103,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: models.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "249a14787e",
+      "ts": 1795409648.673656,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: models.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "913a941b51",
+      "ts": 1795409649.0286355,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "9c444a7c2f",
+      "ts": 1795409649.499187,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "3a49f2674b",
+      "ts": 1795409679.9908009,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: models.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "08a1089c96",
+      "ts": 1795409680.2259817,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: models.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "d6e75e44ef",
+      "ts": 1795409699.3750455,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: models.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "c45705c0b4",
+      "ts": 1795409699.6100247,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: models.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "054502e240",
+      "ts": 1795409699.9393537,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "8bb747ae3c",
+      "ts": 1795409700.4126372,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "e8d5b598f9",
+      "ts": 1795410001.894237,
+      "title": "☀️ Günlük Brifing",
+      "body": "## 📋 Brifing\n\n📅 Bugünkü program: 08:30 Gunluk aktivite raporu; 09:00 her sabah özet; 09:00 Haftalik brifing; 08:30 Ozet; 09:00 her sabah özet; 09:00 Haftalik brifing; 08:30 Ozet\n⏸ Yarım kalan görevler: merhaba — 'devam et' ile sürdürülebilir\n\n### Son 24 saat\n\n- 💬 Sohbet: **138** mesaj\n- 📝 Dosya değişikliği: **2**\n- 🛡 Politika kararı: **14**\n- 🤖 Model olayları: 42\n- ⚠ Dikkat çeken: 35\n\n**Son dosya işlemleri:**\n- `10:35` Dosya yazıldı: C:\\JarvisCore\\2\\3\n- `10:38` Dosya yazıldı: C:\\JarvisCore\\2\\3\n\n**Dikkat gerektirenler:**\n- `22:22` Araç kurulumu başarısız: docx — pipx install başarısız: n application entry point. Add this package \n- `22:22` Araç kurulumu başarısız: excel — pipx install başarısız: application entry point. Add this package t\n- `22:22` Araç kurulumu başarısız: exe — pipx instal",
+      "kind": "reminder",
+      "read": false
+    },
+    {
+      "id": "df262b25bb",
+      "ts": 1795410002.3952699,
+      "title": "☀️ Günlük Brifing",
+      "body": "## 📋 Brifing\n\n📅 Bugünkü program: 08:30 Gunluk aktivite raporu; 09:00 her sabah özet; 09:00 Haftalik brifing; 08:30 Ozet; 09:00 her sabah özet; 09:00 Haftalik brifing; 08:30 Ozet\n⏸ Yarım kalan görevler: merhaba — 'devam et' ile sürdürülebilir\n\n### Son 24 saat\n\n- 💬 Sohbet: **138** mesaj\n- 📝 Dosya değişikliği: **2**\n- 🛡 Politika kararı: **14**\n- 🤖 Model olayları: 42\n- ⚠ Dikkat çeken: 35\n\n**Son dosya işlemleri:**\n- `10:35` Dosya yazıldı: C:\\JarvisCore\\2\\3\n- `10:38` Dosya yazıldı: C:\\JarvisCore\\2\\3\n\n**Dikkat gerektirenler:**\n- `22:22` Araç kurulumu başarısız: docx — pipx install başarısız: n application entry point. Add this package \n- `22:22` Araç kurulumu başarısız: excel — pipx install başarısız: application entry point. Add this package t\n- `22:22` Araç kurulumu başarısız: exe — pipx instal",
+      "kind": "reminder",
+      "read": false
+    },
+    {
+      "id": "2a3d3d8105",
+      "ts": 1795410002.837823,
+      "title": "☀️ Günlük Brifing",
+      "body": "## 📋 Brifing\n\n📅 Bugünkü program: 08:30 Gunluk aktivite raporu; 09:00 her sabah özet; 09:00 Haftalik brifing; 08:30 Ozet; 09:00 her sabah özet; 09:00 Haftalik brifing; 08:30 Ozet\n⏸ Yarım kalan görevler: merhaba — 'devam et' ile sürdürülebilir\n\n### Son 24 saat\n\n- 💬 Sohbet: **138** mesaj\n- 📝 Dosya değişikliği: **2**\n- 🛡 Politika kararı: **14**\n- 🤖 Model olayları: 42\n- ⚠ Dikkat çeken: 35\n\n**Son dosya işlemleri:**\n- `10:35` Dosya yazıldı: C:\\JarvisCore\\2\\3\n- `10:38` Dosya yazıldı: C:\\JarvisCore\\2\\3\n\n**Dikkat gerektirenler:**\n- `22:22` Araç kurulumu başarısız: docx — pipx install başarısız: n application entry point. Add this package \n- `22:22` Araç kurulumu başarısız: excel — pipx install başarısız: application entry point. Add this package t\n- `22:22` Araç kurulumu başarısız: exe — pipx instal",
+      "kind": "reminder",
+      "read": false
+    },
+    {
+      "id": "f4826fc528",
+      "ts": 1795410304.8051205,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 2 değişiklik: notify.py, app.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "c8b2d54484",
+      "ts": 1795410305.349161,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: notify.py (1 bulgu), app.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "4c37e7e6cf",
+      "ts": 1795410311.2382376,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: app.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "b1ee55055c",
+      "ts": 1795410311.3264809,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: app.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "efbd25f43b",
+      "ts": 1795410311.5265722,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "de86a16b53",
+      "ts": 1795410311.616984,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "9b2f99cc07",
+      "ts": 1795410347.225324,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "0fcde831e6",
+      "ts": 1795410347.2965293,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "a350240011",
+      "ts": 1795410385.1727805,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "2b5415e2cd",
+      "ts": 1795410385.2419624,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "df753597da",
+      "ts": 1795411789.522093,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "de9b648b18",
+      "ts": 1795411789.6169891,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "ced6db3f6d",
+      "ts": 1795411789.6601465,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "91bbc3529b",
+      "ts": 1795411796.6093116,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "71f9474ef7",
+      "ts": 1795411804.665614,
+      "title": "🤖 Zamanlanmış ajan",
+      "body": "Görev eklemek için önce bir proje seçin (sağdaki proje listesinden veya composer'daki seçiciden).",
+      "kind": "agent",
+      "read": false
+    },
+    {
+      "id": "260145472b",
+      "ts": 1795411804.7115388,
+      "title": "📊 Haftalık zincir brifingi",
+      "body": "## 📊 Haftalık zincir brifingi\n\n**Aktivite (7 gün):** system: 1455 · policy_decision: 688 · tool: 385 · chat: 341 · file_change: 282 · model: 190 · security: 106 · media: 57\n\n**Hatırlatmalar:** 17 aktif\n- Günün özetini gönder → 24.11 08:00\n- Gunluk aktivite raporu → 24.11 08:30\n- sistemi kontrol et → 01.01 09:00\n- her sabah özet → 23.11 09:00\n- haftalık rapor → 24.11 09:00",
+      "kind": "reminder",
+      "read": false
+    },
+    {
+      "id": "0ae0d10bc5",
+      "ts": 1795411804.779254,
+      "title": "📊 Haftalık zincir brifingi",
+      "body": "## 📊 Haftalık zincir brifingi\n\n**Aktivite (7 gün):** system: 1456 · policy_decision: 688 · tool: 385 · chat: 341 · file_change: 282 · model: 190 · security: 106 · media: 57\n\n**Hatırlatmalar:** 17 aktif\n- Günün özetini gönder → 24.11 08:00\n- Gunluk aktivite raporu → 24.11 08:30\n- sistemi kontrol et → 01.01 09:00\n- her sabah özet → 23.11 09:00\n- haftalık rapor → 24.11 09:00",
+      "kind": "reminder",
+      "read": false
+    },
+    {
+      "id": "ad09b880a1",
+      "ts": 1795411833.350566,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "6af153f2a7",
+      "ts": 1795411895.322016,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 23 değişiklik: .gitignore, README.md, config, description, HEAD +18 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "f76d04ff26",
+      "ts": 1795412758.0953636,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "ea63db900f",
+      "ts": 1795412758.184934,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "8e390af0fb",
+      "ts": 1795412758.2302904,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "4af279537a",
+      "ts": 1795412788.0206637,
+      "title": "Otomatik devam",
+      "body": "Merhaba! Ben JarvisCore. Şu an yerel model sunucusu kapalı; sohbet için llama.cpp tabanlı yerel model çalıştırmanız gerekir. Model envanterini 'modeller' bölümünden yönetebilirsiniz.",
+      "kind": "agent",
+      "read": false
+    },
+    {
+      "id": "720a1e06a4",
+      "ts": 1795412829.429207,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "5c99394950",
+      "ts": 1795412859.5756361,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: settings.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "77a24abc93",
+      "ts": 1795412889.705843,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: settings.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "e1a980f94a",
+      "ts": 1795412919.8370466,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 2 değişiklik: tools.py, __init__.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "be6c3c867f",
+      "ts": 1795412919.8655574,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: tools.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "c6e9ad3dc8",
+      "ts": 1795412972.9203055,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "5d9e7cf983",
+      "ts": 1795413018.265743,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "e47cd5a593",
+      "ts": 1795413018.3388805,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "ca26f488f6",
+      "ts": 1795413055.5824115,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "7674a0145e",
+      "ts": 1795413055.6715615,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "757a2e7bb3",
+      "ts": 1795413055.7139041,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "a27c6bbc4f",
+      "ts": 1795413130.7124882,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "cdadcef64a",
+      "ts": 1795413146.781792,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "7483999e41",
+      "ts": 1795413146.870013,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "90f68979d6",
+      "ts": 1795413146.9418447,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "eb205d1543",
+      "ts": 1795413281.3170073,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: orchestrator.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "949be64c45",
+      "ts": 1795413311.4733708,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: orchestrator.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "d79cda60e2",
+      "ts": 1795413341.6092353,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 2 değişiklik: orchestrator.py, _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "91d5d138d3",
+      "ts": 1795413371.7655232,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "59c94d8a11",
+      "ts": 1795413432.0255506,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: quarantine.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "febd26fb4e",
+      "ts": 1795413432.0453959,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: quarantine.py (3 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "4134a38ce7",
+      "ts": 1795413462.1747005,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: quarantine.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "8af0e32a5d",
+      "ts": 1795413462.1947517,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: quarantine.py (3 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "4dc2c512ad",
+      "ts": 1795413492.3325658,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 2 değişiklik: tools.py, engine.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "b39b3eac50",
+      "ts": 1795413492.361646,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: tools.py (1 bulgu), engine.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "35616a7526",
+      "ts": 1795413552.606891,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: tools.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "af5f865c94",
+      "ts": 1795413552.633172,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: tools.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "68b909285d",
+      "ts": 1795413582.7658098,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: __init__.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "7804275259",
+      "ts": 1795413604.0082638,
+      "title": "🤖 Zamanlanmış ajan",
+      "body": "Hata: name '_persist_chat' is not defined",
+      "kind": "agent",
+      "read": false
+    },
+    {
+      "id": "6da8a61fed",
+      "ts": 1795413604.1409392,
+      "title": "📊 Haftalık zincir brifingi",
+      "body": "## 📊 Haftalık zincir brifingi\n\n**Aktivite (7 gün):** system: 1488 · policy_decision: 689 · tool: 385 · chat: 344 · file_change: 283 · model: 193 · security: 111 · media: 57\n\n**Hatırlatmalar:** 17 aktif\n- Günün özetini gönder → 24.11 08:00\n- Gunluk aktivite raporu → 24.11 08:30\n- sistemi kontrol et → 01.01 09:00\n- her sabah özet → 24.11 09:00\n- haftalık rapor → 24.11 09:00",
+      "kind": "reminder",
+      "read": false
+    },
+    {
+      "id": "2b8de93e2b",
+      "ts": 1795413604.259693,
+      "title": "📊 Haftalık zincir brifingi",
+      "body": "## 📊 Haftalık zincir brifingi\n\n**Aktivite (7 gün):** system: 1489 · policy_decision: 689 · tool: 385 · chat: 344 · file_change: 283 · model: 193 · security: 111 · media: 57\n\n**Hatırlatmalar:** 17 aktif\n- Günün özetini gönder → 24.11 08:00\n- Gunluk aktivite raporu → 24.11 08:30\n- sistemi kontrol et → 01.01 09:00\n- her sabah özet → 24.11 09:00\n- haftalık rapor → 24.11 09:00",
+      "kind": "reminder",
+      "read": false
+    },
+    {
+      "id": "914e9d1407",
+      "ts": 1795413604.4318674,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "ded1ba14eb",
+      "ts": 1795413669.7445195,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: engine.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "38459f2610",
+      "ts": 1795413669.7971597,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: engine.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "767f05672c",
+      "ts": 1795413669.9181669,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "ed17b4b7ea",
+      "ts": 1795413713.5414734,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "aa83fa3394",
+      "ts": 1795413713.6329255,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "63b4c7204c",
+      "ts": 1795413713.6857593,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "5544b6ab11",
+      "ts": 1795413793.5910168,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "d34a0a6043",
+      "ts": 1795413826.06337,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "fe9780cf97",
+      "ts": 1795413826.1548855,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "e59f26a5af",
+      "ts": 1795413883.963354,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "8057c65e9d",
+      "ts": 1795413973.8338122,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "5eabec9aba",
+      "ts": 1795413974.033668,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "2537edc1ac",
+      "ts": 1795413974.22666,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "dc8db064b0",
+      "ts": 1795414578.2888415,
+      "title": "⏸ Yarım kalan görev",
+      "body": "Şu görevler yarım kalmış: merhaba — sohbette 'devam et' yazınca sürdürülebilir.",
+      "kind": "checkpoint",
+      "read": false
+    },
+    {
+      "id": "5c853e059d",
+      "ts": 1795414578.3558996,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "81b4f37646",
+      "ts": 1795414825.6181676,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "7f56930dd1",
+      "ts": 1795426818.8871248,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: orchestrator.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "f270941b5a",
+      "ts": 1795426827.2928193,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: orchestrator.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "d4f605ab99",
+      "ts": 1795426827.7731054,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "d9ad85ea63",
+      "ts": 1795426828.0489552,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "a35f7d1865",
+      "ts": 1795426909.301671,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: models.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "5848f06369",
+      "ts": 1795426909.3388023,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: models.py (8 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "2c8339d385",
+      "ts": 1795427180.4055831,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 2 değişiklik: orchestrator.py, _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "43d7b8783e",
+      "ts": 1795427180.54218,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: _impl.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "6292ffe07e",
+      "ts": 1795427240.8069763,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "248bae5524",
+      "ts": 1795427240.8917294,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: _impl.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "3f0dbc7fa9",
+      "ts": 1795427271.0330818,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "aee87659f9",
+      "ts": 1795427271.114527,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: _impl.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "72ffd7af8c",
+      "ts": 1795427500.4455147,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "a2c54b1a4d",
+      "ts": 1795427520.833827,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "55347abb48",
+      "ts": 1795427534.9991777,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "6453103896",
+      "ts": 1795427542.2325244,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "1a8134b9cb",
+      "ts": 1795427542.2600288,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\Users\\selcu\\projects: .gitignore (1 bulgu), config (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "282d825482",
+      "ts": 1795427551.2744217,
+      "title": "🔧 Self-improve önerisi",
+      "body": "Son 24 saatte tekrarlayan sorunlar tespit edildi:\n• sık politika reddi — mod/izin ayarlarını veya onay kurallarını gözden geçir (10×)\n\nBunlar öneridir — uygulanması için onayınız gerekir.",
+      "kind": "system",
+      "read": false
+    },
+    {
+      "id": "8620e8ff20",
+      "ts": 1795427551.4380345,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "012db3aa6d",
+      "ts": 1795427632.6608284,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "b78c4920fc",
+      "ts": 1795427632.6861699,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\Users\\selcu\\projects: .gitignore (1 bulgu), config (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "0950e0f481",
+      "ts": 1795457778.4680305,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: app.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "2341979277",
+      "ts": 1795457778.5271122,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: app.py (5 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "115347c76b",
+      "ts": 1795457793.3574872,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "7cec556b0d",
+      "ts": 1795457793.4658968,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: _impl.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "35d94a0ff2",
+      "ts": 1795457808.6624928,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "bd477634e6",
+      "ts": 1795457808.689099,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\Users\\selcu\\projects: .gitignore (1 bulgu), config (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "20f5584472",
+      "ts": 1795457868.9407375,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "e4c9911a0f",
+      "ts": 1795457869.0199766,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: _impl.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "a12125c383",
+      "ts": 1795457885.5868769,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "2f0831610c",
+      "ts": 1795457885.647129,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\Users\\selcu\\projects: .gitignore (1 bulgu), config (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "381bfa3f5d",
+      "ts": 1795457885.8357518,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "a60b1fdc84",
+      "ts": 1795457959.3856032,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "304546293a",
+      "ts": 1795457959.4061177,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\Users\\selcu\\projects: .gitignore (1 bulgu), config (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "e7deabac70",
+      "ts": 1795457984.3969042,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "c16e17770d",
+      "ts": 1795458049.7624,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "bdf439e7cc",
+      "ts": 1795458049.7866297,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\Users\\selcu\\projects: .gitignore (1 bulgu), config (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "cace320ef7",
+      "ts": 1795459887.3164477,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: media.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "0297b9ed0b",
+      "ts": 1795459887.3495002,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: media.py (3 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "5b70557ac0",
+      "ts": 1795459917.4973836,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 3 değişiklik: media.py, app.py, __init__.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "17954d7ab7",
+      "ts": 1795459917.5683439,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: media.py (3 bulgu), app.py (5 bulgu), __init__.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "bd02fb2bd8",
+      "ts": 1795459947.708853,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 2 değişiklik: orchestrator.py, _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "78e096a54d",
+      "ts": 1795459947.812442,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: _impl.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "66943a0243",
+      "ts": 1795460279.1973422,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "4561a2ac59",
+      "ts": 1795460279.2260513,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\Users\\selcu\\projects: .gitignore (1 bulgu), config (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "7ec0e280db",
+      "ts": 1795461997.9732966,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: turkish.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "66b94819c4",
+      "ts": 1795461998.01609,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: turkish.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "14d7bd90f5",
+      "ts": 1795462351.7884376,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "966bd5a4c2",
+      "ts": 1795462933.2705863,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: turkish.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "47294be833",
+      "ts": 1795465223.6998603,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: turkish.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "6c5e6086ba",
+      "ts": 1795465253.8469834,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: turkish.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "262e2873fe",
+      "ts": 1795466368.2364902,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: turkish.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "007cfc29c9",
+      "ts": 1795466639.340614,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: turkish.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "4cffe8e234",
+      "ts": 1795466669.491313,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: turkish.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "1336ed67bf",
+      "ts": 1795466699.6322303,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: orchestrator.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "1ce854efdb",
+      "ts": 1795466729.8039067,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "46e02d8b9d",
+      "ts": 1795466729.9205964,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: _impl.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "f8f04d9a04",
+      "ts": 1795466757.7705088,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: turkish.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "c669e3ea43",
+      "ts": 1795466771.3723667,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "c39f92ea3f",
+      "ts": 1795466850.4230912,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "e4ff4422a9",
+      "ts": 1795466850.4471128,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\Users\\selcu\\projects: .gitignore (1 bulgu), config (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "6217f54220",
+      "ts": 1795466880.5783715,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: turkish.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "50b24d2898",
+      "ts": 1795468115.6502101,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: intent.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "7613ab7446",
+      "ts": 1795468115.6766253,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: intent.py (2 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "bf88991975",
+      "ts": 1795468175.961695,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: intent.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "1d47e0f3e1",
+      "ts": 1795468175.9853015,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: intent.py (2 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "5d0ab39b69",
+      "ts": 1795468236.2690492,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: intent.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "7985602a33",
+      "ts": 1795468236.2926455,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: intent.py (2 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "57f0185c83",
+      "ts": 1795468266.4478214,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: intent.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "481bdd6342",
+      "ts": 1795468266.4713514,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: intent.py (2 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "c35e5bb55d",
+      "ts": 1795468356.9069712,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: websearch.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "054f7de925",
+      "ts": 1795468356.9281878,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: websearch.py (3 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "f4da2c5e98",
+      "ts": 1795468447.349594,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: websearch.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "236a826d24",
+      "ts": 1795468447.3776808,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: websearch.py (3 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "ea3b47a586",
+      "ts": 1795468537.8043942,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: memory_consolidation.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "613c1786bb",
+      "ts": 1795468567.9556098,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: memory_consolidation.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "b66b108a26",
+      "ts": 1795468658.4253423,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: routing.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "01852c7afa",
+      "ts": 1795468740.1924276,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: app.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "e4bfcbf1be",
+      "ts": 1795468740.2694318,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: app.py (5 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "4d3121d34e",
+      "ts": 1795468839.2556255,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: routing.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "ce2a6513ad",
+      "ts": 1795468869.421626,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: websearch.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "f6607ee10e",
+      "ts": 1795468869.4456627,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: websearch.py (3 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "be73df162b",
+      "ts": 1795468934.5579717,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "bc77035eff",
+      "ts": 1795468990.0161798,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "fdfc3475f6",
+      "ts": 1795468990.0398006,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\Users\\selcu\\projects: .gitignore (1 bulgu), config (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "92ea77b528",
+      "ts": 1795469329.6102147,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "fee7a6dd88",
+      "ts": 1795469381.8295388,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "3b56dac3cf",
+      "ts": 1795469381.854541,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\Users\\selcu\\projects: .gitignore (1 bulgu), config (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "5a1b88edd5",
+      "ts": 1795470324.755417,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "ac4493c119",
+      "ts": 1795470383.760471,
+      "title": "🔐 Onay bekliyor",
+      "body": "2 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "fd7eab8924",
+      "ts": 1795470741.440341,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "9a726a9e22",
+      "ts": 1795470911.4832003,
+      "title": "🔐 Onay bekliyor",
+      "body": "2 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "8d8c17a194",
+      "ts": 1795471011.288802,
+      "title": "⏰ şuan :52 ama çalışmadı ya da sessiz çalıştı ben görmedim",
+      "body": "şuan :52 ama çalışmadı ya da sessiz çalıştı ben görmedim",
+      "kind": "reminder",
+      "read": false
+    },
+    {
+      "id": "b96a0cb6f2",
+      "ts": 1795471011.3177402,
+      "title": "⏰ Test hatırlatıcısı: saat 00:55 — çalışanı görebiliyor musun?",
+      "body": "Test hatırlatıcısı: saat 00:55 — çalışanı görebiliyor musun?",
+      "kind": "reminder",
+      "read": false
+    },
+    {
+      "id": "44d80fd8c5",
+      "ts": 1795471027.6153038,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "c21a54cce9",
+      "ts": 1795471101.814049,
+      "title": "⏰ hayır neden 1 gün sonraya yapıldı? bugün için istiyorum ve d",
+      "body": "hayır neden 1 gün sonraya yapıldı? bugün için istiyorum ve de çalışsın",
+      "kind": "reminder",
+      "read": false
+    },
+    {
+      "id": "90b433f5d8",
+      "ts": 1795471202.7385738,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: reminders.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "466839d59c",
+      "ts": 1795471539.729876,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "8b45182ab2",
+      "ts": 1795471979.8284028,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "0d412c6b5f",
+      "ts": 1795471979.8817549,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\Users\\selcu\\projects: .gitignore (1 bulgu), config (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "e7622255a8",
+      "ts": 1795471979.8902626,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 12 değişiklik: hardware_probe.py, llama_server.py, media.py, memory_consolidation.py, models.py +7 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "53b60bcfc4",
+      "ts": 1795471979.9533043,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: hardware_probe.py (4 bulgu), llama_server.py (8 bulgu), media.py (5 bulgu), model_inventory.py (2 bulgu), ollama_server.py (5 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "ca438bc518",
+      "ts": 1795472003.3797162,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 6 değişiklik: hardware_probe.py, llama_server.py, models.py, model_inventory.py, ollama_server.py +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "907da1f9fa",
+      "ts": 1795472003.4702876,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: hardware_probe.py (4 bulgu), llama_server.py (8 bulgu), model_inventory.py (2 bulgu), ollama_server.py (5 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "75cfbd23a0",
+      "ts": 1795472003.6957295,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "517d78b440",
+      "ts": 1795472016.8349996,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: orchestrator.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "0d079b6341",
+      "ts": 1795472017.1469715,
+      "title": "🔐 Onay bekliyor",
+      "body": "1 işlem onayınızı bekliyor — sohbette `/onay` onaylar, `/reddet` reddeder.",
+      "kind": "approval",
+      "read": false
+    },
+    {
+      "id": "54c0326e0e",
+      "ts": 1795472040.446622,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 5 değişiklik: intent.py, tools.py, tools_base.py, tools_code.py, tools_web.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "c872d083d8",
+      "ts": 1795472040.477521,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: intent.py (2 bulgu), tools.py (3 bulgu), tools_base.py (2 bulgu), tools_code.py (3 bulgu), tools_web.py (4 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "7708b98ddb",
+      "ts": 1795472051.2825265,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: intent.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "2895372319",
+      "ts": 1795472051.2950463,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: intent.py (2 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "039a1fe8ee",
+      "ts": 1795472060.1062372,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: intent.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "2e6323cb00",
+      "ts": 1795472060.1499527,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: intent.py (2 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "dd85c88d58",
+      "ts": 1795472072.7983348,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: reminders.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "48b12a33f9",
+      "ts": 1795472098.1245317,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 2 değişiklik: reminders.py, tools.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "2f0d2bf258",
+      "ts": 1795472098.1472468,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: tools.py (3 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "92ecf5d602",
+      "ts": 1795472102.9478383,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 1 değişiklik: _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "e5eab99aab",
+      "ts": 1795472103.0169733,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: _impl.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "f4ca66022c",
+      "ts": 1795472109.5079434,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\Users\\selcu\\projects içinde 6 değişiklik: .gitignore, README.md, config, .gitkeep, .gitkeep +1 daha",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "dbb48881db",
+      "ts": 1795472109.5534234,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\Users\\selcu\\projects: .gitignore (1 bulgu), config (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu), .gitkeep (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "a43845b9df",
+      "ts": 1795472146.6661136,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 2 değişiklik: tools_web.py, _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "cfe7c3c262",
+      "ts": 1795472146.783694,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: tools_web.py (4 bulgu), _impl.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    },
+    {
+      "id": "3eb1a2df81",
+      "ts": 1795472155.2733095,
+      "title": "📁 Sıcak klasör",
+      "body": "C:\\JarvisCore\\src içinde 2 değişiklik: tools_code.py, _impl.py",
+      "kind": "watch",
+      "read": false
+    },
+    {
+      "id": "bf039921a7",
+      "ts": 1795472155.385467,
+      "title": "🛡 Watch: şüpheli kod deseni",
+      "body": "C:\\JarvisCore\\src: tools_code.py (3 bulgu), _impl.py (1 bulgu) — karantinayı gözden geçirin.",
+      "kind": "security",
+      "read": false
+    }
+  ]
+}
