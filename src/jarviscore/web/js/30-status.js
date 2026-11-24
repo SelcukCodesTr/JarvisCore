@@ -31,6 +31,13 @@ async function renderDurum() {
         <div id="dur-pro" style="font-size:12px;color:var(--text-dim)">
           yükleniyor…</div>
       </div>
+      <div class="panel-section"><h3>Sağlık — model &amp; hatırlatıcı</h3>
+        <div id="dur-health" style="font-size:12px">
+          yükleniyor…</div>
+      </div>
+      <div class="panel-section"><h3>Niyet dağılımı — son 200 kayıt</h3>
+        <div id="dur-intents" style="font-size:12px"></div>
+      </div>
       <div class="panel-section"><h3>Son 24 saat — olaylar</h3>
         <canvas id="dur-24h" width="300" height="64" style="width:100%"
           title="Saatlik günlük kayıt sayısı"></canvas>
@@ -44,6 +51,8 @@ async function renderDurum() {
     draw24h();
     drawGpuHist();
     loadDurPro();
+    loadDurHealth();
+    loadDurIntents();
   } catch (e) { p.innerHTML = "Durum alınamadı: " + e; }
 }
 
@@ -75,6 +84,67 @@ async function loadDurPro() {
   } catch (_) {
     el.textContent = "proaktif bağlam alınamadı";
   }
+}
+
+// J6 — model latency/sağlık + hatırlatıcı sağlığı
+async function loadDurHealth() {
+  const el = $("#dur-health");
+  if (!el) return;
+  const out = [];
+  try {
+    const r = await api("/api/routing");
+    const models = r.models || {};
+    const rows = Object.entries(models)
+      .sort((a, b) => (b[1].health || 0) - (a[1].health || 0)).slice(0, 5);
+    if (rows.length) {
+      out.push('<div style="color:var(--text-dim);margin:4px 0 2px">Modeller</div>');
+      for (const [mid, d] of rows) {
+        const lat = d.latency_ms != null ? ` · ${Math.round(d.latency_ms)}ms` : "";
+        const h = d.health != null ? Math.round(d.health * 100) + "%" : "—";
+        out.push(`<div class="kv"><span>${escapeHtml(mid.split(/[\\/]/).pop())}</span>
+          <b>sağlık ${h}${lat}</b></div>`);
+      }
+    }
+  } catch (_) {}
+  try {
+    const r = await api("/api/reminders");
+    const rs = r.reminders || [];
+    const en = rs.filter(x => x.enabled !== false);
+    const upcoming = en.map(x => x.next_fire).filter(Boolean).sort()[0];
+    const fired = en.filter(x => x.last_fired).length;
+    out.push('<div style="color:var(--text-dim);margin:6px 0 2px">Hatırlatıcılar</div>');
+    out.push(`<div class="kv"><span>Aktif</span><b>${en.length} / ${rs.length}</b></div>`);
+    out.push(`<div class="kv"><span>Sonraki tetik</span><b>${
+      upcoming ? new Date(upcoming).toLocaleString("tr-TR",
+        {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})
+      : "yok"}</b></div>`);
+    out.push(`<div class="kv"><span>Hiç ateşlenmemiş</span><b>${en.length - fired}</b></div>`);
+  } catch (_) {}
+  el.innerHTML = out.join("") || '<span style="color:var(--text-dim)">veri yok</span>';
+}
+
+// J6 — journal kind dağılımı (son N kayıt)
+async function loadDurIntents() {
+  const el = $("#dur-intents");
+  if (!el) return;
+  try {
+    const j = await api("/api/journal?limit=200");
+    const cnt = {};
+    for (const e of (j.entries || [])) cnt[e.kind || "?"] = (cnt[e.kind || "?"] || 0) + 1;
+    const rows = Object.entries(cnt).sort((a, b) => b[1] - a[1]);
+    const max = rows.length ? rows[0][1] : 1;
+    const LABEL = {chat: "sohbet", tool: "araç", security: "güvenlik",
+      policy_decision: "politika", model: "model", agent: "ajan",
+      media: "medya", reminder: "hatırlatıcı", research: "araştırma",
+      verify: "doğrulama", system: "sistem"};
+    el.innerHTML = rows.map(([k, n]) => `
+      <div style="display:flex;align-items:center;gap:6px;margin:2px 0">
+        <span style="width:76px;color:var(--text-dim)">${LABEL[k] || k}</span>
+        <div style="flex:1;height:10px;background:var(--bg-elev);border-radius:3px;overflow:hidden">
+          <div style="width:${Math.round(n / max * 100)}%;height:100%;
+            background:var(--accent)"></div></div>
+        <b style="width:24px;text-align:right">${n}</b></div>`).join("");
+  } catch (_) { el.textContent = "alınamadı"; }
 }
 
 async function draw24h() {
