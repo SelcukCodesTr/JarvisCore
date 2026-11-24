@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import hmac
 import json
 import os
 import queue
@@ -21,7 +22,7 @@ from datetime import date
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -76,6 +77,38 @@ def _save_session_history(history: list[dict[str, str]]) -> None:
         encoding="utf-8")
 
 app = FastAPI(title="JarvisCore", version="0.1.0")
+
+# --- Yerel güvenlik ---------------------------------------------------------
+# DNS rebinding koruması: Host başlığı yalnızca localhost alias'larına
+# izin verir; başka bir domain 127.0.0.1'e çözülse bile API'ye erişemez.
+# İsteğe bağlı token: JARVIS_API_TOKEN env varsa /api/* için
+# X-Jarvis-Token header, ?token= veya jarvis_token cookie'si gerekir.
+_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}
+_API_TOKEN = os.environ.get("JARVIS_API_TOKEN", "").strip()
+_UI_PATHS = {"/", "/m", "/index.html", "/mobile.html"}
+
+
+@app.middleware("http")
+async def _local_guard(request, call_next):
+    from urllib.parse import urlparse
+    host = urlparse("//" + request.headers.get("host", "")).hostname or ""
+    if host.lower() not in _LOCAL_HOSTS:
+        return JSONResponse({"detail": "Yetkisiz host"}, status_code=403)
+    if _API_TOKEN and request.url.path.startswith("/api/"):
+        tok = (request.headers.get("x-jarvis-token")
+               or request.query_params.get("token")
+               or request.cookies.get("jarvis_token") or "")
+        if not hmac.compare_digest(tok, _API_TOKEN):
+            return JSONResponse({"detail": "Token gerekli"},
+                                status_code=401)
+    resp = await call_next(request)
+    # Token modunda UI sayfası cookie bırakır — aynı-origin fetch,
+    # EventSource ve form istekleri bunu otomatik taşır.
+    if _API_TOKEN and request.url.path in _UI_PATHS:
+        resp.set_cookie("jarvis_token", _API_TOKEN,
+                        httponly=True, samesite="strict")
+    return resp
+
 
 engine = PolicyEngine()
 journal = Journal(DATA / "journal.jsonl")
