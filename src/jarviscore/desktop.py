@@ -40,11 +40,20 @@ def _wait_server(timeout: float = 120.0) -> bool:
 
 
 def _serve() -> None:
-    import uvicorn
-    from jarviscore.server.app import app
-    config = uvicorn.Config(app, host=HOST, port=PORT,
-                            log_level="warning", access_log=False)
-    uvicorn.Server(config).run()
+    import traceback
+    try:
+        import uvicorn
+        from jarviscore.server.app import app
+        config = uvicorn.Config(app, host=HOST, port=PORT,
+                                log_level="warning", access_log=False)
+        uvicorn.Server(config).run()
+    except Exception:
+        # daemon thread'de patlarsa kimse görmez — loga düşür
+        try:
+            print("[desktop] uvicorn çöktü:\n" + traceback.format_exc(),
+                  file=sys.stderr, flush=True)
+        except Exception:
+            pass
 
 
 _MUTEX_HANDLE = None
@@ -107,7 +116,34 @@ def _raise_listener(window) -> None:
             pass
 
 
+def _fix_pythonw_streams() -> None:
+    """pythonw'da sys.stdout/sys.stderr None olur — uvicorn/logging
+    bunlara yazmaya çalışınca serve thread'i sessizce ölüyor ve
+    port hiç açılmıyor ('açılmıyor' sorunu). Akışları log dosyasına
+    bağla; bir şeyler patlarsa data/desktop.log'a düşer."""
+    if sys.stderr is not None and sys.stdout is not None:
+        return
+    try:
+        log = ROOT / "data" / "desktop.log"
+        log.parent.mkdir(exist_ok=True)
+        if log.exists() and log.stat().st_size > 1_000_000:
+            log.write_text("", encoding="utf-8")
+        f = open(log, "a", encoding="utf-8", buffering=1)
+        if sys.stderr is None:
+            sys.stderr = sys.__stderr__ = f
+        if sys.stdout is None:
+            sys.stdout = sys.__stdout__ = f
+    except Exception:
+        try:
+            dn = open(os.devnull, "w")
+            sys.stderr = sys.__stderr__ = dn
+            sys.stdout = sys.__stdout__ = dn
+        except Exception:
+            pass
+
+
 def main() -> None:
+    _fix_pythonw_streams()
     # Yeniden başlatma yardımcısı bunu görüp masaüstü penceresini
     # geri açar; tarayıcı başlatmalarında (baslat.bat/uvicorn) pencere
     # açılmaz — yalnızca sunucu yeniden başlar.
