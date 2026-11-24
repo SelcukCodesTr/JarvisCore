@@ -94,7 +94,7 @@
 
   /* Ana: sohbet */
   #chat-col { flex: 1; display: flex; flex-direction: column; min-width: 0;
-              position: relative; }
+    position: relative; overflow-x: clip; }
   #jump-newest { position: absolute; right: 26px; bottom: 118px; z-index: 30;
                  display: none; padding: 7px 14px; border-radius: 16px;
                  background: var(--bg-elev); border: 1px solid var(--accent);
@@ -192,9 +192,11 @@
   #composer {
     padding: 14px 20px; border-top: 1px solid var(--border);
     background: var(--bg-panel); display: flex; gap: 10px; align-items: flex-end;
+    flex-wrap: wrap;
   }
+  #composer select { min-width: 0; max-width: 180px; }
   #input {
-    flex: 1; resize: none; background: var(--bg-elev); color: var(--text);
+    flex: 1 1 180px; min-width: 0; resize: none; background: var(--bg-elev); color: var(--text);
     border: 1px solid var(--border); border-radius: var(--radius);
     padding: 12px 14px; font: inherit; max-height: 160px;
   }
