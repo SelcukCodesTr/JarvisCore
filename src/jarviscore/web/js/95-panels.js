@@ -98,11 +98,12 @@ async function renderBildirimler() {
       </div>`).join("");
     const notLimit = (window._notifLimit = window._notifLimit || 5);
     const notRows = (notif.notifications || []).slice(0, notLimit).map(n => `
-      <div class="mem-row nt-row" data-nid="${n.id || ""}" style="cursor:pointer;${n.read ? "opacity:.55" : ""}">
+      <div class="mem-row nt-row" data-nid="${n.id || ""}" data-kind="${esc(n.kind || "")}" style="cursor:pointer;${n.read ? "opacity:.55" : ""}">
         <b>${n.read ? "" : "🔵 "}${esc(n.title || "Bildirim")}</b>
         <div class="nt-body" style="display:none;margin-top:4px">
           <small style="color:var(--text-dim);white-space:pre-wrap">${esc(n.body || "")}</small>
           <br><small style="color:var(--text-dim)">${new Date(n.ts*1000).toLocaleString("tr-TR")}</small>
+          ${n.kind === "reminder" ? `<br><button class="nt-goto" style="margin-top:4px;font-size:11px">💬 İlgili sohbete git</button>` : ""}
         </div>
       </div>`).join("");
     const notTotal = (notif.notifications || []).length;
@@ -212,10 +213,16 @@ async function renderBildirimler() {
         ]);
       }));
     // bildirim satırı: tıkla → içerik açılır/kapanır
-    p.querySelectorAll(".nt-row").forEach(r => r.onclick = () => {
+    p.querySelectorAll(".nt-row").forEach(r => r.onclick = e => {
+      if (e.target.closest(".nt-goto")) return;  // buton kendi işini yapar
       const body = r.querySelector(".nt-body");
       if (body) body.style.display =
         body.style.display === "none" ? "" : "none";
+    });
+    // J4 — bildirimden bağlama git: hatırlatma → sohbet
+    p.querySelectorAll(".nt-goto").forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      openSection("chat");
     });
     const nm = $("#nt-more");
     if (nm) nm.onclick = () => {
