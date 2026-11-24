@@ -102,6 +102,10 @@ async def _local_guard(request, call_next):
             return JSONResponse({"detail": "Token gerekli"},
                                 status_code=401)
     resp = await call_next(request)
+    # Statik JS/CSS de no-cache — WebView2 eski modülü cache'leyip
+    # index.html ile karışık sürüm yüklemesin (bozuk görünüm).
+    if request.url.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"
     # Token modunda UI sayfası cookie bırakır — aynı-origin fetch,
     # EventSource ve form istekleri bunu otomatik taşır.
     if _API_TOKEN and request.url.path in _UI_PATHS:
