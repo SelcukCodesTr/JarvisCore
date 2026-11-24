@@ -24,7 +24,7 @@ from .prompts import TOOL_CONTRACT  # noqa: F401
 from .orc_claims import (  # noqa: F401
 _ABS_PATH_RE, _BACKTICK_RE, _CLAIM_RE, _CREATE_CLAIM_RE, _EFFECT_TOOL_HINTS, _FOLD, _NUM_CLAIM_RE, _PATHISH_RE, _PENDING_CLAIM_RE, _candidate_paths, _effected, _fold, _num_variants, _numeric_claim_warnings, devam_note, verify_claims)
 from .orc_parse import (  # noqa: F401
-_INJECTION_RULE, _TOOL_BLOCK_RE, _TOOL_JSON_RE, _TOOL_OPEN_RE, _loads_tool_json, model_messages, parse_model_tool_call, parse_model_tool_calls)
+_INJECTION_RULE, _TOOL_BLOCK_RE, _TOOL_JSON_RE, _TOOL_OPEN_RE, _loads_tool_json, model_messages, parse_model_tool_call, parse_model_tool_calls, strip_tool_blocks)
 
 
 _PATH_RE = re.compile(r"(?:[A-Za-z]:[\\/][^\s\"']+|\\\\[^\s\"']+|[\w.\-]+[\\/][\w.\-\\/]+|[\w.\-]+\.(?:py|txt|md|json|js|ts|html|css|bat|yml|yaml|toml|ini|cfg|log|csv|xml))", re.IGNORECASE)
@@ -820,7 +820,16 @@ def run_agent(messages: list[dict[str, str]], model_call,
                               "n": continuations,
                               "max": max_continuations})
                 continue
-            return {"reply": raw, "tool_calls": exec_total,
+            # R2: parse edilemeyen ```tool blokları kullanıcıya ham
+            # gösterilmez — temizle; sadece blok varsa nazik uyarı ver.
+            reply_text, dropped = strip_tool_blocks(raw)
+            if dropped and not reply_text:
+                reply_text = ("⚠ Araç çağrısı anlaşılamadı — model "
+                              "tanınmayan bir formatta yanıtladı; "
+                              "mesajı tekrar gönder veya farklı model "
+                              "dene.")
+            return {"reply": reply_text if dropped else raw,
+                    "tool_calls": exec_total,
                     "final": True, "tools": tool_names,
                     "tool_outputs": tool_outputs,
                     "tool_durations": tool_durations,

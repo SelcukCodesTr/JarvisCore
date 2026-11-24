@@ -35,7 +35,9 @@ def _loads_tool_json(raw: str,
     if data is None:
         # sondaki } eksik/eksik kapanışlar — kaba onarım
         for cand in (raw.rstrip().rstrip(","),
-                     raw.rstrip().rstrip(",").rsplit("}", 1)[0] + "}"):
+                     raw.rstrip().rstrip(",").rsplit("}", 1)[0] + "}",
+                     # kesik string: sondaki değer tırnaksız kaldıysa kapat
+                     raw.rstrip().rstrip(",") + '"}'):
             try:
                 data = json.loads(cand)
                 break
@@ -78,6 +80,13 @@ _TOOL_NAMED_BLOCK_RE = re.compile(
     re.DOTALL)
 
 
+# Aynı biçimin kapanış }'si bile olmayan kesik hali — son çare onarımı.
+_TOOL_NAMED_OPEN_RE = re.compile(
+    r"```tool[ \t]*\r?\n[ \t]*([A-Za-z_][\w.\-]*)[ \t]*\r?\n?"
+    r"[ \t]*(\{.*)",
+    re.DOTALL)
+
+
 def parse_model_tool_calls(text: str) -> list[dict[str, Any]]:
     """Model çıktısındaki TÜM ```tool {...}`` bloklarını ayıklar.
 
@@ -112,17 +121,44 @@ def parse_model_tool_calls(text: str) -> list[dict[str, Any]]:
     # bloktaki adı enjekte et.
     for m in _TOOL_NAMED_BLOCK_RE.finditer(text):
         name, raw_args = m.group(1), m.group(2)
-        tc = _loads_tool_json(raw_args, require_tool=False)
-        if tc is None:
+        tc = _named_tc(name, raw_args, seen, out)
+        if tc is not None:
             continue
-        tc.setdefault("tool", name)
-        key = json.dumps(tc, sort_keys=True, ensure_ascii=False,
-                         default=str)
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(tc)
+    # "ad\n{json}" kesik hali — kapanış } yok; onarım dene.
+    if not out:
+        m = _TOOL_NAMED_OPEN_RE.search(text)
+        if m:
+            _named_tc(m.group(1), m.group(2), seen, out)
     return out
+
+
+def _named_tc(name: str, raw_args: str, seen: set, out: list) -> dict | None:
+    """'ad\n{args}' bloğunu parse edip out'a ekler; None = parse edilemedi."""
+    tc = _loads_tool_json(raw_args, require_tool=False)
+    if tc is None:
+        return None
+    tc.setdefault("tool", name)
+    key = json.dumps(tc, sort_keys=True, ensure_ascii=False, default=str)
+    if key in seen:
+        return tc
+    seen.add(key)
+    out.append(tc)
+    return tc
+
+
+_TOOL_FENCE_RE = re.compile(r"```tool\b.*?(?:```|$)", re.DOTALL)
+
+
+def strip_tool_blocks(text: str) -> tuple[str, int]:
+    """Parse edilemeyen ```tool bloklarını kullanıcıya gösterilmek
+    üzere temizler. R2: model tanınmayan format üretse bile ham blok
+    sohbete düşmez. (temizlenmiş metin, kaldırılan blok sayısı)"""
+    if not text or "```tool" not in text:
+        return text, 0
+    cleaned = _TOOL_FENCE_RE.sub("", text)
+    n = text.count("```tool")
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    return cleaned, n
 
 
 _INJECTION_RULE = (

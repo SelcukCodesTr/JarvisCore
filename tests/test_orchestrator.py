@@ -161,6 +161,56 @@ class TestParseModelToolCall:
         assert [t["path"] for t in tcs] == ["a", "b"]
 
 
+class TestParseFuzz:
+    """R1 — gerçek model çıktısı varyasyonları; parser tolere etmeli
+    veya güvenli reddetmeli, asla sessizce yanlış tool üretmemeli."""
+
+    def test_single_quote_args(self):
+        text = "```tool\nwrite_file\n{'path': 'a.txt', 'content': 'x'}\n```"
+        tc = parse_model_tool_call(text)
+        assert tc == {"tool": "write_file", "path": "a.txt",
+                      "content": "x"}
+
+    def test_utf8_bom(self):
+        text = "\ufeff```tool\nlist_dir\n{\"path\": \"d\"}\n```"
+        assert parse_model_tool_call(text)["tool"] == "list_dir"
+
+    def test_mixed_formats(self):
+        text = ('```tool\n{"tool":"list_dir","path":"a"}\n```\n'
+                '```tool\nread_file\n{"path":"b"}\n```')
+        tcs = parse_model_tool_calls(text)
+        assert [t["tool"] for t in tcs] == ["list_dir", "read_file"]
+
+    def test_name_only_block_rejected(self):
+        assert parse_model_tool_calls("```tool\nwrite_file\n```") == []
+
+    def test_no_tool_key_standard_form_rejected(self):
+        """Standart biçimde 'tool' anahtarı yoksa parse edilmez —
+        rastgele JSON'un tool sanılması engellenir."""
+        assert parse_model_tool_calls('```tool\n{"path":"a"}\n```') == []
+
+    def test_truncated_unterminated_string_recovered(self):
+        text = '```tool\nwrite_file\n{"path": "a.txt", "content": "yarım'
+        tc = parse_model_tool_call(text)
+        assert tc and tc["tool"] == "write_file"
+        assert tc["content"] == "yarım"
+
+    def test_truncated_garbage_rejected(self):
+        assert parse_model_tool_calls(
+            '```tool\nwrite_file\n{"path": broken!!!') == []
+
+    def test_strip_tool_blocks(self):
+        from jarviscore.core.orc_parse import strip_tool_blocks
+        text = ('Güzel, yazıyorum.\n```tool\nwrite_file\n'
+                '{"path": "a", "content": "x"}\n```\nBitti sayılır.')
+        clean, n = strip_tool_blocks(text)
+        assert n == 1 and "```tool" not in clean
+        assert "yazıyorum" in clean and "Bitti" in clean
+        # sadece blok varsa → boş döner (orkestratör uyarıya çevirir)
+        only, n2 = strip_tool_blocks("```tool\nlist_dir\n{\"path\":\"d\"}\n```")
+        assert n2 == 1 and only == ""
+
+
 class TestModelMessages:
     def test_contract_present(self):
         msgs = model_messages("merhaba")
