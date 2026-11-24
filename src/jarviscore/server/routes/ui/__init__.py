@@ -199,11 +199,15 @@ def system_restart():
     _srv.journal.append("system", "Uygulama yeniden başlatma istendi",
                         data={"build": _build_id()["code"]})
     helper = _srv.ROOT / "tools" / "restart_app.py"
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
     subprocess.Popen(
-        ["cmd", "/c", "start", "", "/min",
-         sys.executable, str(helper), str(os.getpid())],
-        cwd=str(_srv.ROOT), creationflags=getattr(
-            subprocess, "CREATE_NO_WINDOW", 0),
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        [sys.executable, str(helper), str(os.getpid())],
+        cwd=str(_srv.ROOT), env=env,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        | getattr(subprocess, "DETACHED_PROCESS", 0)
+        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL)
     return {"ok": True, "restarting": True,
             "note": "Uygulama birkaç saniye içinde yeniden başlayacak."}
