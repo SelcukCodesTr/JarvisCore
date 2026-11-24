@@ -30,7 +30,7 @@ def _port_open(host: str, port: int, timeout: float = 1.0) -> bool:
         return False
 
 
-def _wait_server(timeout: float = 20.0) -> bool:
+def _wait_server(timeout: float = 120.0) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
         if _port_open(HOST, PORT):
@@ -102,6 +102,7 @@ def _raise_listener(window) -> None:
             conn.close()
         try:
             window.show()
+            window.restore()
         except Exception:
             pass
 
@@ -230,6 +231,14 @@ def _start_tray(window) -> bool:
 
     def _quit(icon, item):
         _QUIT["v"] = True
+        # window.destroy() pywebview'de UI thread dışından çağrılırsa
+        # bazen yok sayılır ve süreç zombi kalır → sonraki açılışlar
+        # 'raise' alıp çıkıyor, pencere bir daha gelmiyor. Son çare
+        # olarak kısa bir timer ile sert çıkış.
+        def _hard_exit():
+            time.sleep(1.5)
+            os._exit(0)
+        threading.Thread(target=_hard_exit, daemon=True).start()
         try:
             icon.stop()
         except Exception:
