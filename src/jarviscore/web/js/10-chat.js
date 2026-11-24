@@ -1184,14 +1184,6 @@ async function send() {
                   `✅ ${pd.role || "?"} bitti${tools ? " · " + tools : ""}`;
                 renderStatus();
               } else if (d.done || d.type === "done") { final = d.payload || d; }
-              if (d.pass || d.type === "pass") {
-                const role = d.role || (d.pass && d.pass.role) || "?";
-                setStatus(`⏳ ${role} çalışıyor…`);
-              } else if (d.type === "pass_done" || d.pass_done) {
-                const pd = d.pass_done || d;
-                const tools = (pd.tools || []).slice(0, 4).join(", ");
-                setStatus(`✅ ${pd.role || "?"} bitti${tools ? " · " + tools : ""}`);
-              } else if (d.done || d.type === "done") { final = d.payload || d; }
             }
           }
         }
