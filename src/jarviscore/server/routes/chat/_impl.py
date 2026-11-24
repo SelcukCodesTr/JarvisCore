@@ -2530,6 +2530,16 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
         reply = re.sub(r"<think>.*?</think>", "", reply,
                        flags=re.DOTALL).strip()
 
+    # Parse edilemeyen tool bloğu: kullanıcıya gösterilmedi ama format
+    # varyantını teşhis edebilmek için journal'a düşer (R2+).
+    try:
+        _unp = agent.get("unparsed_tool") if "agent" in locals() else None
+        if _unp:
+            journal.append("system", "Parse edilemeyen tool bloğu",
+                           data={"snippet": _unp})
+    except Exception:
+        pass
+
     # İddia doğrulama (Faz 16): yanıtın işlem iddialarını bu turda
     # gerçekten çalışan araçlarla çapraz kontrol et; şüphede şeffaf
     # uyarı notu düş ve journal'a kaydet.

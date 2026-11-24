@@ -252,6 +252,10 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin):
                 return ToolResult(False, "write_file", d.to_dict(), {
                     "error": f"İçerik çok büyük ({len(data)} bayt)."})
             existed = p.exists()
+            if p.is_dir():
+                return ToolResult(False, "write_file", d.to_dict(), {
+                    "error": (f"'{p}' bir klasör — dosya yolu ver "
+                              "(örn. klasör\\dosya.txt).")})
             old = p.read_text(encoding="utf-8", errors="replace") if existed and p.is_file() else None
             diff = self._make_diff(str(p), old, content)
             p.parent.mkdir(parents=True, exist_ok=True)

@@ -142,6 +142,14 @@ class TestRuleIntent:
         assert i["tool"] == "create_dir"
         assert isinstance(i["paths"], list) and len(i["paths"]) >= 1
 
+    def test_locative_folder_not_create_dir(self):
+        # "X klasöründe" bulunma durumu — klasör oluşturma niyeti değil
+        # (canlıda "Qwen klasöründe plan yap" → C:\JarvisCore\qwen açılmıştı)
+        assert rule_intent(
+            "Qwen klasöründe inşaat ERP projesi için plan yap") is None
+        assert rule_intent("proje klasöründen dosyaları listele") is None \
+            or rule_intent("proje klasöründen dosyaları listele")["tool"] != "create_dir"
+
     def test_delete_path_with_explicit_path(self):
         i = rule_intent("C:\\gecici\\eski klasörünü sil")
         assert i["tool"] == "delete_path"

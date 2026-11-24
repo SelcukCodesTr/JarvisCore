@@ -24,7 +24,7 @@ from .prompts import TOOL_CONTRACT  # noqa: F401
 from .orc_claims import (  # noqa: F401
 _ABS_PATH_RE, _BACKTICK_RE, _CLAIM_RE, _CREATE_CLAIM_RE, _EFFECT_TOOL_HINTS, _FOLD, _NUM_CLAIM_RE, _PATHISH_RE, _PENDING_CLAIM_RE, _candidate_paths, _effected, _fold, _num_variants, _numeric_claim_warnings, devam_note, verify_claims)
 from .orc_parse import (  # noqa: F401
-_INJECTION_RULE, _TOOL_BLOCK_RE, _TOOL_JSON_RE, _TOOL_OPEN_RE, _loads_tool_json, model_messages, parse_model_tool_call, parse_model_tool_calls, strip_tool_blocks)
+_INJECTION_RULE, _TOOL_BLOCK_RE, _TOOL_FENCE_RE, _TOOL_JSON_RE, _TOOL_OPEN_RE, _loads_tool_json, model_messages, parse_model_tool_call, parse_model_tool_calls, strip_tool_blocks)
 
 
 _PATH_RE = re.compile(r"(?:[A-Za-z]:[\\/][^\s\"']+|\\\\[^\s\"']+|[\w.\-]+[\\/][\w.\-\\/]+|[\w.\-]+\.(?:py|txt|md|json|js|ts|html|css|bat|yml|yaml|toml|ini|cfg|log|csv|xml))", re.IGNORECASE)
@@ -437,8 +437,14 @@ def rule_intent(message: str) -> dict[str, Any] | None:
 
     # klasör/dizin oluştur — "X klasörü oluştur", "2 klasör: proje ve Game".
     # "proje oluştur"dan ÖNCE: "proje klasörü" create_project'e düşmesin.
-    if re.search(r"(olustur\w*|yarat\w*|ekle\w*|mkdir|yap\b|hazirla\w*)", low) \
-            and re.search(r"(klasor\w*|dizin\w*|folder|mkdir)", low):
+    # "X klasöründe/klasöründen" bulunma/ayrılma durumu — oluşturma
+    # hedefi değil ("Qwen klasöründe plan yap" → qwen klasörü açılmaz).
+    _fmks = re.findall(r"(klasor\w*|klasör\w*|dizin\w*|folder\w*|mkdir)", low)
+    _locative = bool(_fmks) and all(
+        re.search(r"(?:nde|nda|nden|ndan)$", t) for t in _fmks)
+    if (not _locative
+            and re.search(r"(olustur\w*|yarat\w*|ekle\w*|mkdir|yap\b|hazirla\w*)", low)
+            and re.search(r"(klasor\w*|klasör\w*|dizin\w*|folder|mkdir)", low)):
         targets = _dir_targets(msg, low)
         if targets:
             # "X klasörüne oyun hazırla" → klasör değil proje işi;
@@ -843,12 +849,18 @@ def run_agent(messages: list[dict[str, str]], model_call,
             # R2: parse edilemeyen ```tool blokları kullanıcıya ham
             # gösterilmez — temizle; sadece blok varsa nazik uyarı ver.
             reply_text, dropped = strip_tool_blocks(raw)
+            unparsed = ""
+            if dropped:
+                m = _TOOL_FENCE_RE.search(raw)
+                if m:
+                    unparsed = re.sub(r"\s+", " ", m.group(0))[:300]
             if dropped and not reply_text:
                 reply_text = ("⚠ Araç çağrısı anlaşılamadı — model "
                               "tanınmayan bir formatta yanıtladı; "
                               "mesajı tekrar gönder veya farklı model "
                               "dene.")
             return {"reply": reply_text if dropped else raw,
+                    "unparsed_tool": unparsed or None,
                     "tool_calls": exec_total,
                     "final": True, "tools": tool_names,
                     "tool_outputs": tool_outputs,
