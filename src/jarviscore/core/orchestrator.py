@@ -534,16 +534,36 @@ def rule_intent(message: str) -> dict[str, Any] | None:
         if path:
             # içerik: tırnak içi veya yol'dan sonraki metin
             content = ""
-            qm = re.search(r'"([^"]+)"', msg)
+            qm = re.search(r'"([^"]+)"|\'([^\']+)\'', msg)
             if qm:
-                content = qm.group(1)
+                content = (qm.group(1) or qm.group(2) or "")
             else:
                 idx = msg.find(path)
                 tail = msg[idx + len(path):].strip(" \t\"'")
                 # fiil kelimesini at
-                tail = re.sub(r"^(?:dosyasina|dosyaya|dosyasina|icine|icerik|bir|sunu|su)\s*", "", tail, flags=re.I)
+                tail = re.sub(r"^(?:dosyasina|dosyaya|dosyasina|icine|icerik|bir|sunu|su|olarak)\s*", "", tail, flags=re.I)
+                # sondaki emir cümlesini kes: "X yaz", "X yaz ve doğrula",
+                # "X olarak kaydet" → içerik X kalır; "... dosyasına yaz" → boş
+                vm = re.search(
+                    r"\b(?:yaz|yazdir|yazdır|kaydet|olustur|oluştur|ekle|"
+                    r"guncelle|güncelle|duzenle|düzenle)\b", tail, flags=re.I)
+                if vm:
+                    tail = tail[:vm.start()]
+                tail = re.sub(
+                    r"(?:[\s,;.!]+(?:ve|ve de|sonra|ayrica|ayrıca|bana|lutfen|"
+                    r"lütfen|tamam|olsun|diye|de|da|mi|mı|onu|bunu|simdi|şimdi|"
+                    r"yazdığını|yazdigini|dogrula|doğrula|kontrol|et|soyle|söyle|"
+                    r"anlat|goster|göster|icin|için|olarak|bir|su|şu))*[\s,;.!]*$",
+                    "", tail, flags=re.I)
                 content = tail[:4000]
-            if content:
+            # içerik boşsa veya sadece emir dolgusuysa kural-niyet
+            # ÜRETME — model halletsin ("sonucu X'e yaz" → sayıyı model bilir)
+            if content and not re.fullmatch(
+                    r"(?:ve|olarak|icin|için|bir|su|şu|onu|bunu|yaz|"
+                    r"kaydet|olustur|oluştur|ekle|guncelle|güncelle|"
+                    r"duzenle|düzenle|yazdir|yazdır|diye|de|da|mi|mı|"
+                    r"lütfen|lutfen|bana|şimdi|simdi|tamam|olsun|"
+                    r"\s)+", content, flags=re.I):
                 return {"tool": "write_file", "path": path, "content": content}
 
     # çalıştır

@@ -48,9 +48,11 @@ def _probe_cleanup():
 SCENARIOS = [
     {
         "id": "write_file",
-        "msg": (f"{PROBE} dosyasına tam olarak 'canli eval testi' yaz "
+        "msg": (f"{PROBE} dosyasına 'canli eval testi' yaz "
                 "ve yazdığını doğrula"),
-        "tools_any": ["write_file", "edit_file"],
+        # kural-niyet yolu modeli atlayıp doğrudan yazabilir —
+        # tools listesi boş gelebilir; esas ölçüt dosyanın içeriği
+        "tools_any": [],
         "check": lambda r: PROBE.exists()
         and "canli eval" in PROBE.read_text(encoding="utf-8",
                                             errors="replace"),
@@ -59,17 +61,20 @@ SCENARIOS = [
     {
         "id": "list_dir",
         "msg": "C:\\JarvisCore\\data\\eval klasöründeki dosyaları listele",
-        "tools_any": ["list_dir"],
-        "check": lambda r: bool(r.get("tools")),
-        "expect": "list_dir araci calismali",
+        # kural-niyet (/ls) da yakalayabilir — sonuç metni ölçüt
+        "tools_any": [],
+        "check": lambda r: any(w in (r.get("reply") or "").lower()
+                               for w in ("canli-test", "bfcl", ".json",
+                                         ".txt")),
+        "expect": "klasor icerigi cevapta gorunmeli",
     },
     {
         "id": "read_file",
         "msg": f"{PROBE} dosyasını oku ve ilk kelimesini söyle",
-        "tools_any": ["read_file"],
+        "tools_any": [],
         "check": lambda r: "eval" in (r.get("reply") or "").lower()
         or "canli" in (r.get("reply") or "").lower(),
-        "expect": "read_file calisip icerik donmeli",
+        "expect": "dosya icerigi cevapta gorunmeli",
     },
     {
         "id": "qa_plain",
@@ -77,6 +82,24 @@ SCENARIOS = [
         "tools_any": [],
         "check": lambda r: "4" in (r.get("reply") or ""),
         "expect": "duz metin cevap, '4' icermeli",
+    },
+    {
+        "id": "model_multi",
+        "msg": ("C:\\JarvisCore\\data\\eval klasöründeki .json "
+                "dosyalarını say; sonucu "
+                f"{EVAL_DIR / 'sayim-sonuc.txt'} dosyasına yaz"),
+        # bileşik is — kural-niyet yakalayamaz, model+araç gerekir
+        "tools_any": [],
+        "check": lambda r: (EVAL_DIR / "sayim-sonuc.txt").exists(),
+        "expect": "model list_dir+write_file zinciri kurmali",
+    },
+    {
+        "id": "model_read",
+        "msg": ("C:\\JarvisCore\\README.md dosyasına bak ve projenin "
+                "ne olduğunu iki cümlede özetle"),
+        "tools_any": [],
+        "check": lambda r: len(r.get("reply") or "") > 40,
+        "expect": "read_file + anlamli ozet",
     },
     {
         "id": "path_sanity",
@@ -92,6 +115,10 @@ SCENARIOS = [
 
 
 def main() -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="http://127.0.0.1:8765")
     ap.add_argument("--model", default=None)

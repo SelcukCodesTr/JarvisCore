@@ -34,6 +34,32 @@ class TestRuleIntent:
         assert i["path"].endswith("not.txt")
         assert "merhaba" in i["content"]
 
+    def test_write_no_content_no_intent(self):
+        # "sonucu X'e yaz" → içerik yok; kural-niyet üretme, model halleder
+        # (canlı eval'de "yaz" kelimesi dosyaya yazılmıştı)
+        assert rule_intent(
+            r"sonucu C:\JarvisCore\data\eval\sayim-sonuc.txt dosyasına yaz"
+        ) is None
+
+    def test_write_trailing_verb_clause_stripped(self):
+        i = rule_intent(
+            r"C:\JarvisCore\data\eval\sonuc.txt dosyasına test içeriği yaz ve doğrula"
+        )
+        assert i["tool"] == "write_file"
+        assert i["content"] == "test içeriği"
+
+    def test_write_single_quoted_content(self):
+        i = rule_intent(
+            r"C:\JarvisCore\data\eval\t.txt dosyasına 'tek tırnak' yaz"
+        )
+        assert i["tool"] == "write_file"
+        assert i["content"] == "tek tırnak"
+
+    def test_write_filler_only_content_no_intent(self):
+        assert rule_intent(
+            r"C:\proje\not.txt dosyasına yaz ve kaydet"
+        ) is None
+
     def test_run_command_backtick(self):
         i = rule_intent("`dir C:\\proje` komutunu çalıştır")
         assert i == {"tool": "run_command", "command": "dir C:\\proje"}
