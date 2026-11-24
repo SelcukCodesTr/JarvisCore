@@ -65,6 +65,8 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin):
         self.journal = journal
         # Kod satırı istatistiği için geri çağrı: (yazılan, silinen)
         self.on_code_delta = None
+        # forget_memory aracı için depo erişimi — app.py bağlar
+        self.forget_memory_fn = None
 
 
     @staticmethod

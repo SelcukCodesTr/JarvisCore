@@ -125,6 +125,31 @@ from jarviscore.core.reminders import (            # noqa: E402
     special_names)
 persona = PersonaStore(DATA / "persona.json")
 tools.on_code_delta = persona.note_code_delta
+
+
+def _forget_memory_impl(query: str) -> list[dict]:
+    """forget_memory aracının depo tarafı — persona + memory'de
+    metin/id eşleşmesi arar, eşleşenleri siler, silinenleri döner."""
+    q = (query or "").strip().lower()
+    if not q:
+        return []
+    removed: list[dict] = []
+    for e in persona.entries(limit=500):
+        text = str(e.get("text") or "")
+        if q in text.lower() or str(e.get("id", "")).startswith(q):
+            if persona.forget(e["id"]):
+                removed.append({"store": "persona", "id": e["id"],
+                                "text": text[:120]})
+    for e in memory.recall(limit=500):
+        content = str(e.get("content") or "")
+        if q in content.lower() or str(e.get("id", "")).startswith(q):
+            if memory.forget(e["id"]):
+                removed.append({"store": "memory", "id": e["id"],
+                                "text": content[:120]})
+    return removed
+
+
+tools.forget_memory_fn = _forget_memory_impl
 from jarviscore.core.embeddings import embedder  # noqa: E402
 _embed_path = settings.get("models", "embed_model",
                            embedder.model_path)
@@ -1852,6 +1877,8 @@ _TOOL_MAP = {
     "memory_search": lambda t, b: t.memory_search(
         b.query or b.pattern or "", semantic=b.semantic,
         approved=b.approved),
+    "forget_memory": lambda t, b: t.forget_memory(
+        b.query or b.pattern or "", approved=b.approved),
     "quarantine_file": lambda t, b: _quarantine_tool(b),
     "forge_tool": lambda t, b: t.forge_tool(
         (b.arguments or {}).get("name", ""),

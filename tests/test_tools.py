@@ -255,6 +255,44 @@ class TestMemorySearch:
         assert r.ok and "note" in r.data
 
 
+class TestForgetMemory:
+    """K2 — persona/proje hafızası silme aracı."""
+
+    def test_forget_memory_removes_and_reports(self, tools):
+        tl, _, journal = tools
+        calls = []
+        tl.forget_memory_fn = lambda q: (
+            calls.append(q) or
+            [{"store": "persona", "id": "x1", "text": "eski bilgi"}])
+        r = tl.forget_memory("eski bilgi", approved=True)
+        assert r.ok and r.data["count"] == 1
+        assert r.data["removed"][0]["store"] == "persona"
+        assert calls == ["eski bilgi"]
+        assert any(e["kind"] == "tool" and "Hafıza silme" in e["summary"]
+                   for e in journal.iter_all())
+
+    def test_forget_memory_no_backend(self, tools):
+        tl, _, _ = tools
+        r = tl.forget_memory("x", approved=True)
+        assert not r.ok and "bağlı değil" in r.data["error"]
+
+    def test_forget_memory_empty_query(self, tools):
+        tl, _, _ = tools
+        tl.forget_memory_fn = lambda q: [] if not q else [{"a": 1}]
+        r = tl.forget_memory("", approved=True)
+        # boş sorgu fn'e gider ama backend zaten [] döner; kapı geçer
+        assert r.ok and r.data["count"] == 0
+
+    def test_forget_memory_goes_through_gate(self, tools):
+        """DELETE_LOCAL kararı journal'a düşer — onaysız modda
+        pending_approval dönebilir."""
+        tl, _, journal = tools
+        tl.forget_memory_fn = lambda q: []
+        r = tl.forget_memory("test")
+        assert any(e["kind"] == "policy_decision"
+                   for e in journal.iter_all())
+
+
 class TestPythonExecApproval:
     def test_python_exec_always_needs_approval(self, tools):
         """B3: RUN_COMMAND override'ı açık olsa bile snippet onay ister."""

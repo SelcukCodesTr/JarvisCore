@@ -124,7 +124,12 @@ def model_messages(user_text: str, history: list[dict[str, str]] | None = None,
            " metafor serbest (aşağıdaki RUH MODU bölümüne uy). Dürüstlük "
            "öncelikli: bilmediğini uydurma; emin olmadığın dosya, sayı "
            "veya sonucu 'doğrulayamadım' diye belirt. Finansal sistemlere "
-           "erişim kesinlikle yasaktır. " + _INJECTION_RULE + TOOL_CONTRACT +
+           "erişim kesinlikle yasaktır. Altyapı notu: modeller GGUF "
+           "formatında llama.cpp sunucusu üzerinden çalışır — "
+           "transformers, HuggingFace model ID'si veya ek ML "
+           "kütüphanesi gerekmez; 'model entegrasyonu/kütüphane "
+           "kurulumu' isteklerinde bunu belirt, kullanıcıya HF ID "
+           "sorma. " + _INJECTION_RULE + TOOL_CONTRACT +
            "\n\nOTO YÜRÜTME TARZI (Devin modu): Kullanıcı bir iş "
            "istediğinde izin/soru sormadan başla — geri alınabilir "
            "işlerde en makul yorumu seç ve seçimini belirt. Çok adımlı "

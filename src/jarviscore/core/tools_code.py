@@ -309,6 +309,34 @@ class ToolsCodeMixin:
                               {"error": str(e)})
 
 
+    def forget_memory(self, query: str, *,
+                      approved: bool = False) -> ToolResult:
+        """Persona + proje hafızasından eşleşen kayıtları siler (K2).
+
+        Model "sildim/unuttum" demeden önce bunu çağırmalıdır —
+        onay kapısından geçer, sonuçta silinen kayıtlar döner."""
+        d, early = self._gate(Action(type=ActionType.DELETE_LOCAL,
+                                     path="hafiza:" + (query or "")[:80],
+                                     approved=approved))
+        if early:
+            return early
+        fn = getattr(self, "forget_memory_fn", None)
+        if fn is None:
+            return ToolResult(False, "forget_memory", d.to_dict(),
+                              {"error": "hafıza deposu bağlı değil"})
+        try:
+            removed = fn(query or "")
+        except Exception as e:
+            return ToolResult(False, "forget_memory", d.to_dict(),
+                              {"error": str(e)})
+        self.journal.append("tool",
+                            f"Hafıza silme: {(query or '')[:60]}",
+                            data={"query": query, "removed": len(removed)})
+        return ToolResult(True, "forget_memory", d.to_dict(), {
+            "query": query, "removed": removed,
+            "count": len(removed)})
+
+
     def forge_tool(self, name: str, code: str, *,
                    description: str = "",
                    approved: bool = False) -> ToolResult:
