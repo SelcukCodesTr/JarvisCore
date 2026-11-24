@@ -977,7 +977,47 @@ def _register_mcp_tools(*, refresh: bool = False) -> int:
     return n
 
 
-def _dispatch_intent(intent: dict, project_id: str | None = None):
+def _write_guard(path: str, project_id: str | None,
+                 user_text: str) -> str | None:
+    """R3 — mutlak yazma yolu kullanıcı tarafından verilmediyse ve
+    bilinen yazılabilir köklerin altındaysa uyarı metni döner.
+
+    Modelin sürücü/kök uydurmasını (örn. `E:\\dosya.md`) mekanik
+    olarak yakalar: kullanıcı mesajında path geçmiyorsa ve hedef
+    {ev dizini, repo kökü, proje kökü, cwd} altında değilse araç
+    çalışmaz; uyarı modelin tool çıktısı olarak geri döner ve model
+    kendini düzeltebilir.
+    """
+    try:
+        p = Path(str(path)).expanduser().resolve()
+    except Exception:
+        return None
+    if not p.is_absolute():
+        return None
+    ut = (user_text or "")
+    if str(p) in ut or str(p).lower() in ut.lower():
+        return None
+    roots = [Path.home(), _srv.ROOT, Path.cwd()]
+    proj = workspaces.get(project_id) if project_id else None
+    if proj and proj.get("root_path"):
+        roots.append(Path(proj["root_path"]))
+    for r in roots:
+        try:
+            r.resolve()
+            p.relative_to(r.resolve())
+            return None
+        except (ValueError, OSError):
+            continue
+    return (f"PATH GUARD: `{p}` kullanıcının verdiği bir yol değil ve "
+            f"bilinen yazılabilir köklerin (ev dizini, proje kökü, "
+            f"uygulama dizini) dışında. Bu yola YAZMA/DÜZENLEME/SİLME. "
+            f"Kullanıcının mesajındaki tam yolu kullan; göreli isim "
+            f"verirsen proje köküne bağlanır. Emin değilsen ask_user "
+            f"ile sor.")
+
+
+def _dispatch_intent(intent: dict, project_id: str | None = None,
+                     user_text: str = ""):
     """Orkestratör/kural niyetini çalıştırılabilir sonuca çevirir."""
     global _pending_tools
     tool = intent.get("tool")
@@ -1010,6 +1050,18 @@ def _dispatch_intent(intent: dict, project_id: str | None = None):
             elif not re.match(r"^([A-Za-z]:[\\/]|\\\\)", path):
                 intent = {**intent,
                           "path": str(Path(p["root_path"]) / path)}
+
+    # R3: mutlak yazma yolu kullanıcı tarafından verilmediyse ve
+    # bilinen köklerin altındaysa çalıştırma — uyarı tool çıktısı olur.
+    if tool in ("write_file", "edit_file", "multi_edit", "create_dir",
+                "delete_path"):
+        _cands = [intent.get("path")] + list(intent.get("paths") or [])
+        for _gp in _cands:
+            if not _gp:
+                continue
+            _w = _write_guard(str(_gp), project_id, user_text)
+            if _w:
+                return {"reply": _w, "backend": "orchestrator"}
 
     if tool == "create_dir":
         targets = intent.get("paths") or (
@@ -1799,7 +1851,8 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                         "llm": False, "mode": engine.mode.value,
                         "backend": "orchestrator"}
     if intent is not None and intent.get("tool") != "prepare_project":
-        out = _dispatch_intent(intent, body.project_id)
+        out = _dispatch_intent(intent, body.project_id,
+                               user_text=body.message)
         journal.append("chat", body.message[:200],
                        data={"project_id": body.project_id,
                              "backend": "orkestrator-kural",
@@ -1952,7 +2005,8 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
         used_tools.append(t)
         _activity("tool", f"Araç çalışıyor: {t}")
         try:
-            res = _dispatch_intent(tc, body.project_id)
+            res = _dispatch_intent(tc, body.project_id,
+                                   user_text=body.message)
             for s in res.get("sources") or []:
                 if s.get("url") and all(
                         x.get("url") != s["url"] for x in collected_sources):
