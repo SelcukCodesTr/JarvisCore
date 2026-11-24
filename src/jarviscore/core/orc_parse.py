@@ -19,11 +19,14 @@ _TOOL_JSON_RE = re.compile(r"```tool\s*(\{.*?\})\s*```", re.DOTALL)
 _TOOL_OPEN_RE = re.compile(r"```tool\s*(\{.*)", re.DOTALL)
 
 
-def _loads_tool_json(raw: str) -> dict[str, Any] | None:
+def _loads_tool_json(raw: str,
+                     require_tool: bool = True) -> dict[str, Any] | None:
     """Tool JSON'unu toleranslı parse eder.
 
     Sıra: json.loads → sondaki } onarımı → Python-dict (tek tırnak)
     literal_eval → sondaki } kırpması. Hiçbiri olmazsa None.
+    require_tool=False verilirse "tool" anahtarı aranmaz ("ad\n{json}"
+    biçiminde ad ayrı satırda gelir).
     """
     try:
         data = json.loads(raw)
@@ -48,7 +51,7 @@ def _loads_tool_json(raw: str) -> dict[str, Any] | None:
                 data = dict(v)
         except (ValueError, SyntaxError):
             pass
-    if isinstance(data, dict) and data.get("tool"):
+    if isinstance(data, dict) and (data.get("tool") or not require_tool):
         return data
     return None
 
@@ -64,6 +67,15 @@ def parse_model_tool_call(text: str) -> dict[str, Any] | None:
 
 
 _TOOL_BLOCK_RE = re.compile(r"```tool\s*(\{.*?\})\s*(?:```|$)", re.DOTALL)
+
+
+# Bazı modeller (örn. Qwen3-Coder) sözleşmedeki tek-JSON yerine
+# "araç adı kendi satırında + args JSON'u" biçiminde yazar:
+# ```tool\nwrite_file\n{"path": ..., "content": ...}\n```
+_TOOL_NAMED_BLOCK_RE = re.compile(
+    r"```tool[ \t]*\r?\n[ \t]*([A-Za-z_][\w.\-]*)[ \t]*\r?\n?"
+    r"[ \t]*(\{.*?\})[ \t]*\r?\n?[ \t]*(?:```|$)",
+    re.DOTALL)
 
 
 def parse_model_tool_calls(text: str) -> list[dict[str, Any]]:
@@ -96,6 +108,20 @@ def parse_model_tool_calls(text: str) -> list[dict[str, Any]]:
             tc = _loads_tool_json(m.group(1))
             if tc is not None:
                 out.append(tc)
+    # "ad\n{json}" biçimi — args içinde "tool" anahtarı olmayabilir,
+    # bloktaki adı enjekte et.
+    for m in _TOOL_NAMED_BLOCK_RE.finditer(text):
+        name, raw_args = m.group(1), m.group(2)
+        tc = _loads_tool_json(raw_args, require_tool=False)
+        if tc is None:
+            continue
+        tc.setdefault("tool", name)
+        key = json.dumps(tc, sort_keys=True, ensure_ascii=False,
+                         default=str)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(tc)
     return out
 
 
