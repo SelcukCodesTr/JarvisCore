@@ -71,9 +71,11 @@ class OllamaServer:
     # -- durum -----------------------------------------------------------------
 
     def status(self) -> dict[str, Any]:
-        tags = self._get("/api/tags")
+        # Kapalı porta connect timeout'a düşüyor (RST yok) — status
+        # ısıtılmış yolda; 1sn yeterli, 3sn timeout'u gereksizdi.
+        tags = self._get("/api/tags", timeout=1.0)
         # Sunucu kapalıysa /api/ps'yi de sorma — ikinci timeout'u atla.
-        ps = self._get("/api/ps") if tags is not None else None
+        ps = self._get("/api/ps", timeout=1.0) if tags is not None else None
         return {
             "installed": bool(self.exe),
             "reachable": tags is not None,

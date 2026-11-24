@@ -89,7 +89,11 @@ class LlamaCppServer:
     def status(self) -> dict[str, Any]:
         reachable = False
         try:
-            with urllib.request.urlopen(f"{self.base_url}/health", timeout=2) as r:
+            # 127.0.0.1'e bağlanamayan portta SYN düşebiliyor (timeout
+            # yerine RST gelmiyor) — her status() çağrısı 2sn yakıyordu.
+            # Sağlıklı yerel sunucu <100ms'de cevap verir.
+            with urllib.request.urlopen(f"{self.base_url}/health",
+                                        timeout=0.8) as r:
                 reachable = r.status == 200
         except Exception:
             pass
