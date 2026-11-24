@@ -59,6 +59,18 @@ SCENARIOS = [
         "expect": "dosya diske yazilmali",
     },
     {
+        "id": "write_content",
+        "msg": (f"{EVAL_DIR / 'icerik-test.txt'} dosyasına "
+                "test notu yaz ve kaydet"),
+        # regresyon: "yaz ve kaydet" emir eki içerik sanılıp dosyaya
+        # yazılıyordu — içerik tam "test notu" olmalı
+        "tools_any": [],
+        "check": lambda r: (EVAL_DIR / "icerik-test.txt").exists()
+        and (EVAL_DIR / "icerik-test.txt").read_text(
+            encoding="utf-8", errors="replace").strip() == "test notu",
+        "expect": "icerik='test notu', emir eki sizmamali",
+    },
+    {
         "id": "list_dir",
         "msg": "C:\\JarvisCore\\data\\eval klasöründeki dosyaları listele",
         # kural-niyet (/ls) da yakalayabilir — sonuç metni ölçüt
