@@ -13,8 +13,9 @@ JarvisCore, yerel modelleri kullanarak yazılım projelerini sohbet üzerinden p
 ## Çalıştırma (v0.1)
 
 ```bat
-baslat.bat
-:: veya: set PYTHONPATH=src && python -m uvicorn jarviscore.server.app:app --port 8765
+JarvisCore.bat
+:: masaüstü penceresi (web arayüzü); tarayıcı için: JarvisCore.bat browser
+:: alternatif: set PYTHONPATH=src && python -m uvicorn jarviscore.server.app:app --port 8765
 ```
 
 Arayüz: http://127.0.0.1:8765 — Testler: `python -m pytest tests`

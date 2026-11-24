@@ -3,7 +3,7 @@ rem JarvisCore tek baslatici — konsol penceresi acmadan calisir.
 rem Tek arayuz: web UI. Iki mod:
 rem   JarvisCore.bat          -> pywebview masaustu penceresi (onerilen)
 rem   JarvisCore.bat browser  -> tarayicida ac; sunucu kapaliysa gizli baslat
-rem Eski baslat.bat / masaustu.bat / qt.bat emekli — tek kapi burasi.
+rem Tek kapi burasi — eski baslat/masaustu/qt bat'lari silindi.
 cd /d "%~dp0"
 set PYTHONPATH=%~dp0src
 set PYTHONIOENCODING=utf-8

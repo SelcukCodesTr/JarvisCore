@@ -3,7 +3,7 @@
 Tarayıcı değil, uygulama penceresi açar. uvicorn'u kendi içinde başlatır;
 port zaten doluysa (ör. baslat.bat çalışıyorsa) mevcut sunucuya bağlanır.
 
-Çalıştırma: `python -m jarviscore.desktop` veya `masaustu.bat`
+Çalıştırma: `JarvisCore.bat` veya `python -m jarviscore.desktop`
 """
 
 from __future__ import annotations
