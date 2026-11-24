@@ -612,6 +612,53 @@ function openFilePicker() {
   $("#fp-ov").classList.add("open");
   fpList();
 }
+// ---- hafif sözdizimi vurgulayıcı (harici bağımlılık yok, lokal) ----
+const _HL_KW = {
+  python: /\b(def|class|import|from|return|if|elif|else|for|while|try|except|finally|with|as|lambda|pass|break|continue|raise|yield|async|await|None|True|False|and|or|not|in|is|global|nonlocal|assert|del|print|self|cls)\b/g,
+  javascript: /\b(function|const|let|var|return|if|else|for|while|do|switch|case|break|continue|new|class|extends|import|from|export|default|try|catch|finally|throw|async|await|of|typeof|instanceof|yield|static|get|set|this|null|undefined|true|false)\b/g,
+  typescript: /\b(function|const|let|var|return|if|else|for|while|do|switch|case|break|continue|new|class|extends|import|from|export|default|try|catch|finally|throw|async|await|of|typeof|instanceof|yield|static|get|set|this|null|undefined|true|false|interface|type|enum|implements|readonly|public|private|protected)\b/g,
+  bash: /\b(if|then|else|elif|fi|for|while|do|done|case|esac|function|in|echo|cd|export|local|return|exit|set|unset|source|alias|read)\b/g,
+  sql: /\b(select|from|where|insert|into|values|update|delete|create|table|alter|drop|join|left|right|inner|outer|on|group|by|order|having|limit|offset|as|and|or|not|null|true|false|primary|key|foreign|references|index|view|union|distinct|count|sum|avg|max|min)\b/gi,
+  json: null,
+};
+const _HL_HASH_SRC = "#[^\\n]*";
+const _HL_CSTYLE_SRC = "\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/";
+const _HL_STR_SRC = "'(?:[^'\\\\\\n]|\\\\.)*'|\"(?:[^\"\\\\\\n]|\\\\.)*\"|`(?:[^`\\\\\\n]|\\\\.)*`";
+const _HL_NUM_SRC = "\\b\\d+(?:\\.\\d+)?\\b";
+
+const _HL_LANG = {
+  py: "python", python: "python",
+  js: "javascript", javascript: "javascript", jsx: "javascript",
+  ts: "typescript", typescript: "typescript", tsx: "typescript",
+  sh: "bash", bash: "bash", shell: "bash", zsh: "bash",
+  sql: "sql",
+  yml: "hash", yaml: "hash",
+};
+
+function highlightCode(raw, lang) {
+  // raw zaten HTML-escape'li gelir; yalnızca ek span'ler basarız.
+  const l = _HL_LANG[(lang || "").toLowerCase()] || "";
+  if (!l || l === "diff" || l === "uicard") return raw;
+  const groups = [];   // [cssClass, source]
+  if (l === "hash" || l === "python" || l === "bash") {
+    groups.push(["tok-c", _HL_HASH_SRC]);
+  } else {
+    groups.push(["tok-c", _HL_CSTYLE_SRC]);
+  }
+  groups.push(["tok-s", _HL_STR_SRC], ["tok-n", _HL_NUM_SRC]);
+  const kw = _HL_KW[l];
+  if (kw) groups.push(["tok-k", kw.source]);
+  const rx = new RegExp("(" + groups.map(g => g[1]).join(")|(") + ")", "g");
+  return raw.replace(rx, (...a) => {
+    for (let i = 0; i < groups.length; i++) {
+      if (a[i + 1] !== undefined) {
+        return '<span class="' + groups[i][0] + '">' + a[0] + "</span>";
+      }
+    }
+    return a[0];
+  });
+}
+
 function richHtml(text) {
   const esc = s => String(s).replace(/[&<>]/g,
     c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
@@ -718,9 +765,12 @@ function richHtml(text) {
             : l.startsWith("@@") ? "dl-hunk" : "";
           return '<span class="cl ' + cls + '">' + (l || " ") + '</span>';
         }).join("\n")
-      : raw.split("\n").length > 5
-      ? raw.split("\n").map(l => '<span class="cl">' + (l || " ") + '</span>').join("\n")
-      : raw;
+      : (() => {
+          const hl = highlightCode(raw, m[1]);
+          return hl.split("\n").length > 5
+            ? hl.split("\n").map(l => '<span class="cl">' + (l || " ") + '</span>').join("\n")
+            : hl;
+        })();
     return '<pre class="codeblock"><div class="cb-head">' +
       '<span>' + (m[1] || "kod") + '</span>' +
       '<button class="cb-copy" type="button">📋 kopyala</button></div>' +
