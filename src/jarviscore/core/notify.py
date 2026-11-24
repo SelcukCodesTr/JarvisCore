@@ -72,6 +72,12 @@ def toast(title: str, body: str, timeout: int = 15,
                 "content": action_label[:20],
             }]
             kw["on_click"] = lambda *a: _raise_desktop()
+        # win11toast varsayılanı on_dismissed/on_failed=print — her
+        # toast kapanışında stdout'a tuple basıp desktop.log'u
+        # dolduruyor; sustur
+        kw.setdefault("on_click", lambda *a: None)
+        kw.setdefault("on_dismissed", lambda *a: None)
+        kw.setdefault("on_failed", lambda *a: None)
         _w11(title[:60], body[:200], **kw)
         return True
     except ImportError:
