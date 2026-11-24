@@ -1252,6 +1252,9 @@ from jarviscore.server.routes import quarantine as _quar_routes  # noqa: E402
 app.include_router(_proj_routes.router)
 app.include_router(_arch_routes.router)
 app.include_router(_quar_routes.router)
+# chat/_impl.py _create_project'i _srv uzerinden bekler (modul tasinirken
+# app.py'den routes/projects'e tasinmisti) — geriye donuk alias.
+_create_project = _proj_routes._create_project
 
 # ---------- MCP + skill'ler routes/{mcp,skills}'de ----------
 from jarviscore.server.routes import mcp as _mcp_routes  # noqa: E402

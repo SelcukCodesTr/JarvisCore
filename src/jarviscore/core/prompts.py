@@ -124,6 +124,9 @@ actions[].cmd sohbete komut olarak gönderilir (slash komutları veya
 normal mesaj) — yalnızca kullanıcının açıkça başlatması gereken
 adımlarda kullan.
 Dosya yolu gerekiyorsa kullanıcının verdiği yolu AYNEN kullan.
+Sürücü harfi ve kök klasörü KENDİN UYDURMA — kullanıcı 'C:\\' demediyse
+'E:\\' veya başka bir sürücü KULLANMA; göreli ad verilirse proje
+bağlamındaki kökü kullan.
 Komut gerekiyorsa kullanıcının istediği komutu AYNEN kullan.
 
 ÖNEMLİ: Kullanıcı bir şey OLUŞTURMANI/HAZIRLAMANI istiyorsa (dosya,
