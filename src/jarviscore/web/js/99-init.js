@@ -379,6 +379,63 @@ $("#voice-mode").onclick = async () => {
   }
 };
 
+// ---------- docked tarayıcı paneli: boyut/taraf + link yakalama ----------
+function bpSetWidth(pct) {
+  const bp = $("#browser-panel"), lay = $("#layout");
+  if (!bp || !lay) return;
+  pct = Math.min(75, Math.max(25, pct));
+  bp.style.width = pct + "%";
+  localStorage.setItem("jc_bp_w", pct);
+}
+(function initBrowserPanel() {
+  const bp = $("#browser-panel");
+  if (!bp) return;
+  // kayıtlı taraf + genişlik
+  if (localStorage.getItem("jc_bp_side") === "l") bp.classList.add("left");
+  const w = +localStorage.getItem("jc_bp_w");
+  if (w > 20 && w < 80) bp.style.width = w + "%";
+  // kapat / yeni sekme / taraf değiştir
+  $("#bp-x").onclick = bpClose;
+  $("#bp-ext").onclick = () => {
+    const t = bp.dataset.target;
+    if (!t) return;
+    window.open(/^https?:\/\//i.test(t) ? t : fileUrl(t), "_blank");
+  };
+  $("#bp-side").onclick = () => {
+    bp.classList.toggle("left");
+    localStorage.setItem("jc_bp_side",
+      bp.classList.contains("left") ? "l" : "r");
+  };
+  // kenar sürükleme — genişliği layout'a göre yüzde olarak ayarlar
+  const rs = $("#bp-resize"), lay = $("#layout");
+  rs.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    rs.setPointerCapture(e.pointerId);
+    rs.classList.add("drag");
+    const move = ev => {
+      const r = lay.getBoundingClientRect();
+      const pct = bp.classList.contains("left")
+        ? (ev.clientX - r.left) / r.width * 100
+        : (r.right - ev.clientX) / r.width * 100;
+      bpSetWidth(pct);
+    };
+    const up = () => {
+      rs.classList.remove("drag");
+      rs.removeEventListener("pointermove", move);
+      rs.removeEventListener("pointerup", up);
+    };
+    rs.addEventListener("pointermove", move);
+    rs.addEventListener("pointerup", up);
+  });
+  // sohbet içi web linkleri → panelde aç (Ctrl/Cmd+tık yeni sekme)
+  $("#messages").addEventListener("click", e => {
+    const a = e.target.closest("a[href^='http']");
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    bpOpen(a.href);
+  });
+})();
+
 $("#input").addEventListener("keydown", e => {
   const menuOpen = $("#slash-menu").classList.contains("open") && slashShown.length;
   if (menuOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {

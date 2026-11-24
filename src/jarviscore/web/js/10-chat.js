@@ -270,15 +270,44 @@ function openSourcesPanel(sources, focus) {
   list.innerHTML = sources.map((s, i) => {
     const url = escapeHtml(s.url || "");
     return `<div class="src-card${i === focus ? " focus" : ""}">
-      <div class="src-card-t"><a href="${url}" target="_blank" rel="noopener">${escapeHtml(s.title || s.url || "kaynak")}</a></div>
+      <div class="src-card-t"><a href="${url}" data-bp="${url}"
+        title="Panelde aç">${escapeHtml(s.title || s.url || "kaynak")}</a></div>
       <div class="src-card-u">${escapeHtml(domainOf(s.url))} ·
-        <a href="${url}" target="_blank" rel="noopener">${escapeHtml((s.url || "").slice(0, 90))}</a></div>
+        <a href="${url}" target="_blank" rel="noopener">↗ yeni sekme</a></div>
       ${s.snippet ? `<div class="src-card-s">${escapeHtml(s.snippet)}</div>` : ""}
     </div>`;
   }).join("");
   $("#sources-panel").classList.add("open");
+  list.querySelectorAll("a[data-bp]").forEach(a => a.onclick = e => {
+    e.preventDefault();
+    bpOpen(a.dataset.bp);
+  });
   const f = list.querySelector(".src-card.focus");
   if (f) f.scrollIntoView({block: "nearest"});
+}
+
+// ---------- docked tarayıcı paneli ----------
+// Web URL → %60, lokal dosya/önizleme → %30. Genişlik ve taraf
+// localStorage'da kalıcı; kenar drag ile ayarlanır (99-init).
+function bpOpen(target) {
+  const bp = $("#browser-panel");
+  if (!bp) return;
+  const isWeb = /^https?:\/\//i.test(target);
+  const frame = $("#bp-frame");
+  frame.src = isWeb ? target
+    : "/api/preview?path=" + encodeURIComponent(target);
+  $("#bp-title").textContent = isWeb ? domainOf(target)
+    : String(target).split(/[\\/]/).pop();
+  $("#browser-panel").dataset.target = target;
+  $("#sources-panel")?.classList.remove("open");
+  bp.classList.add("open");
+  if (typeof bpSetWidth === "function") bpSetWidth(isWeb ? 60 : 30);
+}
+function bpClose() {
+  const bp = $("#browser-panel");
+  if (!bp) return;
+  bp.classList.remove("open");
+  $("#bp-frame").src = "about:blank";
 }
 async function openConversation(cid) {
   activeConvId = cid;
