@@ -333,9 +333,23 @@ def models_manager():
 
 @router.get("/api/routing")
 def get_routing():
-    """Rol-bazlı model yönlendirme tablosu (kategori -> model id)."""
+    """Rol-bazlı model yönlendirme tablosu (kategori -> model id).
+
+    `models` anahtarı her model için sağlık/latency/BFCL profil
+    detayını döner — Modeller paneli zengin görünümü için (J1)."""
     from jarviscore.core.routing import routing, CATEGORIES
-    return {"routes": routing.get(), "categories": list(CATEGORIES)}
+    detail = {}
+    for m in _srv.models.all():
+        mid = getattr(m, "id", None) or str(m)
+        profs = {c: round(routing.profile_score(mid, c), 2)
+                 for c in CATEGORIES}
+        detail[mid] = {
+            "health": round(routing.get_health(mid), 2),
+            "latency_ms": routing.get_latency(mid),
+            "profiles": {c: v for c, v in profs.items() if v > 0},
+        }
+    return {"routes": routing.get(), "categories": list(CATEGORIES),
+            "models": detail}
 
 
 class RoutingIn(BaseModel):

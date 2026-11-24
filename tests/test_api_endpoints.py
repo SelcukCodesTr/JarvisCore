@@ -469,6 +469,9 @@ class TestModelsAPI:
         assert client.get("/api/models/manager").status_code == 200
         r = client.get("/api/routing")
         assert r.status_code == 200
+        # J1 — model detayları (sağlık/latency/BFCL profil) dahil
+        body = r.json()
+        assert "models" in body and isinstance(body["models"], dict)
 
 
 class TestRoutingAPI:

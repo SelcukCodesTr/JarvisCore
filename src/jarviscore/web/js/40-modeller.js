@@ -11,6 +11,8 @@ const VERDICT = {
   dis:      ["—", "var(--text-dim)"],
 };
 let lastBench = null;
+const MCAT = {code: "kod", deep: "derin", vision: "görsel",
+              light: "hafif", default: "varsayılan"};
 async function renderModeller() {
   const p = $("#panel");
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
@@ -61,6 +63,17 @@ async function renderModeller() {
         <div class="kv"><span>Yerleşim</span><b>${escapeHtml(m.reason || "—")}</b></div>
         ${m.model_mb ? `<div class="kv"><span>Ağırlık / KV</span><b>${gb(m.model_mb)} / ${gb(m.kv_mb || 0)}</b></div>` : ""}
         ${m.ngl != null && m.ngl >= 0 ? `<div class="kv"><span>Öneri</span><b>-ngl ${m.ngl === -1 ? "tümü" : m.ngl}${m.cpu_moe ? " + --cpu-moe" : ""}</b></div>` : ""}
+        ${rt.models?.[m.id] ? (() => {
+          const d = rt.models[m.id];
+          const hp = Math.round((d.health ?? 0.5) * 100);
+          const hc = hp >= 80 ? "var(--ok,#4caf50)" : hp >= 50 ? "#e0a050" : "#e06c75";
+          const profs = Object.entries(d.profiles || {})
+            .map(([c, v]) => `${MCAT[c] || c} %${Math.round(v * 100)}`)
+            .join(" · ");
+          return `<div class="kv"><span>Sağlık</span><b style="color:${hc}">${hp}%</b></div>
+            ${d.latency_ms != null ? `<div class="kv"><span>Gecikme</span><b>${Math.round(d.latency_ms)} ms</b></div>` : ""}
+            ${profs ? `<div class="kv"><span>BFCL profil</span><b><small>${profs}</small></b></div>` : ""}`;
+        })() : ""}
         ${flags ? `<div class="kv"><span>Durum</span><b>${flags}</b></div>` : ""}
         ${m.backend === "gguf" ? `<button class="mm-load" data-id="${m.id}" style="margin-top:6px;font-size:11.5px">⚡ Belleğe yükle</button>` : ""}
         ${m.backend === "gguf" && !m.active ? `<button class="mm-bench" data-id="${m.id}" style="margin-top:4px;margin-left:4px;font-size:11.5px" title="Aktif modelle karşılaştır (sırayla yükler, tok/s ölçer)">⚖ Aktifle kıyasla</button>` : ""}
