@@ -116,6 +116,30 @@ async def _local_guard(request, call_next):
     return resp
 
 
+@app.middleware("http")
+async def _perf_log(request, call_next):
+    """R5 — 1sn üstü API isteklerini data/perf.log'a yaz.
+
+    Açılışta/UI'da takılan endpoint'i görünür kılar; sadece yavaş
+    istekler loglanır, normal trafik sessiz kalır."""
+    if not request.url.path.startswith("/api/"):
+        return await call_next(request)
+    t0 = time.perf_counter()
+    try:
+        resp = await call_next(request)
+    finally:
+        ms = (time.perf_counter() - t0) * 1000
+        if ms > 1000:
+            try:
+                with open(DATA / "perf.log", "a",
+                          encoding="utf-8") as f:
+                    f.write(f"{time.strftime('%F %T')} "
+                            f"{ms:.0f}ms {request.url.path}\n")
+            except Exception:
+                pass
+    return resp
+
+
 engine = PolicyEngine()
 journal = Journal(DATA / "journal.jsonl")
 memory = MemoryStore(DATA / "memory.json")

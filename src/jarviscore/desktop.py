@@ -39,14 +39,33 @@ def _wait_server(timeout: float = 120.0) -> bool:
     return False
 
 
+def _boot_log(msg: str) -> None:
+    """R5 — açılış aşama zamanları data/desktop.log'a (pythonw'da
+    stderr desktop.log'a bağlı)."""
+    try:
+        log = ROOT / "data" / "desktop.log"
+        log.parent.mkdir(exist_ok=True)
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%F %T')} [boot] {msg}\n")
+    except Exception:
+        pass
+
+
 def _serve() -> None:
     import traceback
+    _t0 = time.perf_counter()
     try:
+        _boot_log("serve thread başladı")
         import uvicorn
+        _boot_log(f"uvicorn import {time.perf_counter()-_t0:.2f}s")
+        _t1 = time.perf_counter()
         from jarviscore.server.app import app
+        _boot_log(f"app import+init {time.perf_counter()-_t1:.2f}s")
         config = uvicorn.Config(app, host=HOST, port=PORT,
                                 log_level="warning", access_log=False)
+        _boot_log("uvicorn başlatılıyor")
         uvicorn.Server(config).run()
+        _boot_log("uvicorn durdu")
     except Exception:
         # daemon thread'de patlarsa kimse görmez — loga düşür
         try:
@@ -154,12 +173,15 @@ def main() -> None:
         return
     started_here = False
     if not _port_open(HOST, PORT):
+        _boot_t = time.perf_counter()
         t = threading.Thread(target=_serve, daemon=True)
         t.start()
         started_here = True
         if not _wait_server():
             print("Sunucu başlatılamadı.", file=sys.stderr)
             sys.exit(1)
+        _boot_log(f"port {PORT} açık — "
+                  f"{time.perf_counter() - _boot_t:.2f}s")
 
     import webview
     window = webview.create_window(

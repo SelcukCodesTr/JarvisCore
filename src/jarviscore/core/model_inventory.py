@@ -48,11 +48,15 @@ class ModelRecord:
 class ModelInventory:
     """Kullanıcı onaylı model kayıtlarının kalıcı deposu."""
 
+    _SCAN_TTL = 120.0  # sn — E:\\ gibi yavaş disklerde rglob saniyeler
+                       # sürer; /api/models her panel açılışında çağırır
+
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if not self.path.exists():
             self._save([])
+        self._scan_cache: dict[tuple, tuple[float, list]] = {}
 
     def _load(self) -> list[dict[str, Any]]:
         try:
@@ -154,9 +158,18 @@ class ModelInventory:
         return found
 
     def scan_roots(self, roots: list[str], *,
-                   license: str = "unknown") -> list[ModelRecord]:
-        """Birden çok model kökünü tarar (NVMe + harici disk)."""
+                   license: str = "unknown",
+                   refresh: bool = False) -> list[ModelRecord]:
+        """Birden çok model kökünü tarar (NVMe + harici disk).
+
+        Sonuçlar _SCAN_TTL süresince önbelleklenir — yavaş sürücülerde
+        tekrarlı rglob UI'ı kilitler. refresh=True önbelleği atlar."""
+        key = (tuple(str(r) for r in roots), license)
+        ent = self._scan_cache.get(key)
+        if not refresh and ent and time.time() - ent[0] < self._SCAN_TTL:
+            return ent[1]
         out: list[ModelRecord] = []
         for r in roots:
             out.extend(self.scan_directory(r, license=license))
+        self._scan_cache[key] = (time.time(), out)
         return out
