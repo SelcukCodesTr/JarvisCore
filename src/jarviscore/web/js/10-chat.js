@@ -356,6 +356,8 @@ async function speakText(btn, text) {
     if (r.ok && r.path) {
       const a = new Audio(fileUrl(r.path));
       a.play();
+      if (btn) { btn.classList.remove("loading"); btn.textContent = "🔊"; }
+      return a;
     }
   } catch (e) {}
   if (btn) { btn.classList.remove("loading"); btn.textContent = "🔊"; }
@@ -947,6 +949,7 @@ function botExtras(bot, r, replyText) {
   if (appSettings?.media?.tts_auto_speak && replyText) {
     speakText(null, replyText);
   }
+  if (typeof voiceReplyHook === "function") voiceReplyHook(replyText);
   maybePendingBar(bot);
 }
 
@@ -1141,6 +1144,12 @@ async function send() {
     statusEl.style.cssText = "font-size:11px;color:var(--text-dim);margin:4px 0;white-space:pre-wrap";
     bot.appendChild(statusEl);
     const setStatus = s => { statusEl.textContent = s; };
+    const timeline = [];
+    const renderStatus = () => {
+      statusEl.textContent = timeline.length
+        ? timeline.join("\n")
+        : "⏳ Swarm çalışıyor…";
+    };
     try {
       const resp = await fetch("/api/swarm/stream", {
         method: "POST", headers: {"Content-Type": "application/json"},
@@ -1161,6 +1170,20 @@ async function send() {
             for (const line of evt.split("\n")) {
               if (!line.startsWith("data:")) continue;
               let d; try { d = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
+              if (d.start) {
+                timeline.push(`🤖 Swarm baslatıldı — görev: ${taskTxt.slice(0, 90)}`);
+                renderStatus();
+              } else if (d.pass || d.type === "pass") {
+                const role = d.role || (d.pass && d.pass.role) || "?";
+                timeline.push(`⏳ ${role} çalışıyor…`);
+                renderStatus();
+              } else if (d.pass_done || d.type === "pass_done") {
+                const pd = d.pass_done || d;
+                const tools = (pd.tools || []).slice(0, 4).join(", ");
+                timeline[timeline.length - 1] =
+                  `✅ ${pd.role || "?"} bitti${tools ? " · " + tools : ""}`;
+                renderStatus();
+              } else if (d.done || d.type === "done") { final = d.payload || d; }
               if (d.pass || d.type === "pass") {
                 const role = d.role || (d.pass && d.pass.role) || "?";
                 setStatus(`⏳ ${role} çalışıyor…`);

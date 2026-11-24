@@ -276,6 +276,109 @@ $("#mic").onclick = async () => {
     addMsg("Mikrofon izni verilmedi: " + e, "bot");
   }
 };
+// ---------- sürekli sesli sohbet (voice mode) ----------
+// Açıkken: sessizlik algılayarak kayıt → Whisper → mesaj gönder →
+// cevap TTS ile okunur → ses bitince tekrar dinler.
+let voiceMode = false, voiceRec = null, voiceAwaitReply = false;
+
+async function voiceRecordOnce() {
+  const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+  const rec = new MediaRecorder(stream);
+  voiceRec = rec;
+  const chunks = [];
+  rec.ondataavailable = e => chunks.push(e.data);
+  const stopped = new Promise(res => { rec.onstop = res; });
+  // sessizlik algılama — konuşma başlayınca ~1.4sn sessizlikte durur
+  const actx = new (window.AudioContext || window.webkitAudioContext)();
+  const an = actx.createAnalyser();
+  an.fftSize = 512;
+  actx.createMediaStreamSource(stream).connect(an);
+  const buf = new Uint8Array(an.frequencyBinCount);
+  rec.start();
+  let speaking = false, silentMs = 0;
+  const t0 = Date.now();
+  await new Promise(res => {
+    const iv = setInterval(() => {
+      an.getByteTimeDomainData(buf);
+      let peak = 0;
+      for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+      if (peak > 12) { speaking = true; silentMs = 0; }
+      else if (speaking) silentMs += 100;
+      const dur = Date.now() - t0;
+      if ((speaking && silentMs > 1400 && dur > 800) || dur > 25000) {
+        clearInterval(iv); res();
+      }
+    }, 100);
+  });
+  rec.stop();
+  await stopped;
+  voiceRec = null;
+  stream.getTracks().forEach(t => t.stop());
+  actx.close().catch(() => {});
+  return new Blob(chunks, {type: rec.mimeType || "audio/webm"});
+}
+
+async function voiceTranscribe(blob) {
+  const sttModel = localStorage.getItem("jc_stt_model");
+  const fd = new FormData();
+  fd.append("file", blob, "ses.webm");
+  const r = await fetch("/api/media/transcribe_upload?language=tr" +
+    (sttModel ? `&model=${encodeURIComponent(sttModel)}` : ""),
+    {method: "POST", body: fd});
+  const j = await r.json();
+  return j.ok ? (j.text || "") : "";
+}
+
+async function voiceLoopStep() {
+  if (!voiceMode) return;
+  try {
+    const blob = await voiceRecordOnce();
+    const text = await voiceTranscribe(blob);
+    if (!voiceMode) return;
+    if (text && text.trim().length > 1) {
+      voiceAwaitReply = true;
+      $("#input").value = text.trim();
+      send();
+    } else {
+      voiceLoopStep();   // boş/gürültülü kayıt — tekrar dinle
+    }
+  } catch (e) {
+    voiceMode = false;
+    const b = $("#voice-mode");
+    if (b) { b.classList.remove("on"); b.textContent = "🔁"; }
+    addMsg("Sesli mod kapandı: " + e, "bot");
+  }
+}
+
+// botExtras'tan çağrılır — cevap hazır olunca TTS + sonraki dinleme
+function voiceReplyHook(replyText) {
+  if (!voiceMode || !voiceAwaitReply || !replyText) return;
+  voiceAwaitReply = false;
+  const au = speakText(null, replyText);
+  const next = () => { if (voiceMode) voiceLoopStep(); };
+  if (au && au.addEventListener) {
+    au.addEventListener("ended", next, {once: true});
+    au.addEventListener("error", next, {once: true});
+  } else next();
+}
+
+$("#voice-mode").onclick = async () => {
+  const b = $("#voice-mode");
+  voiceMode = !voiceMode;
+  b.classList.toggle("on", voiceMode);
+  b.textContent = voiceMode ? "🔴" : "🔁";
+  b.title = voiceMode
+    ? "Sesli mod AÇIK — konuşunca cevaplar, bitince tekrar dinler (kapatmak için tıkla)"
+    : "Sürekli sesli sohbet";
+  if (voiceMode) {
+    addMsg("🎙️ Sesli mod açık — konuşmaya başlayabilirsin.", "bot");
+    voiceLoopStep();
+  } else {
+    voiceAwaitReply = false;
+    if (voiceRec && voiceRec.state === "recording") voiceRec.stop();
+  }
+};
+
 $("#input").addEventListener("keydown", e => {
   const menuOpen = $("#slash-menu").classList.contains("open") && slashShown.length;
   if (menuOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {

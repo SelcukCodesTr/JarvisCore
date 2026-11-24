@@ -656,7 +656,7 @@ class ReminderStore:
         if os_toast:
             try:
                 from jarviscore.core import notify as _n
-                _n.toast(title, body)
+                _n.toast(title, body, action_label="JarvisCore'u Aç")
             except Exception:
                 pass   # toast hatası bildirimi asla düşürmez
         try:

@@ -479,6 +479,17 @@ async function palOpen() {
     run: () => $("#file-input").click()});
   palItems.push({label: "🌓 Tema değiştir", hint: "eylem",
     run: () => $("#theme-toggle").click()});
+  palItems.push({label: "⏳ Bekleyen onaylar", hint: "eylem",
+    run: () => openSection("chat")});
+  palItems.push({label: "💾 Hemen yedek al", hint: "eylem",
+    run: async () => {
+      try {
+        const r = await api("/api/backup", {method: "POST"});
+        toast(r.ok !== false ? "💾 Yedek alındı" : "Yedekleme başarısız");
+      } catch (e) { toast("Yedekleme hatası: " + e); }
+    }});
+  palItems.push({label: "🔄 Sayfayı yenile", hint: "eylem",
+    run: () => location.reload()});
   palItems.push({label: "🔔 Son bildirimler", hint: "eylem",
     run: () => alert(toastHistory.length
       ? toastHistory.slice(-10).map((n, i) =>

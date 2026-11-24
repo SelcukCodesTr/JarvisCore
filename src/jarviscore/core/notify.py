@@ -40,17 +40,39 @@ $t = New-Object Windows.UI.Notifications.ToastNotification $xml
     return ps
 
 
-def toast(title: str, body: str, timeout: int = 15) -> bool:
+def _raise_desktop() -> None:
+    """Çalışan masaüstü örneğine 'pencereyi göster' sinyali gönder.
+
+    desktop.py 127.0.0.1:47831'de dinler; uygulama kapalıysa sessizce
+    başarısız olur — toast aksiyonu asla hata üretmez."""
+    try:
+        import socket
+        with socket.create_connection(("127.0.0.1", 47831),
+                                      timeout=1.0) as s:
+            s.sendall(b"raise")
+    except OSError:
+        pass
+
+
+def toast(title: str, body: str, timeout: int = 15,
+          action_label: str | None = None) -> bool:
     """Windows toast bildirimi göster. Başarısızsa False.
 
-    Önce win11toast (Win11-native, güvenilir) denenir; paket yoksa
-    PowerShell WinRT yoluna düşer. İkisi de sessizce başarısız olabilir —
-    Windows tarafında bildirimler kapalıysa hiçbir yol göstermez."""
+    `action_label` verilirse toast'a tıklanabilir buton eklenir; basılınca
+    çalışan masaüstü pencere öne getirilir (raise sinyali)."""
     if sys.platform != "win32":
         return False
     try:
         from win11toast import toast as _w11
-        _w11(title[:60], body[:200])
+        kw = {}
+        if action_label:
+            kw["buttons"] = [{
+                "activationType": "foreground",
+                "arguments": "",
+                "content": action_label[:20],
+            }]
+            kw["on_click"] = lambda *a: _raise_desktop()
+        _w11(title[:60], body[:200], **kw)
         return True
     except ImportError:
         pass

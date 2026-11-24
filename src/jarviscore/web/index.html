@@ -892,6 +892,9 @@
     color: var(--text-dim); cursor: pointer; }
   .sugg-chip:hover { border-color: var(--accent); color: var(--accent); }
   .sugg-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #voice-mode.on { color: var(--accent); border-color: var(--accent);
+    animation: voice-pulse 1.6s ease-in-out infinite; }
+  @keyframes voice-pulse { 50% { opacity: .55; } }
   .msg.bot .msg-text { max-width: 100%; }
   #composer { border-top: 1px solid var(--border); background: var(--bg-panel); }
   body { background: radial-gradient(1400px 800px at 50% -10%, var(--bg-elev), var(--bg)); }
@@ -990,6 +993,7 @@
       <button id="attach" title="Görsel ekle">📎</button>
       <input type="file" id="file-input" accept="image/*" multiple style="display:none">
       <button id="mic" title="Sesli komut">🎤</button>
+      <button id="voice-mode" title="Sürekli sesli sohbet — konuş, cevapla, tekrar konuş">🔁</button>
       <button id="files-btn" title="Dosya gezgini">📁</button>
       <button class="primary" id="send">Gönder</button>
     </div>
