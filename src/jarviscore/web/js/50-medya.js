@@ -38,24 +38,9 @@ async function renderMedya() {
        <b>${t.status}${t.status === "queued" ?
          ` <button style="padding:1px 8px;font-size:11px" onclick="taskCancel('${t.id}')">iptal</button>` : ""}</b></div>`).join("")
       || '<small style="color:var(--text-dim)">Kuyruk boş</small>';
-    // Üretilen medya çıktıları (galeri)
+    // Üretilen medya çıktıları — galeri (filtre + lightbox)
     const outs = (await api("/api/media/outputs")).items || [];
-    const kindIcon = {mp4: "🎬", webm: "🎬", mp3: "🔊", wav: "🔊",
-                      png: "🖼", jpg: "🖼", jpeg: "🖼", webp: "🖼"};
-    const outRows = outs.slice(0, 10).map(o => {
-      const icon = kindIcon[o.kind] || "📄";
-      const when = new Date(o.mtime * 1000).toLocaleDateString("tr-TR");
-      const size = o.size > 1048576 ? (o.size / 1048576).toFixed(1) + " MB"
-                 : Math.round(o.size / 1024) + " KB";
-      const preview = ["mp4", "webm", "mp3", "wav"].includes(o.kind)
-        ? `<a href="${fileUrl(o.path)}" target="_blank" style="font-size:11px">oynat ↗</a>` : "";
-      const dir = (o.path || "").replace(/[\\/][^\\/]*$/, "");
-      const openBtn = dir
-        ? ` <button style="padding:0 6px;font-size:11px" title="Klasörü aç"
-             onclick="fsOpen(decodeURIComponent('${encodeURIComponent(dir)}'))">📂</button>` : "";
-      return `<div class="kv"><span>${icon} ${o.name}</span>
-        <b>${size} · ${when} ${preview}${openBtn}</b></div>`;
-    }).join("") || '<small style="color:var(--text-dim)">Çıktı yok</small>';
+    _mediaOuts = outs;
     p.innerHTML = `
       <div class="panel-section"><h3>Medya Hazırlığı</h3>
         <div class="kv"><span>STT (whisper)</span><b>${m.stt?.ready ? "✓ hazır" : "—"}</b></div>
@@ -66,11 +51,16 @@ async function renderMedya() {
           </select></b></div>
         <div class="kv"><span>TTS (piper)</span><b>${m.tts?.ready ? "✓ hazır" : "—"}</b></div>
         <div class="kv"><span>Video (wan)</span><b>${m.video?.ready ? "✓ hazır" : "iniyor"}</b></div>
-        <div class="kv"><span>Görsel (z-image)</span><b>${m.image?.ready ? "✓ hazır" : "—"}</b></div>
+        <div class="kv"><span>Görsel (z-image)</span><b>${m.image?.ready ? "✓ hazır" : "—"}${
+          m.image?.engine === "comfyui"
+            ? (m.image.reachable ? " · comfyui ✓" : " · <span style='color:var(--danger)'>comfyui kapalı</span>") : ""
+        }</b></div>
       </div>
       <div class="panel-section"><h3>Video işleri</h3>${jobRows}
         ${promptChips ? `<div style="margin-top:6px">${promptChips}</div>` : ""}</div>
-      <div class="panel-section"><h3>Çıktılar</h3>${outRows}</div>
+      <div class="panel-section"><h3>Çıktılar</h3>
+        <div class="mg-filters" id="mg-filters"></div>
+        <div class="mg-grid" id="media-grid"></div></div>
       <div class="panel-section"><h3>Kalıcı kuyruk</h3>${tqRows}
         <small style="color:var(--text-dim);display:block;margin-top:6px">
         Restart'ta 'interrupted' işler otomatik yeniden başlar.</small></div>
@@ -80,7 +70,101 @@ async function renderMedya() {
     const sm = $("#stt-model");
     if (sm) sm.onchange = () =>
       localStorage.setItem("jc_stt_model", sm.value);
+    renderMediaGallery();
   } catch (e) { p.innerHTML = "Medya durumu alınamadı: " + e; }
+}
+
+// ---- medya galerisi: tür filtresi + lightbox ----
+const _MG_IMG = new Set(["png", "jpg", "jpeg", "webp", "gif", "bmp"]);
+const _MG_VID = new Set(["mp4", "webm", "mov", "mkv", "avi", "m4v"]);
+const _MG_AUD = new Set(["mp3", "wav", "ogg", "flac", "m4a", "aac"]);
+let _mediaOuts = [];
+let _mediaFilter = localStorage.getItem("jc_mg_filter") || "all";
+
+function mediaKind(k) {
+  return _MG_IMG.has(k) ? "img" : _MG_VID.has(k) ? "vid"
+       : _MG_AUD.has(k) ? "aud" : "file";
+}
+const _MG_LABEL = {all: "Tümü", img: "🖼 Görsel", vid: "🎬 Video",
+                   aud: "🔊 Ses", file: "📄 Diğer"};
+
+function renderMediaGallery() {
+  const f = $("#mg-filters"), g = $("#media-grid");
+  if (!f || !g) return;
+  const counts = {all: _mediaOuts.length};
+  for (const o of _mediaOuts) {
+    const c = mediaKind(o.kind);
+    counts[c] = (counts[c] || 0) + 1;
+  }
+  f.innerHTML = Object.keys(_MG_LABEL)
+    .filter(k => k === "all" || counts[k])
+    .map(k => `<button class="mg-chip${_mediaFilter === k ? " on" : ""}"
+      data-f="${k}">${_MG_LABEL[k]} (${counts[k] || 0})</button>`).join("");
+  f.querySelectorAll(".mg-chip").forEach(b => b.onclick = () => {
+    _mediaFilter = b.dataset.f;
+    localStorage.setItem("jc_mg_filter", _mediaFilter);
+    renderMediaGallery();
+  });
+  const items = _mediaOuts.filter(o =>
+    _mediaFilter === "all" || mediaKind(o.kind) === _mediaFilter);
+  g.innerHTML = items.slice(0, 80).map(o => {
+    const cat = mediaKind(o.kind);
+    const thumb = cat === "img"
+      ? `<img src="${fileUrl(o.path)}" loading="lazy" alt="">`
+      : `<span class="mg-ico">${cat === "vid" ? "🎬" : cat === "aud" ? "🔊" : "📄"}</span>`;
+    const when = new Date(o.mtime * 1000).toLocaleDateString("tr-TR");
+    return `<div class="mg-tile" data-path="${escapeHtml(o.path)}"
+      data-kind="${o.kind}" title="${escapeHtml(o.name)}">
+      ${thumb}<span class="mg-kind">${o.kind}</span>
+      <span class="mg-meta">${escapeHtml(o.name)} · ${when}</span></div>`;
+  }).join("") ||
+    '<small style="color:var(--text-dim);grid-column:1/-1;text-align:center;padding:16px 0">Çıktı yok</small>';
+  g.querySelectorAll(".mg-tile").forEach(t => t.onclick = () => {
+    const o = _mediaOuts.find(x => x.path === t.dataset.path);
+    if (o) mediaLightbox(o);
+  });
+}
+
+function mediaLightbox(o) {
+  let lb = $("#media-lb");
+  if (!lb) {
+    lb = document.createElement("div");
+    lb.id = "media-lb";
+    lb.innerHTML = `<button class="lb-x" title="Kapat">✕</button>
+      <div class="lb-stage"></div><div class="lb-cap"></div>`;
+    document.body.appendChild(lb);
+    lb.querySelector(".lb-x").onclick = () => lb.classList.remove("open");
+    lb.addEventListener("click", e => { if (e.target === lb) lb.classList.remove("open"); });
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape") lb.classList.remove("open");
+    });
+  }
+  const stage = lb.querySelector(".lb-stage");
+  const cat = mediaKind(o.kind);
+  stage.innerHTML = "";
+  if (cat === "img") {
+    const im = document.createElement("img");
+    im.src = fileUrl(o.path);
+    stage.appendChild(im);
+  } else if (cat === "vid") {
+    const v = document.createElement("video");
+    v.controls = true; v.autoplay = true; v.src = fileUrl(o.path);
+    stage.appendChild(v);
+  } else if (cat === "aud") {
+    const au = document.createElement("audio");
+    au.controls = true; au.autoplay = true; au.src = fileUrl(o.path);
+    stage.appendChild(au);
+  } else {
+    const a = document.createElement("a");
+    a.href = fileUrl(o.path); a.target = "_blank"; a.textContent = "İndir ↗";
+    stage.appendChild(a);
+  }
+  const size = o.size > 1048576 ? (o.size / 1048576).toFixed(1) + " MB"
+             : Math.round(o.size / 1024) + " KB";
+  const when = new Date(o.mtime * 1000).toLocaleString("tr-TR");
+  lb.querySelector(".lb-cap").textContent =
+    `${o.name} · ${size} · ${when} · ${o.path}`;
+  lb.classList.add("open");
 }
 
 async function taskCancel(tid) {
