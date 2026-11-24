@@ -1955,8 +1955,8 @@ def _chat_impl(body: ChatIn, on_delta=None):
     rt_lines = [
         f"- Tarih/saat: {time.strftime('%d.%m.%Y %H:%M')}",
         f"- Yetki modu: {engine.mode.value}",
-        "- Arayüz: JarvisCore sohbet paneli (tarayıcı); "
-        "masaüstü PySide6 uygulaması geliştirme aşamasında.",
+        "- Arayüz: JarvisCore web arayüzü (pywebview masaüstü "
+        "penceresi veya tarayıcı, /m mobil PWA).",
         "- Yeteneklerin: dosya okuma/yazma/düzenleme, klasör "
         "oluşturma/silme (onaylı), komut çalıştırma, web arama + "
         "sayfa okuma, git (salt-okunur), python_exec, çoklu dosya "

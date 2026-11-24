@@ -23,7 +23,6 @@ testpaths = ["tests"]
 source = ["jarviscore"]
 branch = true
 omit = [
-    "*/qtapp/*",
     "*/web/*",
     "*/__main__.py",
 ]
