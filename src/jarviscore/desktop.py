@@ -47,11 +47,74 @@ def _serve() -> None:
     uvicorn.Server(config).run()
 
 
+_MUTEX_HANDLE = None
+_RAISE_PORT = 47831
+
+
+def _single_instance() -> bool:
+    """Windows named mutex — ikinci kopya açılmasın."""
+    global _MUTEX_HANDLE
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.CreateMutexW(None, False, "JarvisCoreDesktop")
+        if not handle:
+            return True
+        _MUTEX_HANDLE = handle  # süreç boyu canlı kalmalı
+        return kernel32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
+    except Exception:
+        return False
+
+
+def _try_raise_existing() -> bool:
+    """Çalışan örnek varsa ona 'pencereyi göster' sinyali gönder."""
+    try:
+        with socket.create_connection(("127.0.0.1", _RAISE_PORT),
+                                      timeout=1.0) as s:
+            s.sendall(b"raise")
+        return True
+    except OSError:
+        return False
+
+
+def _raise_listener(window) -> None:
+    """İkinci başlatmalarda gelen 'raise' bağlantılarını dinler."""
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        srv.bind(("127.0.0.1", _RAISE_PORT))
+        srv.listen(4)
+    except OSError:
+        return
+    srv.settimeout(1.0)
+    while True:
+        try:
+            conn, _ = srv.accept()
+        except socket.timeout:
+            continue
+        except OSError:
+            return
+        try:
+            conn.recv(64)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+        try:
+            window.show()
+        except Exception:
+            pass
+
+
 def main() -> None:
     # Yeniden başlatma yardımcısı bunu görüp masaüstü penceresini
     # geri açar; tarayıcı başlatmalarında (baslat.bat/uvicorn) pencere
     # açılmaz — yalnızca sunucu yeniden başlar.
     os.environ["JARVIS_SURFACE"] = "desktop"
+    # Önce çalışan örneğe 'yükselt' dene; o da olmazsa mutex'e bak.
+    # Tepsiye küçülmüş örnekte bile ikinci tıklama pencereyi geri getirir.
+    if _try_raise_existing() or _single_instance():
+        return
     started_here = False
     if not _port_open(HOST, PORT):
         t = threading.Thread(target=_serve, daemon=True)
@@ -70,6 +133,9 @@ def main() -> None:
         min_size=(960, 640),
         text_select=True,
     )
+
+    threading.Thread(target=_raise_listener, args=(window,),
+                     daemon=True).start()
 
     # Tepsi simgesi: X'e basınca pencere kapanmasın, tepsiye küçülsün.
     # pystray kurulu değilse eski davranış (X = gerçekten çık).
