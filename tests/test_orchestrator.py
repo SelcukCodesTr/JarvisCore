@@ -1,7 +1,8 @@
 """Orkestratör testleri — kural niyetleri ve model tool-call ayrıştırma."""
 
 from jarviscore.core.orchestrator import (
-    model_messages, parse_model_tool_call, rule_intent, run_agent,
+    model_messages, parse_model_tool_call, parse_model_tool_calls,
+    rule_intent, run_agent,
 )
 
 
@@ -139,6 +140,25 @@ class TestParseModelToolCall:
 
     def test_tool_key_required(self):
         assert parse_model_tool_call('```tool\n{"foo":1}\n```') is None
+
+    def test_named_block_format(self):
+        """Qwen3-Coder biçimi: ad ayrı satırda, args'ta 'tool' yok."""
+        text = ('Yazıyorum.\n```tool\nwrite_file\n'
+                '{"path": "a.md", "content": "# Plan"}\n```')
+        assert parse_model_tool_call(text) == {
+            "tool": "write_file", "path": "a.md",
+            "content": "# Plan"}
+
+    def test_named_block_explicit_tool_key_wins(self):
+        text = ('```tool\nwrite_file\n'
+                '{"tool": "custom:x", "path": "p"}\n```')
+        assert parse_model_tool_call(text)["tool"] == "custom:x"
+
+    def test_named_block_multiple(self):
+        text = ('```tool\nlist_dir\n{"path": "a"}\n```\n'
+                '```tool\nlist_dir\n{"path": "b"}\n```')
+        tcs = parse_model_tool_calls(text)
+        assert [t["path"] for t in tcs] == ["a", "b"]
 
 
 class TestModelMessages:
