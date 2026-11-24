@@ -56,7 +56,9 @@ async function renderGunluk() {
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const j = await api(`/api/journal?limit=${_journalLimit}`);
+    const [j, st] = await Promise.all([
+      api(`/api/journal?limit=${_journalLimit}`),
+      api("/api/journal/stats?hours=168").catch(() => null)]);
     if (!panelAlive(g)) return;
     _journalEntries = j.entries || [];
     const kinds = [...new Set(_journalEntries.map(e => e.kind))].sort();
@@ -65,7 +67,16 @@ async function renderGunluk() {
     const moreBtn = _journalEntries.length >= _journalLimit
       ? `<button id="j-more" style="margin-top:8px;width:100%;font-size:12px">
            Daha fazla göster (+100)</button>` : "";
-    p.innerHTML = `<div class="panel-section"><h3>İşlem Günlüğü</h3>
+    // R6 — haftalık hata istatistiği (varsa)
+    const stLine = st ? (() => {
+      const pct = (st.error_rate * 100).toFixed(1);
+      const top = (st.top_errors || []).slice(0, 3)
+        .map(t => `${t.count}× ${t.summary.slice(0, 60)}`).join("\n");
+      return `<div class="kv" style="font-size:11px" title="${escapeHtml(top)}">
+        <span>Son ${Math.round(st.hours / 24)} gün</span>
+        <b>${st.entries} kayıt · ${st.errors} hata (%${pct}) · ${st.policy_denials} politika reddi</b></div>`;
+    })() : "";
+    p.innerHTML = `<div class="panel-section"><h3>İşlem Günlüğü</h3>${stLine}
       <div style="display:flex;gap:6px;margin-bottom:6px">
         <select id="j-kind" style="flex:1;min-width:0;padding:5px;border-radius:6px;
           border:1px solid var(--border);background:var(--bg);color:var(--text);

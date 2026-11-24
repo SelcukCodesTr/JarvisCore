@@ -93,6 +93,77 @@ def get_journal(limit: int = 100):
     return {"entries": _srv.journal.tail(limit)}
 
 
+_JOURNAL_ERR_RE = None
+_JOURNAL_BENIGN_RE = None
+
+
+def _journal_err_re():
+    """Hata sinyali regex'i — tembel derlenir."""
+    global _JOURNAL_ERR_RE
+    if _JOURNAL_ERR_RE is None:
+        import re
+        _JOURNAL_ERR_RE = re.compile(
+            r"hata|error|fail|exception|traceback|not defined|"
+            r"çöktü|timeout|başarısız|failed", re.I)
+    return _JOURNAL_ERR_RE
+
+
+def _journal_benign_re():
+    """Politika/şablon kaynaklı yanlış pozitifleri eler:
+    araç adayı retleri (politika doğru çalışıyor), iç prompt'lar."""
+    global _JOURNAL_BENIGN_RE
+    if _JOURNAL_BENIGN_RE is None:
+        import re
+        _JOURNAL_BENIGN_RE = re.compile(
+            r"adayı reddedildi|\[EK[Iİ]P|\[TAKIM|\[SWARM", re.I)
+    return _JOURNAL_BENIGN_RE
+
+
+@router.get("/api/journal/stats")
+def journal_stats(hours: int = 168):
+    """R6 — son N saatin günlük istatistikleri: hata oranı, tür
+    dağılımı, en sık hatalar, son hatalar. 'Kullanıcı patlattıkça
+    öğrenen' görünürlük katmanı."""
+    cutoff = time.time() - max(1, hours) * 3600
+    err_re = _journal_err_re()
+    benign_re = _journal_benign_re()
+    total = errs = denials = 0
+    kinds: dict[str, int] = {}
+    tops: dict[str, int] = {}
+    recent: list[dict] = []
+    for e in _srv.journal.iter_all():
+        ts = float(e.get("ts") or 0)
+        if ts < cutoff:
+            continue
+        total += 1
+        kind = str(e.get("kind") or "?")
+        kinds[kind] = kinds.get(kind, 0) + 1
+        summary = str(e.get("summary") or "")
+        is_err = bool(err_re.search(summary)) \
+            and not benign_re.search(summary)
+        data = e.get("data")
+        if isinstance(data, dict):
+            dec = data.get("decision")
+            if isinstance(dec, dict) and dec.get("allowed") is False:
+                denials += 1   # politika reddi — hata değil, tasarım
+                is_err = False
+        if not is_err:
+            continue
+        errs += 1
+        tops[summary[:120]] = tops.get(summary[:120], 0) + 1
+        if len(recent) < 10:
+            recent.append({"ts": ts, "kind": kind,
+                           "summary": summary[:200]})
+    top = sorted(tops.items(), key=lambda x: -x[1])[:8]
+    return {"hours": hours, "entries": total, "errors": errs,
+            "policy_denials": denials,
+            "error_rate": round(errs / max(total, 1), 3),
+            "kinds": kinds,
+            "top_errors": [{"summary": s, "count": c}
+                           for s, c in top],
+            "recent_errors": recent}
+
+
 class FeedbackIn(BaseModel):
     text: str
     detail: str = ""
