@@ -96,6 +96,8 @@ class _SimpleList(QWidget):
                             items.append({"_cat": cat, **x})
                         else:
                             items.append({"_cat": cat, "name": str(x)})
+        items = [x if isinstance(x, dict) else {"name": str(x)}
+                 for x in items]
         self._rows = [self._fmt(x) for x in items]
         self._objs = items
         from PySide6.QtCore import QMetaObject, Qt as _Qt

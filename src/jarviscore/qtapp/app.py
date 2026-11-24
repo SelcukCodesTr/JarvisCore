@@ -22,6 +22,15 @@ HOST, PORT = "127.0.0.1", 8765
 URL = f"http://{HOST}:{PORT}"
 
 
+def _eprint(msg: str) -> None:
+    """pythonw'da sys.stderr None olur — güvenli yazım."""
+    try:
+        if sys.stderr is not None:
+            print(msg, file=sys.stderr)
+    except Exception:
+        pass
+
+
 def _port_open(host: str, port: int, timeout: float = 1.0) -> bool:
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -57,7 +66,7 @@ def main() -> None:
         t.start()
         started_here = True
         if not _wait_server():
-            print("Sunucu başlatılamadı.", file=sys.stderr)
+            _eprint("Sunucu başlatılamadı.")
             sys.exit(1)
 
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -71,12 +80,16 @@ def main() -> None:
     from jarviscore.qtapp import theme
     theme.apply(app)
 
-    # Tek örnek kilidi — ikinci başlatma ilk pencereyi öne getirir
+    # Tek örnek kilidi — ikinci başlatma ilk pencereyi öne getirir.
+    # pythonw'da stderr yok; "zaten çalışıyor" mesajı kaybolmasın diye
+    # soket üzerinden "raise" gönderilir, ilk örnek pencereyi yükseltir.
     sock = QLocalSocket()
     sock.connectToServer("JarvisCore-singleton")
     if sock.waitForConnected(300):
+        sock.write(b"raise")
+        sock.flush()
+        sock.waitForBytesWritten(300)
         sock.disconnectFromServer()
-        print("JarvisCore zaten çalışıyor.", file=sys.stderr)
         sys.exit(0)
     server = QLocalServer()
     QLocalServer.removeServer("JarvisCore-singleton")  # bayat soket kalırsa
@@ -84,6 +97,16 @@ def main() -> None:
 
     tray_only = "--tray" in sys.argv or "--minimized" in sys.argv
     win = MainWindow()
+
+    def _on_second_instance() -> None:
+        try:
+            win.showNormal()
+            win.raise_()
+            win.activateWindow()
+        except Exception:
+            pass
+
+    server.newConnection.connect(_on_second_instance)
     if tray_only:
         # pencere hiç gösterilmez — yalnızca tepsi simgesi çalışır
         win.hide()
