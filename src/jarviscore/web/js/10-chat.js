@@ -1051,6 +1051,79 @@ async function send() {
     refreshStatus();
     return;
   }
+  const swarmM = text.match(/^\/(bol|parcala|parçala|swarm)\s+([\s\S]+)/i);
+  if (swarmM) {
+    const taskTxt = swarmM[2];
+    const bot = addMsg("", "bot");
+    const node = bot.firstChild;
+    node.textContent = "🧩 Swarm başlıyor…";
+    let streamed = false, final = null;
+    const statusEl = document.createElement("div");
+    statusEl.className = "swarm-status";
+    statusEl.style.cssText = "font-size:11px;color:var(--text-dim);margin:4px 0;white-space:pre-wrap";
+    bot.appendChild(statusEl);
+    const setStatus = s => { statusEl.textContent = s; };
+    try {
+      const resp = await fetch("/api/swarm/stream", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({task: taskTxt,
+          project_id: $("#project-select").value || null,
+          conversation_id: activeConvId || null})});
+      if (resp.ok && resp.body) {
+        streamed = true;
+        const reader = resp.body.getReader(), dec = new TextDecoder();
+        let buf = "";
+        while (true) {
+          const rd = await reader.read();
+          if (rd.done) break;
+          buf += dec.decode(rd.value, {stream: true});
+          let idx;
+          while ((idx = buf.indexOf("\n\n")) >= 0) {
+            const evt = buf.slice(0, idx); buf = buf.slice(idx + 2);
+            for (const line of evt.split("\n")) {
+              if (!line.startsWith("data:")) continue;
+              let d; try { d = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
+              if (d.pass || d.type === "pass") {
+                const role = d.role || (d.pass && d.pass.role) || "?";
+                setStatus(`⏳ ${role} çalışıyor…`);
+              } else if (d.type === "pass_done" || d.pass_done) {
+                const pd = d.pass_done || d;
+                const tools = (pd.tools || []).slice(0, 4).join(", ");
+                setStatus(`✅ ${pd.role || "?"} bitti${tools ? " · " + tools : ""}`);
+              } else if (d.done || d.type === "done") { final = d.payload || d; }
+            }
+          }
+        }
+      }
+    } catch (e) { streamed = false; }
+    if (!streamed) {
+      try {
+        const r = await api("/api/swarm", {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({task: taskTxt,
+            project_id: $("#project-select").value || null,
+            conversation_id: activeConvId || null})});
+        final = r;
+      } catch (e) {
+        node.textContent = "Swarm hatası: " + e;
+        refreshStatus();
+        return;
+      }
+    }
+    const txt = (final && final.reply) || "(boş yanıt)";
+    bot.dataset.full = txt;
+    node.textContent = txt;
+    statusEl.remove();
+    stampMsgNow(bot);
+    if (final) botExtras(bot, final, txt);
+    if (final?.conversation_id && !activeConvId) {
+      activeConvId = final.conversation_id;
+      renderSohbetler?.();
+    }
+    if (stickBottom) messages.scrollTop = messages.scrollHeight;
+    refreshStatus();
+    return;
+  }
   const mode = $("#mode-select").value;
   startActivityWatch();
   const payload = {message: text || "Bu görsel(ler)de ne var?",
