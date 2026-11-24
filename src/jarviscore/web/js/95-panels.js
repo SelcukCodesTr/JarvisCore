@@ -4,9 +4,11 @@
 
 async function renderProfil() {
   const p = $("#panel");
+  const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
     const d = await api("/api/persona");
+    if (!panelAlive(g)) return;
     const j = d.jarvis || {};
     const up = j.uptime_seconds != null
       ? (j.uptime_seconds > 3600
@@ -61,16 +63,18 @@ async function renderProfil() {
       await api(`/api/persona/${b.dataset.id}`, {method: "DELETE"});
       renderProfil();
     });
-  } catch (e) { p.innerHTML = "Profil alınamadı: " + e; }
+  } catch (e) { if (panelAlive(g)) p.innerHTML = "Profil alınamadı: " + e; }
 }
 // ---------- bildirimler: hatırlatmalar + bildirim akışı ----------
 async function renderBildirimler() {
   const p = $("#panel");
+  const g = panelStart();
   window._editRid = null;
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
     const [rem, notif] = await Promise.all([
       api("/api/reminders"), api("/api/notifications")]);
+    if (!panelAlive(g)) return;
     const esc = escapeHtml;
     const schDesc = r => {
       const s = r.schedule || {};
@@ -130,7 +134,7 @@ async function renderBildirimler() {
             <option value="weather">🌦 Hava</option>
             <option value="video">🎬 Video</option>
           </select>
-          <input id="nr-time" type="time" value="09:00" style="width:80px">
+          <input id="nr-time" type="time" value="09:00" style="width:112px;min-width:112px">
           <input id="nr-extra" placeholder="ek (gün/tarih/özel)" style="flex:1;min-width:110px">
           <button id="nr-add" class="btn-primary">Ekle</button>
         </div>
@@ -229,7 +233,7 @@ async function renderBildirimler() {
       window._notifLimit = notTotal;
       renderBildirimler();
     };
-  } catch (e) { p.innerHTML = "Bildirimler alınamadı: " + e; }
+  } catch (e) { if (panelAlive(g)) p.innerHTML = "Bildirimler alınamadı: " + e; }
 }
 
 // hatırlatma düzenleme — üstteki ekleme formunu doldurur, Kaydet PUT yapar
@@ -275,10 +279,12 @@ function detailModal(title, html) {
 // ---------- botlar & snapshot'lar ----------
 async function renderBotlar() {
   const p = $("#panel");
+  const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
     const [bd, sd, bkp] = await Promise.all([api("/api/bots"),
       api("/api/snapshots"), api("/api/backups")]);
+    if (!panelAlive(g)) return;
     const esc = escapeHtml;
     const botRows = (bd.bots || []).map(b => `
       <div class="mem-row" style="display:flex;gap:6px;align-items:center">
@@ -391,7 +397,7 @@ async function renderBotlar() {
       const r = await api(`/api/backups/${encodeURIComponent(b.dataset.name)}/restore`, {method: "POST"});
       toast(r.ok ? `💾 ${r.files} dosya → ${r.restored_to}` : "Hata");
     });
-  } catch (e) { p.innerHTML = "Botlar/snapshot alınamadı: " + e; }
+  } catch (e) { if (panelAlive(g)) p.innerHTML = "Botlar/snapshot alınamadı: " + e; }
 }
 
 async function updateNotifBadge() {

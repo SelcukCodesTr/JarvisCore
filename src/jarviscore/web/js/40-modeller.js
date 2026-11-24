@@ -15,10 +15,12 @@ const MCAT = {code: "kod", deep: "derin", vision: "görsel",
               light: "hafif", default: "varsayılan"};
 async function renderModeller() {
   const p = $("#panel");
+  const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
     const [d, rt, md] = await Promise.all([
       api("/api/models/manager"), api("/api/routing"), api("/api/models")]);
+    if (!panelAlive(g)) return;
     const gb = mb => mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : mb + " MB";
     let html = `<div class="panel-section"><h3>Model Yöneticisi</h3>
       <div class="kv"><span>Boş VRAM</span><b>${d.vram_free_mb != null ? gb(d.vram_free_mb) : "?"}</b></div>
@@ -70,8 +72,8 @@ async function renderModeller() {
           const profs = Object.entries(d.profiles || {})
             .map(([c, v]) => `${MCAT[c] || c} %${Math.round(v * 100)}`)
             .join(" · ");
-          return `<div class="kv"><span>Sağlık</span><b style="color:${hc}">${hp}%</b></div>
-            ${d.latency_ms != null ? `<div class="kv"><span>Gecikme</span><b>${Math.round(d.latency_ms)} ms</b></div>` : ""}
+          return `<div class="kv"><span title="Son probe denemelerinde başarı oranı + gecikme puanı (0-100)">Son yanıt başarısı</span><b style="color:${hc}" title="Yanıt verdiği son denemelerin oranı ve gecikme; model erişilebilirliği">${hp}%</b></div>
+            ${d.latency_ms != null ? `<div class="kv"><span>Ortalama yanıt süresi</span><b>${Math.round(d.latency_ms)} ms</b></div>` : ""}
             ${profs ? `<div class="kv"><span>BFCL profil</span><b><small>${profs}</small></b></div>` : ""}`;
         })() : ""}
         ${flags ? `<div class="kv"><span>Durum</span><b>${flags}</b></div>` : ""}
@@ -130,7 +132,7 @@ async function renderModeller() {
       } catch (e) { toast("Hata: " + e); }
       renderModeller();
     });
-  } catch (e) { p.innerHTML = "Model yöneticisi alınamadı: " + e; }
+  } catch (e) { if (panelAlive(g)) p.innerHTML = "Model yöneticisi alınamadı: " + e; }
 }
 
 // ---------- medya paneli ----------

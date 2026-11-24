@@ -31,3 +31,6 @@ secrets*.json
 2/
 
 .coverage
+
+# UI olcum harness ciktilari (tools/ui_shot.py) — uretilen dosyalar
+docs/ui_shots/

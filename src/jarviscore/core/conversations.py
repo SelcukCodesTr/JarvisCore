@@ -35,10 +35,19 @@ class ConversationStore:
 
     @staticmethod
     def _auto_title(text: str) -> str:
-        """İlk mesajdan kısa başlık üret (ilk 6 anlamlı kelime)."""
-        words = [w for w in text.replace("\n", " ").split() if len(w) > 1]
-        title = " ".join(words[:6]).strip(" .,!?:;-")
-        return (title[:60] + "…") if len(title) > 60 else (title or "Yeni sohbet")
+        """İlk mesajdan kısa başlık üret — ilk cümle, normalize edilmiş."""
+        import re
+        s = (text or "").strip()
+        # markdown kod bloklarını ve başlık işaretlerini temizle
+        s = re.sub(r"```.*?```", " ", s, flags=re.S)
+        s = re.sub(r"[`*_#>]+", " ", s)
+        s = re.sub(r"\s+", " ", s).strip()
+        if not s:
+            return "Yeni sohbet"
+        # ilk cümle (nokta/ünlem/soru veya satır sonu)
+        first = re.split(r"(?<=[.!?])\s+|\n", s, maxsplit=1)[0].strip()
+        title = (first or s).strip(" .,!?:;-")
+        return (title[:72] + "…") if len(title) > 72 else (title or "Yeni sohbet")
 
     def list(self) -> list[dict[str, Any]]:
         """Özet liste (mesajlar hariç, güncel önce)."""
@@ -48,6 +57,13 @@ class ConversationStore:
                     ("id", "title", "project_id", "created_at",
                      "updated_at") if k in c}
             item["message_count"] = len(c.get("messages", []))
+            # Eski kayıtlarda başlık boş/kalıpsa ilk kullanıcı mesajından türet
+            if item.get("title") in (None, "", "Yeni sohbet"):
+                first_user = next(
+                    (m for m in c.get("messages", [])
+                     if m.get("role") == "user" and m.get("content")), None)
+                if first_user:
+                    item["title"] = self._auto_title(first_user["content"])
             # yarım kalan görev rozeti — EN SON asistan mesajında
             # checkpoint meta'sı varsa True (görev devam edince
             # rozet kendiliğinden düşer)

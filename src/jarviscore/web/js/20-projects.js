@@ -19,6 +19,7 @@ async function loadProjects() {
 async function renderProjeler() {
   await loadProjects();
   const p = $("#panel");
+  const g = panelStart();
   const showArch = localStorage.getItem("jc_show_archived") === "1";
   const hasArch = projectsCache.some(pr => pr.archived);
   const vis = projectsCache.filter(pr => showArch || !pr.archived)
@@ -32,18 +33,24 @@ async function renderProjeler() {
       ? `<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${escapeHtml(pr.color)};margin-right:6px"></span>` : "";
     const hbadge = h ? ` <span title="Sağlık: ${h.score}/100 — ${h.level} · 7g aktivite:${h.activity_7d} · dosya:${h.files} · hata:${h.errors} · görev:${h.tasks_done}/${h.tasks_total}"
       style="font-size:10px;color:${hcol};border:1px solid ${hcol};border-radius:8px;padding:0 5px;margin-left:4px">${h.score}</span>` : "";
-    return `<div class="proj-item" data-id="${pr.id}">
-       <span style="flex:1;display:flex;align-items:center;gap:2px;min-width:0">
-         ${dot}${pr.archived ? "🗄 " : ""}${pr.name}${hbadge}</span>
-       <small>${escapeHtml(pr.root_path || "")}${ntask ? ` · ${ntask} görev` : ""}</small>
-       <span style="display:flex;gap:2px">
+    return `<div class="proj-item" data-id="${pr.id}"
+        style="display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 8px">
+       <span style="display:flex;align-items:center;gap:2px;min-width:0;
+         overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+         ${dot}${pr.archived ? "🗄 " : ""}<b style="font-weight:600;overflow:hidden;
+           text-overflow:ellipsis;white-space:nowrap">${escapeHtml(pr.name)}</b>${hbadge}</span>
+       <span style="display:flex;gap:2px;flex:none">
          <button class="pj-arch" data-id="${pr.id}" title="${pr.archived ? "Arşivden çıkar" : "Arşivle"}"
            style="background:none;border:none;cursor:pointer;font-size:12px">${pr.archived ? "📤" : "🗄"}</button>
          <button class="pj-del" data-id="${pr.id}" title="Kaydı sil (klasör korunur)"
            style="background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:12px">🗑</button>
        </span>
+       <small title="${escapeHtml(pr.root_path || "")}" style="grid-column:1/-1;
+         max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+         font-size:11px">${escapeHtml(pr.root_path || "yol yok")}${ntask ? ` · ${ntask} görev` : ""}</small>
      </div>`;}).join("")
     : `<div style="text-align:center;color:var(--text-dim);padding:20px 0">📁<br><small>${showArch ? "Proje yok" : "Henüz proje yok — aşağıdan oluştur"}</small></div>`;
+  if (!panelAlive(g)) return;
   p.innerHTML = `
     <div class="panel-section"><h3>Projeler</h3>
       ${hasArch ? `<label style="font-size:11.5px;color:var(--text-dim);display:flex;gap:6px;align-items:center;margin-bottom:6px">

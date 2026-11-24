@@ -4,10 +4,12 @@
 
 async function renderYetenekler() {
   const p = $("#panel");
+  const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
     const c = await api("/api/capabilities");
     const ct = (await api("/api/custom-tools")).items || [];
+    if (!panelAlive(g)) return;
     window._ctMap = {}; ct.forEach(t => { window._ctMap[t.id] = t; });
     const m = c.media || {};
     const toolChips = (c.tools || []).map(t =>
@@ -136,7 +138,7 @@ async function renderYetenekler() {
         asla otomatik uygulanmaz.</small>
       </div>
       </div>`;
-  } catch (e) { p.innerHTML = "Yetenekler alınamadı: " + e; }
+  } catch (e) { if (panelAlive(g)) p.innerHTML = "Yetenekler alınamadı: " + e; }
   // alt-sekme geçişi — aktif sekme yeniden çizimlerde korunur
   $$("#panel .yt-tab").forEach(tb => tb.onclick = () => {
     window._ytTab = tb.dataset.yt;
@@ -243,11 +245,11 @@ async function renderYetenekler() {
       window._skillsMap = {}; (d.skills || []).forEach(s => { window._skillsMap[s.id] = s; });
       const badge = {candidate: "🟡 aday", approved: "✅ aktif",
                      watching: "👁 izleniyor", rejected: "🚫"};
-      el.innerHTML = (d.skills || []).map(s => `
+      const skillRow = s => `
         <div class="kv" data-sk="${s.id}" style="align-items:flex-start">
           <span>${badge[s.status] || s.status} <b>${escapeHtml((s.tools||[]).join(" → "))}</b>
             <br><small style="color:var(--text-dim)">${s.hits} tekrar · ${escapeHtml((s.example_message||"").slice(0,80))}</small></span>
-          <b style="display:flex;gap:6px">
+          <b style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
             ${s.status === "candidate" ? `
               <button class="sk-ok" data-id="${s.id}" style="font-size:10.5px">onayla</button>
               <button class="sk-no" data-id="${s.id}" style="font-size:10.5px">reddet</button>` : ""}
@@ -255,7 +257,20 @@ async function renderYetenekler() {
               <button class="sk-run" data-id="${s.id}" style="font-size:10.5px">▶ çalıştır</button>
               <button class="sk-pkg" data-id="${s.id}" style="font-size:10.5px" title="SKILL.md paketine dönüştür">paketle</button>` : ""}
           </b>
-        </div>`).join("") ||
+        </div>`;
+      // M5: aday / aktif / izlenen ayrı gruplar — onaylanan aday
+      // "aday" listesinde kalmaz; paketleme sonrası liste tazelenir.
+      const all = d.skills || [];
+      const cands = all.filter(s => s.status === "candidate");
+      const apps = all.filter(s => s.status === "approved");
+      const watch = all.filter(s => s.status === "watching");
+      const grp = (label, arr) => arr.length
+        ? `<div style="font-size:11px;color:var(--text-dim);font-weight:600;
+             margin:8px 0 2px">${label} (${arr.length})</div>` +
+          arr.map(skillRow).join("") : "";
+      el.innerHTML = grp("🟡 Onay bekleyen adaylar", cands) +
+        grp("✅ Onaylı skill'ler", apps) +
+        grp("👁 İzlenen tekrarlar", watch) ||
         '<small style="color:var(--text-dim)">Henüz skill adayı yok</small>';
       el.querySelectorAll(".sk-ok").forEach(b => b.onclick = async () => {
         const r = await api(`/api/skills/${b.dataset.id}/status`, {method: "POST",
@@ -293,6 +308,7 @@ async function renderYetenekler() {
           if (err) { toast("Paketlenemedi: " + err); return; }
           toast(`Paket kuruldu: ${r.name} — Yetenekler → Skill Paketleri'nde görünür`);
           packsRender();
+          skillsRender();
         } catch (e) { toast("Paketlenemedi: " + e); }
       });
     } catch (e) { $("#skills-list") && ($("#skills-list").innerHTML = "Skill listesi alınamadı: " + e); }

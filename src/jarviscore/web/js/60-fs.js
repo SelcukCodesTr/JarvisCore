@@ -274,9 +274,11 @@ async function archOpen(cid) {
 // ---------- karantina paneli ----------
 async function renderKarantina() {
   const p = $("#panel");
+  const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
     const d = await api("/api/quarantine");
+    if (!panelAlive(g)) return;
     const items = d.items || [];
     const rows = items.map(r => {
       const badge = {pending: "⏳ bekliyor", approved: "✓ onaylı",
@@ -349,6 +351,6 @@ async function renderKarantina() {
         }
       });
     }
-  } catch (e) { p.innerHTML = "Karantina alınamadı: " + escapeHtml(String(e)); }
+  } catch (e) { if (panelAlive(g)) p.innerHTML = "Karantina alınamadı: " + escapeHtml(String(e)); }
 }
 // ---------- yetenekler (capabilities) ----------

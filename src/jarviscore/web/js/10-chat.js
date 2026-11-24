@@ -3,6 +3,7 @@
 // arasinda global kapsamda paylasilir; yukleme sirasi onemli.
 
 let activeConvId = null;
+let _convShown = 5;   // M7: ilk 5 sohbet, fazlası "daha fazla göster"
 
 async function renderSohbetler() {
   const p = $("#panel");
@@ -158,8 +159,10 @@ async function renderSohbetler() {
     };
     row.appendChild(pin);
     const titleEl = document.createElement("span");
-    titleEl.style.cssText = "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:text";
-    titleEl.title = "Yeniden adlandırmak için çift tıkla (Enter: kaydet, Esc: vazgeç)";
+    titleEl.style.cssText = "flex:1;min-width:0;cursor:text;display:-webkit-box;" +
+      "-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;" +
+      "overflow-wrap:anywhere;line-height:1.35";
+    titleEl.title = `${c.title} — çift tıkla: yeniden adlandır`;
     titleEl.textContent = c.title;
     titleEl.ondblclick = (e) => { e.stopPropagation();
       const inp = document.createElement("input");
@@ -225,13 +228,30 @@ async function renderSohbetler() {
     }
     cs.forEach(c => list.appendChild(rowFor(c)));
   }
+  // M7: ilk 5 sohbet görünür; kalanlar "daha fazla göster" ile açılır.
+  const applyConvLimit = () => {
+    const q = ($("#conv-filter")?.value || "").trim().toLowerCase();
+    const rows = [...list.querySelectorAll(".proj-item")];
+    rows.forEach((r, i) => {
+      const extra = i >= _convShown;
+      const matches = !q || (r.dataset.ctitle || "").includes(q);
+      r.style.display = (!extra || q) && matches ? "" : "none";
+    });
+    const mb = $("#conv-more");
+    if (mb) mb.style.display = (!q && rows.length > _convShown) ? "" : "none";
+  };
+  if (items.length > _convShown) {
+    const more = document.createElement("button");
+    more.id = "conv-more";
+    more.textContent = `Daha fazla göster (${items.length - _convShown})`;
+    more.style.cssText = "width:100%;font-size:11.5px;margin-top:6px";
+    more.onclick = () => { _convShown += 5; renderSohbetler(); };
+    list.appendChild(more);
+  }
+  applyConvLimit();
   // başlık filtresi — DOM'da gizle/göster, yeniden çizim yok
   const cf = $("#conv-filter");
-  if (cf) cf.oninput = () => {
-    const q = cf.value.trim().toLowerCase();
-    list.querySelectorAll(".proj-item").forEach(r =>
-      r.style.display = !q || r.dataset.ctitle.includes(q) ? "" : "none");
-  };
+  if (cf) cf.oninput = applyConvLimit;
   p.scrollTop = _scrollKeep;
 }
 
@@ -267,16 +287,33 @@ function attachSources(el, sources) {
 }
 function openSourcesPanel(sources, focus) {
   const list = $("#sources-list");
+  const thumb = u => `/api/favicon?url=${encodeURIComponent(u || "")}`;
   list.innerHTML = sources.map((s, i) => {
     const url = escapeHtml(s.url || "");
-    return `<div class="src-card${i === focus ? " focus" : ""}">
-      <div class="src-card-t"><a href="${url}" data-bp="${url}"
-        title="Panelde aç">${escapeHtml(s.title || s.url || "kaynak")}</a></div>
-      <div class="src-card-u">${escapeHtml(domainOf(s.url))} ·
-        <a href="${url}" target="_blank" rel="noopener">↗ yeni sekme</a></div>
-      ${s.snippet ? `<div class="src-card-s">${escapeHtml(s.snippet)}</div>` : ""}
+    return `<div class="src-card${i === focus ? " focus" : ""}"
+      data-url="${escapeHtml(s.url || "")}" data-i="${i}">
+      <div class="src-thumb-wrap" title="${escapeHtml(domainOf(s.url))}">
+        <span class="src-ph">🌐</span>
+        ${s.url ? `<img class="src-thumb" src="${thumb(s.url)}" alt=""
+          loading="lazy" referrerpolicy="no-referrer">` : ""}
+      </div>
+      <div class="src-body">
+        <div class="src-card-t"><a href="${url}" data-bp="${url}"
+          title="Panelde aç">${escapeHtml(s.title || s.url || "kaynak")}</a></div>
+        <div class="src-card-u">${escapeHtml(domainOf(s.url))} ·
+          <a href="${url}" target="_blank" rel="noopener">↗ yeni sekme</a></div>
+        ${s.snippet ? `<div class="src-card-s">${escapeHtml(s.snippet)}</div>` : ""}
+      </div>
     </div>`;
   }).join("");
+  // favicon yüklenemezse 🌐 yer tutucu görünür kalır
+  list.querySelectorAll(".src-thumb").forEach(img => {
+    img.onerror = () => img.remove();
+    img.onload = () => {
+      const ph = img.parentElement?.querySelector(".src-ph");
+      if (ph) ph.style.display = "none";
+    };
+  });
   $("#sources-panel").classList.add("open");
   list.querySelectorAll("a[data-bp]").forEach(a => a.onclick = e => {
     e.preventDefault();
@@ -284,6 +321,25 @@ function openSourcesPanel(sources, focus) {
   });
   const f = list.querySelector(".src-card.focus");
   if (f) f.scrollIntoView({block: "nearest"});
+  // M10(b): odaktaki kart için og:image önizlemesi (opsiyonel, bloklamaz)
+  const focusCard = f || list.querySelector(".src-card");
+  const focusUrl = focusCard?.dataset.url;
+  if (focusUrl) {
+    fetch(`/api/linkpreview?url=${encodeURIComponent(focusUrl)}`)
+      .then(r => r.ok ? r.json() : null)
+      .then(meta => {
+        if (!meta?.og_image) return;
+        const img = focusCard.querySelector(".src-thumb");
+        if (!img) return;
+        img.src = `/api/favicon?raw=1&url=${encodeURIComponent(meta.og_image)}`;
+        img.onload = () => {
+          const ph = img.parentElement?.querySelector(".src-ph");
+          if (ph) ph.style.display = "none";
+        };
+        img.onerror = () => img.remove();
+      })
+      .catch(() => {});
+  }
 }
 
 // ---------- docked tarayıcı paneli ----------

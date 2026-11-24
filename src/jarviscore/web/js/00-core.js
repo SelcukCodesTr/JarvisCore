@@ -73,10 +73,16 @@ const SECTIONS = {
   botlar: () => renderBotlar(),
 };
 let activeSec = null;
+// Panel çizim nesli: async render'lar geç tamamlanınca başka bölümün
+// panelini ezmesin (M0 harness'inin yakaladığı yarış).
+let _panelGid = 0;
+function panelStart() { return ++_panelGid; }
+function panelAlive(g) { return g === _panelGid; }
 
 function openSection(name) {
   if (activeSec === name) { closePanel(); return; }
   activeSec = name;
+  _panelGid++;   // bekleyen render'ları geçersiz kıl
   $$(".rail-btn[data-sec]").forEach(b =>
     b.classList.toggle("active", b.dataset.sec === name));
   $("#panel").classList.add("open");
@@ -84,6 +90,7 @@ function openSection(name) {
 }
 function closePanel() {
   activeSec = null;
+  _panelGid++;
   $$(".rail-btn[data-sec]").forEach(b => b.classList.remove("active"));
   $("#panel").classList.remove("open");
 }

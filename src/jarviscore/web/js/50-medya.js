@@ -4,6 +4,7 @@
 
 async function renderMedya() {
   const p = $("#panel");
+  const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
     const m = await api("/api/media/status");
@@ -41,13 +42,14 @@ async function renderMedya() {
     // Üretilen medya çıktıları — galeri (filtre + lightbox)
     const outs = (await api("/api/media/outputs")).items || [];
     _mediaOuts = outs;
+    if (!panelAlive(g)) return;
     p.innerHTML = `
       <div class="panel-section"><h3>Medya Hazırlığı</h3>
         <div class="kv"><span>STT (whisper)</span><b>${m.stt?.ready ? "✓ hazır" : "—"}</b></div>
         <div class="kv"><span>STT modeli</span>
           <b><select id="stt-model" style="font-size:12px">
             ${(m.stt?.models || []).map(x => `<option value="${x}" ${x === localStorage.getItem("jc_stt_model") ? "selected" : ""}>${x}</option>`).join("")}
-            <option value="large-v3" ${localStorage.getItem("jc_stt_model") === "large-v3" ? "selected" : ""}>large-v3 ★ kalite (ilk kullanımda iner)</option>
+            <option value="large-v3" ${localStorage.getItem("jc_stt_model") === "large-v3" ? "selected" : ""}>large-v3 ★ kalite</option>
           </select></b></div>
         <div class="kv"><span>TTS (piper)</span><b>${m.tts?.ready ? "✓ hazır" : "—"}</b></div>
         <div class="kv"><span>Video (wan)</span><b>${m.video?.ready ? "✓ hazır" : "iniyor"}</b></div>
@@ -71,7 +73,7 @@ async function renderMedya() {
     if (sm) sm.onchange = () =>
       localStorage.setItem("jc_stt_model", sm.value);
     renderMediaGallery();
-  } catch (e) { p.innerHTML = "Medya durumu alınamadı: " + e; }
+  } catch (e) { if (panelAlive(g)) p.innerHTML = "Medya durumu alınamadı: " + e; }
 }
 
 // ---- medya galerisi: tür filtresi + lightbox ----
@@ -80,6 +82,7 @@ const _MG_VID = new Set(["mp4", "webm", "mov", "mkv", "avi", "m4v"]);
 const _MG_AUD = new Set(["mp3", "wav", "ogg", "flac", "m4a", "aac"]);
 let _mediaOuts = [];
 let _mediaFilter = localStorage.getItem("jc_mg_filter") || "all";
+let _mediaShown = 6;   // M2: 3×2 ilk görünüm
 
 function mediaKind(k) {
   return _MG_IMG.has(k) ? "img" : _MG_VID.has(k) ? "vid"
@@ -102,12 +105,14 @@ function renderMediaGallery() {
       data-f="${k}">${_MG_LABEL[k]} (${counts[k] || 0})</button>`).join("");
   f.querySelectorAll(".mg-chip").forEach(b => b.onclick = () => {
     _mediaFilter = b.dataset.f;
+    _mediaShown = 6;
     localStorage.setItem("jc_mg_filter", _mediaFilter);
     renderMediaGallery();
   });
   const items = _mediaOuts.filter(o =>
     _mediaFilter === "all" || mediaKind(o.kind) === _mediaFilter);
-  g.innerHTML = items.slice(0, 80).map(o => {
+  const shown = items.slice(0, _mediaShown);
+  g.innerHTML = shown.map(o => {
     const cat = mediaKind(o.kind);
     const thumb = cat === "img"
       ? `<img src="${fileUrl(o.path)}" loading="lazy" alt="">`
@@ -119,6 +124,13 @@ function renderMediaGallery() {
       <span class="mg-meta">${escapeHtml(o.name)} · ${when}</span></div>`;
   }).join("") ||
     '<small style="color:var(--text-dim);grid-column:1/-1;text-align:center;padding:16px 0">Çıktı yok</small>';
+  if (items.length > shown.length) {
+    const more = document.createElement("button");
+    more.className = "mg-more";
+    more.textContent = `Daha fazla göster (${items.length - shown.length})`;
+    more.onclick = () => { _mediaShown += 6; renderMediaGallery(); };
+    g.appendChild(more);
+  }
   g.querySelectorAll(".mg-tile").forEach(t => t.onclick = () => {
     const o = _mediaOuts.find(x => x.path === t.dataset.path);
     if (o) mediaLightbox(o);

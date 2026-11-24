@@ -4,15 +4,178 @@ Faz C3: app.py içindeki son satır içi endpoint'ler buraya taşındı.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter
+import hashlib
+import json
+import re
+import ssl
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Response
 
 from jarviscore.core import intent as _intent
 from jarviscore.core import websearch as _websearch
 from jarviscore.core.memory_consolidation import (
     MemoryConsolidator, default_embed_fn)
+from jarviscore.policy.model import Action, ActionType
 from jarviscore.server import app as _srv
 
 router = APIRouter()
+
+# M10: favicon / link önizleme disk önbelleği
+FAVICON_DIR = _srv.DATA / "favicons"
+FAVICON_DIR.mkdir(parents=True, exist_ok=True)
+_FAV_TTL = 30 * 86400        # 30 gün başarılı önbellek
+_MISS_TTL = 3 * 86400        # 3 gün başarısız deneme
+_MAX_IMG = 512 * 1024
+
+
+def _gate_url(url: str) -> None:
+    """Ağ okuması politika motorundan geçmeli (M10 teknik notu)."""
+    d = _srv.engine.evaluate(Action(type=ActionType.NETWORK_READ, url=url))
+    if not d.allowed:
+        raise HTTPException(403, d.reason or "ağ erişimi politika tarafından engellendi")
+
+
+def _cache_path(key: str, ext: str) -> Path:
+    return FAVICON_DIR / f"{key}.{ext}"
+
+
+_MIME_BY_EXT = {".png": "image/png", ".jpg": "image/jpeg",
+                ".gif": "image/gif", ".webp": "image/webp",
+                ".svg": "image/svg+xml", "": "application/octet-stream"}
+
+
+def _download(url: str, timeout: int = 8) -> tuple[bytes, str]:
+    _gate_url(url)
+    try:
+        import certifi
+        ctx = ssl.create_default_context(cafile=certifi.where())
+    except ImportError:  # pragma: no cover - certifi genelde kurulu
+        ctx = ssl.create_default_context()
+    req = urllib.request.Request(
+        url, headers={"User-Agent": "JarvisCore/2.0 (favicon)"})
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ctx))
+    with opener.open(req, timeout=timeout) as r:
+        ctype = r.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        raw = r.read(_MAX_IMG)
+    return raw, ctype
+
+
+def _sniff(raw: bytes, ctype: str = "") -> str:
+    if raw.startswith(b"\x89PNG"):
+        return "image/png"
+    if raw.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if raw.startswith(b"GIF8"):
+        return "image/gif"
+    if raw.startswith(b"RIFF") and b"WEBP" in raw[:16]:
+        return "image/webp"
+    if raw.lstrip().startswith(b"<svg") or b"<svg" in raw[:400]:
+        return "image/svg+xml"
+    if ctype.startswith("image/"):
+        return ctype
+    if raw.startswith(b"<") or ctype in ("text/html", "text/plain"):
+        raise ValueError("görsel değil")
+    return "application/octet-stream"
+
+
+def _cached_fetch(key: str, urls: list[str]) -> tuple[bytes, str]:
+    """Disk önbelleğinden döner; yoksa sırayla URL dener."""
+    stamp = _cache_path(key, "stamp")
+    hit = next(iter(sorted(FAVICON_DIR.glob(key + ".img*"))), None)
+    if hit and time.time() - hit.stat().st_mtime < _FAV_TTL:
+        ext = hit.suffix if hit.suffix in _MIME_BY_EXT else ""
+        return hit.read_bytes(), _MIME_BY_EXT[ext]
+    if stamp.exists() and time.time() - stamp.stat().st_mtime < _MISS_TTL:
+        raise HTTPException(404, "favicon önbellekte yok")
+    last: Exception | None = None
+    for u in urls:
+        try:
+            raw, ctype = _download(u)
+            mime = _sniff(raw, ctype)
+            ext = {"image/png": ".png", "image/jpeg": ".jpg",
+                   "image/gif": ".gif", "image/webp": ".webp",
+                   "image/svg+xml": ".svg"}.get(mime, "")
+            p = _cache_path(key, "img" + ext)
+            p.write_bytes(raw)
+            stamp.write_text(str(time.time()))
+            return raw, mime
+        except HTTPException:
+            raise
+        except Exception as e:  # ağ hatası → sonraki aday
+            last = e
+    stamp.write_text(str(0))
+    raise HTTPException(404, f"favicon bulunamadı: {last or '?'}")
+
+
+@router.get("/api/favicon")
+def api_favicon(url: str, raw: int = 0):
+    """Site favicon'u veya `raw=1` ile doğrudan görsel URL'si (proxy).
+
+    Google s2 → site /favicon.ico sırasıyla denenir; sonuç diskte
+    `data/favicons/` altında tutulur.
+    """
+    u = (url or "").strip()
+    if not u.lower().startswith(("http://", "https://")):
+        raise HTTPException(400, "Yalnızca http/https")
+    key = hashlib.sha1(u.encode("utf-8", "replace")).hexdigest()[:24]
+    if raw:
+        data, mime = _cached_fetch(key, [u])
+    else:
+        host = urllib.parse.urlsplit(u).hostname or ""
+        if not host:
+            raise HTTPException(400, "Geçersiz URL")
+        data, mime = _cached_fetch(key, [
+            "https://www.google.com/s2/favicons?sz=64&domain="
+            + urllib.parse.quote(host),
+            f"https://{host}/favicon.ico",
+        ])
+    # Yabancı SVG/HTML içeriği aynı origin'de script çalıştırmasın.
+    return Response(content=data, media_type=mime,
+                    headers={"Cache-Control": "public, max-age=86400",
+                             "X-Content-Type-Options": "nosniff",
+                             "X-Frame-Options": "DENY",
+                             "Content-Security-Policy": "sandbox; default-src 'none'"})
+
+
+@router.get("/api/linkpreview")
+def api_linkpreview(url: str):
+    """og:image/twitter:image + başlık önizlemesi (önbellekli)."""
+    u = (url or "").strip()
+    if not u.lower().startswith(("http://", "https://")):
+        raise HTTPException(400, "Yalnızca http/https")
+    key = hashlib.sha1(("lp:" + u).encode("utf-8", "replace")).hexdigest()[:24]
+    meta_p = _cache_path(key, "json")
+    if meta_p.exists() and time.time() - meta_p.stat().st_mtime < _FAV_TTL:
+        return json.loads(meta_p.read_text(encoding="utf-8"))
+    try:
+        raw, ctype = _download(u, timeout=8)
+        html = raw.decode("utf-8", errors="replace")
+    except HTTPException:
+        raise
+    except Exception:
+        html = ""
+    og = re.search(
+        r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)',
+        html, re.I)
+    if not og:
+        og = re.search(
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image',
+            html, re.I)
+    if not og:
+        og = re.search(
+            r'<meta[^>]+name=["\']twitter:image["\'][^>]+content=["\']([^"\']+)',
+            html, re.I)
+    tm = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
+    img = urllib.parse.urljoin(u, og.group(1)) if og else ""
+    title = re.sub(r"\s+", " ", tm.group(1)).strip()[:200] if tm else ""
+    out = {"url": u, "title": title, "og_image": img}
+    meta_p.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    return out
 
 
 @router.post("/api/intent")

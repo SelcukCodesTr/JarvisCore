@@ -4,9 +4,11 @@
 
 async function renderDurum() {
   const p = $("#panel");
+  const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
     const s = await api("/api/status");
+    if (!panelAlive(g)) return;
     const m = s.media || {};
     const mark = ok => ok ? "✓ hazır" : "—";
     p.innerHTML = `

@@ -10,6 +10,7 @@ const GROUP_LABELS = {
 
 async function renderAyarlar() {
   const p = $("#panel");
+  const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
     const s = await api("/api/settings");
@@ -61,7 +62,7 @@ async function renderAyarlar() {
             (sp.max != null ? `max="${sp.max}" ` : "") +
             (sp.type === "float" ? 'step="0.1"' : 'step="1"') + `>`;
         }
-        html += `<div class="set-row">
+        html += `<div class="set-row${sp.type === "list" ? " list-row" : ""}">
           <div class="sl"><b>${sp.label}</b>${restart}
             ${sp.help ? `<small>${sp.help}</small>` : ""}</div>${ctrl}
           <button class="set-reset" data-g="${grp}" data-k="${sp.key}"
@@ -95,6 +96,7 @@ async function renderAyarlar() {
       </div>
       <small style="color:var(--text-dim)">Anlık görüntü bu tarayıcıda saklanır;
       yükleme tüm grupları değiştirir ve günlüğe yazılır.</small></div>`;
+    if (!panelAlive(g)) return;
     p.innerHTML = html;
     applyThemeAndScale();
     // TTS sesi: piper klasöründeki gerçek .onnx'leri listele
@@ -219,7 +221,7 @@ async function renderAyarlar() {
         }
       };
     });
-  } catch (e) { p.innerHTML = "Ayarlar alınamadı: " + e; }
+  } catch (e) { if (panelAlive(g)) p.innerHTML = "Ayarlar alınamadı: " + e; }
 }
 
 function applyThemeAndScale() {
