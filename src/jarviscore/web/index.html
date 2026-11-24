@@ -845,9 +845,54 @@
   #ctx-menu .ctx-item:hover { background: var(--bg-2); }
   #ctx-menu .ctx-item.danger { color: #e06c75; }
   #ctx-menu .ctx-sep { height: 1px; background: var(--border); margin: 4px 6px; }
+
+  /* ============ Tasarim + erisilebilirlik (2026-11-25) ============ */
+  .skip-link {
+    position: absolute; left: -9999px; top: 0; z-index: 1000;
+    background: var(--accent); color: #fff; padding: 8px 16px;
+    border-radius: 0 0 8px 0; font-size: 13px; text-decoration: none;
+  }
+  .skip-link:focus { left: 0; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px;
+                    border-radius: 4px; }
+  ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important; transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important; }
+  }
+  #messages { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+  #messages::-webkit-scrollbar { width: 8px; }
+  #messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+  #messages::-webkit-scrollbar-track { background: transparent; }
+  pre { background: var(--bg-elev); border: 1px solid var(--border);
+        border-radius: 8px; padding: 12px; overflow-x: auto;
+        font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+        font-size: 12.5px; line-height: 1.6; }
+  pre code { background: none; border: none; padding: 0; color: var(--text); }
+  .codeblock { position: relative; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 8px; margin: 8px 0; overflow: hidden; }
+  .codeblock pre { border: none; border-radius: 0; background: var(--bg-elev); margin: 0; }
+  .cb-head { display: flex; align-items: center; justify-content: space-between;
+    padding: 4px 8px 4px 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border);
+    font-size: 11px; color: var(--text-dim); }
+  .cb-head .cb-lang { text-transform: uppercase; letter-spacing: 0.6px; }
+  .cb-copy { background: none; border: 1px solid var(--border); color: var(--text-dim);
+    font-size: 11px; padding: 2px 8px; border-radius: 6px; cursor: pointer; }
+  .cb-copy:hover { color: var(--text); border-color: var(--accent); }
+  .cb-copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .acts { display: flex; gap: 2px; margin-top: 6px; justify-content: flex-end; }
+  .acts button { background: none; border: none; cursor: pointer; font-size: 13px;
+    padding: 3px 6px; border-radius: 6px; color: var(--text-dim); line-height: 1; }
+  .acts button:hover { background: var(--bg-elev); color: var(--text); }
+  .acts button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .msg.bot .msg-text { max-width: 100%; }
+  #composer { border-top: 1px solid var(--border); background: var(--bg-panel); }
+  body { background: radial-gradient(1400px 800px at 50% -10%, var(--bg-elev), var(--bg)); }
 </style>
 </head>
 <body>
+<a class="skip-link" href="#input">Goster / icerik</a>
 <header>
   <div class="logo">Jarvis<span>Core</span></div>
   <div class="status-chip"><span class="dot" id="dot-llm"></span>Yerel model</div>
@@ -908,7 +953,7 @@
       <span id="pro-text"></span>
       <button id="pro-x" title="Bugünlük gizle">✕</button>
     </div>
-    <div id="messages">
+    <div id="messages" role="log" aria-live="polite" aria-label="Sohbet akisi">
       <div id="pins-bar" style="display:none"></div>
       <div class="msg bot">Merhaba, ben JarvisCore. Yerel modellerle çalışan
         kişisel yapay zekâ ortamınızdır. Ne yapmak istiyorsunuz?

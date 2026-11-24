@@ -373,6 +373,7 @@ function addMsg(text, who, imgPath, ts) {
   acts.className = "acts";
   const cp = document.createElement("button");
   cp.textContent = "📋"; cp.title = "Kopyala";
+  cp.setAttribute("aria-label", "Mesaj kopyala");
   cp.onclick = () => {
     navigator.clipboard?.writeText(d.dataset.full || "").catch(() => {});
     cp.textContent = "✓"; setTimeout(() => cp.textContent = "📋", 800);
@@ -381,11 +382,13 @@ function addMsg(text, who, imgPath, ts) {
   const pin = document.createElement("button");
   pin.textContent = isPinned(text) ? "📌" : "▫";
   pin.title = "Sabitle / sabitlemeyi kaldır";
+  pin.setAttribute("aria-label", "Sabitle / sabitlemeyi kaldir");
   pin.onclick = () => togglePin(d);
   acts.appendChild(pin);
   if (who === "bot") {
     const rg = document.createElement("button");
     rg.textContent = "↻"; rg.title = "Yeniden üret";
+    rg.setAttribute("aria-label", "Yanit yeniden uret");
     rg.onclick = () => {
       if (lastUserMsg) { $("#input").value = lastUserMsg; send(); }
     };
@@ -393,6 +396,7 @@ function addMsg(text, who, imgPath, ts) {
     for (const [sym, ok] of [["👍", true], ["👎", false]]) {
       const fb = document.createElement("button");
       fb.textContent = sym; fb.title = ok ? "Beğendim" : "Beğenmedim";
+        fb.setAttribute("aria-label", ok ? "Yaniti beğen" : "Yaniti beğenme");
       fb.onclick = () => {
         api("/api/feedback", {method: "POST",
           headers: {"Content-Type": "application/json"},
@@ -405,6 +409,7 @@ function addMsg(text, who, imgPath, ts) {
   } else {
     const ed = document.createElement("button");
     ed.textContent = "✎"; ed.title = "Yerinde düzenle (Enter: kaydet, Esc: vazgeç)";
+    ed.setAttribute("aria-label", "Mesaji yerinde duzenle");
     ed.onclick = () => {
       const span = d.querySelector(".msg-text");
       if (!span) return;
@@ -443,6 +448,7 @@ function addMsg(text, who, imgPath, ts) {
     acts.appendChild(ed);
     const br = document.createElement("button");
     br.textContent = "⑂"; br.title = "Buradan yeni sohbete dallan";
+    br.setAttribute("aria-label", "Burada yeni sohbete dallan");
     br.onclick = async () => {
       const msgs = [...messages.querySelectorAll(".msg")]
         .filter(m => m.dataset.full !== undefined);
@@ -471,6 +477,7 @@ function addMsg(text, who, imgPath, ts) {
   if (who === "bot" && text.trim()) {
     const b = document.createElement("button");
     b.className = "speak-btn"; b.textContent = "🔊"; b.title = "Seslendir";
+    b.setAttribute("aria-label", "Cevabi seslendir");
     b.onclick = () => speakText(b, text);
     const meta = d.querySelector(".meta");
     if (meta) meta.appendChild(b); else d.appendChild(b);
