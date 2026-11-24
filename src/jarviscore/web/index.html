@@ -886,6 +886,12 @@
     padding: 3px 6px; border-radius: 6px; color: var(--text-dim); line-height: 1; }
   .acts button:hover { background: var(--bg-elev); color: var(--text); }
   .acts button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .msg-sugg { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .sugg-chip { font-size: 12px; padding: 4px 12px; border-radius: 14px;
+    border: 1px solid var(--border); background: var(--bg-elev);
+    color: var(--text-dim); cursor: pointer; }
+  .sugg-chip:hover { border-color: var(--accent); color: var(--accent); }
+  .sugg-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .msg.bot .msg-text { max-width: 100%; }
   #composer { border-top: 1px solid var(--border); background: var(--bg-panel); }
   body { background: radial-gradient(1400px 800px at 50% -10%, var(--bg-elev), var(--bg)); }

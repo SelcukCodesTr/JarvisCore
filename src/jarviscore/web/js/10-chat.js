@@ -889,6 +889,27 @@ function stampMsgNow(el) {
 // bot yanıtı tamamlanınca ekleri basar (düşünce, artifact, meta, ses)
 function botExtras(bot, r, replyText) {
   applyRich(bot);
+  // önerilen takip soruları — yalnızca en son bot mesajında
+  if (replyText && replyText.trim()) {
+    messages.querySelectorAll(".msg-sugg").forEach(x => x.remove());
+    const sg = document.createElement("div");
+    sg.className = "msg-sugg";
+    const ideas = [
+      ["🔍 Daha detaylı açıkla", "Bunu daha detaylı açıklar mısın?"],
+      ["💡 Başka yol öner", "Bunun için alternatif bir yaklaşım önerir misin?"],
+      ["📝 Özetle", "Kısaca özetler misin?"],
+    ];
+    for (const [label, prompt] of ideas) {
+      const c = document.createElement("button");
+      c.type = "button"; c.className = "sugg-chip"; c.textContent = label;
+      c.onclick = () => {
+        const inp = $("#input");
+        inp.value = prompt; inp.focus();
+      };
+      sg.appendChild(c);
+    }
+    bot.appendChild(sg);
+  }
   if (r.thinking) {
     const det = document.createElement("details");
     det.className = "think-box";

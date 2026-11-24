@@ -136,6 +136,7 @@ def main() -> None:
 
     threading.Thread(target=_raise_listener, args=(window,),
                      daemon=True).start()
+    _start_global_hotkey(window)
 
     # Tepsi simgesi: X'e basınca pencere kapanmasın, tepsiye küçülsün.
     # pystray kurulu değilse eski davranış (X = gerçekten çık).
@@ -159,6 +160,46 @@ def main() -> None:
 
 
 _QUIT = {"v": False}
+
+
+def _start_global_hotkey(window) -> None:
+    """Ctrl+Alt+J — her yerden pencereyi öne getirir (Windows).
+
+    RegisterHotKey, çağıran thread'in mesaj kuyruğuna WM_HOTKEY postalar;
+    bu yüzden ayrı bir thread'de GetMessageW döngüsü çalıştırılır.
+    Kısayol başka uygulama tarafından kullanılıyorsa sessizce atlanır.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        HOTKEY_ID = 0xA017
+        WM_HOTKEY = 0x0312
+        MOD_CONTROL_ALT = 0x0003
+        VK_J = 0x4A
+
+        def _pump() -> None:
+            if not user32.RegisterHotKey(None, HOTKEY_ID,
+                                         MOD_CONTROL_ALT, VK_J):
+                return
+            msg = wintypes.MSG()
+            try:
+                while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                    if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+                        try:
+                            window.show()
+                            window.restore()
+                        except Exception:
+                            pass
+            finally:
+                user32.UnregisterHotKey(None, HOTKEY_ID)
+
+        threading.Thread(target=_pump, daemon=True).start()
+    except Exception:
+        pass
 
 
 def _tray_image():

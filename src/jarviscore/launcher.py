@@ -79,6 +79,18 @@ def _get_gpu_info() -> dict[str, str]:
     return info
 
 
+def _pending_count() -> int | None:
+    """Çalışan sunucudaki bekleyen onay sayısı; ulaşılamazsa None."""
+    try:
+        import json
+        import urllib.request
+        with urllib.request.urlopen(
+                f"http://{HOST}:{PORT}/api/pending", timeout=1.5) as r:
+            return int(json.loads(r.read()).get("count", 0))
+    except Exception:
+        return None
+
+
 def _kill_lingering_processes() -> int:
     """Port 8765'i tutan veya zombi uvicorn/python süreçlerini temizler."""
     killed = 0
@@ -246,6 +258,12 @@ def render_dashboard() -> None:
 
     srv_status = f"[bold green]● ÇEVRİMİÇİ[/bold green] (PID: {pid})" if in_use else "[bold yellow]○ ÇEVRİMDIŞI (Hazır)[/bold yellow]"
     status_table.add_row("🌐 JarvisCore Port", srv_status, f"{URL}")
+    pend = _pending_count() if in_use else None
+    if pend:
+        status_table.add_row("⏳ Onay Bekleyen",
+            f"[bold yellow]● {pend} işlem[/bold yellow]" if pend > 1
+            else "[bold yellow]● 1 işlem[/bold yellow]",
+            "Uygulamada Onaylar paneli")
     status_table.add_row("🎮 GPU & VRAM", f"[bold green]{gpu['status']}[/bold green]", f"{gpu['name']} | {gpu['vram']} ({gpu['temp']})")
     status_table.add_row("🧠 LLM Motoru", "[bold cyan]llama.cpp GGUF[/bold cyan]", "Dinamik yükleme & boşta otomatik uyku")
     status_table.add_row("🎙️ Medya Motoru", "[bold magenta]Hazır[/bold magenta]", "faster-whisper (STT) + Piper (TTS) + Wan2.2")
