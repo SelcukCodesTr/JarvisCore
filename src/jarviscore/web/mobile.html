@@ -4,7 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1,
   viewport-fit=cover">
+<meta name="theme-color" content="#0d1117">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Jarvis — Mobil</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -18,6 +25,15 @@
     background: #555; }
   #dot.on { background: #3fb950; }
   #dot.busy { background: #d29922; }
+  #tabs { display: flex; border-bottom: 1px solid #21262d; }
+  #tabs button { flex: 1; padding: 9px 0; background: none; border: 0;
+    color: #8b949e; font-size: 14px; cursor: pointer;
+    border-bottom: 2px solid transparent; }
+  #tabs button.on { color: #e6edf3; border-bottom-color: #1f6feb; }
+  #tabs .badge { background: #d29922; color: #000; font-size: 11px;
+    border-radius: 10px; padding: 0 6px; margin-left: 4px; }
+  .view { flex: 1; display: none; flex-direction: column; min-height: 0; }
+  .view.on { display: flex; }
   #msgs { flex: 1; overflow-y: auto; padding: 12px;
     display: flex; flex-direction: column; gap: 10px; }
   .m { max-width: 88%; padding: 9px 12px; border-radius: 14px;
@@ -44,20 +60,68 @@
     background: #1f6feb; color: #fff; font-size: 16px; }
   #send:disabled { opacity: .5; }
   #err { color: #f85149; font-size: 13px; padding: 0 14px 6px; }
+  /* onaylar */
+  #pend-list { flex: 1; overflow-y: auto; padding: 10px 12px; }
+  .pend { background: #161b22; border: 1px solid #30363d;
+    border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+  .pend .d { font-size: 13px; word-break: break-word; }
+  .pend .k { font-size: 11px; color: #8b949e; margin-bottom: 4px; }
+  .pend .btns { display: flex; gap: 8px; margin-top: 8px; }
+  .pend button { flex: 1; padding: 8px; border-radius: 8px; border: 0;
+    font-size: 14px; cursor: pointer; }
+  .pend .ok { background: #238636; color: #fff; }
+  .pend .no { background: #30363d; color: #e6edf3; }
+  .empty { text-align: center; color: #8b949e; padding: 30px 10px;
+    font-size: 14px; }
+  /* medya */
+  #mg-list { flex: 1; overflow-y: auto; padding: 10px 12px;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    align-content: start; }
+  .mg { aspect-ratio: 1; border-radius: 8px; background: #161b22;
+    border: 1px solid #21262d; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; cursor: pointer;
+    overflow: hidden; position: relative; }
+  .mg img { position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: cover; }
+  .mg .ico { font-size: 26px; }
+  .mg .nm { position: absolute; left: 0; right: 0; bottom: 0;
+    font-size: 9.5px; color: #c9d1d9; padding: 2px 5px;
+    background: linear-gradient(transparent, rgba(0,0,0,.8));
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mdl { margin-left: auto; font-size: 12px; color: #8b949e;
+    max-width: 40vw; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; }
 </style>
 </head>
 <body>
 <header><span id="dot"></span><b>Jarvis</b>
-  <span id="mdl" style="margin-left:auto;font-size:12px;color:#8b949e"></span>
+  <span class="mdl" id="mdl"></span>
 </header>
-<div id="msgs"></div>
-<div id="typing" style="display:none">düşünüyor…</div>
-<div id="err"></div>
-<footer>
-  <input id="in" placeholder="Mesaj yaz…" autocomplete="off"
-    enterkeyhint="send">
-  <button id="send">➤</button>
-</footer>
+<div id="tabs">
+  <button data-v="chat" class="on">💬 Sohbet</button>
+  <button data-v="pend">✅ Onay<span class="badge" id="pend-n" style="display:none"></span></button>
+  <button data-v="media">🖼 Medya</button>
+</div>
+
+<div class="view on" id="v-chat">
+  <div id="msgs"></div>
+  <div id="typing" style="display:none">düşünüyor…</div>
+  <div id="err"></div>
+  <footer>
+    <input id="in" placeholder="Mesaj yaz…" autocomplete="off"
+      enterkeyhint="send">
+    <button id="send">➤</button>
+  </footer>
+</div>
+
+<div class="view" id="v-pend">
+  <div id="pend-list"><div class="empty">yükleniyor…</div></div>
+</div>
+
+<div class="view" id="v-media">
+  <div id="mg-list"><div class="empty">yükleniyor…</div></div>
+</div>
+
 <script>
 const msgs = document.getElementById("msgs");
 const inp = document.getElementById("in");
@@ -72,7 +136,6 @@ const esc = s => String(s).replace(/[&<>]/g,
   c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 
 function mdLite(t) {
-  // minimal markdown: ``` blokları + satır sonu
   return esc(t)
     .replace(/```(\w*)\n?([\s\S]*?)```/g,
       (m, l, c) => `<pre>${c.replace(/\n$/,"")}</pre>`)
@@ -90,9 +153,16 @@ function add(cls, html) {
   return d;
 }
 
+async function jget(url) { return (await fetch(url)).json(); }
+async function jpost(url, body) {
+  return (await fetch(url, {method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: body ? JSON.stringify(body) : "{}"})).json();
+}
+
 async function status() {
   try {
-    const s = await (await fetch("/api/status")).json();
+    const s = await jget("/api/status");
     dot.className = s.llm?.reachable ? "on" : "";
     mdl.textContent = s.active_model || "model yok";
   } catch { dot.className = ""; }
@@ -131,6 +201,94 @@ async function go() {
 }
 send.onclick = go;
 inp.onkeydown = e => { if (e.key === "Enter") go(); };
+
+// ---------- sekmeler ----------
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#tabs button").forEach(x => x.classList.remove("on"));
+  document.querySelectorAll(".view").forEach(x => x.classList.remove("on"));
+  b.classList.add("on");
+  document.getElementById("v-" + b.dataset.v).classList.add("on");
+  if (b.dataset.v === "pend") loadPending();
+  if (b.dataset.v === "media") loadMedia();
+});
+
+// ---------- onaylar ----------
+const IMG = new Set(["png","jpg","jpeg","webp","gif","bmp"]);
+const VID = new Set(["mp4","webm","mov","mkv","avi","m4v"]);
+const AUD = new Set(["mp3","wav","ogg","flac","m4a","aac"]);
+
+async function loadPending() {
+  const el = document.getElementById("pend-list");
+  try {
+    const r = await jget("/api/pending");
+    const items = r.pending || [];
+    const n = document.getElementById("pend-n");
+    n.style.display = items.length ? "" : "none";
+    n.textContent = items.length;
+    if (!items.length) {
+      el.innerHTML = '<div class="empty">✅ Bekleyen onay yok</div>';
+      return;
+    }
+    el.innerHTML = items.map(p => `
+      <div class="pend"><div class="k">${esc(p.kind || "tool")}` +
+      (p.tool ? " · " + esc(p.tool) : "") + `</div>
+      <div class="d">${esc(p.desc || "")}</div>
+      <div class="btns">
+        <button class="ok" data-a="1" data-i="${p.idx}">Onayla</button>
+        <button class="no" data-a="0" data-i="${p.idx}">Reddet</button>
+      </div></div>`).join("") +
+      `<button class="pend" style="width:100%;background:#238636;color:#fff"
+        id="pend-all">Tümünü onayla</button>`;
+    el.querySelectorAll("button[data-i]").forEach(b => b.onclick = async () => {
+      await jpost(`/api/pending/${b.dataset.i}/${b.dataset.a === "1" ? "approve" : "reject"}`);
+      loadPending();
+    });
+    const all = document.getElementById("pend-all");
+    if (all) all.onclick = async () => {
+      await jpost("/api/approve");
+      loadPending();
+    };
+  } catch (e) { el.innerHTML = '<div class="empty">Alınamadı: ' + esc(e) + "</div>"; }
+}
+setInterval(() => {
+  jget("/api/pending").then(r => {
+    const n = r.count || 0;
+    const b = document.getElementById("pend-n");
+    b.style.display = n ? "" : "none";
+    b.textContent = n;
+    const cur = document.querySelector('#tabs button[data-v="pend"]').classList.contains("on");
+    if (cur) loadPending();
+  }).catch(() => {});
+}, 10000);
+
+// ---------- medya ----------
+async function loadMedia() {
+  const el = document.getElementById("mg-list");
+  try {
+    const r = await jget("/api/media/outputs");
+    const items = (r.items || []).slice(0, 60);
+    if (!items.length) {
+      el.innerHTML = '<div class="empty" style="grid-column:1/-1">Çıktı yok</div>';
+      return;
+    }
+    el.innerHTML = items.map(o => {
+      const k = o.kind || "";
+      const inner = IMG.has(k)
+        ? `<img src="/api/media/file?path=${encodeURIComponent(o.path)}" loading="lazy">`
+        : `<span class="ico">${VID.has(k) ? "🎬" : AUD.has(k) ? "🔊" : "📄"}</span>`;
+      return `<div class="mg" data-p="${esc(o.path)}">${inner}
+        <span class="nm">${esc(o.name)}</span></div>`;
+    }).join("");
+    el.querySelectorAll(".mg").forEach(t => t.onclick = () => {
+      window.open("/api/media/file?path=" + encodeURIComponent(t.dataset.p), "_blank");
+    });
+  } catch (e) { el.innerHTML = '<div class="empty">Alınamadı</div>'; }
+}
+
+// ---------- PWA ----------
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
 </script>
 </body>
 </html>

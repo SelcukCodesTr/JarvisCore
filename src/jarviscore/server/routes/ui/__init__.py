@@ -31,6 +31,29 @@ def mobile():
                         headers={"Cache-Control": "no-cache"})
 
 
+@router.get("/manifest.webmanifest")
+def pwa_manifest():
+    return FileResponse(_srv.WEB / "manifest.webmanifest",
+                        media_type="application/manifest+json",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/sw.js")
+def pwa_sw():
+    # Kök scope için SW kökte servis edilmeli.
+    return FileResponse(_srv.WEB / "sw.js",
+                        media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/icons/{name}")
+def pwa_icon(name: str):
+    p = _srv.WEB / "icons" / name
+    if not p.is_file() or p.suffix != ".png":
+        raise HTTPException(404, "İkon yok")
+    return FileResponse(p, media_type="image/png")
+
+
 # --- Sohbet oturumları -------------------------------------------------------
 
 class ConversationIn(BaseModel):
