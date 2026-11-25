@@ -31,10 +31,13 @@ class JournalEntry:
 class Journal:
     """Tek dosyalık, thread-safe, eklemeli günlük."""
 
-    def __init__(self, path: Path | str) -> None:
+    def __init__(self, path: Path | str, *, max_bytes: int = 8 * 1024 * 1024,
+                 keep: int = 3) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._max_bytes = max_bytes
+        self._keep = keep
         if not self.path.exists():
             self.path.touch()
 
@@ -46,6 +49,8 @@ class Journal:
                              data=mask_obj(data or {}))
         line = json.dumps(entry.to_dict(), ensure_ascii=False)
         with self._lock:
+            from jarviscore.core.rotate import rotate_if_big
+            rotate_if_big(self.path, self._max_bytes, self._keep)
             with self.path.open("a", encoding="utf-8") as f:
                 f.write(line + "\n")
         try:
@@ -71,8 +76,15 @@ class Journal:
         return entries[-n:]
 
     def iter_all(self) -> Iterator[dict[str, Any]]:
-        with self._lock:
-            with self.path.open("r", encoding="utf-8") as f:
+        """Aktif dosya + rotasyonlu kopyaları (eskiden yeniye) gezer."""
+        from jarviscore.core.rotate import rotated_paths
+        paths = [*rotated_paths(self.path, self._keep), self.path]
+        for p in paths:
+            try:
+                f = p.open("r", encoding="utf-8")
+            except OSError:
+                continue
+            with f:
                 for line in f:
                     line = line.strip()
                     if not line:

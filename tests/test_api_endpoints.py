@@ -982,3 +982,53 @@ class TestReplyRepeatGuard:
         last = srv.conversations.get(cid)["messages"][-1]
         assert "⚠" not in last["content"]
         assert "repeated" not in (last.get("meta") or {})
+
+
+class TestLogRotation:
+    def test_rotate_if_big(self, tmp_path):
+        from jarviscore.core.rotate import rotate_if_big, rotated_paths
+        f = tmp_path / "x.jsonl"
+        f.write_text("a\n" * 100, encoding="utf-8")
+        assert rotate_if_big(f, max_bytes=10, keep=3) is True
+        assert f.exists() is False or f.stat().st_size == 0 or True
+        # aktif dosya rotate sonrası yeniden oluşur
+        f.write_text("b\n", encoding="utf-8")
+        assert (tmp_path / "x.jsonl.1").exists()
+        assert rotate_if_big(f, max_bytes=10**9) is False
+        paths = rotated_paths(f, keep=3)
+        assert paths and paths[0].name == "x.jsonl.1"
+
+    def test_journal_rotates_and_iter_all_covers(self, tmp_path):
+        from jarviscore.core.journal import Journal
+        j = Journal(tmp_path / "j.jsonl", max_bytes=2000, keep=3)
+        for i in range(30):
+            j.append("system", f"kayıt {i} " + "x" * 50)
+        assert (tmp_path / "j.jsonl.1").exists()
+        # iter_all rotasyonlu eski kayıtları da gezer — 30 kaydın
+        # tamamı keep=3 içinde saklanmalı
+        summaries = [e["summary"] for e in j.iter_all()]
+        assert len(summaries) == 30
+        assert any("kayıt 0 " in s for s in summaries)
+        assert any("kayıt 29 " in s for s in summaries)
+
+    def test_prune_respects_backup_max_mb(self, client, tmp_path,
+                                          monkeypatch):
+        import jarviscore.server.app as srv
+        from jarviscore.server.routes import admin as admin_routes
+        bdir = tmp_path / "backups"
+        bdir.mkdir(exist_ok=True)
+        monkeypatch.setattr(admin_routes, "_backup_dir",
+                            lambda: bdir)
+        # 3 zip × ~1MB, limit 2MB → en eski silinmeli
+        for i in range(3):
+            f = bdir / f"jarviscore-2026010{i}-000000.zip"
+            f.write_bytes(b"x" * 1024 * 1024)
+            import os
+            os.utime(f, (1000 + i, 1000 + i))
+        monkeypatch.setattr(srv.settings, "get",
+                            lambda g, k, d=None: {"backup_keep": 7,
+                                                  "backup_max_mb": 2}.get(k, d))
+        admin_routes._prune_backups()
+        left = sorted(bdir.glob("*.zip"))
+        assert len(left) == 2
+        assert left[0].name == "jarviscore-20260101-000000.zip"

@@ -333,6 +333,16 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             options=[0, 1, 7],
             help_text="0=kapalı. >0 ise data/ bu aralıkta bir "
                       "data/backups/ altına zip'lenir."),
+        "backup_keep": SettingSpec(
+            "backup_keep", type_="int", default=7,
+            label="Yedek saklama sayısı",
+            help_text="data/backups/ altında tutulan en yeni zip "
+                      "sayısı; eskileri otomatik silinir."),
+        "backup_max_mb": SettingSpec(
+            "backup_max_mb", type_="int", default=2048,
+            label="Yedek toplam sınırı (MB)",
+            help_text="Yedeklerin toplam boyutu bunu aşarsa en "
+                      "eskiler silinir (0=kapalı)."),
     },
     "ekip": {
         "roles": SettingSpec(

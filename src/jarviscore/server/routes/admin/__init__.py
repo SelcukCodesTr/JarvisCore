@@ -151,19 +151,40 @@ def _backup_zip(target: Path) -> dict:
             "size_mb": round(target.stat().st_size / 1e6, 2)}
 
 
-_BACKUP_KEEP = 7
+_BACKUP_KEEP = 7          # system.backup_keep varsayılanı
+_BACKUP_MAX_MB = 2048     # system.backup_max_mb varsayılanı
 
 
 def _prune_backups() -> None:
-    """En yeni _BACKUP_KEEP zip'i sakla, eskilerini sil —
-    her yedek ~160MB (messages.db dahil), sınırsız birikmesin."""
+    """En yeni N zip'i sakla (system.backup_keep) + toplam boyut
+    sınırı (system.backup_max_mb) — her yedek ~160MB, sınırsız
+    birikmesin."""
+    try:
+        keep = int(_srv.settings.get("system", "backup_keep", _BACKUP_KEEP))
+        max_mb = int(_srv.settings.get("system", "backup_max_mb",
+                                      _BACKUP_MAX_MB))
+    except Exception:
+        keep, max_mb = _BACKUP_KEEP, _BACKUP_MAX_MB
     zips = sorted(_backup_dir().glob("*.zip"),
                   key=lambda x: x.stat().st_mtime, reverse=True)
-    for old in zips[_BACKUP_KEEP:]:
+    for old in zips[max(keep, 1):]:
         try:
             old.unlink()
         except OSError:
             pass
+    if max_mb > 0:
+        kept = sorted(_backup_dir().glob("*.zip"),
+                      key=lambda x: x.stat().st_mtime)
+        total = sum(x.stat().st_size for x in kept)
+        limit = max_mb * 1024 * 1024
+        for old in kept:                      # eskiden yeniye sil
+            if total <= limit:
+                break
+            try:
+                total -= old.stat().st_size
+                old.unlink()
+            except OSError:
+                pass
 
 
 @router.post("/api/backup")
@@ -183,6 +204,17 @@ def jobs_list():
     """Arka plan iş kayıtları — kurulum/indirme thread'lerinin durumu."""
     from jarviscore.core import jobs
     return {"jobs": jobs.list_jobs()}
+
+
+@router.post("/api/admin/db-maintain")
+def db_maintain():
+    """messages.db bakımı — VACUUM + integrity_check.
+    160MB+ DB'de uzun sürebilir; UI'da onayla çağrılır."""
+    from jarviscore.core.archive import archive as _archive
+    res = _archive.vacuum()
+    _srv.journal.append("system", "DB bakımı tamamlandı",
+                        data=res)
+    return res
 
 
 @router.delete("/api/jobs/{jid}")

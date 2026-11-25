@@ -177,6 +177,19 @@ class MessageArchive:
         return self._conn.execute(
             "SELECT COUNT(*) c FROM messages").fetchone()["c"]
 
+    def vacuum(self) -> dict[str, Any]:
+        """VACUUM + integrity_check — messages.db şişkinliğini toparlar.
+        Uzun sürebilir; admin endpoint'i üzerinden çağrılır."""
+        before = self.path.stat().st_size if self.path.exists() else 0
+        self._conn.commit()
+        self._conn.execute("VACUUM")
+        ic = self._conn.execute("PRAGMA integrity_check").fetchone()[0]
+        after = self.path.stat().st_size if self.path.exists() else 0
+        return {"ok": ic == "ok", "integrity": ic,
+                "size_before_mb": round(before / 1e6, 1),
+                "size_after_mb": round(after / 1e6, 1),
+                "messages": self.count()}
+
     def close(self) -> None:
         self._conn.close()
 

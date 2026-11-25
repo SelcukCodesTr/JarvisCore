@@ -135,6 +135,8 @@ async def _perf_log(request, call_next):
         ms = (time.perf_counter() - t0) * 1000
         if ms > 1000:
             try:
+                from jarviscore.core.rotate import rotate_if_big
+                rotate_if_big(DATA / "perf.log", 2 * 1024 * 1024, keep=2)
                 with open(DATA / "perf.log", "a",
                           encoding="utf-8") as f:
                     f.write(f"{time.strftime('%F %T')} "

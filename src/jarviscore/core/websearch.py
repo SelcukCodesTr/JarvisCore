@@ -107,6 +107,8 @@ class WebSearchEngine:
         try:
             LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
             rec.setdefault("ts", time.time())
+            from jarviscore.core.rotate import rotate_if_big
+            rotate_if_big(LOG_FILE, 5 * 1024 * 1024, keep=3)
             with open(LOG_FILE, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         except Exception:
