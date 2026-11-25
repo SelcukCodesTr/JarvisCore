@@ -881,7 +881,10 @@ def _proactive_items() -> list[dict]:
     try:
         w = _weather_now()
         if w and not w.startswith("("):
-            items.append({"text": "🌦 " + w[:120], "action": "brief"})
+            # "Hava:" öneki şart — brifing kartı /hava/i ile eşliyor,
+            # çıplak "🌦 🌡15°C" metni hücreyi boş bırakıyordu.
+            items.append({"text": "🌦 Hava: " + w[:120],
+                          "action": "brief"})
     except Exception:
         pass
     # 4) Bekleyen onaylar

@@ -311,10 +311,18 @@ def _comfy_start() -> bool:
             cmd += shlex.split(COMFY_EXTRA_ARGS)
         except ValueError:
             cmd += COMFY_EXTRA_ARGS.split()
+    # creationflags tek başına bazı ortamlarda (konsol sahibi ebeveyn,
+    # ComfyUI'nin kendi alt süreçleri) pencere açabiliyor — STARTUPINFO
+    # SW_HIDE her koşulda konsolu gizler.
+    si = None
+    if sys.platform == "win32":
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0  # SW_HIDE
     _COMFY_PROC = subprocess.Popen(
         cmd, cwd=str(COMFY_DIR), stdout=log, stderr=subprocess.STDOUT,
         stdin=subprocess.DEVNULL, creationflags=flags,
-        close_fds=True)
+        startupinfo=si, close_fds=True)
     # Hazır olana kadar bekle (model yüklemesi prompt anında olur,
     # sunucu kendisi hızlı açılır)
     import time as _t

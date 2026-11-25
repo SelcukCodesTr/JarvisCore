@@ -16,6 +16,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -29,6 +30,17 @@ MEDIA_CLI = ROOT / "tools" / "media" / "media_cli.py"
 MEDIA_ROOT = Path(r"E:\JarvisCoreModels")
 DEFAULT_PYTHON = MEDIA_ROOT / "runtime" / "media-venv" / "Scripts" / "python.exe"
 OUT_DIR = MEDIA_ROOT / "out"
+
+
+def _hidden_si():
+    """Windows'ta  penceresini gizleyen STARTUPINFO —
+    creationflags bazı ebeveyn/yol kombinasyonlarında yetmeyebiliyor."""
+    if sys.platform != "win32":
+        return None
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 0  # SW_HIDE
+    return si
 
 
 class MediaService:
@@ -166,7 +178,8 @@ class MediaService:
                 capture_output=True, text=True, timeout=timeout or self.timeout,
                 encoding="utf-8", errors="replace",
                 env=self._comfy_env(),
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                startupinfo=_hidden_si())
         except subprocess.TimeoutExpired:
             return {"ok": False, "error": "İşlem zaman aşımına uğradı."}
         except OSError as e:
@@ -500,7 +513,8 @@ class MediaService:
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace",
                 env=self._comfy_env(),
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                startupinfo=_hidden_si())
             self._procs[job_id] = proc
             for line in proc.stdout or []:
                 line = line.strip()
