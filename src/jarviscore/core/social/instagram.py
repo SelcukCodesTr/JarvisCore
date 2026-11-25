@@ -86,6 +86,16 @@ class InstagramAdapter(SocialAdapter):
             params={"fields": "permalink", "access_token": self._token()})
         return str(st.get("permalink") or "")
 
+    def verify(self) -> tuple[bool, str]:
+        if not self.configured():
+            return False, "ig_user_id + access_token gerekli"
+        d = self._json(f"{IG_API}/me", params={
+            "fields": "id,username", "access_token": self._token()})
+        if "error" in d:
+            return False, str((d.get("error") or {})
+                              .get("message") or d)[:140]
+        return True, f"@{d.get('username') or d.get('id') or '?'}"
+
     # -- yayın ---------------------------------------------------------------
 
     def post(self, content: PostContent) -> PostResult:

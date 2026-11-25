@@ -53,6 +53,16 @@ class SocialService:
         except OSError:
             pass
 
+    def verify(self, platform: str) -> tuple[bool, str]:
+        """Adaptörün kimlik doğrulamasını çalıştırır."""
+        ad = self.adapters.get(platform)
+        if not ad:
+            return False, f"Bilinmeyen platform: {platform}"
+        try:
+            return ad.verify()
+        except Exception as e:  # noqa: BLE001
+            return False, str(e)[:160]
+
     def status(self) -> dict[str, Any]:
         return {
             "accounts": {p: a.status() for p, a in self.adapters.items()},

@@ -103,6 +103,23 @@ class YouTubeAdapter(SocialAdapter):
         except Exception as e:  # noqa: BLE001
             return PostResult(False, self.platform, error=str(e)[:300])
 
+    def verify(self) -> tuple[bool, str]:
+        if not self.configured():
+            return False, ("refresh_token + client_id + client_secret "
+                           "gerekli")
+        try:
+            token = self._access_token()
+        except Exception as e:  # noqa: BLE001
+            return False, f"token yenileme hatası: {str(e)[:120]}"
+        d = self._json(f"{YT_API}/channels", params={
+            "part": "snippet", "mine": "true",
+            "access_token": token})
+        items = d.get("items") or []
+        if items:
+            title = (items[0].get("snippet") or {}).get("title") or "kanal"
+            return True, title
+        return False, "kanal bulunamadı — token yetkisi eksik olabilir"
+
     # -- resumable yardımcılar ------------------------------------------------
 
     def _resumable_init(self, meta: dict, token: str) -> str:

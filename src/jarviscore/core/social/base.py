@@ -78,6 +78,15 @@ class SocialAdapter:
     def post(self, content: PostContent) -> PostResult:
         raise NotImplementedError
 
+    # -- doğrulama ----------------------------------------------------------
+
+    def verify(self) -> tuple[bool, str]:
+        """Kimlik bilgisinin gerçekten çalıştığını sınar.
+        (ok, kullanıcıya gösterilecek detay) döner."""
+        if self.configured():
+            return True, "hesap bağlı"
+        return False, "hesap bağlı değil"
+
     # -- HTTP -------------------------------------------------------------
 
     @staticmethod

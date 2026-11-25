@@ -64,6 +64,17 @@ def social_save_account(platform: str, body: AccountIn):
             "configured": _srv.social.store.configured(platform)}
 
 
+@router.post("/api/social/accounts/{platform}/verify")
+def social_verify(platform: str):
+    """Kayıtlı kimlik bilgisinin gerçekten çalıştığını sınar."""
+    ok, detail = _srv.social.verify(platform)
+    _srv.journal.append("system",
+                        f"Sosyal hesap doğrulandı: {platform} → "
+                        f"{'OK' if ok else 'HATA'} {detail[:100]}",
+                        data={"platform": platform, "ok": ok})
+    return {"ok": ok, "detail": detail}
+
+
 @router.delete("/api/social/accounts/{platform}")
 def social_remove_account(platform: str):
     ok = _srv.social.store.remove(platform)

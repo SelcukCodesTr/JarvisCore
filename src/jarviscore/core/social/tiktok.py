@@ -46,6 +46,18 @@ class TikTokAdapter(SocialAdapter):
                                    "charset=UTF-8"},
                           data=json.dumps(payload).encode(), timeout=60)
 
+    def verify(self) -> tuple[bool, str]:
+        if not self.configured():
+            return False, "access_token + open_id gerekli"
+        resp = self._json(f"{TT_API}/user/info/", params={
+            "fields": "open_id,display_name"},
+            headers={"Authorization": f"Bearer {self._token()}"})
+        user = (resp.get("data") or {}).get("user") or {}
+        if user.get("display_name") or user.get("open_id"):
+            return True, str(user.get("display_name")
+                             or user.get("open_id"))
+        return False, f"doğrulanamadı: {str(resp.get('error') or resp)[:140]}"
+
     def _find_video(self, content: PostContent) -> str | None:
         for p in content.media_paths:
             if Path(p).suffix.lower() in (".mp4", ".mov", ".webm"):

@@ -403,14 +403,31 @@ async function renderBotlar() {
 // ---------- sosyal medya hesapları + paylaşım ----------
 const SOCIAL_META = {
   instagram: {name: "Instagram", icon: "📸",
-    hint: "Business/Creator hesap + bağlı Facebook Sayfası şart. " +
-      "Meta Developer App'ten uzun ömürlü token alın."},
+    hint: "Business/Creator hesap + bağlı Facebook Sayfası şart.",
+    guide: [
+      "Instagram uygulaması → Profil →_profesyonel hesaba geç_ (Business/Creator)",
+      "Facebook'ta sayfanı bağla (hesap ayarları → Hesap türü)",
+      "developers.facebook.com → Uygulama oluştur → Instagram Graph API ekle",
+      "Graph API Explorer'da `instagram_basic` + `instagram_content_publish` + `pages_*` izinleriyle token üret",
+      "Kısa ömürlü token'ı uzun ömürlüye çevir (60 gün) — ig_user_id'yi `/me/accounts` veya sayfa token'ıyla öğren",
+    ]},
   youtube: {name: "YouTube", icon: "▶️",
-    hint: "Google Cloud projesi + YouTube Data API v3. " +
-      "Refresh token OAuth2 akışından gelir."},
+    hint: "Google Cloud projesi + YouTube Data API v3.",
+    guide: [
+      "console.cloud.google.com → proje oluştur → YouTube Data API v3'ü etkinleştir",
+      "APIs & Services → Credentials → OAuth client (Desktop) oluştur",
+      "OAuth consent screen'de scope: `youtube.upload` + `youtube.readonly`",
+      "OAuth playground veya kendi akışınla auth code → refresh_token al",
+      "Unverified app = günde ~100 upload kotası + 'unverified' uyarısı",
+    ]},
   tiktok: {name: "TikTok", icon: "🎵",
-    hint: "Varsayılan UPLOAD modu = taslak (audit'siz çalışır). " +
-      "Public post için TikTok audit onayı gerekir."},
+    hint: "Varsayılan UPLOAD = taslak (audit'siz). Public için audit gerek.",
+    guide: [
+      "developers.tiktok.com → Login Kit + Content Posting API ürünlerini ekle",
+      "OAuth 2.0 ile access_token + open_id al (token ~24 saat — yenileme ayrı iş)",
+      "post_mode=upload → video kullanıcının TikTok uygulamasına taslak düşer",
+      "post_mode=direct + privacy=public → Content Posting API audit onayı gerekir",
+    ]},
 };
 const SOCIAL_FIELDS = {
   instagram: [
@@ -485,10 +502,13 @@ async function renderSosyal() {
             : '<span style="color:var(--warn,#e0a050);font-size:12px">● bağlanmadı</span>'}
           <span style="float:right;font-size:11px;color:var(--text-dim)">bugün: ${today[pid] || 0}</span></h3>
         ${info.profile_url ? `<div style="margin:2px 0 6px"><a href="${esc(info.profile_url)}" target="_blank" rel="noopener" style="font-size:12px">${esc(info.profile_url)}</a></div>` : ""}
+        <details style="margin-bottom:6px"><summary style="font-size:11px;color:var(--text-dim);cursor:pointer">Nasıl bağlanır?</summary>
+          <ol style="font-size:11.5px;margin:4px 0 4px 18px">${(m.guide || []).map(g => `<li>${esc(g)}</li>`).join("")}</ol></details>
         <div class="readonly-note" style="margin-bottom:6px">${esc(m.hint)}${limTxt ? " · " + esc(limTxt) : ""}</div>
         ${fields}
         <div style="display:flex;gap:6px;margin-top:6px">
           <button class="sm-save btn-primary" data-p="${pid}" style="flex:1;font-size:11.5px">Kaydet</button>
+          <button class="sm-test" data-p="${pid}" style="font-size:11.5px" title="Kayıtlı kimliği doğrula">Test</button>
           ${a.configured || info.profile_url ? `<button class="sm-del" data-p="${pid}" style="font-size:11.5px">Kaldır</button>` : ""}
         </div></div>`;
     }).join("");
@@ -518,6 +538,12 @@ async function renderSosyal() {
         body: JSON.stringify({fields})});
       if (r.ok) { toast(`💾 ${SOCIAL_META[pid].name} kaydedildi`); renderSosyal(); }
       else toast("Hata: " + JSON.stringify(r.detail || r));
+    });
+    p.querySelectorAll(".sm-test").forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = "…";
+      const r = await api(`/api/social/accounts/${b.dataset.p}/verify`, {method: "POST"});
+      toast(r.ok ? `✅ ${SOCIAL_META[b.dataset.p].name}: ${r.detail}` : `❌ ${r.detail}`);
+      b.disabled = false; b.textContent = "Test";
     });
     p.querySelectorAll(".sm-del").forEach(b => b.onclick = async () => {
       if (!await uiConfirm(`${SOCIAL_META[b.dataset.p].name} hesabı kaldırılsın mı?`, {danger: true})) return;

@@ -204,6 +204,19 @@ class TestInstagramAdapter:
             text="t", media_urls=["https://x/pic.jpg"]))
         assert not r.ok and "bad token" in r.error
 
+    def test_verify_unconfigured_and_ok(self, tmp_path, monkeypatch):
+        ad = self._adapter(tmp_path)
+        # yapılandırılmış ama /me hata dönerse
+        monkeypatch.setattr(ad, "_json",
+                            lambda url, **kw: {"error": {"message": "bad"}})
+        ok, detail = ad.verify()
+        assert not ok and "bad" in detail
+        monkeypatch.setattr(ad, "_json",
+                            lambda url, **kw: {"id": "1",
+                                               "username": "kullanici"})
+        ok, detail = ad.verify()
+        assert ok and "kullanici" in detail
+
 
 # ---------- Sohbet tool dispatch (_impl._social_post_intent) -----------------
 
