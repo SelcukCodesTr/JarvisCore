@@ -188,3 +188,34 @@ class TestMediaServiceUnit:
         assert res["ok"] is False
         assert "VRAM" in res["error"]
         assert svc.job_status(res.get("job_id", "x")) is None
+
+
+class TestVoiceDedupPersist:
+    def test_dedup_state_persists_to_disk(self, tmp_path, monkeypatch):
+        import jarviscore.server.voice as vm
+        import jarviscore.server.app as srv
+        # journal.path'in yanına state dosyası yazılır
+        monkeypatch.setattr(vm, "_VOICE_RECENT", {})
+        monkeypatch.setattr(vm, "_VOICE_STATE_LOADED", False)
+        state_file = tmp_path / "voice_recent.json"
+        monkeypatch.setattr(vm, "_voice_state_path",
+                            lambda: state_file)
+        calls = []
+
+        class _M:
+            def synthesize(self, text, out_path=None, voice=None):
+                calls.append(text)
+                return {"ok": True}
+
+        monkeypatch.setattr(vm, "media", _M())
+        monkeypatch.setattr(vm, "_tts_voice", lambda: "v")
+        # Popen'u sustur
+        monkeypatch.setattr(vm.subprocess, "Popen",
+                            lambda *a, **k: None)
+        vm.voice_say("test metni", "say")
+        assert state_file.exists()
+        # restart simülasyonu: bellek sıfırla, dosyadan yükle
+        monkeypatch.setattr(vm, "_VOICE_RECENT", {})
+        monkeypatch.setattr(vm, "_VOICE_STATE_LOADED", False)
+        vm.voice_say("test metni", "say")   # aynı metin → atlanmalı
+        assert len(calls) == 1

@@ -77,3 +77,24 @@ def pytest_sessionfinish(session, exitstatus):
             }, ensure_ascii=False) + "\n")
     except Exception:
         pass  # kayıt hatası testi asla bozmamalı
+
+
+@pytest.fixture(autouse=True)
+def _isolate_pending_approvals(tmp_path, monkeypatch):
+    """Bekleyen onaylar testler arası ve diske sızmasın.
+
+    _pending_save gerçek data/pending_approvals.json'a yazıyordu;
+    art arda test koşularında 30 dk TTL'li kayıtlar birikip
+    /api/chat'i 'onay bekliyor' yanıtına kilitliyordu (v2.2.4)."""
+    if "jarviscore.server.app" not in sys.modules:
+        yield
+        return
+    import jarviscore.server.app as srv
+    monkeypatch.setattr(srv, "_PENDING_FILE",
+                        tmp_path / "pending_approvals.json")
+    try:
+        with srv._PENDING_LOCK:
+            srv._pending_tools.clear()
+    except Exception:
+        pass
+    yield

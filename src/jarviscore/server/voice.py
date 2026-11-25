@@ -20,15 +20,59 @@ bind(["journal", "media", "settings", "_tts_voice"], globals())
 
 # Sesli anons tekrar koruması — aynı metin 10 dk'da bir, aynı etiket
 # (reminder/brief/say) 60 sn'de bir çalınır. Tekrarlayan hatırlatma
-# spam'ini keser; journal'a "atlandı" düşer.
+# spam'ini keser; journal'a "atlandı" düşer. Durum data/voice_recent.json'da
+# kalıcı — restart'ta sıfırlanmaz (v2.2.3).
 _VOICE_RECENT: dict[str, float] = {}
+_VOICE_STATE_LOADED = False
 _VOICE_SAME_TEXT_S = 600.0
 _VOICE_TAG_GAP_S = 60.0
+_SYNTH_TIMEOUT_S = 60.0
+
+
+def _voice_state_path() -> Path:
+    return Path(journal.path).parent / "voice_recent.json"
+
+
+def _voice_load() -> None:
+    """Kalıcı dedup state'ini belleğe yükle (bir kez)."""
+    global _VOICE_STATE_LOADED
+    if _VOICE_STATE_LOADED:
+        return
+    _VOICE_STATE_LOADED = True
+    try:
+        import json as _json
+        state = _json.loads(_voice_state_path().read_text(
+            encoding="utf-8"))
+        now = time.time()
+        horizon = now - max(_VOICE_SAME_TEXT_S, _VOICE_TAG_GAP_S) - 60
+        _VOICE_RECENT.update({k: float(v) for k, v in state.items()
+                              if float(v) > horizon})
+    except Exception:
+        pass
+
+
+def _voice_save() -> None:
+    try:
+        import json as _json
+        _voice_state_path().write_text(
+            _json.dumps(_VOICE_RECENT), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _synth_with_timeout(text: str, out: str) -> dict:
+    """media.synthesize 900sn timeout'lu — ses yolunda 60sn ile sınırla."""
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+        fut = ex.submit(media.synthesize, text, out_path=out,
+                        voice=_tts_voice())
+        return fut.result(timeout=_SYNTH_TIMEOUT_S)
 
 
 def voice_say(text: str, tag: str = "say") -> None:
     """Metni Piper TTS ile seslendirip arka planda oynatır."""
     try:
+        _voice_load()
         short = re.sub(r"[#*`\[\]]", "", text)[:600]
         now = time.time()
         import hashlib
@@ -44,6 +88,7 @@ def voice_say(text: str, tag: str = "say") -> None:
             return
         _VOICE_RECENT[sig] = now
         _VOICE_RECENT[gsig] = now
+        _voice_save()
         # İstek anında journal'a düş — sesin kaynağını her zaman izlenebilir
         # kılar (geçmişte ses çalınıp journal'da iz yoktu). PID + arayan
         # fonksiyon eklendi: zombi süreç şüphesinde ayırt edici.
@@ -58,7 +103,12 @@ def voice_say(text: str, tag: str = "say") -> None:
                              "pid": os.getpid(), "caller": caller_name})
         out = str(Path(r"E:\JarvisCoreModels\out")
                   / f"{tag}_{int(time.time())}.wav")
-        res = media.synthesize(short, out_path=out, voice=_tts_voice())
+        try:
+            res = _synth_with_timeout(short, out)
+        except Exception as exc:
+            journal.append("media", f"Sesli {tag} sentez başarısız",
+                           data={"tag": tag, "err": str(exc)[:200]})
+            return
         if res.get("ok") and Path(out).exists():
             subprocess.Popen(
                 ["powershell", "-NoProfile", "-Command",
@@ -66,6 +116,10 @@ def voice_say(text: str, tag: str = "say") -> None:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             journal.append("media", f"Sesli {tag} oynatıldı",
                            data={"path": out})
+        else:
+            journal.append("media", f"Sesli {tag} sentez boş döndü",
+                           data={"tag": tag,
+                                 "err": str(res.get("error") or "")[:200]})
     except Exception:
         pass
 

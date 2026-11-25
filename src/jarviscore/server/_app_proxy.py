@@ -57,6 +57,101 @@ class AppObjectProxy:
         return self._target().__exit__(*exc)
 
 
+class PendingToolsProxy:
+    """app._pending_tools bağlantısının yeniden bağlanmasına dayanıklı
+    vekil — routes/chat/_impl.py'deki sınıfın ortak karşılığı."""
+
+    def _list(self):
+        lst = getattr(_srv, "_pending_tools", None)
+        return lst if isinstance(lst, list) else []
+
+    def __iter__(self):
+        return iter(self._list())
+
+    def __len__(self):
+        return len(self._list())
+
+    def __bool__(self):
+        return bool(self._list())
+
+    def __getitem__(self, key):
+        return self._list()[key]
+
+    def __setitem__(self, key, value):
+        self._list()[key] = value
+
+    def append(self, item):
+        self._list().append(item)
+
+    def extend(self, items):
+        self._list().extend(items)
+
+    def pop(self, *a):
+        return self._list().pop(*a)
+
+    def clear(self):
+        self._list().clear()
+
+    def copy(self):
+        return list(self._list())
+
+    def index(self, *a):
+        return self._list().index(*a)
+
+    def count(self, *a):
+        return self._list().count(*a)
+
+    def remove(self, *a):
+        return self._list().remove(*a)
+
+    def sort(self, *a, **kw):
+        return self._list().sort(*a, **kw)
+
+
+_MISSING = object()
+_IMPL_MOD_NAME = "jarviscore.server.routes.chat._impl"
+
+
+def _impl_module():
+    import sys
+    return sys.modules.get(_IMPL_MOD_NAME)
+
+
+class ImplObjectProxy(AppObjectProxy):
+    """routes/chat/_impl.py attribute'una çağrı anında delege eder.
+
+    Testler `_impl.engine` gibi isimleri monkeypatch'ler; chat alt
+    modüllerindeki fonksiyonlar bu isimleri _impl üzerinden çözmeli.
+    _impl'de bulunmayan isimlerde app modülüne düşer.
+    """
+
+    def _target(self):
+        m = _impl_module()
+        if m is not None:
+            v = getattr(m, self._app_name, _MISSING)
+            if v is not _MISSING:
+                return v
+        return getattr(_srv, self._app_name)
+
+
+class ImplPendingToolsProxy(PendingToolsProxy):
+    """_impl._pending_tools'a delege eden varyant — testler oraya
+    düz liste bağlayabilir; proxy ya da liste fark etmez."""
+
+    def _list(self):
+        m = _impl_module()
+        v = getattr(m, "_pending_tools", None) if m is not None else None
+        if isinstance(v, list):
+            return v
+        inner = getattr(v, "_list", None)
+        if callable(inner):
+            try:
+                return inner()
+            except Exception:
+                pass
+        return getattr(_srv, "_pending_tools", []) or []
+
+
 def bind(names: list[str], module_globals: dict) -> None:
     """Bir modülün global'lerine app attribute vekilleri koyar."""
     for name in names:
