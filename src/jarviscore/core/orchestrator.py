@@ -273,6 +273,14 @@ def rule_intent(message: str) -> dict[str, Any] | None:
     msg = message.strip()
     low = _fold(msg)   # Türkçe-duyarsız eşleşme için normalize
 
+    # Soru ekleri — "siler misin", "yapabilir misin", "miyim" gibi
+    # kullanici sorguluyor demektir; mutating kural niyetleri (dosya
+    # yaz/sil/klasör aç/proje kur/hatırlatma kur) ÜRETME, modele bırak.
+    # Model zaten aynı araçları gerektiğinde kullanır — fark, soruda
+    # doğrudan deterministik yan etki olmaması.
+    is_q = bool(re.search(r"\b(misiniz|misin|musun|musunuz|miyim|miyiz)\b",
+                          low))
+
     # çıplak URL → web okuma (araştırma). Yanında özetleme/analiz gibi
     # ek talimat varsa modele bırak (ajan döngüsü fetch_url aracıyla
     # çekip yorumlar); yalın okuma isteklerinde doğrudan araç çalışır.
@@ -405,7 +413,7 @@ def rule_intent(message: str) -> dict[str, Any] | None:
         path = _find_path(msg)
         if path:
             return {"tool": "stt", "path": path}
-    if "video" in low and re.search(r"olustur|uret|yap\b|hazirla", low):
+    if not is_q and "video" in low and re.search(r"olustur|uret|yap\b|hazirla", low):
         mv = re.search(r"\bvideo\w*", low)
         mo = re.search(r"\b(olustur\w*|uret\w*|yap\w*|hazirla\w*)\b", low)
         start = (mo.end() if mo and mv and mo.start() > mv.start()
@@ -442,7 +450,7 @@ def rule_intent(message: str) -> dict[str, Any] | None:
     _fmks = re.findall(r"(klasor\w*|klasör\w*|dizin\w*|folder\w*|mkdir)", low)
     _locative = bool(_fmks) and all(
         re.search(r"(?:nde|nda|nden|ndan)$", t) for t in _fmks)
-    if (not _locative
+    if (not is_q and not _locative
             and re.search(r"(olustur\w*|yarat\w*|ekle\w*|mkdir|yap\b|hazirla\w*)", low)
             and re.search(r"(klasor\w*|klasör\w*|dizin\w*|folder|mkdir)", low)):
         targets = _dir_targets(msg, low)
@@ -456,10 +464,19 @@ def rule_intent(message: str) -> dict[str, Any] | None:
                         "path": _find_path(msg), "brief": msg[:500]}
             return {"tool": "create_dir", "paths": targets}
 
+    # Belge/plan üretimi proje iskeleti DEĞİL — "X projesi için plan
+    # yap, .md'ye yaz" gibi isteklerde prepare_project/demo iskeleti
+    # açmak yanlış iştir; modele bırak (write_file ile halleder).
+    if re.search(r"\b(plan|yol\s*haritasi|taslak|belge|dokuman|makale|"
+                 r"sunum|özet|ozet|rapor|spesifikasyon)\b", low) \
+            and re.search(r"\b(yaz|yazdir|kaydet|olustur|hazirla|cikar|"
+                          r"ver|yap)\b", low):
+        return None
+
     # proje oluştur / görev ekle — yazma kalıplarından ÖNCE kontrol et
     # ("proje oluştur" içindeki "oluştur" write intent'ini tetiklemesin)
-    if (("proje" in low or "uygulama" in low)
-            and re.search(r"olustur|yarat|baslat|kur\b|ac\b", low)):
+    if not is_q and (("proje" in low or "uygulama" in low)
+            and re.search(r"olustur|yarat|baslat|kur\b", low)):
         name_m = re.search(r"([\w\- ]+?)\s*(?:projesi|uygulamasi|proje|uygulama)\s*(?:olustur|yarat|baslat|ac)?", low)
         path = _find_path(msg)
         if name_m or path:
@@ -480,14 +497,14 @@ def rule_intent(message: str) -> dict[str, Any] | None:
                     "root_path": path or "",
                     "description": msg[:300]}
 
-    if "gorev" in low and any(v in low for v in ("ekle", "olustur", "yeni")):
+    if not is_q and "gorev" in low and any(v in low for v in ("ekle", "olustur", "yeni")):
         title = re.sub(r"^.*?gorev[^:：]*[:：]?\s*", "", msg, flags=re.I).strip()
         if title:
             return {"tool": "add_task", "title": title[:200]}
 
     # "hazırla/oluştur" + proje/klasör/oyun → ajan döngüsüne bırak ama
     # niyet olarak işaretle (modelin araç kullanma olasılığını artırır)
-    if re.search(r"\b(hazirla\w*|olustur\w*|yap\b|gelistir\w*|kodla\w*)\b", low) \
+    if not is_q and re.search(r"\b(hazirla\w*|olustur\w*|yap\b|gelistir\w*|kodla\w*)\b", low) \
             and re.search(r"\b(proje|oyun|uygulama|site|bot|script|program)\b", low):
         path = _find_path(msg)
         if path:
@@ -497,7 +514,7 @@ def rule_intent(message: str) -> dict[str, Any] | None:
     # silme — "X klasörünü/dosyasını sil" → delete_path (yüksek risk,
     # onay politikadan gelir). Yalnız açık yol varken kural niyeti;
     # "bunları sil" gibi bağlamsal istekler ajana kalır.
-    if re.search(r"\b(sil\w*|kaldir\w*|yok\s*et\w*)\b", low) \
+    if not is_q and re.search(r"\b(sil\w*|kaldir\w*|yok\s*et\w*)\b", low) \
             and re.search(r"(klasor\w*|dizin\w*|folder|dosya\w*)", low):
         path = _find_path(msg)
         if path:
@@ -523,7 +540,7 @@ def rule_intent(message: str) -> dict[str, Any] | None:
     # hatırlatma / zamanlanmış otomasyon — "her sabah 8'de özet gönder",
     # "bana Cuma 18:00'de hatırlat", "ramazan bayramında bildir"
     # I3: "akşam/sabah/öğle 20:00", "5 dakika sonra" kalıpları da tetikler.
-    if re.search(r"(hatirlat\w*|bildir\w*|otomat\w*|brifing|"
+    if not is_q and re.search(r"(hatirlat\w*|bildir\w*|otomat\w*|brifing|"
                  r"ozet\w*\s+(gonder\w*|ver\w*|at\w*))", low) \
             and re.search(r"(her\s|saat|zaman|gun|hafta|ay|yil|"
                           r"bayram|kandil|arefe|özel|ozel|bir\s*kez|"
@@ -535,7 +552,7 @@ def rule_intent(message: str) -> dict[str, Any] | None:
 
     # yaz/düzenle: "<yol> dosyasına <içerik> yaz" veya "yaz <yol> <içerik>"
     write_markers = (" yaz", "yaz ", "olustur", "kaydet", "duzenle", "degistir")
-    if any(m in low for m in write_markers):
+    if not is_q and any(m in low for m in write_markers):
         path = _find_path(msg)
         if path:
             # içerik: tırnak içi veya yol'dan sonraki metin
@@ -574,7 +591,7 @@ def rule_intent(message: str) -> dict[str, Any] | None:
 
     # çalıştır
     run_markers = ("calistir", "komut", "terminal", "komut satiri")
-    if any(m in low for m in run_markers):
+    if not is_q and any(m in low for m in run_markers):
         # "X komutunu çalıştır" → komut metnini çıkar
         cmd = None
         m = re.search(r"`([^`]+)`", msg)

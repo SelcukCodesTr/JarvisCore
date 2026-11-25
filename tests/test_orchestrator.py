@@ -160,6 +160,29 @@ class TestRuleIntent:
         assert i["tool"] == "prepare_project"
         assert "oyun" in i["brief"]
 
+    def test_doc_plan_not_project_scaffold(self):
+        # "X projesi için plan yap, .md'ye yaz" → belge işi, proje
+        # iskeleti değil; kural niyet üretmemeli (model write_file yapar)
+        assert rule_intent(
+            "inşaat ERP projesi için plan yap, "
+            "C:\\JarvisCore\\data\\demo-proje\\plan.md dosyasına yaz") is None
+        assert rule_intent(
+            "ERP için yol haritası taslağı oluştur ve rapor.md'ye yaz") is None
+
+    def test_questions_skip_mutating_intents(self):
+        # Soru ekleri mutating niyetleri susturur — model halleder
+        assert rule_intent("C:\\eski klasörünü silebilir misin?") is None
+        assert rule_intent("not.txt dosyasına merhaba yazabilir misin") is None
+        assert rule_intent("yeni proje oluşturabilir misin") is None
+        # Emir kipi etkilenmez
+        i = rule_intent("C:\\gecici\\eski klasörünü sil")
+        assert i["tool"] == "delete_path"
+
+    def test_ac_verb_not_project_create(self):
+        # "proje aç" = açmak/göstermek, proje oluşturma değil
+        assert rule_intent("proje açıkla") is None or \
+            rule_intent("proje açıkla").get("tool") != "create_project"
+
 
 class TestParseModelToolCall:
     def test_valid_block(self):
