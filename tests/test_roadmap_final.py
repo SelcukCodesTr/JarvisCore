@@ -143,7 +143,7 @@ def test_onboarding_flags(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------
 
 def test_version_single_source():
-    assert __version__ == "2.2.9"
+    assert __version__ == "2.2.10"
     from jarviscore.server.routes import ui as ui_routes
     v = ui_routes.version()
     assert v["version"] == __version__
