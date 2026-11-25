@@ -210,8 +210,13 @@ async function initVersionBadge() {
     b.onclick = async () => {
       let md = "";
       try {
-        const r = await fetch("/api/releases/v2.0");
-        if (r.ok) md = await r.text();
+        // Sürüm notu dosyası minor bazlı (docs/releases/vX.Y.md) —
+        // önce kendi minor'u, yoksa v2.0'a düş.
+        const minor = "v" + String(v.version).split(".").slice(0, 2).join(".");
+        for (const tag of [minor, "v2.0"]) {
+          const r = await fetch(`/api/releases/${tag}`);
+          if (r.ok) { md = await r.text(); break; }
+        }
       } catch (e) { /* dosya yok */ }
       const host = $("#messages");
       if (!host || !md) return;
