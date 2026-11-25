@@ -78,6 +78,10 @@ def toast(title: str, body: str, timeout: int = 15,
         kw.setdefault("on_click", lambda *a: None)
         kw.setdefault("on_dismissed", lambda *a: None)
         kw.setdefault("on_failed", lambda *a: None)
+        # Ayrı AppUserModelID: varsayılan 'Python' tüm python
+        # uygulamalarıyla çakışıp Windows bildirim iznini hatırlamıyor
+        # — her açılışta izin soruyordu. Kararlı kimlik = kalıcı izin.
+        kw.setdefault("app_id", "JarvisCore")
         _w11(title[:60], body[:200], **kw)
         return True
     except ImportError:
