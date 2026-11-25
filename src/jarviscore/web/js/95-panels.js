@@ -351,7 +351,9 @@ async function renderBotlar() {
     p.innerHTML = `
       <div class="panel-section"><h3>🤖 Bot Köprüsü (Telegram)</h3>
         <div class="readonly-note">Bot token'ı BotFather'dan alınır.
-          Webhook'u kurmak için: <code>setWebhook → /api/bot/&lt;token&gt;/update</code></div>
+          <b>Polling modunda çalışır</b> — Telegram webhook'u gerekmez,
+          sunucu yeniden başlayınca da dinler. (Telegram'da webhook
+          tanımlıysa önce <code>deleteWebhook</code> ile kaldır.)</div>
         <div style="display:flex;gap:6px;margin:8px 0;flex-wrap:wrap">
           <input id="bt-name" placeholder="ad" style="width:80px">
           <input id="bt-token" placeholder="bot token" style="flex:2;min-width:140px">
@@ -424,7 +426,23 @@ async function renderBotlar() {
       renderBotlar();
     });
     p.querySelectorAll(".sn-res").forEach(b => b.onclick = async () => {
-      if (!await uiConfirm("Snapshot geri yüklensin mi? Ayarlar, aktif model ve politika modu üzerine yazılır.", {danger:true})) return;
+      // önce diff — neyin değişeceğini göster
+      let diffTxt = "";
+      try {
+        const df = await api(`/api/snapshots/${b.dataset.id}/diff`);
+        if (df.unchanged) {
+          toast("📸 Zaten güncel — değişiklik yok");
+          return;
+        }
+        const parts = [];
+        for (const [g, ch] of Object.entries(df.settings || {})) {
+          const keys = Object.keys(ch);
+          parts.push(`${g}: ${keys.slice(0, 3).join(", ")}${keys.length > 3 ? "…" : ""} (${keys.length} ayar)`);
+        }
+        for (const o of df.other || []) parts.push(o);
+        diffTxt = `\n\nDeğişecekler:\n• ${parts.slice(0, 8).join("\n• ")}${parts.length > 8 ? `\n• … +${parts.length - 8} grup` : ""}`;
+      } catch (e) {}
+      if (!await uiConfirm("Snapshot geri yüklensin mi? Ayarlar, aktif model ve politika modu üzerine yazılır." + diffTxt, {danger:true})) return;
       const r = await api(`/api/snapshots/${b.dataset.id}/restore`, {method: "POST"});
       toast(r.ok ? `📸 Geri yüklendi: ${r.restored}` : "Hata");
       renderBotlar();

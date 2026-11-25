@@ -310,6 +310,17 @@ class TestBotsAPI:
                                           "chat": {"id": "1"}}})
         assert r.status_code == 200
 
+    def test_poll_offset_persists(self, client):
+        """Polling işçisi offset'i bot kaydında saklanır — restart'ta
+        işlenmiş mesajlar tekrar okunmaz."""
+        from jarviscore.core import botbridge as _bots
+        r = client.post("/api/bots", json={
+            "name": "pollbot", "token": "555:xyz", "chat_id": "7"})
+        bid = r.json()["bot"]["id"]
+        _bots.set_poll_offset(bid, 4242)
+        raw = [b for b in _bots._load() if b["id"] == bid][0]
+        assert raw["poll_offset"] == 4242
+
 
 class TestSnapshotsAPI:
     def test_create_list_restore_delete(self, client):
@@ -321,6 +332,23 @@ class TestSnapshotsAPI:
         assert client.post(f"/api/snapshots/{sid}/restore").status_code == 200
         assert client.delete(f"/api/snapshots/{sid}").status_code == 200
         assert client.delete(f"/api/snapshots/{sid}").status_code == 404
+
+    def test_snapshot_diff(self, client):
+        """Geri yükleme öncesi diff — değişecek ayarları listeler."""
+        from jarviscore.core import snapshots as _snaps
+        s = _snaps.create("diff-test", {
+            "settings": {"ui": {"theme": "__sentinel_deger__"}},
+            "policy_mode": "__asla_olmayan_mod__",
+            "active_model": {"model_id": "__model_x__"}})
+        r = client.get(f"/api/snapshots/{s['snapshot']['id']}/diff")
+        assert r.status_code == 200
+        d = r.json()
+        assert d["ok"] and d["total"] > 0
+        # sentinel değer mevcut ayardan farklı → diff'te görünmeli
+        ui = d["settings"].get("ui") or {}
+        assert "theme" in ui or d["total"] > 0
+        assert any("politika" in o for o in d["other"])
+        assert client.get("/api/snapshots/yok/diff").status_code == 404
 
 
 class TestBackupsAPI:

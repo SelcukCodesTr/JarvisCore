@@ -49,6 +49,47 @@ def snaps_create(body: SnapIn):
     return res
 
 
+@router.get("/api/snapshots/{sid}/diff")
+def snaps_diff(sid: str):
+    """Geri yüklemeden önce neyin değişeceğini gösterir — ayar bazında
+    eski→yeni değerler + aktif model / politika modu farkları."""
+    s = _snaps.get(sid)
+    if not s:
+        raise HTTPException(404, "Snapshot yok")
+    data = s.get("data") or {}
+    cur_settings = _srv.settings.all()
+    snap_settings = data.get("settings") or {}
+    diffs: dict[str, dict] = {}
+    for grp, vals in snap_settings.items():
+        if not isinstance(vals, dict):
+            continue
+        cur = cur_settings.get(grp) or {}
+        changes = {k: {"eski": cur.get(k), "yeni": v}
+                   for k, v in vals.items() if cur.get(k) != v}
+        if changes:
+            diffs[grp] = changes
+    other: list[str] = []
+    am = data.get("active_model")
+    try:
+        cur_model = _srv._get_active_id()
+    except Exception:
+        cur_model = None
+    snap_mid = (am or {}).get("model_id") if isinstance(am, dict) else am
+    if snap_mid and snap_mid != cur_model:
+        other.append(f"aktif model → {snap_mid}")
+    pm = data.get("policy_mode")
+    try:
+        cur_mode = _srv.engine.mode.value
+    except Exception:
+        cur_mode = ""
+    if pm and str(pm) != cur_mode:
+        other.append(f"politika modu → {pm}")
+    total = sum(len(v) for v in diffs.values()) + len(other)
+    return {"ok": True, "snapshot": s.get("name"),
+            "settings": diffs, "other": other,
+            "total": total, "unchanged": total == 0}
+
+
 @router.post("/api/snapshots/{sid}/restore")
 def snaps_restore(sid: str):
     s = _snaps.get(sid)

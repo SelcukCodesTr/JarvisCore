@@ -48,7 +48,8 @@ def add(name: str, token: str, chat_id: str | int) -> dict[str, Any]:
         return {"ok": False, "error": "Bu token zaten kayıtlı"}
     rec = {"id": uuid.uuid4().hex[:10], "name": name.strip() or "bot",
            "token": token, "chat_id": str(chat_id).strip(),
-           "enabled": True, "created": time.time()}
+           "enabled": True, "created": time.time(),
+           "poll_offset": 0}
     _load().append(rec)
     _save()
     return {"ok": True, "bot": public(rec)}
@@ -78,6 +79,16 @@ def set_conversation(bot_id: str, conv_id: str | None) -> None:
     for b in _load():
         if b["id"] == bot_id:
             b["conversation_id"] = conv_id
+            _save()
+            return
+
+
+def set_poll_offset(bot_id: str, offset: int) -> None:
+    """Polling işçisinin getUpdates offset'i — bot başına saklanır,
+    yeniden başlatmada işlenmiş mesajlar tekrar okunmaz."""
+    for b in _load():
+        if b["id"] == bot_id:
+            b["poll_offset"] = int(offset)
             _save()
             return
 
