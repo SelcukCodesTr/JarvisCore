@@ -954,6 +954,142 @@ def _social_post_intent(intent: dict):
             "backend": "social"}
 
 
+def _content_post_intent(intent: dict):
+    """content_post — İçerik Hattı: konu → araştırma → platform
+    başına taslak → onaylı paylaşım. `schedule` verilirse üretim
+    zamanlanır (reminder action:"content")."""
+    global _pending_tools
+    topic = str(intent.get("topic") or intent.get("subject")
+                or intent.get("query") or intent.get("text")
+                or "").strip()
+    if not topic:
+        return {"reply": "Ne hakkında içerik üreteyim? Örnek: "
+                "'yapay zekâ haberleri hakkında Instagram'a post at'.",
+                "backend": "orchestrator"}
+
+    raw_plats = intent.get("platforms") or intent.get("platform") or []
+    if isinstance(raw_plats, str):
+        raw_plats = [p.strip() for p in
+                     re.split(r"[,;+]|\bve\b", raw_plats) if p.strip()]
+    plats = []
+    for p in raw_plats:
+        p = _SOCIAL_ALIASES.get(str(p).strip().lower(),
+                                str(p).strip().lower())
+        if p in _SOCIAL_PLATFORMS and p not in plats:
+            plats.append(p)
+    if not plats:
+        plats = list(_SOCIAL_PLATFORMS)
+
+    with_image = bool(intent.get("with_image")
+                      or intent.get("image")
+                      or intent.get("gorsel"))
+
+    # Zamanlanmış varyant — schedule_reminder ile aynı onay kalıbı;
+    # schedule action:"content" olarak saklanır, _fire_reminder
+    # _fire_content_action'a düşer.
+    sched_in = intent.get("schedule")
+    if isinstance(sched_in, dict) and sched_in:
+        typ = str(sched_in.get("type") or "daily").lower()
+        hm = str(sched_in.get("time") or "18:00")
+        if not re.match(r"^\d{1,2}:\d{2}$", hm):
+            hm = "18:00"
+        sched: dict = {"action": "content", "type": typ, "time": hm,
+                       "topic": topic[:300], "platforms": plats,
+                       "with_image": with_image}
+        if typ == "once":
+            sched["date"] = str(sched_in.get("date") or "")
+        elif typ == "weekly":
+            days = sched_in.get("days") or []
+            if isinstance(days, str):
+                days = [d.strip() for d in days.split(",") if d.strip()]
+            try:
+                sched["days"] = sorted({int(d) for d in days}) or [0]
+            except (TypeError, ValueError):
+                sched["days"] = [0]
+        spec = {"text": f"İçerik: {topic[:200]}", "schedule": sched}
+        nf = reminders.next_fire({"schedule": sched, "text": topic})
+        when = nf.strftime("%d.%m %H:%M") if nf else "?"
+        with _PENDING_LOCK:
+            _pending_tools.append({
+                "kind": "reminder", "spec": spec, "_ts": time.time(),
+                "reason": "Zamanlanmış içerik üretimi onay gerektirir.",
+                "risk": "düşük", "rule": "content-schedule-approval"})
+            _pending_save()
+        return {"reply": (f"🗓 **Zamanlanmış içerik** — onayınızı "
+                          f"bekliyor:\n"
+                          f"• Konu: {topic[:120]}\n"
+                          f"• Platformlar: {', '.join(plats)}\n"
+                          f"• Görsel: {'evet' if with_image else 'hayır'}\n"
+                          f"• Sonraki tetikleme: {when}\n\n"
+                          f"Onaylamak için **Onayla** veya `/onay`."),
+                "backend": "orchestrator",
+                "pending_count": len(_pending_tools)}
+
+    pipe = getattr(_srv, "content_pipeline", None)
+    if pipe is None:
+        return {"reply": "İçerik hattı henüz hazır değil "
+                "(servis başlatılmadı).", "backend": "orchestrator"}
+
+    try:
+        pack = pipe.produce(topic, plats, with_image=with_image)
+    except Exception as e:  # noqa: BLE001
+        return {"reply": f"İçerik üretilemedi: {e}",
+                "backend": "orchestrator"}
+
+    drafts = pack.get("drafts") or {}
+    if not drafts:
+        return {"reply": "Taslak üretilemedi — model yanıt vermedi. "
+                "Tekrar dene veya konuyu daralt.",
+                "backend": "orchestrator"}
+
+    # Taslak önizlemesi — kullanıcı ne paylaşılacağını görsün
+    lines = [f"📰 **İçerik taslakları hazır** — '{topic[:80]}'",
+             ""]
+    if pack.get("research"):
+        lines.append(f"_Araştırma: {len(pack['research'])} kaynak_")
+    if pack.get("image"):
+        lines.append("_🖼 Görsel üretimi arka planda sürüyor "
+                     "(onay anında eklenir)_")
+    for p, d in drafts.items():
+        prev = (d.get("title") or d.get("text") or "")[:160]
+        note = f"  _{d['note']}_" if d.get("note") else ""
+        lines.append(f"• **{p}**: {prev}{note}")
+
+    action = Action(type=ActionType.SOCIAL_POST,
+                    detail=f"içerik hattı: {topic[:100]}")
+    decision = engine.evaluate(action)
+    _srv._journal_decision(action, decision)
+    if not decision.allowed:
+        if decision.requires_approval:
+            with _PENDING_LOCK:
+                _pending_tools.append({
+                    "kind": "content_post", "topic": topic,
+                    "drafts": drafts,
+                    "image": pack.get("image"),
+                    "_ts": time.time(),
+                    "reason": str(decision.reason or
+                                  "Sosyal paylaşım onay gerektirir.")[:300],
+                    "risk": str(getattr(decision.risk, "value",
+                                        decision.risk) or "yüksek")[:60],
+                    "rule": str(decision.matched_rule or "")[:120]})
+                _pending_save()
+            lines += ["", "⏳ **Onayınızı bekliyor** — Onayla veya "
+                      "`/onay`."]
+            return {"reply": "\n".join(lines), "backend": "orchestrator",
+                    "pending_count": len(_pending_tools)}
+        return {"reply": "\n".join(lines) +
+                f"\n\n⚠ Paylaşım engellendi: {decision.reason}",
+                "backend": "orchestrator"}
+
+    # Onay gerekmiyorsa (require_approval_social kapalı) doğrudan paylaş
+    res = pipe.publish(drafts, approved=True)
+    outs = []
+    for p, r in res.items():
+        outs.append(f"• {p}: {'✅ ' + (r.url or r.post_id or 'ok') if r.ok else '⚠ ' + r.error}")
+    return {"reply": "\n".join(lines + ["", "📣 **Paylaşıldı:**"] + outs),
+            "backend": "social"}
+
+
 def _run_plan(text: str, project_id: str | None = None,
               force: bool = False):
     """Çok adımlı isteği planlayıp adım adım çalıştırır (orkestra şefi).
@@ -1138,6 +1274,9 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
 
     if tool == "social_post":
         return _social_post_intent(intent)
+
+    if tool == "content_post":
+        return _content_post_intent(intent)
 
     # "buraya/buna/klasöre" gibi belirsiz veya göreli yollar → seçili
     # proje köküne bağla ("bu klasöre not.txt yaz" → kök\not.txt)

@@ -151,6 +151,35 @@ ollama = OllamaServer()
 media = MediaService()
 from jarviscore.core.social import SocialService  # noqa: E402
 social = SocialService(journal=lambda *a, **k: journal.append(*a, **k))
+
+
+def _content_chat_fn(messages: list[dict]) -> str:
+    """İçerik hattının caption üretimi için tek-atış model çağrısı.
+    Model kapalıysa/boş dönerse "" — pipeline deterministik
+    yedek metne düşer."""
+    try:
+        st = llm.status()
+        if not st.get("reachable"):
+            return ""
+        r = llm.chat(messages, temperature=0.8, max_tokens=900)
+        return str(r.get("reply") or "") if r.get("ok") else ""
+    except Exception:
+        return ""
+
+
+try:
+    from jarviscore.core import websearch as _websearch_mod
+    from jarviscore.core.social.pipeline import (ContentPipeline,
+                                                 set_pipeline)
+    content_pipeline = ContentPipeline(
+        social,
+        search=getattr(_websearch_mod, "websearch", None),
+        chat_fn=_content_chat_fn,
+        media=media,
+        journal=lambda *a, **k: journal.append(*a, **k))
+    set_pipeline(content_pipeline)
+except Exception:  # noqa: BLE001 — hat hattı opsiyonel, uygulama açılır
+    content_pipeline = None
 from jarviscore.core.connections import ConnectionStore  # noqa: E402
 connections = ConnectionStore()
 _interrupted = task_queue.recover()
@@ -431,6 +460,22 @@ def _exec_pending_kw(kw: dict) -> str:
             return f"⚠ Paylaşım başarısız: {res.error}"
         except Exception as e:  # noqa: BLE001
             return f"⚠ Sosyal post başarısız: {e}"
+    if kw.get("kind") == "content_post":
+        try:
+            pipe = content_pipeline
+            if pipe is None:
+                return "⚠ İçerik hattı kullanılamıyor."
+            drafts = kw.get("drafts") or {}
+            results = pipe.publish(drafts, approved=True)
+            lines = []
+            for p, r in results.items():
+                if r.ok:
+                    lines.append(f"📣 {p}: {r.url or r.post_id or 'ok'}")
+                else:
+                    lines.append(f"⚠ {p}: {r.error}")
+            return "\n".join(lines) if lines else "⚠ Taslak yok."
+        except Exception as e:  # noqa: BLE001
+            return f"⚠ İçerik paylaşımı başarısız: {e}"
     body = ToolCallIn(**{**{k: v for k, v in kw.items()
                             if k not in ("kind", "spec")},
                          "approved": True})
@@ -501,6 +546,13 @@ def _pending_summary() -> list[dict]:
                         "platform": kw.get("platform"),
                         "desc": f"📣 {kw.get('platform')}: "
                                 f"{(c.get('title') or c.get('text') or '')[:100]}",
+                        **why})
+        elif kw.get("kind") == "content_post":
+            plats = ", ".join((kw.get("drafts") or {}).keys())
+            out.append({"kind": "content_post", "idx": i,
+                        "desc": f"📰 İçerik hattı: "
+                                f"{str(kw.get('topic') or '')[:80]}"
+                                f" → {plats}",
                         **why})
         else:
             out.append({"kind": "tool", "idx": i,
@@ -1568,6 +1620,74 @@ def _fire_agent_action(rem: dict, sched: dict) -> None:
     threading.Thread(target=_go, daemon=True, name="agent-task").start()
 
 
+def _fire_content_action(rem: dict, sched: dict) -> None:
+    """Zamanlanmış içerik üretimi — İçerik Hattı çalışır; politika
+    onay gerektiriyorsa taslaklar onay kuyruğuna düşer, gerektirmiyorsa
+    doğrudan paylaşılır."""
+    topic = str(sched.get("topic") or rem.get("text") or "")
+    plats = sched.get("platforms") or ["instagram"]
+    with_image = bool(sched.get("with_image"))
+    pipe = content_pipeline
+    if pipe is None:
+        reminders.notify("📰 Zamanlanmış içerik",
+                         "İçerik hattı kullanılamıyor.", kind="social")
+        return
+
+    def _go():
+        try:
+            pack = pipe.produce(topic, plats, with_image=with_image)
+            drafts = pack.get("drafts") or {}
+            if not drafts:
+                reminders.notify("📰 Zamanlanmış içerik",
+                                 f"Taslak üretilemedi: {topic[:80]}",
+                                 kind="social")
+                return
+            action = Action(type=ActionType.SOCIAL_POST,
+                            detail=f"zamanlanmış içerik: {topic[:100]}")
+            decision = engine.evaluate(action)
+            _journal_decision(action, decision)
+            if decision.allowed:
+                results = pipe.publish(drafts, approved=True)
+                ok = sum(1 for r in results.values() if r.ok)
+                reminders.notify(
+                    "📰 Zamanlanmış içerik",
+                    f"{topic[:80]} — {ok}/{len(results)} platforma "
+                    "paylaşıldı.", kind="social")
+            elif decision.requires_approval:
+                with _PENDING_LOCK:
+                    _pending_tools.append({
+                        "kind": "content_post", "topic": topic,
+                        "drafts": drafts,
+                        "image": pack.get("image"),
+                        "_ts": time.time(),
+                        "reason": "Zamanlanmış içerik paylaşımı "
+                                  "onay gerektirir.",
+                        "risk": "yüksek",
+                        "rule": str(decision.matched_rule or "")[:120]})
+                    _pending_save()
+                reminders.notify(
+                    "📰 Zamanlanmış içerik",
+                    f"Taslaklar hazır: {topic[:80]} — onay bekliyor.",
+                    kind="social")
+            else:
+                reminders.notify(
+                    "📰 Zamanlanmış içerik",
+                    f"Paylaşım engellendi: {decision.reason}",
+                    kind="social")
+            journal.append("social",
+                           f"Zamanlanmış içerik işlendi: {topic[:80]}",
+                           data={"topic": topic, "platforms": plats,
+                                 "reminder_id": rem.get("id")})
+        except Exception as e:  # noqa: BLE001
+            reminders.notify("📰 Zamanlanmış içerik",
+                             f"Hata: {e}", kind="social")
+            journal.append("social",
+                           f"Zamanlanmış içerik hatası: {e}",
+                           data={"reminder_id": rem.get("id")})
+    threading.Thread(target=_go, daemon=True,
+                     name="content-task").start()
+
+
 _WMO_TR = {0: "açık", 1: "çoğunlukla açık", 2: "parçalı bulutlu",
            3: "kapalı", 45: "sisli", 48: "kırağılı sis",
            51: "hafif çisenti", 53: "çisenti", 55: "yoğun çisenti",
@@ -1684,6 +1804,10 @@ def _fire_reminder(rem: dict) -> None:
         return
     if sched.get("action") == "chain":
         _fire_chain_action(rem, sched)
+        reminders.mark_fired(rem["id"])
+        return
+    if sched.get("action") == "content":
+        _fire_content_action(rem, sched)
         reminders.mark_fired(rem["id"])
         return
     if sched.get("weather"):

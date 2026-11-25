@@ -118,6 +118,20 @@ youtube'a at/paylaş/gönder" dediğinde):
   sen sadece önerirsin, "paylaştım" DEME.
 - Hesap bağlı değilse hata döner — kullanıcıya Ayarlar → Sosyal Medya
   panelinden hesap bağlaması gerektiğini söyle.
+content_post (İÇERİK HATTI — kullanıcı "X hakkında/conusunda post/
+içerik hazırla-paylaş" dediğinde; araştırma + caption + opsiyonel
+ görsel üretip paylaşır):
+{"tool":"content_post","topic":"<içerik konusu>",
+"platforms":["instagram","youtube","tiktok"],"with_image":true,
+"schedule":{"type":"daily","time":"18:00"}}
+- topic: kullanıcının istediği içerik konusu (zorunlu).
+- platforms: liste; boşsa üç platform da denenir.
+- with_image: true → ComfyUI ile görsel de üretilir (IG/TT için).
+- schedule: İSTEĞE BAĞLI — kullanıcı "her gün/saat X'te" dediyse
+  ver; yoksa anında taslak üretir. type: daily|weekly|once;
+  weekly için "days":[0-6]; once için "date":"YYYY-MM-DD".
+- Bu araç da ONAY İSTER (SOCIAL_POST politikası); sen taslak
+  önizlemesini kullanıcıya gösterirsin, "paylaştım" DEME.
 Mevcut dosyada küçük değişiklik için write_file yerine edit_file kullan:
 "old" dosyadaki metnin BİREBİR kopyası olmalı (read_file ile doğrula).
 Yapılandırılmış özet/kart gerektiğinde (durum raporu, karşılaştırma,
