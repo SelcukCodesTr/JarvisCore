@@ -400,6 +400,133 @@ async function renderBotlar() {
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Botlar/snapshot alınamadı: " + e; }
 }
 
+// ---------- sosyal medya hesapları + paylaşım ----------
+const SOCIAL_META = {
+  instagram: {name: "Instagram", icon: "📸",
+    hint: "Business/Creator hesap + bağlı Facebook Sayfası şart. " +
+      "Meta Developer App'ten uzun ömürlü token alın."},
+  youtube: {name: "YouTube", icon: "▶️",
+    hint: "Google Cloud projesi + YouTube Data API v3. " +
+      "Refresh token OAuth2 akışından gelir."},
+  tiktok: {name: "TikTok", icon: "🎵",
+    hint: "Varsayılan UPLOAD modu = taslak (audit'siz çalışır). " +
+      "Public post için TikTok audit onayı gerekir."},
+};
+const SOCIAL_FIELDS = {
+  instagram: [
+    {k: "ig_user_id", label: "IG User ID", req: 1},
+    {k: "access_token", label: "Access Token (uzun ömürlü)", req: 1, secret: 1},
+    {k: "profile_url", label: "Profil URL"},
+  ],
+  youtube: [
+    {k: "refresh_token", label: "Refresh Token", req: 1, secret: 1},
+    {k: "client_id", label: "Client ID", req: 1},
+    {k: "client_secret", label: "Client Secret", req: 1, secret: 1},
+    {k: "access_token", label: "Access Token (opsiyonel)", secret: 1},
+    {k: "profile_url", label: "Kanal URL"},
+  ],
+  tiktok: [
+    {k: "access_token", label: "Access Token", req: 1, secret: 1},
+    {k: "open_id", label: "Open ID", req: 1},
+    {k: "post_mode", label: "Gönderim modu",
+     opts: [["upload", "UPLOAD — taslak (audit'siz)"],
+            ["direct", "DIRECT — public (audit gerekir)"]]},
+    {k: "privacy", label: "Gizlilik",
+     opts: [["private", "SELF_ONLY (özel)"],
+            ["friends", "Arkadaşlar"],
+            ["public", "Herkese açık"]]},
+    {k: "profile_url", label: "Profil URL"},
+  ],
+};
+
+async function renderSosyal() {
+  const p = $("#panel");
+  const g = panelStart();
+  p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
+  try {
+    const [st, accs, jr] = await Promise.all([
+      api("/api/social/status"), api("/api/social/accounts"),
+      api("/api/journal?limit=400")]);
+    if (!panelAlive(g)) return;
+    const esc = escapeHtml;
+    const pub = accs.accounts || accs || {};
+    const today = (st.posts_today) || {};
+    const posts = (jr.entries || []).filter(e => e.kind === "social")
+      .slice(-8).reverse();
+    const cards = Object.entries(SOCIAL_META).map(([pid, m]) => {
+      const a = (st.accounts || {})[pid] || {};
+      const info = pub[pid] || {};
+      const fields = (SOCIAL_FIELDS[pid] || []).map(f => {
+        const cur = info[f.k] || "";
+        let ctrl;
+        if (f.opts) {
+          ctrl = `<select data-p="${pid}" data-k="${f.k}" style="flex:1;min-width:0;font-size:12px">` +
+            `<option value="">— varsayılan —</option>` +
+            f.opts.map(([v, l]) =>
+              `<option value="${v}" ${String(cur) === v ? "selected" : ""}>${l}</option>`).join("") +
+            `</select>`;
+        } else {
+          ctrl = `<input type="${f.secret ? "password" : "text"}" ` +
+            `data-p="${pid}" data-k="${f.k}" value="${esc(cur)}" ` +
+            `placeholder="${f.req ? "zorunlu" : "opsiyonel"}" ` +
+            `autocomplete="off" style="flex:1;min-width:0;font-size:12px">`;
+        }
+        return `<div class="set-row" style="margin:3px 0">
+          <div class="sl"><b style="font-size:11.5px">${f.label}${f.req ? " *" : ""}</b></div>${ctrl}</div>`;
+      }).join("");
+      const lim = (a.limits || {});
+      const limTxt = lim.daily_upload_quota
+        ? `günlük kota ~${lim.daily_upload_quota}`
+        : lim.formats ? `format: ${(lim.formats || []).join(", ")}` : "";
+      return `<div class="panel-section" style="border-left:3px solid ${a.configured ? "var(--ok, #4caf50)" : "var(--warn, #e0a050)"}">
+        <h3>${m.icon} ${m.name}
+          ${a.configured
+            ? '<span style="color:var(--ok,#4caf50);font-size:12px">● bağlı</span>'
+            : '<span style="color:var(--warn,#e0a050);font-size:12px">● bağlanmadı</span>'}
+          <span style="float:right;font-size:11px;color:var(--text-dim)">bugün: ${today[pid] || 0}</span></h3>
+        ${info.profile_url ? `<div style="margin:2px 0 6px"><a href="${esc(info.profile_url)}" target="_blank" rel="noopener" style="font-size:12px">${esc(info.profile_url)}</a></div>` : ""}
+        <div class="readonly-note" style="margin-bottom:6px">${esc(m.hint)}${limTxt ? " · " + esc(limTxt) : ""}</div>
+        ${fields}
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="sm-save btn-primary" data-p="${pid}" style="flex:1;font-size:11.5px">Kaydet</button>
+          ${a.configured || info.profile_url ? `<button class="sm-del" data-p="${pid}" style="font-size:11.5px">Kaldır</button>` : ""}
+        </div></div>`;
+    }).join("");
+    const postRows = posts.map(e => `
+      <div class="mem-row"><b>${esc(e.summary || "")}</b>
+        <br><small style="color:var(--text-dim)">${new Date((e.ts || 0) * 1000).toLocaleString("tr-TR")}</small></div>`).join("");
+    p.innerHTML = `
+      <div class="panel-section"><h3>📣 Sosyal Medya</h3>
+        <div class="readonly-note">Hesaplar bağlandıktan sonra sohbette
+          "şunu Instagram'a at", "bu videoyu YouTube'a yükle" diyebilirsin —
+          her paylaşım onay ister ve günlüğe yazılır. Token'lar
+          <code>data/social/accounts.json</code> altında saklanır.</div></div>
+      ${cards}
+      <div class="panel-section"><h3>🕘 Son Paylaşımlar</h3>
+        ${postRows || '<small style="color:var(--text-dim)">Henüz paylaşım yok.</small>'}
+      </div>`;
+    p.querySelectorAll(".sm-save").forEach(b => b.onclick = async () => {
+      const pid = b.dataset.p;
+      const fields = {};
+      p.querySelectorAll(`[data-p="${pid}"][data-k]`).forEach(el => {
+        const v = el.value.trim();
+        if (v) fields[el.dataset.k] = v;
+      });
+      if (!Object.keys(fields).length) { toast("Değişiklik yok"); return; }
+      const r = await api(`/api/social/accounts/${pid}`, {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({fields})});
+      if (r.ok) { toast(`💾 ${SOCIAL_META[pid].name} kaydedildi`); renderSosyal(); }
+      else toast("Hata: " + JSON.stringify(r.detail || r));
+    });
+    p.querySelectorAll(".sm-del").forEach(b => b.onclick = async () => {
+      if (!await uiConfirm(`${SOCIAL_META[b.dataset.p].name} hesabı kaldırılsın mı?`, {danger: true})) return;
+      await api(`/api/social/accounts/${b.dataset.p}`, {method: "DELETE"});
+      toast("Kaldırıldı"); renderSosyal();
+    });
+  } catch (e) { if (panelAlive(g)) p.innerHTML = "Sosyal medya alınamadı: " + e; }
+}
+
 async function updateNotifBadge() {
   try {
     const n = await api("/api/notifications?unread=true&limit=1");

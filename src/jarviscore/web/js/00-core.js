@@ -70,7 +70,7 @@ const SECTIONS = {
   ayarlar: () => renderAyarlar(), gunluk: () => renderGunluk(),
   karantina: () => renderKarantina(), yetenekler: () => renderYetenekler(),
   profil: () => renderProfil(), bildirimler: () => renderBildirimler(),
-  botlar: () => renderBotlar(),
+  botlar: () => renderBotlar(), sosyal: () => renderSosyal(),
 };
 let activeSec = null;
 // Panel çizim nesli: async render'lar geç tamamlanınca başka bölümün
