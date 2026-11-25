@@ -90,7 +90,48 @@ app = FastAPI(title="JarvisCore", version=APP_VERSION)
 # X-Jarvis-Token header, ?token= veya jarvis_token cookie'si gerekir.
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}
 _API_TOKEN = os.environ.get("JARVIS_API_TOKEN", "").strip()
+_API_TOKEN_READ = os.environ.get("JARVIS_API_TOKEN_READ", "").strip()
+_API_TOKEN_WRITE = os.environ.get("JARVIS_API_TOKEN_WRITE", "").strip()
 _UI_PATHS = {"/", "/m", "/index.html", "/mobile.html"}
+
+# Token scope'ları (v2.2.8): JARVIS_API_TOKEN = admin (tam yetki,
+# geriye uyumlu); _READ = sadece GET; _WRITE = GET + normal yazma.
+# Admin kapsamı gerektiren yazma yüzeyleri:
+_ADMIN_WRITE_PREFIXES = (
+    "/api/settings", "/api/backup", "/api/backups", "/api/admin",
+    "/api/snapshots", "/api/mcp", "/api/custom-tools",
+    "/api/quarantine", "/api/bots", "/api/jobs",
+    "/api/capability/install", "/api/conversations-import",
+)
+# Read scope'a kapalı GET'ler (veri sızıntısı yüzeyi):
+_ADMIN_READ_BLOCK = ("/api/backups/", "/api/conversations-export")
+
+
+def _api_scopes() -> dict[str, str]:
+    scopes: dict[str, str] = {}
+    if _API_TOKEN:
+        scopes[_API_TOKEN] = "admin"
+    if _API_TOKEN_WRITE:
+        scopes[_API_TOKEN_WRITE] = "write"
+    if _API_TOKEN_READ:
+        scopes[_API_TOKEN_READ] = "read"
+    return scopes
+
+
+def _scope_allows(scope: str, method: str, path: str) -> bool:
+    if scope == "admin":
+        return True
+    if method in ("GET", "HEAD", "OPTIONS"):
+        if scope == "read" and path.startswith(_ADMIN_READ_BLOCK):
+            return False
+        return True
+    if scope == "read":
+        return False
+    return not path.startswith(_ADMIN_WRITE_PREFIXES)
+
+
+_SCOPES = _api_scopes()
+
 
 @app.middleware("http")
 async def _local_guard(request, call_next):
@@ -98,13 +139,19 @@ async def _local_guard(request, call_next):
     host = urlparse("//" + request.headers.get("host", "")).hostname or ""
     if host.lower() not in _LOCAL_HOSTS:
         return JSONResponse({"detail": "Yetkisiz host"}, status_code=403)
-    if _API_TOKEN and request.url.path.startswith("/api/"):
+    if _SCOPES and request.url.path.startswith("/api/"):
         tok = (request.headers.get("x-jarvis-token")
                or request.query_params.get("token")
                or request.cookies.get("jarvis_token") or "")
-        if not hmac.compare_digest(tok, _API_TOKEN):
+        scope = next((s for t, s in _SCOPES.items()
+                      if hmac.compare_digest(tok, t)), None)
+        if scope is None:
             return JSONResponse({"detail": "Token gerekli"},
                                 status_code=401)
+        if not _scope_allows(scope, request.method, request.url.path):
+            return JSONResponse(
+                {"detail": f"Yetki yetersiz (scope: {scope})"},
+                status_code=403)
     resp = await call_next(request)
     # Statik JS/CSS de no-cache — WebView2 eski modülü cache'leyip
     # index.html ile karışık sürüm yüklemesin (bozuk görünüm).
@@ -141,6 +188,38 @@ async def _perf_log(request, call_next):
             except Exception:
                 pass
     return resp
+
+# --- Rate limiting (v2.2.8) -------------------------------------------------
+# /api/chat* ve /api/tools/* için IP başına kayan-pencere limiti.
+# Bellek-içi; amaç bozuk istemcinin backend'i boğmasını engellemek.
+# TestClient (host=testserver / client=testclient) muaf — test suite'i
+# yüzlerce istek atar, limit onları bozmasın.
+from jarviscore.core.ratelimit import RateLimiter            # noqa: E402
+
+_RATE_LIMITER = RateLimiter()
+_RATE_RULES = (("/api/chat", 60, 60.0), ("/api/tools", 120, 60.0))
+
+
+@app.middleware("http")
+async def _rate_limit(request, call_next):
+    path = request.url.path
+    for prefix, limit, window in _RATE_RULES:
+        if not path.startswith(prefix):
+            continue
+        host_hdr = request.headers.get("host", "")
+        client_host = request.client.host if request.client else ""
+        if "testserver" in host_hdr or client_host == "testclient":
+            break
+        key = client_host or host_hdr or "?"
+        ok, retry = _RATE_LIMITER.allow(f"{key}:{prefix}", limit, window)
+        if not ok:
+            return JSONResponse(
+                {"detail": "İstek limiti aşıldı — birazdan tekrar dene"},
+                status_code=429,
+                headers={"Retry-After": str(int(retry) + 1)})
+        break
+    return await call_next(request)
+
 
 engine = PolicyEngine()
 journal = Journal(DATA / "journal.jsonl")

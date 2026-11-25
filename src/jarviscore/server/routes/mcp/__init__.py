@@ -27,8 +27,11 @@ class MCPServerIn(BaseModel):
 
 @router.post("/api/mcp/servers")
 def mcp_add_server(body: MCPServerIn):
-    rec = _mcp.add_server(name=body.name, command=body.command,
-                          args=body.args, env=body.env)
+    try:
+        rec = _mcp.add_server(name=body.name, command=body.command,
+                              args=body.args, env=body.env)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
     _srv.journal.append("system", f"MCP sunucusu eklendi: {rec['name']}")
     return {"ok": True, "server": rec}
 

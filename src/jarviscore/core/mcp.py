@@ -193,9 +193,35 @@ class MCPManager:
     def list_servers(self) -> list[dict]:
         return self._load()
 
+    # v2.2.8 — argüman hijyeni: Popen shell'siz çalıştığı için enjeksiyon
+    # yüzeyi dar, ama interpreter/launcher "inline çalıştır" flag'leri
+    # (npx -c, python -c, node -e, uv --with vb.) keyfi kod demektir.
+    # install_hint parse'ı serbest metinden geldiği için add_server
+    # tek huni olarak doğrular.
+    _INLINE_EXEC = {"-c", "--eval", "-e", "--command", "--call"}
+    _INTERPRETERS = {"python", "python3", "node", "uv", "npx", "npm",
+                     "pnpm", "yarn", "bun", "deno"}
+
+    @staticmethod
+    def _bin_name(command: str) -> str:
+        return Path(str(command)).name.lower().removesuffix(".exe")
+
+    @classmethod
+    def _check_args(cls, command: str, args: list | None) -> None:
+        bin_name = cls._bin_name(command)
+        for a in args or []:
+            s = str(a)
+            if not s or any(ord(c) < 32 for c in s):
+                raise ValueError(f"Geçersiz MCP argümanı: {s!r}")
+            if bin_name in cls._INTERPRETERS and s in cls._INLINE_EXEC:
+                raise ValueError(
+                    f"'{bin_name} {s}' inline kod çalıştırır — "
+                    "MCP argümanı olarak kabul edilmez")
+
     def add_server(self, *, name: str, command: str,
                    args: list | None = None,
                    env: dict | None = None) -> dict:
+        self._check_args(command, args)
         items = self._load()
         sid = "".join(c if c.isalnum() or c in "-_"
                       else "-" for c in name.lower()).strip("-")[:30] \

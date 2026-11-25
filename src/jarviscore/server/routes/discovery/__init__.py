@@ -371,8 +371,11 @@ def capability_install(body: dict):
         command, args = m.group(1), shlex.split(m.group(2).strip(),
                                                posix=False)
         args = [a.strip('"').strip("'") for a in args]
-        rec = _mcp.add_server(name=it.get("name") or command,
-                              command=command, args=args)
+        try:
+            rec = _mcp.add_server(name=it.get("name") or command,
+                                  command=command, args=args)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
         _srv.journal.append("system",
                             f"MCP sunucusu eklendi: {rec['name']}")
         return {"ok": True, "installed": True,
