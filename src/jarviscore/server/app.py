@@ -1997,29 +1997,53 @@ def _maybe_auto_backup() -> None:
                      kind="backup")
 
 
-_LAST_CKPT_NOTIFY = ""
+_DAILY_NOTIFY_FILE = DATA / "daily_notify.json"
+_DAILY_NOTIFY_MEM: dict[str, str] = {}
+
+
+def _daily_claim(key: str) -> bool:
+    """Kalıcı 'günde bir kez' hakkı — app.py'deki proaktif bildirimler
+    için. Eskiden bellek içi tarih karşılaştırması kullanılıyordu:
+    her restart'ta sıfırlanıyor ve checkpoint bildiriminde görev
+    listesi geçici boşalınca tekrar tetikleniyordu (10-20 dk'da bir
+    toast spam'i). Bayrak artık data/daily_notify.json'da saklanır;
+    dosya yazılamazsa süreç içi önbellek yine de tekrarları önler."""
+    today = date.today().isoformat()
+    if _DAILY_NOTIFY_MEM.get(key) == today:
+        return False
+    try:
+        state = json.loads(_DAILY_NOTIFY_FILE.read_text(
+            encoding="utf-8"))
+        if not isinstance(state, dict):
+            state = {}
+    except Exception:
+        state = {}
+    if state.get(key) == today:
+        _DAILY_NOTIFY_MEM[key] = today
+        return False
+    state[key] = today
+    _DAILY_NOTIFY_MEM[key] = today
+    try:
+        _DAILY_NOTIFY_FILE.write_text(json.dumps(state),
+                                      encoding="utf-8")
+    except OSError:
+        pass
+    return True
 
 
 def _maybe_checkpoint_reminder() -> None:
     """Günde bir kez yarım kalan checkpoint görevlerini hatırlatır."""
-    global _LAST_CKPT_NOTIFY
     tasks = _unfinished_checkpoints(3)
     if not tasks:
-        _LAST_CKPT_NOTIFY = ""
         return
-    today = date.today().isoformat()
-    if _LAST_CKPT_NOTIFY == today:
+    if not _daily_claim("checkpoint"):
         return
-    _LAST_CKPT_NOTIFY = today
     body = ("Şu görevler yarım kalmış: " + " · ".join(tasks)
             + " — sohbette 'devam et' yazınca sürdürülebilir.")
     reminders.notify("⏸ Yarım kalan görev", body, kind="checkpoint")
     _notify.toast("JarvisCore", body[:140])
     journal.append("system", "Checkpoint hatırlatması gönderildi",
                    data={"tasks": tasks})
-
-
-_LAST_SELFIMPROVE = ""
 
 # Hata imzası → somut öneri eşlemesi (deterministik, model çağrısız)
 _SELFIMPROVE_HINTS = (
@@ -2067,15 +2091,15 @@ def _self_improve_scan() -> list[str]:
 
 def _maybe_self_improve() -> None:
     """Günde bir kez tekrarlayan hataları analiz edip ÖNERİ bildirimi
-    gönderir. Kural: asla otomatik uygulama — sadece öneri."""
-    global _LAST_SELFIMPROVE
-    today = date.today().isoformat()
-    if _LAST_SELFIMPROVE == today:
+    gönderir. Kural: asla otomatik uygulama — sadece öneri.
+    Hak günde bir kez claim edilir: öneri bulunamasa bile journal
+    taraması günde bir kezle sınırlıdır (eskiden 30 sn'de bir
+    taranıyordu)."""
+    if not _daily_claim("self_improve"):
         return
     suggestions = _self_improve_scan()
     if not suggestions:
         return
-    _LAST_SELFIMPROVE = today
     body = ("Son 24 saatte tekrarlayan sorunlar tespit edildi:\n"
             + "\n".join(suggestions)
             + "\n\nBunlar öneridir — uygulanması için onayınız gerekir.")

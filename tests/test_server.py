@@ -282,3 +282,57 @@ class TestSelfImprove:
         assert r.status_code == 200
         items = r.json()["items"]
         assert items and "parçala" in items[0]["suggestions"][0]
+
+
+class TestDailyNotify:
+    """Günde-bir-kez bildirim bayrağı restart'ta sıfırlanmamalı —
+    checkpoint hatırlatıcısının 10-20 dk'da bir toast spam'ine
+    yol açan regresyon."""
+
+    def _patch(self, tmp_path, monkeypatch):
+        from jarviscore.server import app as srv
+        monkeypatch.setattr(srv, "_DAILY_NOTIFY_FILE",
+                            tmp_path / "daily_notify.json")
+        srv._DAILY_NOTIFY_MEM.clear()
+        return srv
+
+    def test_claim_once_per_day_persisted(self, tmp_path, monkeypatch):
+        srv = self._patch(tmp_path, monkeypatch)
+        assert srv._daily_claim("checkpoint") is True
+        assert srv._daily_claim("checkpoint") is False
+        # Bellek sıfırlansa bile (uygulama restart'ı) dosya hatırlar
+        srv._DAILY_NOTIFY_MEM.clear()
+        assert srv._daily_claim("checkpoint") is False
+        # Farklı anahtar bağımsız
+        assert srv._daily_claim("self_improve") is True
+
+    def test_checkpoint_reminder_no_refire_on_flicker(
+            self, tmp_path, monkeypatch):
+        srv = self._patch(tmp_path, monkeypatch)
+        fired = []
+        monkeypatch.setattr(srv.reminders, "notify",
+                            lambda *a, **k: fired.append(a) or {})
+        monkeypatch.setattr(srv._notify, "toast", lambda *a, **k: True)
+        monkeypatch.setattr(srv, "_unfinished_checkpoints",
+                            lambda limit=4: ["yarım görev"])
+        srv._maybe_checkpoint_reminder()
+        assert len(fired) == 1
+        # Görev listesi geçici boşalırsa bayrak SIFIRLANMAMALI
+        monkeypatch.setattr(srv, "_unfinished_checkpoints",
+                            lambda limit=4: [])
+        srv._maybe_checkpoint_reminder()
+        monkeypatch.setattr(srv, "_unfinished_checkpoints",
+                            lambda limit=4: ["yarım görev"])
+        srv._maybe_checkpoint_reminder()
+        assert len(fired) == 1   # aynı gün ikinci kez ateşlenmedi
+
+
+class TestIdleWatcher:
+    def test_watcher_starts_at_construction(self):
+        """Watcher artık ensure_model beklemeden __init__'te doğmalı —
+        hiç chat açılmayan oturumda foreign/orphan sunucu 42 GB
+        RAM'de kalmasın diye."""
+        from jarviscore.core.llama_server import LlamaCppServer
+        srv = LlamaCppServer(
+            binary=r"C:\nonexistent-dir\llama-server.exe", port=18099)
+        assert srv._idle_thread is not None

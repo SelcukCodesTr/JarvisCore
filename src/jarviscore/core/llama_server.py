@@ -48,6 +48,11 @@ class LlamaCppServer:
                                 # üretim ortasında modeli öldürmesin
         import threading
         self._ensure_lock = threading.Lock()
+        # Watcher'ı burada başlat — eskiden yalnızca ensure_model
+        # çağrılınca doğuyordu; hiç chat açılmayan oturumda port 8085'teki
+        # orphan/foreign sunucu (örn. eski sürecin 42 GB'lık kalıntısı)
+        # sonsuza dek bellekte kalıyordu.
+        self._ensure_idle_watcher()
 
     @staticmethod
     def _find_binary() -> str | None:
