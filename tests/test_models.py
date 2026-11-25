@@ -252,11 +252,28 @@ class TestLlamaCppServer:
         })()
         server._last_used = time.time() - 130   # >120s ama <idle_unload
         server.idle_unload_seconds = 600
-        monkeypatch.setattr(server, "_free_ram_mb", lambda: 2048)
+        monkeypatch.setattr(server, "_free_ram_mb", lambda: 1024)
         monkeypatch.setattr(server, "_free_vram_mb", lambda: 8192)
         out = server.maybe_unload()
         assert out["unloaded"] is True
         assert out["reason"] == "memory_pressure"
+
+    def test_maybe_unload_normal_pressure_keeps_model(self, server,
+                                                       monkeypatch):
+        """RAM 2-6GB arası 'normal baskı' artık boşaltma tetiklemez —
+        sadece idle_unload_seconds beklenir."""
+        server._model_path = "x.gguf"
+        server._proc = type("P", (), {
+            "poll": lambda s: None,
+            "terminate": lambda s: None,
+            "wait": lambda s, timeout=None: None,
+        })()
+        server._last_used = time.time() - 130
+        server.idle_unload_seconds = 600
+        monkeypatch.setattr(server, "_free_ram_mb", lambda: 4096)
+        monkeypatch.setattr(server, "_free_vram_mb", lambda: 2048)
+        out = server.maybe_unload()
+        assert out["unloaded"] is False
 
     def test_maybe_unload_pressure_but_recent_use(self, server,
                                                   monkeypatch):

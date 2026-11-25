@@ -189,13 +189,15 @@ class LlamaCppServer:
             return {"ok": True, "unloaded": bool(res.get("stopped")),
                     "idle_seconds": round(idle), "reason": "idle"}
         # Basınç tetikli erken boşaltma: sistem RAM'i veya VRAM'i
-        # kritiğe yakınsa ve model kısa süredir kullanılmıyorsa
-        # boşalt — sayfa dosyası/çökme riskini önler.
+        # gerçekten kritiğe yakınsa ve model kısa süredir kullanılmıyorsa
+        # boşalt — sayfa dosyası/çökme riskini önler. Eşikler sadece
+        # gerçek tehlike seviyesinde: normal kullanımda idle_unload_seconds
+        # (varsayılan 600sn) geçerli kalır.
         if idle >= 120:
             ram_free = self._free_ram_mb()
             vram_free = self._free_vram_mb()
-            pressure = (ram_free is not None and ram_free < 6 * 1024) or \
-                       (vram_free is not None and vram_free < 3 * 1024)
+            pressure = (ram_free is not None and ram_free < 2 * 1024) or \
+                       (vram_free is not None and vram_free < 1 * 1024)
             if pressure:
                 res = self.stop()
                 return {"ok": True,
