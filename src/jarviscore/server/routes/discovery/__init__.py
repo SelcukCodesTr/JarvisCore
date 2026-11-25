@@ -8,7 +8,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import threading
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
@@ -66,8 +65,9 @@ def tools_candidate_decide(cid: str, body: dict):
     # Onay → gerçek kurulum arka planda başlar; başarıda custom tool
     # kaydı açılır. Reddedilen sadece işaretlenir.
     if approve:
-        threading.Thread(target=_install_candidate, args=(dict(c),),
-                         daemon=True, name="tool-install").start()
+        from jarviscore.core import jobs
+        jobs.start("install", f"Araç kurulumu: {c['name']}",
+                   _install_candidate, dict(c))
         return {"ok": True, "candidate": c, "installing": True,
                 "message": "Kurulum arka planda başladı — bitince "
                            "bildirim gelir."}
@@ -138,11 +138,11 @@ def _install_with_runtime(c: dict, runtime: str) -> None:
         _srv.journal.append("system",
                             f"{runtime} kurulamadı: {tail[-200:]}",
                             data={"candidate": cid})
-        return
-    _install_candidate(c)
+        return False
+    return _install_candidate(c)
 
 
-def _system_install(winget_id: str, name: str) -> None:
+def _system_install(winget_id: str, name: str) -> bool:
     """Sistem aracı (winget) kurulum işçisi — bildirimle raporlar."""
     _srv.journal.append("system", f"winget install {winget_id} başladı",
                         data={"winget_id": winget_id})
@@ -160,9 +160,10 @@ def _system_install(winget_id: str, name: str) -> None:
         _srv.journal.append("system",
                             f"Sistem aracı kurulamadı: {name} — "
                             f"{tail[-200:]}", data={"winget_id": winget_id})
+    return ok
 
 
-def _install_candidate(c: dict) -> None:
+def _install_candidate(c: dict) -> bool:
     """Onaylanan araç adayını gerçekten kurar.
 
     Stratejiler: PyPI → pipx (yoksa pip --user ile kurulur), GitHub
@@ -181,7 +182,7 @@ def _install_candidate(c: dict) -> None:
         _srv.journal.append("system", f"Kurulum {name}: {msg}",
                             data={"candidate": cid})
 
-    def finish(ok: bool, command: str = "", error: str = "") -> None:
+    def finish(ok: bool, command: str = "", error: str = "") -> bool:
         tail = " | ".join(log[-4:])
         tooldiscovery.patch(cid, installed=ok,
                             install_log="\n".join(log)[-2000:],
@@ -207,6 +208,7 @@ def _install_candidate(c: dict) -> None:
             _srv.journal.append("system",
                                 f"Araç kurulumu başarısız: {name} — "
                                 f"{error or tail}", data={"candidate": cid})
+        return ok
 
     try:
         # --- strateji seç ---
@@ -295,11 +297,11 @@ def _install_candidate(c: dict) -> None:
         else:
             return finish(False, error="Otomatik kurulum desteklenmiyor "
                              "(README'ye manuel bakılmalı)")
-        finish(True, command=command)
+        return finish(True, command=command)
     except subprocess.TimeoutExpired:
-        finish(False, error="kurulum zaman aşımına uğradı")
+        return finish(False, error="kurulum zaman aşımına uğradı")
     except Exception as e:  # noqa: BLE001 — kurulum işçisi sınırı
-        finish(False, error=str(e))
+        return finish(False, error=str(e))
 
 
 @router.post("/api/capability/install")
@@ -319,9 +321,9 @@ def capability_install(body: dict):
         if not wid or not re.match(r"^[\w.\-]+$", wid):
             raise HTTPException(400, "Geçersiz winget paketi")
         name = it.get("name") or wid
-        threading.Thread(
-            target=lambda: _system_install(wid, name),
-            daemon=True, name="system-install").start()
+        from jarviscore.core import jobs
+        jobs.start("system-install", f"winget: {name}",
+                   _system_install, wid, name)
         _srv.journal.append("system", f"Sistem aracı kurulumu: {name}",
                             data={"winget_id": wid})
         return {"ok": True, "installing": True,
@@ -399,14 +401,13 @@ def capability_install(body: dict):
         tooldiscovery.decide(c["id"], True)
         # Node eksikse önce winget ile kur, sonra adayı kur —
         # "node.js kur ya da PyPI'ye bak" çıkmazına son.
+        from jarviscore.core import jobs
         if node_missing:
-            threading.Thread(target=_install_with_runtime,
-                             args=(dict(c), "node.js"),
-                             daemon=True, name="cap-install").start()
+            jobs.start("install", f"{c['name']} (+Node.js)",
+                       _install_with_runtime, dict(c), "node.js")
         else:
-            threading.Thread(target=_install_candidate,
-                             args=(dict(c),),
-                             daemon=True, name="cap-install").start()
+            jobs.start("install", f"Araç kurulumu: {c['name']}",
+                       _install_candidate, dict(c))
         _srv.journal.append("system",
                             f"Yetenek kurulumu başlatıldı: {c['name']}",
                             data={"id": c["id"], "type": t})

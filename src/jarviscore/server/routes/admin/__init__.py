@@ -151,15 +151,54 @@ def _backup_zip(target: Path) -> dict:
             "size_mb": round(target.stat().st_size / 1e6, 2)}
 
 
+_BACKUP_KEEP = 7
+
+
+def _prune_backups() -> None:
+    """En yeni _BACKUP_KEEP zip'i sakla, eskilerini sil —
+    her yedek ~160MB (messages.db dahil), sınırsız birikmesin."""
+    zips = sorted(_backup_dir().glob("*.zip"),
+                  key=lambda x: x.stat().st_mtime, reverse=True)
+    for old in zips[_BACKUP_KEEP:]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+
+
 @router.post("/api/backup")
 def backup_create():
     """data/ klasörünün tamamını zip olarak yedekler."""
     ts = time.strftime("%Y%m%d-%H%M%S")
     target = _backup_dir() / f"jarviscore-{ts}.zip"
     res = _backup_zip(target)
+    _prune_backups()
     _srv.journal.append("system", f"Yedek alındı: {res['file']}",
                         data={"files": res["files"]})
     return res
+
+
+@router.get("/api/jobs")
+def jobs_list():
+    """Arka plan iş kayıtları — kurulum/indirme thread'lerinin durumu."""
+    from jarviscore.core import jobs
+    return {"jobs": jobs.list_jobs()}
+
+
+@router.delete("/api/jobs/{jid}")
+def job_delete(jid: str):
+    """Geçmiş iş kaydını sil (çalışan iş silinemez)."""
+    from jarviscore.core import jobs as _jobs
+    items = _jobs.list_jobs(limit=500)
+    target = next((j for j in items if j["id"] == jid), None)
+    if not target:
+        raise HTTPException(404, "İş yok")
+    if target.get("status") == "running":
+        raise HTTPException(400, "Çalışan iş silinemez")
+    _jobs.JOBS_FILE.write_text(
+        json.dumps([j for j in _jobs._load() if j.get("id") != jid],
+                   ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"ok": True}
 
 
 @router.get("/api/backups")

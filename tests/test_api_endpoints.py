@@ -361,6 +361,31 @@ class TestBackupsAPI:
                  client.get("/api/backups").json().get("backups", [])]
         assert names
 
+    def test_prune_keeps_latest(self, client, tmp_path):
+        from jarviscore.server.routes import admin as admin_routes
+        bdir = tmp_path / "backups"
+        bdir.mkdir(exist_ok=True)
+        for i in range(9):
+            f = bdir / f"jarviscore-2026010{i}-000000.zip"
+            f.write_bytes(b"x")
+            # eski→yeni sıralama için mtime'ı ayır
+            import os
+            os.utime(f, (1000 + i, 1000 + i))
+        admin_routes._prune_backups()
+        left = list(bdir.glob("*.zip"))
+        assert len(left) == admin_routes._BACKUP_KEEP == 7
+        # en yeni 7 kalmalı — en eskiler (i=0,1) silinmiş olmalı
+        names = {f.name for f in left}
+        assert "jarviscore-20260100-000000.zip" not in names
+        assert "jarviscore-20260108-000000.zip" in names
+
+
+class TestJobsAPI:
+    def test_list_endpoint(self, client):
+        r = client.get("/api/jobs")
+        assert r.status_code == 200
+        assert "jobs" in r.json()
+
 
 class TestConversationsAPI:
     def _mk(self, client):
