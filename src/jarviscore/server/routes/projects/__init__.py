@@ -147,6 +147,21 @@ def project_memory(pid: str):
     return {"entries": _srv.memory.recall(pid)}
 
 
+@router.post("/api/projects/{pid}/memory")
+def project_memory_add(pid: str, body: dict):
+    """Kokpit'ten manuel hafıza kaydı — kind varsayılan 'not'."""
+    if not _srv.workspaces.get(pid):
+        raise HTTPException(404, "Proje bulunamadı")
+    content = str(body.get("content") or "").strip()[:500]
+    if not content:
+        raise HTTPException(400, "İçerik boş olamaz")
+    kind = str(body.get("kind") or "not").strip()[:40] or "not"
+    entry = _srv.memory.remember(pid, kind, content)
+    _srv.journal.append("system", f"Proje hafızasına eklendi: {kind}",
+                        data={"project_id": pid})
+    return {"ok": True, "entry": entry}
+
+
 @router.delete("/api/projects/{pid}/memory/{entry_id}")
 def project_memory_delete(pid: str, entry_id: str):
     if not _srv.workspaces.get(pid):

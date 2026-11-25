@@ -142,6 +142,8 @@ async function renderCockpit() {
           ${["acik","suruyor","tamamlandi","iptal"].map(s =>
             `<option ${s === t.status ? "selected" : ""}>${s}</option>`).join("")}
         </select>
+        <button class="tk-del" data-tid="${t.id}" title="Görevi sil"
+          style="background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:11px">✕</button>
       </div>`).join("") || '<small style="color:var(--text-dim)">Görev yok</small>';
 
     const files = c.files.map(f =>
@@ -164,13 +166,37 @@ async function renderCockpit() {
       </div>
       <h4>Dosyalar (${c.files.length})</h4>${files}
       <h4>Hafıza</h4>${mem}
+      <div class="mini-input" style="margin-top:6px">
+        <input id="ck-mem-input" placeholder="Projeye not ekle…">
+        <button id="ck-mem-add" style="padding:6px 12px; font-size:12px">Ekle</button>
+      </div>
       <h4>Konum</h4>
       <div class="kv"><span>Sınıf</span><b>${c.location.class}</b></div>
       <div class="kv"><span>Kural</span><b style="font-size:11px">${esc(c.location.rule)}</b></div>`;
 
     body.querySelectorAll(".mem-del").forEach(btn =>
       btn.onclick = async () => {
+        const row = btn.closest(".mem-row");
+        const txt = (row?.querySelector("span")?.textContent || "").slice(0, 60);
+        if (!await uiConfirm(`"${txt}…" silinsin mi?`, {danger: true})) return;
         await api(`/api/projects/${cockpitPid}/memory/${btn.dataset.mid}`,
+                  {method: "DELETE"});
+        renderCockpit();
+      });
+    $("#ck-mem-add") && ($("#ck-mem-add").onclick = async () => {
+      const v = $("#ck-mem-input").value.trim();
+      if (!v) return;
+      const r = await api(`/api/projects/${cockpitPid}/memory`, {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({kind: "not", content: v})});
+      if (r.ok) { $("#ck-mem-input").value = ""; renderCockpit(); }
+      else toast("Eklenemedi: " + (r.detail || "hata"));
+    });
+    body.querySelectorAll(".tk-del").forEach(btn =>
+      btn.onclick = async () => {
+        const title = btn.closest(".task-row")?.querySelector(".t")?.textContent || "";
+        if (!await uiConfirm(`"${title}" görevi silinsin mi?`, {danger: true})) return;
+        await api(`/api/projects/${cockpitPid}/tasks/${btn.dataset.tid}`,
                   {method: "DELETE"});
         renderCockpit();
       });

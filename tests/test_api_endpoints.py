@@ -399,6 +399,22 @@ class TestProjectTasksAPI:
         r = client.get(f"/api/projects/{pid}/memory")
         assert r.status_code == 200
 
+    def test_project_memory_add_delete(self, client, tmp_path):
+        pid = self._proj(client, tmp_path)
+        r = client.post(f"/api/projects/{pid}/memory",
+                        json={"kind": "not", "content": "deneme notu"})
+        assert r.status_code == 200
+        eid = r.json()["entry"]["id"]
+        entries = client.get(f"/api/projects/{pid}/memory").json()["entries"]
+        assert any(e["id"] == eid for e in entries)
+        # boş içerik reddedilir
+        assert client.post(f"/api/projects/{pid}/memory",
+                           json={"content": "  "}).status_code == 400
+        assert client.delete(
+            f"/api/projects/{pid}/memory/{eid}").status_code == 200
+        assert client.post("/api/projects/yok/memory",
+                           json={"content": "x"}).status_code == 404
+
 
 class TestWatchAPI:
     def test_add_list_delete(self, client, tmp_path):

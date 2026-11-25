@@ -10,7 +10,7 @@ const VERDICT = {
   bilinmiyor:["❓ Bilinmiyor", "var(--text-dim)"],
   dis:      ["—", "var(--text-dim)"],
 };
-let lastBench = null;
+let lastBench = JSON.parse(localStorage.getItem("jc_last_bench") || "null");
 const MCAT = {code: "kod", deep: "derin", vision: "görsel",
               light: "hafif", default: "varsayılan"};
 async function renderModeller() {
@@ -26,6 +26,9 @@ async function renderModeller() {
       <div class="kv"><span>Boş VRAM</span><b>${d.vram_free_mb != null ? gb(d.vram_free_mb) : "?"}</b></div>
       <div class="kv"><span>Boş RAM</span><b>${d.ram_free_mb != null ? gb(d.ram_free_mb) : "?"}</b></div>
       <div class="kv"><span>Bağlam</span><b>${d.ctx_size} token</b></div>
+      <div style="display:flex;gap:6px;margin-top:6px">
+        <button id="mm-unload-all" style="font-size:11px">⏹ Belleği boşalt</button>
+      </div>
       <small style="color:var(--text-dim)">Plan, Ayarlar → Modeller →
       "Akıllı katman dağıtımı" açıkken yüklemede uygulanır.</small></div>`;
     // yükleme planı özeti — ne sığar, ne sırayla yüklenir
@@ -78,6 +81,7 @@ async function renderModeller() {
         })() : ""}
         ${flags ? `<div class="kv"><span>Durum</span><b>${flags}</b></div>` : ""}
         ${m.backend === "gguf" ? `<button class="mm-load" data-id="${m.id}" style="margin-top:6px;font-size:11.5px">⚡ Belleğe yükle</button>` : ""}
+        ${m.backend === "gguf" && m.loaded ? `<button class="mm-unload" data-id="${m.id}" style="margin-top:4px;margin-left:4px;font-size:11.5px" title="Bu modeli bellekten boşalt">⏹ Boşalt</button>` : ""}
         ${m.backend === "gguf" && !m.active ? `<button class="mm-bench" data-id="${m.id}" style="margin-top:4px;margin-left:4px;font-size:11.5px" title="Aktif modelle karşılaştır (sırayla yükler, tok/s ölçer)">⚖ Aktifle kıyasla</button>` : ""}
       </div>`;
     }
@@ -108,6 +112,24 @@ async function renderModeller() {
         toast("Yönlendirme güncellendi");
       } catch (e) { toast("Hata: " + e); }
     });
+    const unloadAll = $("#mm-unload-all");
+    if (unloadAll) unloadAll.onclick = async () => {
+      if (!await uiConfirm("Bellekteki model(ler) boşaltılsın mı? RAM/VRAM serbest kalır; sonraki istek yeniden yükler.", {danger: true})) return;
+      unloadAll.disabled = true; unloadAll.textContent = "boşaltılıyor…";
+      try {
+        const r = await api("/api/models/stop", {method: "POST"});
+        toast(r.stopped ? "⏹ Bellek boşaltıldı" : "Zaten boştu");
+      } catch (e) { toast("Hata: " + e); }
+      renderModeller();
+    };
+    p.querySelectorAll(".mm-unload").forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = "boşaltılıyor…";
+      try {
+        const r = await api(`/api/models/${b.dataset.id}/unload`, {method: "POST"});
+        toast(r.stopped ? "⏹ Model boşaltıldı" : "Boşaltılamadı");
+      } catch (e) { toast("Hata: " + e); }
+      renderModeller();
+    });
     p.querySelectorAll(".mm-load").forEach(b => b.onclick = async () => {
       b.disabled = true; b.textContent = "yükleniyor…";
       try {
@@ -129,6 +151,7 @@ async function renderModeller() {
           body: JSON.stringify({model_ids: [active.id, b.dataset.id]})});
         toast("⚖ Kıyaslama bitti");
         lastBench = r.results || [];
+        try { localStorage.setItem("jc_last_bench", JSON.stringify(lastBench)); } catch (_) {}
       } catch (e) { toast("Hata: " + e); }
       renderModeller();
     });
