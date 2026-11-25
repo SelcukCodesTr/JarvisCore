@@ -296,6 +296,12 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             "show_thumbnails", type_="bool", default=True,
             label="Görsel önizlemeleri",
             help_text="Eklenen görsellerin küçük halini göster."),
+        "show_wizard_on_start": SettingSpec(
+            "show_wizard_on_start", type_="bool", default=False,
+            label="Açılış sihirbazı",
+            help_text="Her açılışta karşılama sihirbazını (mikrofon "
+                      "izni, model önerisi, ilk görev) göster. Kapalıysa "
+                      "sadece cihazın ilk çalıştırmasında sorulur."),
     },
     # Q5 — karakter tonu (system prompt'a yansır, persona.json'dan ayrı)
     "persona": {

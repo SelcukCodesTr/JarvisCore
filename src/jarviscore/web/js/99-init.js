@@ -244,6 +244,7 @@ $("#mic").onclick = async () => {
   }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    localStorage.setItem("jc_mic_ok", "1");
     micChunks = [];
     micRec = new MediaRecorder(stream);
     micRec.ondataavailable = e => micChunks.push(e.data);
@@ -283,6 +284,7 @@ let voiceMode = false, voiceRec = null, voiceAwaitReply = false;
 
 async function voiceRecordOnce() {
   const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+  localStorage.setItem("jc_mic_ok", "1");
   const rec = new MediaRecorder(stream);
   voiceRec = rec;
   const chunks = [];
@@ -580,13 +582,42 @@ $("#conv-search-x")?.addEventListener("click",
 // ---------- gömülü terminal ----------
 (function () {
   const land = $("#landing");
-  const always = localStorage.getItem("jc_land_always") === "1";
-  const seen = localStorage.getItem("jc_land_seen");
-  if (seen && !always) return;
-  land.classList.add("show");
-  localStorage.setItem("jc_land_seen", "1");
+  // Karşılama sihirbazı yalnızca ilk çalıştırmada (veya kullanıcı
+  // "her açılışta göster" derse). Karar sunucudaki first_run_done
+  // bayrağına dayanır — localStorage silinse/geri yüklense bile
+  // sihirbaz her açılışta karşımıza çıkmaz (2.3.1).
+  (async () => {
+    let firstDone = false, wizOnStart = false;
+    try { firstDone = !!(await api("/api/first-run")).done; }
+    catch (e) { /* backend yoksa localStorage'a düş */ }
+    try {
+      const st = await api("/api/settings");
+      wizOnStart = !!(st.values?.ui?.show_wizard_on_start);
+    } catch (e) { /* ayar okunamazsa kapalı say */ }
+    const always = localStorage.getItem("jc_land_always") === "1";
+    const seen = localStorage.getItem("jc_land_seen");
+    // Geriye dönük köprü: localStorage'da görülmüş ama backend bayrağı
+    // hiç yazılmamış eski kullanıcılar — bayrağı tamamla, sorma.
+    if (seen && !firstDone && !always && !wizOnStart) {
+      try { await api("/api/first-run/done", {method: "POST"}); }
+      catch (e) { /* yoksay */ }
+      firstDone = true;
+    }
+    if (firstDone && !always && !wizOnStart) return;
+    land.classList.add("show");
+    localStorage.setItem("jc_land_seen", "1");
+    bootLanding(always, wizOnStart);
+  })();
+})();
 
-  const close = () => { land.classList.remove("show"); $("#input").focus(); };
+function bootLanding(always, wizOnStart) {
+  const land = $("#landing");
+  const close = () => {
+    land.classList.remove("show"); $("#input").focus();
+    // Erken kapatma da "görüldü" sayılır — yoksa sihirbaz her
+    // açılışta geri gelir.
+    try { api("/api/first-run/done", {method: "POST"}); } catch (e) {}
+  };
   $("#land-go").onclick = close;
   land.addEventListener("click", e => { if (e.target === land) close(); });
   document.addEventListener("keydown", function esc(e) {
@@ -604,9 +635,15 @@ $("#conv-search-x")?.addEventListener("click",
                      cmd === "/durum" ? "durum" : "sohbetler");
   });
   const cb = $("#land-always");
-  cb.checked = always;
-  cb.onchange = () => localStorage.setItem("jc_land_always",
-    cb.checked ? "1" : "0");
+  cb.checked = always || wizOnStart;
+  cb.onchange = () => {
+    const on = cb.checked;
+    localStorage.setItem("jc_land_always", on ? "1" : "0");
+    // Tek doğruluk kaynağı backend ayarı — sonraki açılışlarda da geçerli
+    api("/api/settings/ui", {method: "PUT",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({show_wizard_on_start: on})}).catch(() => {});
+  };
 
   // canlı özet
   (async () => {
@@ -637,7 +674,7 @@ $("#conv-search-x")?.addEventListener("click",
       $("#land-sub").textContent = "JarvisCore hazır";
     }
   })();
-})();
+}
 
 initUX?.();      // N/P/Q arayüz davranışları (98-ux.js)
 checkVersion();  // açılışta + periyodik — UI güncellemesi sayfa yenilemeyle gelir

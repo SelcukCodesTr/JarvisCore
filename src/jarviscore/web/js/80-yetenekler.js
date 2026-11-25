@@ -2,6 +2,20 @@
 // Klasik script: ust seviye let/const/fonksiyonlar dosyalar
 // arasinda global kapsamda paylasilir; yukleme sirasi onemli.
 
+// 2.3.1 — uzun listeler: ilk N öğe + "tümünü göster" butonu.
+// window._<liste>All bayrağı açılınca limit kalkar; buton ilgili
+// render fonksiyonunu tekrar koşturur.
+const LIST_LIM = 10;
+function moreBtn(hidden, label, onClick) {
+  if (!hidden) return null;
+  const b = document.createElement("button");
+  b.className = "pf-more";
+  b.style.cssText = "margin-top:6px;width:100%;font-size:11.5px";
+  b.textContent = `${label} — tümünü göster (${hidden} daha)`;
+  b.onclick = onClick;
+  return b;
+}
+
 async function renderYetenekler() {
   const p = $("#panel");
   const g = panelStart();
@@ -183,7 +197,9 @@ async function renderYetenekler() {
       const el = $("#mcp-list");
       if (!el) return;
       window._mcpMap = {}; (d.servers || []).forEach(s => { window._mcpMap[s.id] = s; });
-      el.innerHTML = (d.servers || []).map(s => `
+      const all = d.servers || [];
+      const lim = window._mcpAll ? all.length : LIST_LIM;
+      el.innerHTML = all.slice(0, lim).map(s => `
         <div data-mcp="${s.id}" style="padding:6px 0;border-bottom:1px solid var(--border)">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
             <span>${s.enabled ? "🟢" : "⚪"} <b>${escapeHtml(s.name || s.id)}</b>
@@ -197,6 +213,9 @@ async function renderYetenekler() {
             white-space:normal;word-break:break-all">${escapeHtml(s.command)} ${escapeHtml((s.args||[]).join(" "))}</code>
         </div>`).join("") ||
         '<small style="color:var(--text-dim)">Kayıtlı MCP sunucusu yok</small>';
+      const mb = moreBtn(all.length - lim, "MCP sunucuları",
+                         () => { window._mcpAll = true; mcpRender(); });
+      if (mb) el.appendChild(mb);
       el.querySelectorAll(".mcp-tgl").forEach(b => b.onclick = async () => {
         const r = await api(`/api/mcp/servers/${b.dataset.id}/enable`, {method: "POST",
           headers: {"Content-Type": "application/json"},
@@ -275,14 +294,23 @@ async function renderYetenekler() {
       const cands = all.filter(s => s.status === "candidate");
       const apps = all.filter(s => s.status === "approved");
       const watch = all.filter(s => s.status === "watching");
-      const grp = (label, arr) => arr.length
-        ? `<div style="font-size:11px;color:var(--text-dim);font-weight:600;
+      const lim = window._skAll ? 1e9 : LIST_LIM;
+      let hidden = 0;
+      const grp = (label, arr) => {
+        if (!arr.length) return "";
+        const take = arr.slice(0, lim);
+        hidden += arr.length - take.length;
+        return `<div style="font-size:11px;color:var(--text-dim);font-weight:600;
              margin:8px 0 2px">${label} (${arr.length})</div>` +
-          arr.map(skillRow).join("") : "";
+          take.map(skillRow).join("");
+      };
       el.innerHTML = grp("🟡 Onay bekleyen adaylar", cands) +
         grp("✅ Onaylı skill'ler", apps) +
         grp("👁 İzlenen tekrarlar", watch) ||
         '<small style="color:var(--text-dim)">Henüz skill adayı yok</small>';
+      const smb = moreBtn(hidden, "Skill kayıtları",
+        () => { window._skAll = true; skillsRender(); });
+      if (smb) el.appendChild(smb);
       el.querySelectorAll(".sk-ok").forEach(b => b.onclick = async () => {
         const r = await api(`/api/skills/${b.dataset.id}/status`, {method: "POST",
           headers: {"Content-Type": "application/json"},
@@ -332,7 +360,9 @@ async function renderYetenekler() {
       const el = $("#packs-list");
       if (!el) return;
       window._packsMap = {}; (d.packs || []).forEach(pk => { window._packsMap[pk.name] = pk; });
-      el.innerHTML = (d.packs || []).map(pk => `
+      const all = d.packs || [];
+      const lim = window._pkAll ? all.length : LIST_LIM;
+      el.innerHTML = all.slice(0, lim).map(pk => `
         <div class="kv" data-pk="${escapeHtml(pk.name)}" style="align-items:flex-start;${pk.enabled === false ? "opacity:.55" : ""}">
           <span>${pk.enabled === false ? "⏸" : "📦"} <b>${escapeHtml(pk.name)}</b>
             ${pk.enabled === false ? ' <small style="color:var(--text-dim)">(kapalı)</small>' : ""}
@@ -348,6 +378,9 @@ async function renderYetenekler() {
           </b>
         </div>`).join("") ||
         '<small style="color:var(--text-dim)">Paket yok</small>';
+      const pmb = moreBtn(all.length - lim, "Skill paketleri",
+        () => { window._pkAll = true; packsRender(); });
+      if (pmb) el.appendChild(pmb);
       el.querySelectorAll(".pk-tgl").forEach(b => b.onclick = async () => {
         const en = b.dataset.en === "1";
         const r = await api(`/api/skillpacks/${encodeURIComponent(b.dataset.n)}/enable`,
@@ -456,23 +489,19 @@ async function renderYetenekler() {
         }
       } catch (e) { toast("Kurulamadı: " + e); btn.disabled = false; btn.textContent = "Kur"; }
     };
-    const doCapSearch = async () => {
-      const q = $("#cap-q").value.trim();
+    // Sonuçları _capGroups'tan boyar — "daha fazla" butonu yeniden
+    // aramadan tekrar çağırır (2.3.1).
+    const paintCapResults = () => {
       const box = $("#cap-results");
-      window._capLastQ = q;
-      if (!q) { box.innerHTML = ""; window._capHtml = ""; return; }
-      box.innerHTML = '<small style="color:var(--text-dim)">Tüm kaynaklar taranıyor (GitHub + MCP + npm + PyPI)…</small>';
-      try {
-        const d = await api("/api/capability/search?q=" + encodeURIComponent(q));
-        window._capGroups = d.groups || {};
-        const errs = Object.entries(d.errors || {})
-          .map(([k, v]) => `${k}: ${v}`).join(" · ");
-        let html = "";
-        for (const [key, label] of GROUPS) {
-          const items = window._capGroups[key] || [];
-          if (!items.length) continue;
-          html += `<div style="margin:8px 0 2px"><b style="font-size:11.5px;color:var(--accent)">${label}</b></div>`;
-          html += items.map((it, idx) => {
+      const lim = window._capAll ? 1e9 : LIST_LIM;
+      let html = "", hidden = 0;
+      for (const [key, label] of GROUPS) {
+        const items = window._capGroups[key] || [];
+        if (!items.length) continue;
+        const take = items.slice(0, lim);
+        hidden += items.length - take.length;
+        html += `<div style="margin:8px 0 2px"><b style="font-size:11.5px;color:var(--accent)">${label}</b></div>`;
+        html += take.map((it, idx) => {
             let meta = "", durum = "";
             if (key === "system") {
               meta = `🪟 winget · ${escapeHtml(it.winget_id || "")}`;
@@ -500,13 +529,17 @@ async function renderYetenekler() {
               actions += `<button class="cap-readme" data-r="${escapeHtml(it.name)}" title="README / kurulum talimatı" style="font-size:10.5px">📄</button>`;
             return row(it.name, it.description, meta, actions, it.url);
           }).join("");
-        }
-        if (!html) html = '<small style="color:var(--text-dim)">Sonuç bulunamadı</small>';
-        if (errs) html += `<small style="color:var(--warning,#c90)">⚠ ${escapeHtml(errs)}</small>`;
-        box.innerHTML = html;
-        window._capHtml = html;
-        box.querySelectorAll(".cap-act").forEach(b => b.onclick = () =>
-          capInstall(b.dataset.g, +b.dataset.i, b));
+      }
+      if (!html) html = '<small style="color:var(--text-dim)">Sonuç bulunamadı</small>';
+      const errs = window._capErrs || "";
+      if (errs) html += `<small style="color:var(--warning,#c90)">⚠ ${escapeHtml(errs)}</small>`;
+      box.innerHTML = html;
+      window._capHtml = html;
+      const cmb = moreBtn(hidden, "Sonuçlar",
+        () => { window._capAll = true; paintCapResults(); });
+      if (cmb) box.appendChild(cmb);
+      box.querySelectorAll(".cap-act").forEach(b => b.onclick = () =>
+        capInstall(b.dataset.g, +b.dataset.i, b));
         // README görüntüleyici — repo satırının altına açılır
         box.querySelectorAll(".cap-readme").forEach(b => b.onclick = async () => {
           const repo = b.dataset.r;
@@ -527,6 +560,19 @@ async function renderYetenekler() {
             loading.textContent = "README alınamadı: " + e;
           }
         });
+    };
+    const doCapSearch = async () => {
+      const q = $("#cap-q").value.trim();
+      const box = $("#cap-results");
+      window._capLastQ = q;
+      if (!q) { box.innerHTML = ""; window._capHtml = ""; return; }
+      box.innerHTML = '<small style="color:var(--text-dim)">Tüm kaynaklar taranıyor (GitHub + MCP + npm + PyPI)…</small>';
+      try {
+        const d = await api("/api/capability/search?q=" + encodeURIComponent(q));
+        window._capGroups = d.groups || {};
+        window._capErrs = Object.entries(d.errors || {})
+          .map(([k, v]) => `${k}: ${v}`).join(" · ");
+        paintCapResults();
       } catch (e) { box.innerHTML = "Arama başarısız: " + e; }
     };
     capGo.onclick = doCapSearch;
@@ -543,12 +589,14 @@ async function renderYetenekler() {
     }
   }
   // Self-improve öneri geçmişi
-  (async () => {
+  const selfimpRender = async () => {
     try {
       const d = await api("/api/self-improve");
       const el = $("#selfimp-list");
       if (!el) return;
-      el.innerHTML = (d.items || []).map(it => `
+      const all = d.items || [];
+      const lim = window._siAll ? all.length : LIST_LIM;
+      el.innerHTML = all.slice(0, lim).map(it => `
         <div style="padding:6px 0;border-bottom:1px solid var(--border)">
           <small style="color:var(--text-dim)">${escapeHtml(it.when)}</small>
           <ul style="margin:4px 0 0;padding-left:16px">
@@ -557,8 +605,12 @@ async function renderYetenekler() {
           </ul>
         </div>`).join("") ||
         '<small style="color:var(--text-dim)">Henüz öneri yok</small>';
+      const smb = moreBtn(all.length - lim, "Öneriler",
+        () => { window._siAll = true; selfimpRender(); });
+      if (smb) el.appendChild(smb);
     } catch (e) { const el = $("#selfimp-list"); if (el) el.innerHTML = "Öneriler alınamadı: " + e; }
-  })();
+  };
+  selfimpRender();
   // Araç keşfi
   const tdGo = $("#td-go");
   if (tdGo) {
@@ -631,10 +683,23 @@ async function renderCandidates() {
       </div>
     </div>`;
   const multi = groups.size > 1;
-  el.innerHTML = [...groups.entries()].map(([q, cs]) =>
-    (multi ? `<div style="font-size:11px;color:var(--text-dim);margin:8px 0 3px;font-weight:600">🔍 "${escapeHtml(q)}" (${cs.length})</div>` : "") +
-    cs.map(card).join("")
-  ).join("") || '<small style="color:var(--text-dim)">Arama yapınca adaylar burada listelenir</small>';
+  const lim = window._tdAll ? 1e9 : LIST_LIM + 5;   // adaylar biraz daha göster
+  let remaining = lim, hidden = 0;
+  const parts = [];
+  for (const [q, cs] of groups) {
+    if (remaining <= 0) { hidden += cs.length; continue; }
+    const take = cs.slice(0, remaining);
+    remaining -= take.length;
+    hidden += cs.length - take.length;
+    parts.push(
+      (multi ? `<div style="font-size:11px;color:var(--text-dim);margin:8px 0 3px;font-weight:600">🔍 "${escapeHtml(q)}" (${cs.length})</div>` : "") +
+      take.map(card).join(""));
+  }
+  el.innerHTML = parts.join("") ||
+    '<small style="color:var(--text-dim)">Arama yapınca adaylar burada listelenir</small>';
+  const tmb = moreBtn(hidden, "Adaylar",
+    () => { window._tdAll = true; renderCandidates(); });
+  if (tmb) el.appendChild(tmb);
 }
 // ---------- yetenekler modalı ----------
 let capItems = [], capShown = 20;

@@ -62,11 +62,17 @@ async function initWizard(close, always) {
     });
   };
   $("#wiz-mic-yes").onclick = async () => {
-    try { await navigator.mediaDevices.getUserMedia({audio: true}); }
-    catch (e) { toast("Mikrofon izni verilmedi — daha sonra Ayarlar’dan açabilirsin."); }
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({audio: true});
+      s.getTracks().forEach(t => t.stop());
+      localStorage.setItem("jc_mic_ok", "1");
+    } catch (e) { toast("Mikrofon izni verilmedi — daha sonra Ayarlar’dan açabilirsin."); }
     modelStep();
   };
   $("#wiz-mic-no").onclick = modelStep;
+  // Mikrofon izni daha önce verildiyse izin adımını atla —
+  // sihirbaz yeniden açılsa bile tarayıcı sormaz (2.3.1).
+  if (localStorage.getItem("jc_mic_ok") === "1") modelStep();
 }
 
 // ---------- P3 + N4 — boş durumlar ve ilk görev chip'leri ----------
