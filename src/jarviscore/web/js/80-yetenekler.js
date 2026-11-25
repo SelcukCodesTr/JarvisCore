@@ -389,6 +389,7 @@ async function renderYetenekler() {
   const capGo = $("#cap-go");
   if (capGo) {
     const GROUPS = [
+      ["system", "🖥️ Sistem Araçları"],
       ["skill", "📄 Talimat Paketleri"],
       ["mcp", "🔌 MCP Sunucuları"],
       ["package", "📦 Kütüphane/Paketler"],
@@ -473,7 +474,9 @@ async function renderYetenekler() {
           html += `<div style="margin:8px 0 2px"><b style="font-size:11.5px;color:var(--accent)">${label}</b></div>`;
           html += items.map((it, idx) => {
             let meta = "", durum = "";
-            if (key === "skill") {
+            if (key === "system") {
+              meta = `🪟 winget · ${escapeHtml(it.winget_id || "")}`;
+            } else if (key === "skill") {
               meta = `★${it.stars ?? 0} · ${it.kind}${it.alt_paths?.length ? " · +" + it.alt_paths.length + " dosya" : ""}`;
             } else if (key === "mcp") {
               meta = `${it.version || ""} ${it.install_hint ? "· " + escapeHtml(it.install_hint) : ""}`;

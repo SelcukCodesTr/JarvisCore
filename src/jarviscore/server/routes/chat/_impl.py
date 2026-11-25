@@ -1253,6 +1253,32 @@ def _write_guard(path: str, project_id: str | None,
             f"ile sor.")
 
 
+def _system_install_intent(intent: dict):
+    """system_install — 'node.js kur' gibi istekler → winget hattı.
+
+    capability_install'in system kolu arka planda thread başlatıp hemen
+    döner; burada sadece niyeti doğru pakete eşleyip sonucu raporluyoruz.
+    """
+    from jarviscore.core import capabilitysearch
+    from jarviscore.server.routes import discovery
+    name = (intent.get("name") or "").strip().lower()
+    spec = capabilitysearch.SYSTEM_TOOLS.get(name)
+    if not spec:
+        return {"reply": f"'{name}' sistem aracı kataloğunda yok — "
+                "Yetenekler sayfasındaki Sistem grubundan aratabilirsiniz.",
+                "backend": "orchestrator"}
+    try:
+        res = discovery.capability_install(
+            {"type": "system",
+             "item": {"winget_id": spec["winget"], "name": name}})
+    except Exception as e:
+        return {"reply": f"Kurulum başlatılamadı: {e}",
+                "backend": "orchestrator"}
+    return {"reply": res.get("message") or
+            f"{name} kuruluyor — bitince bildirim gelir.",
+            "backend": "orchestrator"}
+
+
 def _dispatch_intent(intent: dict, project_id: str | None = None,
                      user_text: str = ""):
     """Orkestratör/kural niyetini çalıştırılabilir sonuca çevirir."""
@@ -1273,6 +1299,9 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
 
     if tool == "schedule_reminder":
         return _schedule_reminder_intent(intent)
+
+    if tool == "system_install":
+        return _system_install_intent(intent)
 
     if tool == "social_post":
         return _social_post_intent(intent)
@@ -1614,7 +1643,7 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
               ("path", "content", "command", "pattern", "cwd", "url",
                "approved", "old", "new", "replace_all", "sub", "extra",
                "query", "edits", "code", "file_glob", "patch",
-               "arguments")}
+               "arguments", "timeout")}
         body = ToolCallIn(tool=tool, **kw)
         result = _TOOL_MAP[tool](tools, body)
         reply_txt = _format_tool_result(result)

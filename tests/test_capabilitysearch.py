@@ -147,6 +147,9 @@ def client(tmp_path, monkeypatch):
     import jarviscore.server.routes.discovery as disc
     monkeypatch.setattr(disc, "_install_candidate",
                         lambda c: None)
+    # runtime-kurulum thread'i de no-op — gerçek winget çağrılmaz
+    monkeypatch.setattr(disc, "_install_with_runtime",
+                        lambda c, rt: None)
     return TestClient(app)
 
 
@@ -176,13 +179,15 @@ class TestCapabilityInstall:
         assert r.json()["installed"] is True
 
     def test_package_npm_no_node(self, client, monkeypatch):
+        # Node eksikken npm paketi → winget ile Node kurulur, sonra
+        # aday arka planda kurulur ("Node kur ya da PyPI'ye bak" yok).
         monkeypatch.setattr("shutil.which", lambda c: None)
         r = client.post("/api/capability/install", json={
             "type": "package",
             "item": {"name": "cowsay", "ecosystem": "npm",
                      "install_hint": "npm install cowsay"}})
-        assert r.status_code == 400
-        assert "Node" in r.json()["detail"]
+        assert r.status_code == 200
+        assert r.json()["installing"] is True
 
     def test_repo_add_and_install(self, client, monkeypatch):
         # gerçek add_repo çalışsın — sadece GitHub API'si sahte

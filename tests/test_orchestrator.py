@@ -475,3 +475,32 @@ class TestAutonomyIntent:
     def test_otonom_olmayan_kacmaz(self):
         # "otomatik" otonom de�il � model'e b�rak�lmal�
         assert rule_intent("otomatik yedekleme ac") is None
+
+
+class TestSystemInstallIntent:
+    def test_node_kur(self):
+        i = rule_intent("node.js kur")
+        assert i == {"tool": "system_install", "name": "node.js"}
+
+    def test_git_yukle(self):
+        i = rule_intent("git yükle")
+        assert i == {"tool": "system_install", "name": "git"}
+
+    def test_ffmpeg_install(self):
+        i = rule_intent("ffmpeg install et")
+        assert i == {"tool": "system_install", "name": "ffmpeg"}
+
+    def test_paket_nodejs(self):
+        i = rule_intent("paketler için nodejs kur")
+        assert i["tool"] == "system_install" and i["name"] == "nodejs"
+
+    def test_soru_isareti_yok(self):
+        # "node kurabilir misin" — soru, mutating niyet üretme
+        assert rule_intent("node.js kurabilir misin") is None
+
+    def test_bilgi_sorusu_elenir(self):
+        # kurulum fiili yok → None
+        assert rule_intent("node.js nedir") is None
+
+    def test_bilinmeyen_arac(self):
+        assert rule_intent("blender kur") is None

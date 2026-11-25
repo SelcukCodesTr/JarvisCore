@@ -232,6 +232,74 @@ def _repo_items(repos: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+# Sistem araçları — winget ile kurulan runtime'lar. npm/PyPI araması
+# "node.js kur" gibi istekleri paket sanıp çıkmaza sokuyordu; bunlar
+# doğrudan kurulabilir sistem bileşenleri.
+SYSTEM_TOOLS: dict[str, dict[str, str]] = {
+    "node.js": {"winget": "OpenJS.NodeJS.LTS", "bin": "node",
+                "desc": "Node.js çalıştırma ortamı (npm/npx dahil)"},
+    "nodejs": {"winget": "OpenJS.NodeJS.LTS", "bin": "node",
+               "desc": "Node.js çalıştırma ortamı (npm/npx dahil)"},
+    "node": {"winget": "OpenJS.NodeJS.LTS", "bin": "node",
+             "desc": "Node.js çalıştırma ortamı"},
+    "npm": {"winget": "OpenJS.NodeJS.LTS", "bin": "npm",
+            "desc": "Node.js paketi yöneticisi (Node.js ile gelir)"},
+    "npx": {"winget": "OpenJS.NodeJS.LTS", "bin": "npx",
+            "desc": "Node.js paket çalıştırıcı (Node.js ile gelir)"},
+    "python": {"winget": "Python.Python.3.13", "bin": "python",
+               "desc": "Python yorumlayıcısı"},
+    "git": {"winget": "Git.Git", "bin": "git",
+            "desc": "Git sürüm kontrol sistemi"},
+    "ffmpeg": {"winget": "Gyan.FFmpeg", "bin": "ffmpeg",
+               "desc": "Video/ses işleme aracı"},
+    "docker": {"winget": "Docker.DockerDesktop", "bin": "docker",
+               "desc": "Docker masaüstü konteyner platformu"},
+    "go": {"winget": "GoLang.Go", "bin": "go", "desc": "Go dili"},
+    "golang": {"winget": "GoLang.Go", "bin": "go", "desc": "Go dili"},
+    "rust": {"winget": "Rustlang.Rustup", "bin": "cargo",
+             "desc": "Rust araç zinciri (rustup)"},
+    "rustup": {"winget": "Rustlang.Rustup", "bin": "cargo",
+               "desc": "Rust araç zinciri"},
+    "java": {"winget": "EclipseAdoptium.Temurin.21.JDK", "bin": "java",
+             "desc": "Java JDK 21"},
+    "jdk": {"winget": "EclipseAdoptium.Temurin.21.JDK", "bin": "java",
+            "desc": "Java JDK 21"},
+    "uv": {"winget": "astral-sh.uv", "bin": "uv",
+           "desc": "Python paket/ortam yöneticisi (astral)"},
+    "cmake": {"winget": "Kitware.CMake", "bin": "cmake",
+              "desc": "CMake derleme sistemi"},
+}
+
+
+def _system_items(q: str) -> list[dict[str, Any]]:
+    """Sorgu bilinen bir sistem aracına benziyorsa winget kurulum öğesi."""
+    import shutil
+    ql = q.lower().strip()
+    hits: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for alias, spec in SYSTEM_TOOLS.items():
+        # sorgu alias'ı içeriyor veya alias sorguyu içeriyor
+        # ("node.js lts" → node.js; "python kur" → python)
+        if not (alias in ql or ql in alias or
+                any(w == alias for w in re.split(r"[^a-z0-9.]+", ql))):
+            continue
+        wid = spec["winget"]
+        if wid in seen:
+            continue
+        seen.add(wid)
+        hits.append({
+            "name": alias,
+            "description": spec["desc"],
+            "winget_id": wid,
+            "bin": spec["bin"],
+            "installed": bool(shutil.which(spec["bin"])),
+            "install_hint": f"winget install {wid}",
+            "url": f"https://learn.microsoft.com/windows/package-manager/",
+        })
+    # 'node.js' gibi alias eşleşmesi aynı winget'e düşenleri tekilleştir
+    return hits[:4]
+
+
 def _installed_marks() -> dict[str, Any]:
     """Kurulu/pending durumlarını tek seferde toplar — sonuçlara rozet."""
     marks: dict[str, Any] = {"packs": [], "mcp": set(), "cand": {}}
@@ -265,6 +333,8 @@ def _mark(item: dict[str, Any], key: str,
           marks: dict[str, Any]) -> dict[str, Any]:
     """Sonuç öğesine 'installed'/'candidate' durumu ekler."""
     name = (item.get("name") or "").lower()
+    if key == "system":
+        return item  # installed zaten _system_items'ta hesaplandı
     if key == "skill":
         repo = name
         for p in marks["packs"]:
@@ -305,8 +375,9 @@ def _score_item(it: dict[str, Any], key: str) -> float:
             s += max(0.0, 20.0 - days / 30.0)
         except Exception:
             pass
-    # tür bonusu: skill/mcp doğrudan kurulabilir → öne
-    s += {"skill": 15, "mcp": 12, "package": 5, "repo": 0}.get(key, 0)
+    # tür bonusu: skill/mcp/system doğrudan kurulabilir → öne
+    s += {"skill": 15, "mcp": 12, "system": 25, "package": 5,
+          "repo": 0}.get(key, 0)
     if it.get("installed"):
         s -= 5  # kurulu olanlar geriye
     return s
@@ -345,6 +416,9 @@ def search(query: str) -> dict[str, Any]:
     repo_items = _repo_items(repos)
 
     groups: dict[str, list[dict[str, Any]]] = {}
+    sys_items = _system_items(q)
+    if sys_items:
+        groups["system"] = sys_items
     if skill_items:
         groups["skill"] = skill_items
     if mcp_items:

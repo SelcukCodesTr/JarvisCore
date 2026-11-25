@@ -320,11 +320,14 @@ function applyThemePreset(name, density, font) {
 }
 
 // ---------- P6 — birleşik brifing kartı ----------
-async function renderBriefCard() {
+let _briefTimer = null;
+async function renderBriefCard(force) {
   const host = $("#brief-card-host");
   if (!host) return;
-  const day = new Date().toDateString();
-  if (localStorage.getItem("jc_brief_day") === day) return;
+  // 10 dk'da bir tazele — eski hâli günde bir render edip tüm gün
+  // bayat veri gösteriyordu ("anlık işlemleri görmüyor" şikâyeti).
+  const ts = +(localStorage.getItem("jc_brief_ts") || 0);
+  if (!force && Date.now() - ts < 10 * 60 * 1000) return;
   try {
     const [brief, pro] = await Promise.all([api("/api/brief"), api("/api/proactive")]);
     const items = pro.items || [];
@@ -335,14 +338,22 @@ async function renderBriefCard() {
       ["🌤️ Hava", weather?.text || "—"],
       ["📅 Bugün", reminders.slice(0, 3).map(i => i.text).join(" · ") || "Program yok"],
       ["⏳ Onay", pending.length ? `${pending.length} bekleyen` : "Yok"],
-      ["📰 Dünün özeti", (brief.reply || brief.summary || "—").slice(0, 160)],
+      ["📰 Son 24 saat", (brief.reply || brief.summary || "—").slice(0, 160)],
     ];
     const collapsed = localStorage.getItem("jc_brief_collapsed") === "1";
+    const html = cells.map(([k, v]) =>
+      `<div class="brief-cell"><b>${escapeHtml(k)}</b>${escapeHtml(v || "—")}</div>`
+    ).join("");
+    // Kart varsa sadece hücreleri tazele — başlık/katlama durumunu bozma
+    const grid = $("#brief-grid");
+    if (grid && host.querySelector(".brief-card")) {
+      grid.innerHTML = html;
+      localStorage.setItem("jc_brief_ts", String(Date.now()));
+      return;
+    }
     host.innerHTML = `<div class="brief-card"><h4 style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" id="brief-toggle">` +
       `☀️ Günlük brifing <span id="brief-chev" style="color:var(--text-dim);font-size:11px">${collapsed ? "▸" : "▾"}</span></h4>` +
-      `<div class="brief-grid" id="brief-grid" style="${collapsed ? "display:none" : ""}">` + cells.map(([k, v]) =>
-        `<div class="brief-cell"><b>${escapeHtml(k)}</b>${escapeHtml(v || "—")}</div>`
-      ).join("") + `</div></div>`;
+      `<div class="brief-grid" id="brief-grid" style="${collapsed ? "display:none" : ""}">${html}</div></div>`;
     $("#brief-toggle").onclick = () => {
       const g = $("#brief-grid");
       const nowCollapsed = g.style.display === "none";
@@ -350,7 +361,11 @@ async function renderBriefCard() {
       $("#brief-chev").textContent = nowCollapsed ? "▾" : "▸";
       localStorage.setItem("jc_brief_collapsed", nowCollapsed ? "0" : "1");
     };
-    localStorage.setItem("jc_brief_day", day);
+    localStorage.setItem("jc_brief_ts", String(Date.now()));
+    localStorage.setItem("jc_brief_day", new Date().toDateString());
+    if (!_briefTimer) {
+      _briefTimer = setInterval(() => renderBriefCard(true), 10 * 60 * 1000);
+    }
   } catch (e) { /* brifing yoksa kart gösterilmez */ }
 }
 

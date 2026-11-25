@@ -265,6 +265,38 @@ def _model_name_ok(cand: str) -> bool:
     if len(c.split()) > 5:
         return False
     return True
+# Sistem aracı kurulum aliasları — "node.js kur" gibi istekler model
+# turu (sorma/teşhis döngüsü) yerine doğrudan winget hattına bağlanır.
+_SYS_INSTALL_ALIASES = {
+    "node.js": "node.js", "nodejs": "nodejs", "node": "node",
+    "npm": "npm", "npx": "npx", "python": "python", "python3": "python",
+    "git": "git", "ffmpeg": "ffmpeg", "docker": "docker",
+    "go": "go", "golang": "golang", "rust": "rust", "rustup": "rustup",
+    "java": "java", "jdk": "jdk", "uv": "uv", "cmake": "cmake",
+}
+_SYS_INSTALL_ALIAS_RE = re.compile(
+    r"\b(" + "|".join(sorted((re.escape(a) for a in _SYS_INSTALL_ALIASES),
+                            key=len, reverse=True)) + r")\b")
+
+
+def _system_install_rule(low: str) -> dict | None:
+    """'X kur/yükle/install' → system_install niyeti (deterministik).
+
+    Model turuna bırakılırsa kurulum istekleri 'sorma/teşhis' döngüsüne
+    girer (Node.js vakası); burada winget kurulum hattına doğrudan
+    bağlanır. Alias yoksa None → model/ajan halleder.
+    """
+    if not re.search(r"\b(kur\w*|yukle\w*|install\w*|ekle\w*)\b", low):
+        return None
+    # "node nedir", "git kullanımı" gibi bilgi soruları elenir —
+    # kurulum fiili şart.
+    m = _SYS_INSTALL_ALIAS_RE.search(low)
+    if not m:
+        return None
+    return {"tool": "system_install",
+            "name": _SYS_INSTALL_ALIASES[m.group(1)]}
+
+
 def rule_intent(message: str) -> dict[str, Any] | None:
     """Belirgin komut kalıplarını araç çağrısına çevirir.
 
@@ -280,6 +312,13 @@ def rule_intent(message: str) -> dict[str, Any] | None:
     # doğrudan deterministik yan etki olmaması.
     is_q = bool(re.search(r"\b(misiniz|misin|musun|musunuz|miyim|miyiz)\b",
                           low))
+
+    # sistem aracı kurulumu — "node.js kur", "ffmpeg yükle" → winget
+    # hattı. Model turuna bırakılırsa sorma/teşhis döngüsüne girer.
+    if not is_q:
+        si = _system_install_rule(low)
+        if si:
+            return si
 
     # çıplak URL → web okuma (araştırma). Yanında özetleme/analiz gibi
     # ek talimat varsa modele bırak (ajan döngüsü fetch_url aracıyla

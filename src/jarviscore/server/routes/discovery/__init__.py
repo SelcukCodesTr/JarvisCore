@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
@@ -31,7 +34,9 @@ def tools_discover(body: dict):
         # belirli repo'yu doğrudan aday yap — isimle yeniden arama yapma
         c = tooldiscovery.add_repo(repo)
         if c is None:
-            raise HTTPException(400, "Repo bulunamadı veya geçersiz")
+            raise HTTPException(
+                400, "Repo bulunamadı — GitHub'da yok, arşivlenmiş "
+                     "veya API'ye ulaşılamıyor (owner/name biçimi)")
         _srv.journal.append("system", f"Araç adayı eklendi: {c['name']}",
                             data={"id": c["id"], "source": "github"})
         return {"items": [c], "count": 1}
@@ -67,6 +72,94 @@ def tools_candidate_decide(cid: str, body: dict):
                 "message": "Kurulum arka planda başladı — bitince "
                            "bildirim gelir."}
     return {"ok": True, "candidate": c}
+
+
+_NODE_DIR = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "nodejs"
+
+
+def _node_available() -> bool:
+    """node/npx PATH'te veya standart kurulum dizininde var mı.
+
+    winget ile kurulan Node, mevcut sürecin PATH'ine yansımaz —
+    bu yüzden bilinen kurulum dizinini de kontrol ederiz.
+    """
+    return bool(shutil.which("node") or shutil.which("npx")
+                or (_NODE_DIR / "node.exe").exists())
+
+
+def _refresh_path() -> None:
+    """winget kurulumundan sonra PATH'e nodejs dizinini ekle."""
+    node_dir = str(_NODE_DIR)
+    if node_dir not in os.environ.get("PATH", ""):
+        os.environ["PATH"] = os.environ.get("PATH", "") + ";" + node_dir
+
+
+def _winget_install(winget_id: str, label: str) -> tuple[bool, str]:
+    """winget ile paket kurar (senkron). (ok, log-tail) döner."""
+    if shutil.which("winget") is None:
+        return False, "winget bulunamadı (App Installer gerekli)"
+    try:
+        r = subprocess.run(
+            ["winget", "install", "--id", winget_id, "-e",
+             "--accept-package-agreements", "--accept-source-agreements",
+             "--disable-interactivity"],
+            capture_output=True, text=True, timeout=900,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        tail = ((r.stdout or "") + (r.stderr or ""))[-600:]
+        return r.returncode == 0, tail
+    except subprocess.TimeoutExpired:
+        return False, "winget zaman aşımı (15 dk)"
+    except Exception as e:  # noqa: BLE001
+        return False, str(e)
+
+
+def _install_with_runtime(c: dict, runtime: str) -> None:
+    """Runtime'ı (winget) kurup sonra aday kurulumunu çalıştırır."""
+    cid = c.get("id", "?")
+    _srv.journal.append("system",
+                        f"{runtime} winget ile kuruluyor — "
+                        f"ardından {c.get('name')} kurulacak",
+                        data={"candidate": cid, "runtime": runtime})
+    from jarviscore.core import capabilitysearch
+    spec = capabilitysearch.SYSTEM_TOOLS.get(runtime) or {}
+    ok, tail = _winget_install(spec.get("winget", ""), runtime)
+    if ok:
+        _refresh_path()
+        _srv.journal.append("system", f"{runtime} kuruldu",
+                            data={"runtime": runtime})
+    else:
+        tooldiscovery.patch(cid, installed=False,
+                            install_log=f"{runtime} winget başarısız: "
+                                        f"{tail}"[-1500:])
+        _srv.reminders.notify(
+            "🧰 Araç kurulumu başarısız",
+            f"{c.get('name')}: {runtime} kurulamadı — {tail[-120:]}",
+            kind="tool")
+        _srv.journal.append("system",
+                            f"{runtime} kurulamadı: {tail[-200:]}",
+                            data={"candidate": cid})
+        return
+    _install_candidate(c)
+
+
+def _system_install(winget_id: str, name: str) -> None:
+    """Sistem aracı (winget) kurulum işçisi — bildirimle raporlar."""
+    _srv.journal.append("system", f"winget install {winget_id} başladı",
+                        data={"winget_id": winget_id})
+    ok, tail = _winget_install(winget_id, name)
+    if ok:
+        _refresh_path()
+        _srv.reminders.notify("🖥️ Araç kuruldu",
+                              f"{name} winget ile kuruldu.", kind="tool")
+        _srv.journal.append("system", f"Sistem aracı kuruldu: {name}",
+                            data={"winget_id": winget_id})
+    else:
+        _srv.reminders.notify(
+            "🖥️ Araç kurulumu başarısız",
+            f"{name}: {tail[-160:]}", kind="tool")
+        _srv.journal.append("system",
+                            f"Sistem aracı kurulamadı: {name} — "
+                            f"{tail[-200:]}", data={"winget_id": winget_id})
 
 
 def _install_candidate(c: dict) -> None:
@@ -176,13 +269,27 @@ def _install_candidate(c: dict) -> None:
                                     "geçemedi")
             note(f"doğrulandı: {pkg} --version çalışıyor")
         elif src == "npm" or "npm install" in hint or "npm i " in hint:
-            if shutil.which("npx") is None and shutil.which("npm") is None:
-                return finish(False, error="Node.js/npx kurulu değil")
+            if not _node_available():
+                note("Node.js yok — winget ile kuruluyor")
+                ok, tail = _winget_install("OpenJS.NodeJS.LTS", "Node.js")
+                if ok:
+                    _refresh_path()
+                    note("Node.js kuruldu")
+                else:
+                    return finish(False, error="Node.js kurulamadı: "
+                                     + tail[-200:])
             command = f"npx {name} {{args}}"
             note(f"npm paketi — npx ile çalışır: {name}")
         elif "npx" in hint:
-            if shutil.which("npx") is None and shutil.which("npm") is None:
-                return finish(False, error="Node.js/npx kurulu değil")
+            if not _node_available():
+                note("Node.js yok — winget ile kuruluyor")
+                ok, tail = _winget_install("OpenJS.NodeJS.LTS", "Node.js")
+                if ok:
+                    _refresh_path()
+                    note("Node.js kuruldu")
+                else:
+                    return finish(False, error="Node.js kurulamadı: "
+                                     + tail[-200:])
             command = f"npx {pkg} {{args}}"
             note("npx komutu hazır (kurulum Node tarafında)")
         else:
@@ -201,10 +308,25 @@ def capability_install(body: dict):
 
     skill → skillpacks.install_from_github
     mcp   → mcp.add_server (npx/uvx parse)
+    system → winget install (runtime'lar: node, python, git...)
     package/repo → tooldiscovery adayı + onay + arka plan kurulumu
     """
     t = (body.get("type") or "").strip()
     it = body.get("item") or {}
+
+    if t == "system":
+        wid = (it.get("winget_id") or "").strip()
+        if not wid or not re.match(r"^[\w.\-]+$", wid):
+            raise HTTPException(400, "Geçersiz winget paketi")
+        name = it.get("name") or wid
+        threading.Thread(
+            target=lambda: _system_install(wid, name),
+            daemon=True, name="system-install").start()
+        _srv.journal.append("system", f"Sistem aracı kurulumu: {name}",
+                            data={"winget_id": wid})
+        return {"ok": True, "installing": True,
+                "message": f"{name} winget ile kuruluyor — "
+                           "bitince bildirim gelir."}
 
     if t == "skill":
         from jarviscore.core import skillpacks
@@ -225,13 +347,28 @@ def capability_install(body: dict):
     if t == "mcp":
         from jarviscore.core.mcp import mcp as _mcp
         hint = (it.get("install_hint") or "").strip()
-        m = re.match(r"^(npx|uvx|python|node|docker)\s+(.+)$", hint)
+        # env önekleri (FOO=bar npx ...) ve kabuk sarmalayıcılarını soy
+        h = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+", "", hint)
+        h = re.sub(r"^(?:cmd(?:\.exe)?\s+/c\s+|powershell(?:\.exe)?"
+                   r"\s+-c\s+|sh\s+-c\s+)", "", h, flags=re.I).strip()
+        h = h.strip().strip('"').strip("'")
+        m = re.match(r"^(npx|uvx|python|node|docker)\s+(.+)$", h)
+        if not m and re.match(r"^@[\w.\-]+/[\w.\-/]+$", h):
+            # çıplak scoped npm paketi → npx -y varsayımı
+            m = re.match(r"^(npx)\s+(.+)$", f"npx -y {h}")
         if not m:
+            manual = ""
+            if it.get("remote_url"):
+                manual = (f" Uzak sunucu — MCP sekmesinden URL olarak "
+                          f"ekleyebilirsin: {it['remote_url']}")
+            elif hint:
+                manual = f" Komut: {hint}"
             raise HTTPException(
-                400, "Otomatik eklenemiyor — MCP sekmesinden elle ekle"
-                     + (f" (remote: {it.get('remote_url')})"
-                        if it.get("remote_url") else ""))
-        command, args = m.group(1), m.group(2).strip().split()
+                400, "Otomatik eklenemiyor — MCP sekmesinden elle ekle."
+                     + manual)
+        command, args = m.group(1), shlex.split(m.group(2).strip(),
+                                               posix=False)
+        args = [a.strip('"').strip("'") for a in args]
         rec = _mcp.add_server(name=it.get("name") or command,
                               command=command, args=args)
         _srv.journal.append("system",
@@ -240,12 +377,11 @@ def capability_install(body: dict):
                 "message": f"MCP eklendi: {rec['name']}", "result": rec}
 
     if t in ("package", "repo"):
-        if t == "package" and (it.get("ecosystem") == "npm"
-                               or "npm" in (it.get("install_hint") or "")):
-            if shutil.which("npx") is None and shutil.which("npm") is None:
-                raise HTTPException(
-                    400, "Node.js kurulu değil — npm paketi çalıştırılamaz. "
-                         "Önce Node.js kur, ya da PyPI paketlerine bak.")
+        needs_node = (t == "package" and
+                      (it.get("ecosystem") == "npm"
+                       or "npm" in (it.get("install_hint") or "")
+                       or "npx" in (it.get("install_hint") or "")))
+        node_missing = needs_node and not _node_available()
         if t == "package":
             c = tooldiscovery.add_package(
                 it.get("name") or "", it.get("ecosystem") or "pkg",
@@ -254,12 +390,23 @@ def capability_install(body: dict):
         else:
             c = tooldiscovery.add_repo(it.get("name") or "")
             if c is None:
-                raise HTTPException(400, "Repo bulunamadı veya geçersiz")
+                raise HTTPException(
+                    400, "Repo bulunamadı — GitHub'da yok, arşivlenmiş "
+                         "veya API'ye şu an ulaşılamıyor (owner/name "
+                         "biçiminde dene)")
         if c.get("status") == "rejected":
             raise HTTPException(400, "Bu aday daha önce reddedilmiş")
         tooldiscovery.decide(c["id"], True)
-        threading.Thread(target=_install_candidate, args=(dict(c),),
-                         daemon=True, name="cap-install").start()
+        # Node eksikse önce winget ile kur, sonra adayı kur —
+        # "node.js kur ya da PyPI'ye bak" çıkmazına son.
+        if node_missing:
+            threading.Thread(target=_install_with_runtime,
+                             args=(dict(c), "node.js"),
+                             daemon=True, name="cap-install").start()
+        else:
+            threading.Thread(target=_install_candidate,
+                             args=(dict(c),),
+                             daemon=True, name="cap-install").start()
         _srv.journal.append("system",
                             f"Yetenek kurulumu başlatıldı: {c['name']}",
                             data={"id": c["id"], "type": t})

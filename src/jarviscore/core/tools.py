@@ -340,6 +340,11 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin):
 
     def run_command(self, command: str, *, cwd: str | None = None,
                     timeout: int = 60, approved: bool = False) -> ToolResult:
+        # Model timeout parametresi önerebilir — sınırlı tut (5sn-15dk)
+        try:
+            timeout = max(5, min(int(timeout), 900))
+        except (TypeError, ValueError):
+            timeout = 60
         action = Action(type=ActionType.RUN_COMMAND, command=command,
                         path=cwd, approved=approved)
         d, early = self._gate(action)
