@@ -151,6 +151,8 @@ ollama = OllamaServer()
 media = MediaService()
 from jarviscore.core.social import SocialService  # noqa: E402
 social = SocialService(journal=lambda *a, **k: journal.append(*a, **k))
+from jarviscore.core.connections import ConnectionStore  # noqa: E402
+connections = ConnectionStore()
 _interrupted = task_queue.recover()
 if _interrupted:
     journal.append("system",
@@ -1350,6 +1352,10 @@ app.include_router(_media_routes.router)
 # ---------- sosyal medya routes/social'da ----------
 from jarviscore.server.routes import social as _social_routes  # noqa: E402
 app.include_router(_social_routes.router)
+
+# ---------- hesap bağlantıları routes/connections'da ----------
+from jarviscore.server.routes import connections as _conn_routes  # noqa: E402
+app.include_router(_conn_routes.router)
 # sohbet akışı video kare çıkarımını kullanır — routes/media'dan geri al
 from jarviscore.server.routes.media import (  # noqa: E402
     _extract_video_frames, _video_intent_path)

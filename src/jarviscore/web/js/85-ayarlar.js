@@ -71,6 +71,38 @@ async function renderAyarlar() {
       }
       html += `</div>`;
     }
+    // hesap bağlantıları — gmail/github/openai vb. dış servisler
+    try {
+      const cn = await api("/api/connections");
+      html += `<div class="set-group" id="setgrp-connections"><h4>🔗 Hesap Bağlantıları</h4>` +
+        `<div class="readonly-note">Token/anahtarlar <code>data/connections.json</code> ` +
+        `altında saklanır; hiçbir yere gönderilmez. Sosyal medya ` +
+        `(Instagram/YouTube/TikTok) hesapları 📣 Sosyal Medya panelinde.</div>`;
+      for (const s of cn.services || []) {
+        const acc = (cn.accounts || {})[s.id] || {};
+        const fhtml = (s.fields || []).map(f =>
+          `<div class="set-row"><div class="sl"><b style="font-size:11.5px">${escapeHtml(f.label)}${f.required ? " *" : ""}</b></div>` +
+          `<input type="${f.secret ? "password" : "text"}" data-cs="${s.id}" data-cf="${f.key}" ` +
+          `value="${escapeHtml(String(acc[f.key] || ""))}" placeholder="${escapeHtml(f.placeholder || "")}" ` +
+          `autocomplete="off" style="flex:1;min-width:0;font-size:12px"></div>`).join("");
+        const guide = (s.guide || []).length
+          ? `<details style="margin:4px 0"><summary style="font-size:11px;color:var(--text-dim);cursor:pointer">Nasıl alınır?</summary>` +
+            `<ol style="font-size:11.5px;margin:4px 0 4px 18px">${s.guide.map(g => `<li>${escapeHtml(g)}</li>`).join("")}</ol></details>` : "";
+        html += `<div style="border:1px solid var(--border);border-radius:8px;padding:8px;margin:6px 0">
+          <div style="display:flex;align-items:center;gap:6px">
+            <b style="font-size:12.5px">${s.icon} ${escapeHtml(s.name)}</b>
+            ${s.configured ? '<span style="color:#4caf50;font-size:11px">● bağlı</span>'
+                          : '<span style="color:#e0a050;font-size:11px">○ tanımlı değil</span>'}
+            <span style="flex:1"></span>
+            <button class="conn-verify" data-s="${s.id}" style="font-size:10.5px">Test</button>
+            <button class="conn-save btn-primary" data-s="${s.id}" style="font-size:10.5px">Kaydet</button>
+            ${s.configured ? `<button class="conn-del" data-s="${s.id}" style="font-size:10.5px">Kaldır</button>` : ""}
+          </div>
+          <div style="font-size:11px;color:var(--text-dim);margin:2px 0">${escapeHtml(s.desc || "")}</div>
+          ${guide}${fhtml}</div>`;
+      }
+      html += `</div>`;
+    } catch (e) {}
     // değişiklik geçmişi — günlüğeki 'settings' kayıtları
     try {
       const j = await api("/api/journal?limit=300");
@@ -220,6 +252,32 @@ async function renderAyarlar() {
           renderAyarlar();
         }
       };
+    });
+    // hesap bağlantıları — kaydet / test / kaldır
+    p.querySelectorAll(".conn-save").forEach(b => b.onclick = async () => {
+      const sid = b.dataset.s;
+      const fields = {};
+      p.querySelectorAll(`[data-cs="${sid}"][data-cf]`).forEach(el => {
+        const v = el.value.trim();
+        if (v) fields[el.dataset.cf] = v;
+      });
+      if (!Object.keys(fields).length) { toast("Değişiklik yok"); return; }
+      const r = await api(`/api/connections/${sid}`, {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({fields})});
+      if (r.ok) { toast("🔗 Bağlantı kaydedildi"); renderAyarlar(); }
+      else toast("Hata: " + JSON.stringify(r.detail || r));
+    });
+    p.querySelectorAll(".conn-verify").forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = "…";
+      const r = await api(`/api/connections/${b.dataset.s}/verify`, {method: "POST"});
+      toast(r.ok ? `✅ ${r.detail}` : `❌ ${r.detail}`);
+      b.disabled = false; b.textContent = "Test";
+    });
+    p.querySelectorAll(".conn-del").forEach(b => b.onclick = async () => {
+      if (!await uiConfirm("Bağlantı kaldırılsın mı?", {danger: true})) return;
+      await api(`/api/connections/${b.dataset.s}`, {method: "DELETE"});
+      renderAyarlar();
     });
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Ayarlar alınamadı: " + e; }
 }
