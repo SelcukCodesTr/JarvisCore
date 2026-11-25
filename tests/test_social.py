@@ -1,0 +1,205 @@
+"""Sosyal medya altyapısı testleri — credential store, politika,
+servis limitleri, adaptör akışları (HTTP mock'lu)."""
+
+from __future__ import annotations
+
+import pytest
+
+from jarviscore.core.social.base import PostContent, PostResult
+from jarviscore.core.social.credentials import CredentialStore
+from jarviscore.core.social.service import SocialService
+from jarviscore.policy.engine import PolicyEngine
+from jarviscore.policy.model import (Action, ActionType, PermissionMode)
+
+
+# ---------- CredentialStore -------------------------------------------------
+
+class TestCredentials:
+    def test_roundtrip(self, tmp_path):
+        cs = CredentialStore(tmp_path)
+        cs.save("instagram", ig_user_id="123", access_token="tok")
+        acc = cs.get("instagram")
+        assert acc["ig_user_id"] == "123"
+        assert acc["access_token"] == "tok"
+        assert cs.configured("instagram")
+
+    def test_public_view_hides_tokens(self, tmp_path):
+        cs = CredentialStore(tmp_path)
+        cs.save("youtube", refresh_token="r", client_id="c",
+                client_secret="s", channel="test")
+        pub = cs.public_view()["youtube"]
+        assert "refresh_token" not in pub
+        assert "client_secret" not in pub
+        assert pub["channel"] == "test"
+
+    def test_unconfigured_platform(self, tmp_path):
+        cs = CredentialStore(tmp_path)
+        cs.save("tiktok", access_token="t")  # open_id eksik
+        assert not cs.configured("tiktok")
+        assert cs.configured("instagram") is False
+
+    def test_remove(self, tmp_path):
+        cs = CredentialStore(tmp_path)
+        cs.save("instagram", ig_user_id="1", access_token="t")
+        assert cs.remove("instagram")
+        assert cs.get("instagram") is None
+
+
+# ---------- PolicyEngine ----------------------------------------------------
+
+class TestSocialPolicy:
+    def _engine(self, mode):
+        e = PolicyEngine()
+        e.set_mode(mode)
+        return e
+
+    def test_yasak_mode_denies(self):
+        e = self._engine(PermissionMode.YASAK)
+        d = e.evaluate(Action(type=ActionType.SOCIAL_POST,
+                               detail="instagram post"))
+        assert not d.allowed
+        assert "yasak" in d.reason or d.matched_rule.startswith("mode-deny")
+
+    def test_serbest_requires_approval_by_default(self):
+        e = self._engine(PermissionMode.SERBEST)
+        d = e.evaluate(Action(type=ActionType.SOCIAL_POST,
+                               detail="instagram post"))
+        assert not d.allowed and d.requires_approval
+
+    def test_user_override_allows_autonomy(self):
+        e = self._engine(PermissionMode.SERBEST)
+        e.set_approval_overrides({ActionType.SOCIAL_POST: False})
+        d = e.evaluate(Action(type=ActionType.SOCIAL_POST,
+                               detail="instagram post"))
+        assert d.allowed and not d.requires_approval
+
+    def test_high_risk(self):
+        e = self._engine(PermissionMode.SERBEST)
+        d = e.evaluate(Action(type=ActionType.SOCIAL_POST,
+                               detail="post"))
+        from jarviscore.policy.model import RiskLevel
+        assert d.risk == RiskLevel.HIGH
+
+
+# ---------- SocialService ----------------------------------------------------
+
+class _FakeAdapter:
+    """Test adaptörü — gerçek API çağırmaz."""
+
+    def __init__(self, store, ok=True):
+        self.store = store
+        self.ok = ok
+        self.calls = []
+        self.platform = "fake"
+
+    def configured(self):
+        return True
+
+    def post(self, content):
+        self.calls.append(content)
+        return PostResult(self.ok, "fake",
+                          post_id="pid1" if self.ok else "",
+                          url="https://x/p/1" if self.ok else "",
+                          error="" if self.ok else "api hatası")
+
+    def status(self):
+        return {"platform": "fake", "configured": True}
+
+    def account(self):
+        return {}
+
+    def limits(self):
+        return {}
+
+
+class TestService:
+    @pytest.fixture
+    def svc(self, tmp_path):
+        s = SocialService(directory=tmp_path)
+        fake = _FakeAdapter(s.store)
+        s.adapters["fake"] = fake
+        return s, fake
+
+    def test_success_counts_and_journals(self, svc):
+        s, fake = svc
+        logs = []
+        s.journal = lambda *a, **k: logs.append((a, k))
+        r = s.post("fake", PostContent(text="merhaba"))
+        assert r.ok
+        assert s._today_count("fake") == 1
+        assert logs and logs[0][0][0] == "social"
+
+    def test_daily_limit(self, svc, monkeypatch):
+        s, fake = svc
+        monkeypatch.setattr(s, "_limits", lambda: {"fake": 2})
+        for _ in range(2):
+            assert s.post("fake", PostContent(text=f"t{_}")).ok
+        r = s.post("fake", PostContent(text="t3"))
+        assert not r.ok and "limit" in r.error.lower()
+
+    def test_dedupe_same_day(self, svc):
+        s, fake = svc
+        c = PostContent(text="aynı", media_urls=["https://x/1.jpg"])
+        assert s.post("fake", c).ok
+        r = s.post("fake", c)
+        assert not r.ok and "zaten" in r.error
+
+    def test_unconfigured(self, tmp_path):
+        s = SocialService(directory=tmp_path)
+        r = s.post("instagram", PostContent(text="x"))
+        assert not r.ok and "bağlı değil" in r.error
+
+    def test_unknown_platform(self, tmp_path):
+        s = SocialService(directory=tmp_path)
+        r = s.post("myspace", PostContent())
+        assert not r.ok and "Bilinmeyen" in r.error
+
+
+# ---------- Instagram adaptörü (HTTP mock) -----------------------------------
+
+class TestInstagramAdapter:
+    def _adapter(self, tmp_path):
+        from jarviscore.core.social.instagram import InstagramAdapter
+        cs = CredentialStore(tmp_path)
+        cs.save("instagram", ig_user_id="42", access_token="tok")
+        return InstagramAdapter(cs)
+
+    def test_unconfigured(self, tmp_path):
+        from jarviscore.core.social.instagram import InstagramAdapter
+        ad = InstagramAdapter(CredentialStore(tmp_path))
+        r = ad.post(PostContent(text="x", media_urls=["https://x/1.jpg"]))
+        assert not r.ok and "bağlı değil" in r.error
+
+    def test_no_media_rejected(self, tmp_path):
+        ad = self._adapter(tmp_path)
+        r = ad.post(PostContent(text="sadece metin"))
+        assert not r.ok and "görsel/video" in r.error
+
+    def test_single_image_flow(self, tmp_path, monkeypatch):
+        ad = self._adapter(tmp_path)
+        calls = []
+
+        def fake_json(url, **kw):
+            calls.append((url, kw))
+            if url.endswith("/media") and kw.get("method") == "POST":
+                return {"id": "cid1"}
+            if url.endswith("/media_publish"):
+                return {"id": "mid1"}
+            if "/mid1" in url:
+                return {"permalink": "https://instagram.com/p/abc"}
+            return {}
+
+        monkeypatch.setattr(ad, "_json", fake_json)
+        r = ad.post(PostContent(
+            text="test", media_urls=["https://x/pic.jpg"]))
+        assert r.ok and r.post_id == "mid1"
+        assert r.url == "https://instagram.com/p/abc"
+
+    def test_api_error_propagates(self, tmp_path, monkeypatch):
+        ad = self._adapter(tmp_path)
+        monkeypatch.setattr(
+            ad, "_json",
+            lambda url, **kw: {"error": {"message": "bad token"}})
+        r = ad.post(PostContent(
+            text="t", media_urls=["https://x/pic.jpg"]))
+        assert not r.ok and "bad token" in r.error

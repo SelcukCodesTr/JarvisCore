@@ -1132,6 +1132,7 @@ _APPROVAL_KEYS = {
     "require_approval_write": ActionType.WRITE_LOCAL,
     "require_approval_fetch": ActionType.NETWORK_READ,
     "require_approval_delete": ActionType.DELETE_LOCAL,
+    "require_approval_social": ActionType.SOCIAL_POST,
 }
 
 

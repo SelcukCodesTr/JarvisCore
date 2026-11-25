@@ -213,6 +213,11 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             label="Silme işleminde onay iste",
             help_text="Kapatılırsa delete_path onaysız çalışır "
                       "(geri alınamaz — riskli)."),
+        "require_approval_social": SettingSpec(
+            "require_approval_social", type_="bool", default=True,
+            label="Sosyal medya postunda onay iste",
+            help_text="Kapatılırsa sosyal_post onaysız paylaşır "
+                      "(herkese açık, geri alınamaz — riskli)."),
         "critical_dirs": SettingSpec(
             "critical_dirs", type_="list", default=[],
             label="Korumalı klasörler",

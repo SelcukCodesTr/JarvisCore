@@ -27,6 +27,7 @@ class ActionType(str, enum.Enum):
     INSTALL = "install"                      # Program/paket kurulumu
     EXTERNAL_SEND = "external_send"          # E-posta, paylaşım, dışa veri gönderme
     ACCOUNT_ACTION = "account_action"        # Hesap açma/form doldurma/sosyal medya
+    SOCIAL_POST = "social_post"              # Sosyal medyada herkese açık post
     MODEL_MANAGE = "model_manage"            # Model envanteri/etkinleştirme
     SYSTEM_CHANGE = "system_change"          # Windows/OS ayarı değiştirme
 

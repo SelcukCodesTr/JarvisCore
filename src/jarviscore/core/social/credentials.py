@@ -1,0 +1,110 @@
+"""Sosyal hesap kimlik bilgisi deposu — data/social/accounts.json.
+
+Token'lar bu dosyada tutulur; journal'a, log'a veya API yanıtlarına
+ASLA yazılmaz. Dosya data/ altında olduğu için zaten kullanıcı
+verisi sayılır; ayrıca token alanları maskeleme için ayrı tutulur.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+PLATFORMS = ("instagram", "youtube", "tiktok")
+
+_DEFAULT_DIR = Path(__file__).resolve().parents[3] / "data" / "social"
+
+
+class CredentialStore:
+    """Platform başına tek hesap kaydı: token'lar + meta."""
+
+    def __init__(self, directory: str | Path | None = None) -> None:
+        self.dir = Path(directory) if directory else _DEFAULT_DIR
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self._file = self.dir / "accounts.json"
+        self._lock = threading.Lock()
+
+    # -- iç ----------------------------------------------------------------
+
+    def _read(self) -> dict[str, dict[str, Any]]:
+        try:
+            raw = json.loads(self._file.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return {k: v for k, v in raw.items()
+                        if isinstance(v, dict)}
+        except (OSError, ValueError):
+            pass
+        return {}
+
+    def _write(self, data: dict[str, dict[str, Any]]) -> None:
+        tmp = self._file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1),
+                       encoding="utf-8")
+        tmp.replace(self._file)
+        try:
+            os.chmod(self._file, 0o600)
+        except OSError:
+            pass
+
+    # -- genel ------------------------------------------------------------
+
+    def get(self, platform: str) -> dict[str, Any] | None:
+        """Platform hesabı; yoksa None. Token alanları dahil tam kayıt."""
+        return self._read().get(platform)
+
+    def all(self) -> dict[str, dict[str, Any]]:
+        return self._read()
+
+    def configured(self, platform: str) -> bool:
+        """Yayın için gereken asgari alanlar dolu mu?"""
+        acc = self.get(platform)
+        if not acc:
+            return False
+        need = _REQUIRED_FIELDS.get(platform, ())
+        return all(str(acc.get(k) or "").strip() for k in need)
+
+    def save(self, platform: str, **fields: Any) -> dict[str, Any]:
+        """Alanları birleştirip kaydet (token yenileme dostu)."""
+        if platform not in PLATFORMS:
+            raise ValueError(f"Bilinmeyen platform: {platform}")
+        with self._lock:
+            data = self._read()
+            cur = data.get(platform) or {}
+            cur.update({k: v for k, v in fields.items() if v is not None})
+            cur["updated_at"] = time.time()
+            data[platform] = cur
+            self._write(data)
+            return dict(cur)
+
+    def remove(self, platform: str) -> bool:
+        with self._lock:
+            data = self._read()
+            if platform not in data:
+                return False
+            del data[platform]
+            self._write(data)
+            return True
+
+    def public_view(self) -> dict[str, dict[str, Any]]:
+        """Token'sız görünüm — UI/status için."""
+        out: dict[str, dict[str, Any]] = {}
+        for p, acc in self._read().items():
+            out[p] = {k: v for k, v in acc.items()
+                      if not k.lower().endswith(
+                          ("token", "secret", "key"))}
+        return out
+
+
+# Yayın için zorunlu alanlar (platform başına)
+_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
+    # Graph API: IG business hesabı + uzun ömürlü sayfa token'ı
+    "instagram": ("ig_user_id", "access_token"),
+    # YouTube Data API v3: OAuth2 refresh token + client bilgisi
+    "youtube": ("refresh_token", "client_id", "client_secret"),
+    # TikTok Content Posting API: OAuth2 token + açık hesap
+    "tiktok": ("access_token", "open_id"),
+}

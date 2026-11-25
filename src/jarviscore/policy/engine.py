@@ -30,6 +30,7 @@ _MODE_DENIED: dict[PermissionMode, frozenset[ActionType]] = {
     PermissionMode.YASAK: frozenset({
         ActionType.NETWORK_READ, ActionType.DOWNLOAD, ActionType.INSTALL,
         ActionType.EXTERNAL_SEND, ActionType.ACCOUNT_ACTION,
+        ActionType.SOCIAL_POST,
         ActionType.SYSTEM_CHANGE, ActionType.DELETE_LOCAL,
         ActionType.WRITE_LOCAL, ActionType.RUN_COMMAND,
     }),
@@ -42,6 +43,7 @@ _MODE_DENIED: dict[PermissionMode, frozenset[ActionType]] = {
 # Serbest modda bile her zaman onay isteyen eylemler.
 _ALWAYS_APPROVAL: frozenset[ActionType] = frozenset({
     ActionType.EXTERNAL_SEND, ActionType.ACCOUNT_ACTION,
+    ActionType.SOCIAL_POST,
     ActionType.SYSTEM_CHANGE, ActionType.INSTALL, ActionType.DOWNLOAD,
     ActionType.DELETE_LOCAL,
 })
@@ -176,6 +178,7 @@ _ACTION_RISK: dict[ActionType, RiskLevel] = {
     ActionType.DELETE_LOCAL: RiskLevel.HIGH,
     ActionType.EXTERNAL_SEND: RiskLevel.HIGH,
     ActionType.ACCOUNT_ACTION: RiskLevel.CRITICAL,
+    ActionType.SOCIAL_POST: RiskLevel.HIGH,
     ActionType.MODEL_MANAGE: RiskLevel.MEDIUM,
     ActionType.SYSTEM_CHANGE: RiskLevel.CRITICAL,
 }
