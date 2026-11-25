@@ -461,9 +461,10 @@ async function renderSosyal() {
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const [st, accs, jr] = await Promise.all([
+    const [st, accs, jr, dr] = await Promise.all([
       api("/api/social/status"), api("/api/social/accounts"),
-      api("/api/journal?limit=400")]);
+      api("/api/journal?limit=400"),
+      api("/api/social/drafts?status=taslak")]);
     if (!panelAlive(g)) return;
     const esc = escapeHtml;
     const pub = accs.accounts || accs || {};
@@ -515,13 +516,38 @@ async function renderSosyal() {
     const postRows = posts.map(e => `
       <div class="mem-row"><b>${esc(e.summary || "")}</b>
         <br><small style="color:var(--text-dim)">${new Date((e.ts || 0) * 1000).toLocaleString("tr-TR")}</small></div>`).join("");
+    // Taslak stüdyosu — İçerik Hattı'nın ürettiği, henüz
+    // paylaşılmamış içerikler; düzenlenip platformlara gönderilir.
+    const drafts = (dr.drafts || []).filter(d => d.status === "taslak");
+    const draftCards = drafts.map(d => {
+      const plats = (d.platforms || []).map(pl =>
+        `<span style="font-size:10.5px;background:var(--bg3,#333);border-radius:8px;padding:1px 7px;margin-right:4px">${esc(pl)}</span>`).join("");
+      const blocks = Object.entries(d.drafts || {}).map(([pl, dd]) => `
+        <div style="margin:6px 0">
+          <div style="font-size:11px;font-weight:600;color:var(--text-dim);margin-bottom:2px">${esc(pl)}${dd.note ? ` — <span style="font-weight:400">${esc(dd.note)}</span>` : ""}</div>
+          ${dd.title ? `<input class="dr-title" data-d="${d.id}" data-p="${pl}" value="${esc(dd.title)}" placeholder="Başlık" style="width:100%;font-size:12px;margin-bottom:3px">` : ""}
+          <textarea class="dr-text" data-d="${d.id}" data-p="${pl}" rows="4" style="width:100%;font-size:12px">${esc(dd.text || "")}</textarea>
+        </div>`).join("");
+      return `<div class="panel-section" style="border-left:3px solid var(--accent,#6ea8fe)">
+        <h3 style="font-size:13px">📝 ${esc(d.topic || "(konusuz)")}
+          <span style="float:right;font-size:10.5px;color:var(--text-dim)">${new Date((d.ts || 0) * 1000).toLocaleString("tr-TR")}</span></h3>
+        <div style="margin-bottom:6px">${plats}</div>
+        ${blocks}
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="dr-save" data-d="${d.id}" style="font-size:11.5px">Kaydet</button>
+          <button class="dr-pub btn-primary" data-d="${d.id}" style="flex:1;font-size:11.5px">📣 Paylaş</button>
+          <button class="dr-del" data-d="${d.id}" style="font-size:11.5px">Vazgeç</button>
+        </div></div>`;
+    }).join("");
     p.innerHTML = `
       <div class="panel-section"><h3>📣 Sosyal Medya</h3>
         <div class="readonly-note">Hesaplar bağlandıktan sonra sohbette
-          "şunu Instagram'a at", "bu videoyu YouTube'a yükle" diyebilirsin —
-          her paylaşım onay ister ve günlüğe yazılır. Token'lar
+          "şunu Instagram'a at", "bu videoyu YouTube'a yükle" veya
+          "içerik hattıyla post üret" diyebilirsin — her paylaşım
+          onay ister ve günlüğe yazılır. Token'lar
           <code>data/social/accounts.json</code> altında saklanır.</div></div>
       ${cards}
+      ${drafts.length ? `<div class="panel-section"><h3>📝 Taslaklar</h3>${draftCards}</div>` : ""}
       <div class="panel-section"><h3>🕘 Son Paylaşımlar</h3>
         ${postRows || '<small style="color:var(--text-dim)">Henüz paylaşım yok.</small>'}
       </div>`;
@@ -549,6 +575,37 @@ async function renderSosyal() {
       if (!await uiConfirm(`${SOCIAL_META[b.dataset.p].name} hesabı kaldırılsın mı?`, {danger: true})) return;
       await api(`/api/social/accounts/${b.dataset.p}`, {method: "DELETE"});
       toast("Kaldırıldı"); renderSosyal();
+    });
+    // Taslak stüdyosu aksiyonları
+    p.querySelectorAll(".dr-save").forEach(b => b.onclick = async () => {
+      const did = b.dataset.d;
+      const edits = {};
+      p.querySelectorAll(`.dr-text[data-d="${did}"], .dr-title[data-d="${did}"]`)
+        .forEach(el => {
+          const pl = el.dataset.p;
+          edits[pl] = edits[pl] || {};
+          edits[pl][el.classList.contains("dr-title") ? "title" : "text"] = el.value;
+        });
+      if (!Object.keys(edits).length) { toast("Değişiklik yok"); return; }
+      const r = await api(`/api/social/drafts/${did}/edit`, {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({edits})});
+      if (r.ok) toast("💾 Taslak kaydedildi");
+      else toast("Hata: " + JSON.stringify(r.detail || r));
+    });
+    p.querySelectorAll(".dr-pub").forEach(b => b.onclick = async () => {
+      if (!await uiConfirm("Taslak tüm platformlara paylaşılsın mı?", {danger: true})) return;
+      b.disabled = true; b.textContent = "…";
+      const r = await api(`/api/social/drafts/${b.dataset.d}/publish`, {method: "POST"});
+      if (r.requires_approval) toast("⏳ Onay bekliyor — onay akışından onaylayın");
+      else if (r.ok) toast("📣 Paylaşıldı");
+      else toast("Hata: " + JSON.stringify(r.detail || r.results || r));
+      renderSosyal();
+    });
+    p.querySelectorAll(".dr-del").forEach(b => b.onclick = async () => {
+      if (!await uiConfirm("Taslak vazgeçilsin mi?", {danger: true})) return;
+      await api(`/api/social/drafts/${b.dataset.d}/discard`, {method: "POST"});
+      toast("Vazgeçildi"); renderSosyal();
     });
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Sosyal medya alınamadı: " + e; }
 }

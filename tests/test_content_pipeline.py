@@ -200,3 +200,55 @@ class TestContentPostIntent:
         i, srv = impl
         out = i._content_post_intent({"tool": "content_post"})
         assert "Konu" in out["reply"] or "içerik" in out["reply"].lower()
+
+
+# ---------- DraftStore + pipeline entegrasyonu -------------------------------
+
+class TestDraftStore:
+    def test_roundtrip_and_status(self, tmp_path):
+        from jarviscore.core.social.drafts import DraftStore
+        ds = DraftStore(tmp_path)
+        pack = {"topic": "test", "drafts": {"instagram": {"text": "x"}},
+                "image": None, "research": []}
+        rec = ds.add(pack)
+        assert rec["id"] and rec["status"] == "taslak"
+        assert ds.get(rec["id"])["topic"] == "test"
+        ds.set_status(rec["id"], "paylaşıldı",
+                      results={"instagram": {"ok": True}})
+        assert ds.get(rec["id"])["status"] == "paylaşıldı"
+        assert ds.list(status="taslak") == []
+        assert len(ds.list()) == 1
+
+    def test_edit_draft(self, tmp_path):
+        from jarviscore.core.social.drafts import DraftStore
+        ds = DraftStore(tmp_path)
+        rec = ds.add({"topic": "t",
+                      "drafts": {"instagram": {"text": "eski"}}})
+        assert ds.edit_draft(rec["id"], "instagram",
+                             {"text": "yeni"})
+        assert ds.get(rec["id"])["drafts"]["instagram"]["text"] == "yeni"
+        assert not ds.edit_draft(rec["id"], "youtube", {"text": "x"})
+
+    def test_produce_saves_draft_id(self, tmp_path):
+        from jarviscore.core.social.drafts import DraftStore
+        ds = DraftStore(tmp_path)
+        pipe = ContentPipeline(SocialService(tmp_path),
+                               chat_fn=_chat_fn(), drafts=ds)
+        pack = pipe.produce("konu", ["instagram"])
+        assert pack.get("draft_id")
+        rec = ds.get(pack["draft_id"])
+        assert rec["topic"] == "konu"
+        assert "instagram" in rec["drafts"]
+
+    def test_publish_marks_status(self, tmp_path):
+        from jarviscore.core.social.drafts import DraftStore
+        ds = DraftStore(tmp_path)
+        fake = _FakeSocial()
+        pipe = ContentPipeline(fake, chat_fn=_chat_fn(), drafts=ds)
+        pack = pipe.produce("konu", ["instagram"])
+        results = pipe.publish(pack["drafts"], approved=True,
+                               draft_id=pack["draft_id"])
+        assert all(r.ok for r in results.values())
+        rec = ds.get(pack["draft_id"])
+        assert rec["status"] == "paylaşıldı"
+        assert rec["results"]["instagram"]["ok"] is True

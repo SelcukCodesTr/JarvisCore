@@ -1065,6 +1065,7 @@ def _content_post_intent(intent: dict):
                 _pending_tools.append({
                     "kind": "content_post", "topic": topic,
                     "drafts": drafts,
+                    "draft_id": pack.get("draft_id"),
                     "image": pack.get("image"),
                     "_ts": time.time(),
                     "reason": str(decision.reason or
@@ -1082,7 +1083,8 @@ def _content_post_intent(intent: dict):
                 "backend": "orchestrator"}
 
     # Onay gerekmiyorsa (require_approval_social kapalı) doğrudan paylaş
-    res = pipe.publish(drafts, approved=True)
+    res = pipe.publish(drafts, approved=True,
+                       draft_id=pack.get("draft_id"))
     outs = []
     for p, r in res.items():
         outs.append(f"• {p}: {'✅ ' + (r.url or r.post_id or 'ok') if r.ok else '⚠ ' + r.error}")

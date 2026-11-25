@@ -46,12 +46,14 @@ class ContentPipeline:
                  chat_fn: Callable[[list[dict[str, str]]], str] | None = None,
                  media: Any = None,
                  journal: Callable[..., None] | None = None,
+                 drafts: Any = None,
                  image_wait_seconds: int = 600) -> None:
         self.social = social
         self.search = search
         self.chat_fn = chat_fn
         self.media = media
         self.journal = journal or (lambda *a, **k: None)
+        self.drafts = drafts          # DraftStore — taslak stüdyosu
         self.image_wait = image_wait_seconds
 
     # -- araştırma ---------------------------------------------------------
@@ -136,8 +138,17 @@ class ContentPipeline:
                      data={"topic": topic, "platforms": plats,
                            "with_image": bool(img_job),
                            "research": len(notes)})
-        return {"topic": topic, "research": notes,
+        pack = {"topic": topic, "research": notes,
                 "image": img_job, "drafts": drafts}
+        # Taslak stüdyosu: üretim anında kalıcılaşır — UI listeler,
+        # kullanıcı düzenleyip sonra paylaşabilir.
+        if self.drafts is not None:
+            try:
+                rec = self.drafts.add(pack)
+                pack["draft_id"] = rec["id"]
+            except Exception:
+                pass
+        return pack
 
     def _start_image(self, topic: str) -> dict[str, Any] | None:
         """ComfyUI görsel işini arka planda başlatır; yoksa None."""
@@ -242,7 +253,9 @@ class ContentPipeline:
         return draft
 
     def publish(self, drafts: dict[str, dict[str, Any]], *,
-                approved: bool = False) -> dict[str, PostResult]:
+                approved: bool = False,
+                draft_id: str | None = None
+                ) -> dict[str, PostResult]:
         """Tüm platform taslaklarını paylaşır; sonuçları platforma göre
         döndürür. Politika onayı çağıranın sorumluluğu."""
         results: dict[str, PostResult] = {}
@@ -251,6 +264,15 @@ class ContentPipeline:
             res = self.social.post(platform, self.to_post_content(d),
                                    approved=approved)
             results[platform] = res
+        if self.drafts is not None and draft_id:
+            try:
+                ok_all = all(r.ok for r in results.values())
+                self.drafts.set_status(
+                    draft_id,
+                    "paylaşıldı" if ok_all else "kısmen-paylaşıldı",
+                    results={p: r.to_dict() for p, r in results.items()})
+            except Exception:
+                pass
         return results
 
 

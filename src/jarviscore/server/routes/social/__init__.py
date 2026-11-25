@@ -123,3 +123,111 @@ def social_post(body: PostIn):
     res = _srv.social.post(body.platform, content,
                            approved=body.approved or decision.allowed)
     return {"ok": res.ok, "result": res.to_dict()}
+
+
+# --- taslak stüdyosu ---------------------------------------------------------
+
+def _draft_store():
+    return getattr(_srv, "draft_store", None)
+
+
+@router.get("/api/social/drafts")
+def social_drafts(status: str | None = None):
+    store = _draft_store()
+    if store is None:
+        return {"drafts": []}
+    return {"drafts": store.list(status=status or None)}
+
+
+@router.get("/api/social/drafts/{did}")
+def social_draft(did: str):
+    store = _draft_store()
+    rec = store.get(did) if store else None
+    if not rec:
+        raise HTTPException(404, "Taslak bulunamadı")
+    return rec
+
+
+class DraftEditIn(BaseModel):
+    edits: dict[str, dict[str, Any]] = {}
+
+
+@router.post("/api/social/drafts/{did}/edit")
+def social_draft_edit(did: str, body: DraftEditIn):
+    store = _draft_store()
+    if store is None:
+        raise HTTPException(503, "Taslak deposu yok")
+    rec = store.get(did)
+    if not rec:
+        raise HTTPException(404, "Taslak bulunamadı")
+    if rec.get("status") != "taslak":
+        raise HTTPException(400, f"Taslak '{rec.get('status')}' — "
+                            "yalnızca taslaklar düzenlenebilir")
+    done = []
+    for platform, fields in (body.edits or {}).items():
+        if store.edit_draft(did, platform, fields or {}):
+            done.append(platform)
+    _srv.journal.append("social",
+                        f"Taslak düzenlendi: {did} → {', '.join(done)}",
+                        data={"draft_id": did, "platforms": done})
+    return {"ok": True, "edited": done}
+
+
+@router.post("/api/social/drafts/{did}/discard")
+def social_draft_discard(did: str):
+    store = _draft_store()
+    if store is None:
+        raise HTTPException(503, "Taslak deposu yok")
+    rec = store.get(did)
+    if not rec:
+        raise HTTPException(404, "Taslak bulunamadı")
+    if rec.get("status") != "taslak":
+        raise HTTPException(400, "Yalnızca taslaklar vazgeçilebilir")
+    store.set_status(did, "vazgeçildi")
+    _srv.journal.append("social", f"Taslak vazgeçildi: {did}",
+                        data={"draft_id": did, "topic": rec.get("topic")})
+    return {"ok": True}
+
+
+@router.post("/api/social/drafts/{did}/publish")
+def social_draft_publish(did: str):
+    """Taslağı tüm platformlara paylaşır — SOCIAL_POST politikası."""
+    store = _draft_store()
+    pipe = getattr(_srv, "content_pipeline", None)
+    if store is None or pipe is None:
+        raise HTTPException(503, "İçerik hattı kullanılamıyor")
+    rec = store.get(did)
+    if not rec:
+        raise HTTPException(404, "Taslak bulunamadı")
+    if rec.get("status") != "taslak":
+        raise HTTPException(400, f"Taslak '{rec.get('status')}' — "
+                            "yeniden paylaşılamaz")
+    action = _srv.Action(
+        type=_srv.ActionType.SOCIAL_POST,
+        detail=f"taslak: {str(rec.get('topic') or '')[:100]}")
+    decision = _srv.engine.evaluate(action)
+    _srv._journal_decision(action, decision)
+    if not decision.allowed:
+        if decision.requires_approval:
+            with _srv._PENDING_LOCK:
+                _srv._pending_tools.append({
+                    "kind": "content_post",
+                    "topic": rec.get("topic"),
+                    "drafts": rec.get("drafts") or {},
+                    "draft_id": did,
+                    "image": rec.get("image"),
+                    "reason": decision.reason,
+                    "risk": getattr(decision.risk, "value",
+                                    decision.risk),
+                    "rule": decision.matched_rule,
+                    "_ts": time.time(),
+                })
+                _srv._pending_save()
+            return {"ok": False, "requires_approval": True,
+                    "reason": decision.reason,
+                    "pending": len(_srv._pending_tools)}
+        raise HTTPException(403, decision.reason)
+    results = pipe.publish(rec.get("drafts") or {}, approved=True,
+                           draft_id=did)
+    return {"ok": all(r.ok for r in results.values()),
+            "results": {p: r.to_dict() for p, r in results.items()}}

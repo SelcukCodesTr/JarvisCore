@@ -169,17 +169,21 @@ def _content_chat_fn(messages: list[dict]) -> str:
 
 try:
     from jarviscore.core import websearch as _websearch_mod
+    from jarviscore.core.social.drafts import DraftStore
     from jarviscore.core.social.pipeline import (ContentPipeline,
                                                  set_pipeline)
+    draft_store = DraftStore(social.store.dir)
     content_pipeline = ContentPipeline(
         social,
         search=getattr(_websearch_mod, "websearch", None),
         chat_fn=_content_chat_fn,
         media=media,
+        drafts=draft_store,
         journal=lambda *a, **k: journal.append(*a, **k))
     set_pipeline(content_pipeline)
 except Exception:  # noqa: BLE001 — hat hattı opsiyonel, uygulama açılır
     content_pipeline = None
+    draft_store = None
 from jarviscore.core.connections import ConnectionStore  # noqa: E402
 connections = ConnectionStore()
 _interrupted = task_queue.recover()
@@ -466,7 +470,8 @@ def _exec_pending_kw(kw: dict) -> str:
             if pipe is None:
                 return "⚠ İçerik hattı kullanılamıyor."
             drafts = kw.get("drafts") or {}
-            results = pipe.publish(drafts, approved=True)
+            results = pipe.publish(drafts, approved=True,
+                                   draft_id=kw.get("draft_id"))
             lines = []
             for p, r in results.items():
                 if r.ok:
@@ -1271,6 +1276,11 @@ def _apply_settings(group: str, applied: dict) -> list[str]:
         stored = settings.stored("policy")
         ov = {t: bool(stored[k]) for k, t in _APPROVAL_KEYS.items()
               if k in stored}
+        # social_autonomy=otomatik → SOCIAL_POST onayı atlanır; ama
+        # require_approval_social açıkça ayarlandıysa o kazanır.
+        if (str(stored.get("social_autonomy") or "") == "otomatik"
+                and ActionType.SOCIAL_POST not in ov):
+            ov[ActionType.SOCIAL_POST] = False
         engine.set_approval_overrides(ov)
         from jarviscore.policy import locations
         locations.set_extra_protected(
@@ -1647,7 +1657,8 @@ def _fire_content_action(rem: dict, sched: dict) -> None:
             decision = engine.evaluate(action)
             _journal_decision(action, decision)
             if decision.allowed:
-                results = pipe.publish(drafts, approved=True)
+                results = pipe.publish(drafts, approved=True,
+                                       draft_id=pack.get("draft_id"))
                 ok = sum(1 for r in results.values() if r.ok)
                 reminders.notify(
                     "📰 Zamanlanmış içerik",
@@ -1658,6 +1669,7 @@ def _fire_content_action(rem: dict, sched: dict) -> None:
                     _pending_tools.append({
                         "kind": "content_post", "topic": topic,
                         "drafts": drafts,
+                        "draft_id": pack.get("draft_id"),
                         "image": pack.get("image"),
                         "_ts": time.time(),
                         "reason": "Zamanlanmış içerik paylaşımı "

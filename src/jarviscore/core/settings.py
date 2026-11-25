@@ -218,6 +218,15 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             label="Sosyal medya postunda onay iste",
             help_text="Kapatılırsa sosyal_post onaysız paylaşır "
                       "(herkese açık, geri alınamaz — riskli)."),
+        "social_autonomy": SettingSpec(
+            "social_autonomy", type_="str", default="onay",
+            label="Sosyal medya özerkliği",
+            options=["onay", "otomatik"],
+            help_text="onay = her paylaşım onay ister; otomatik = "
+                      "içerik hattı ve zamanlanmış postlar onaysız "
+                      "paylaşılır (riskli — herkese açık içerik "
+                      "geri alınamaz). require_approval_social "
+                      "açıkça ayarlandıysa o kazanır."),
         "critical_dirs": SettingSpec(
             "critical_dirs", type_="list", default=[],
             label="Korumalı klasörler",
