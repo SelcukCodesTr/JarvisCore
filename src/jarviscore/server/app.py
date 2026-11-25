@@ -730,8 +730,10 @@ def _resume_agent_runs() -> None:
                 "kesintiye ugradi — manuel devam gerekiyor",
                 kind="agent")
             continue
-        threading.Thread(target=_resume_agent_run, args=(r,),
-                         daemon=True, name="agent-resume").start()
+        from jarviscore.core import jobs as _jobs
+        _jobs.start("agent-resume",
+                    f"Otomatik devam: {(r.get('message') or r['id'])[:60]}",
+                    _resume_agent_run, r)
         time.sleep(3)   # ardisik resume'lar model yuklemesini cakisirtmasin
 
 threading.Timer(_AGENT_RESUME_DELAY, _resume_agent_runs).start()

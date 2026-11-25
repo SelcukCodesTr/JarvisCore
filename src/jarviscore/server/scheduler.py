@@ -16,6 +16,7 @@ import time
 from datetime import date
 from pathlib import Path
 
+from jarviscore.core import jobs
 from jarviscore.policy.model import Action, ActionType
 from jarviscore.server._app_proxy import bind
 from jarviscore.server.voice import reminder_sound as _reminder_sound,     voice_brief as _voice_brief
@@ -63,7 +64,7 @@ def _fire_video_action(rem: dict, sched: dict) -> None:
         except Exception as e:
             reminders.notify("🎬 Zamanlanmış video",
                              f"Hata: {e}", kind="media")
-    threading.Thread(target=_go, daemon=True).start()
+    jobs.start("reminder-video", f"Zamanlanmış video: {prompt[:60]}", _go)
 
 
 def _chain_body() -> str:
@@ -161,7 +162,7 @@ def _fire_agent_action(rem: dict, sched: dict) -> None:
             journal.append("reminder",
                            f"Ajan görevi hatası: {prompt[:80]} — {e}",
                            data={"reminder_id": rem["id"], "ok": False})
-    threading.Thread(target=_go, daemon=True, name="agent-task").start()
+    jobs.start("agent-task", f"Zamanlanmış ajan: {prompt[:60]}", _go)
 
 
 def _fire_content_action(rem: dict, sched: dict) -> None:
@@ -230,8 +231,8 @@ def _fire_content_action(rem: dict, sched: dict) -> None:
             journal.append("social",
                            f"Zamanlanmış içerik hatası: {e}",
                            data={"reminder_id": rem.get("id")})
-    threading.Thread(target=_go, daemon=True,
-                     name="content-task").start()
+    jobs.start("content-task",
+               f"Zamanlanmış içerik: {topic[:60]}", _go)
 
 
 _WMO_TR = {0: "açık", 1: "çoğunlukla açık", 2: "parçalı bulutlu",

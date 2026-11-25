@@ -3,6 +3,10 @@
 Kurulum/indirme/poll gibi threading.Thread ile çalışan uzun işler
 buraya 'running → done/failed' olarak yazılır. Daemon thread çökerse
 bile son durum 'failed' kalır; /api/jobs üzerinden izlenebilir.
+
+v2.2.7: restart'ta 'running' kalan işler 'interrupted' olur
+(recover_interrupted), hatalı işler üstel backoff ile yeniden
+denenebilir (retries/backoff, 'attempts' alanı).
 """
 
 from __future__ import annotations
@@ -21,29 +25,36 @@ _MAX_JOBS = 100
 _lock = threading.Lock()
 
 
-def _load() -> list[dict[str, Any]]:
+def _load(path: Path | None = None) -> list[dict[str, Any]]:
     try:
-        return json.loads(JOBS_FILE.read_text(encoding="utf-8"))
+        return json.loads((path or JOBS_FILE).read_text(encoding="utf-8"))
     except Exception:
         return []
 
 
-def _save(jobs: list[dict[str, Any]]) -> None:
+def _save(jobs: list[dict[str, Any]], path: Path | None = None) -> None:
     try:
-        JOBS_FILE.write_text(json.dumps(jobs[-_MAX_JOBS:], ensure_ascii=False,
-                                        indent=1), encoding="utf-8")
+        (path or JOBS_FILE).write_text(
+            json.dumps(jobs[-_MAX_JOBS:], ensure_ascii=False, indent=1),
+            encoding="utf-8")
     except OSError:
         pass
 
 
 def _patch(jid: str, **fields: Any) -> None:
+    """Tek mantıksal yazma — load+save aynı path snapshot'ını kullanır.
+
+    JOBS_FILE'ın çalışma ortasında yeniden bağlanması (test monkeypatch,
+    nadir config reload) eski dosyanın içeriğini yeni dosyaya taşımasın
+    diye path bir kez alınıp tüm işlemde sabit tutulur."""
     with _lock:
-        jobs = _load()
+        path = JOBS_FILE
+        jobs = _load(path)
         for j in jobs:
             if j.get("id") == jid:
                 j.update(fields)
                 break
-        _save(jobs)
+        _save(jobs, path)
 
 
 def list_jobs(limit: int = 50) -> list[dict[str, Any]]:
@@ -56,41 +67,82 @@ def list_jobs(limit: int = 50) -> list[dict[str, Any]]:
     return (running + rest)[:limit]
 
 
+def recover_interrupted() -> int:
+    """Açılışta: önceki oturumdan 'running' kalan işleri 'interrupted'
+    işaretler — restart'ta sessizce kaybolmasınlar (v2.2.7)."""
+    n = 0
+    with _lock:
+        path = JOBS_FILE
+        jobs = _load(path)
+        for j in jobs:
+            if j.get("status") == "running":
+                j["status"] = "interrupted"
+                j["ts_end"] = time.time()
+                j["detail"] = (j.get("detail") or "") + \
+                    " [uygulama yeniden başladı]"
+                n += 1
+        if n:
+            _save(jobs, path)
+    return n
+
+
 def start(kind: str, label: str, fn: Callable[..., Any],
-          *args: Any, **kwargs: Any) -> str:
+          *args: Any, retries: int = 0, backoff: float = 5.0,
+          **kwargs: Any) -> str:
     """fn'i daemon thread'de çalıştırır; iş kimliği döner.
 
     fn (ok: bool, detail: str) -> None imzalı bir callback alabilir —
     sonda çağrılırsa durum ona göre kapanır; çağırmazsa 'done'.
+    retries>0 ise hata/False sonuçta üstel backoff ile yeniden dener
+    (deneme sayısı job kaydına 'attempts' olarak yazılır).
     """
     jid = uuid.uuid4().hex[:12]
     job = {"id": jid, "kind": kind, "label": label[:200],
-           "status": "running", "detail": "",
+           "status": "running", "detail": "", "attempts": 0,
            "ts_start": time.time(), "ts_end": None}
     with _lock:
-        jobs = _load()
+        path = JOBS_FILE
+        jobs = _load(path)
         jobs.append(job)
-        _save(jobs)
+        _save(jobs, path)
 
     def _report(ok: bool, detail: str = "") -> None:
         _patch(jid, status="done" if ok else "failed",
                detail=str(detail)[:500], ts_end=time.time())
 
-    def _wrap() -> None:
+    def _attempt() -> tuple[bool, str]:
+        """Tek deneme — (ok, detail) döner; exception'ı yakalar."""
         try:
             res = fn(*args, **kwargs)
-            # fn raporlamadıysa ve bool/None döndüyse ona göre kapat
+            if res is None:
+                return True, ""
             if isinstance(res, bool):
-                _report(res, "" if res else "iş başarısız")
-            elif res is None:
-                _patch(jid, status="done", ts_end=time.time())
-            else:
-                _patch(jid, status="done", detail=str(res)[:500],
-                       ts_end=time.time())
+                return res, "" if res else "iş başarısız"
+            return True, str(res)[:500]
         except Exception as e:  # noqa: BLE001 — işçi sınırı
-            _patch(jid, status="failed", detail=str(e)[:500],
+            return False, str(e)[:500]
+
+    def _wrap() -> None:
+        ok, detail = False, ""
+        for i in range(max(0, retries) + 1):
+            if i:
+                _patch(jid, attempts=i,
+                       detail=f"yeniden deneniyor ({i}/{retries})")
+                time.sleep(backoff * i)
+            ok, detail = _attempt()
+            _patch(jid, attempts=i + 1)
+            if ok:
+                break
+        if ok:
+            _patch(jid, status="done", detail=detail[:500],
+                   ts_end=time.time())
+        else:
+            _patch(jid, status="failed", detail=detail[:500],
                    ts_end=time.time())
 
     threading.Thread(target=_wrap, daemon=True,
                      name=f"job-{kind}").start()
     return jid
+
+
+recover_interrupted()

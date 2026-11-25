@@ -534,8 +534,8 @@ def startup_comfyui(*, background: bool = True) -> bool:
             journal.append("system", f"ComfyUI otomatik başlatma hatası: {e}")
 
     if background:
-        threading.Thread(target=_go, daemon=True,
-                         name="comfyui-autostart").start()
+        from jarviscore.core import jobs
+        jobs.start("comfyui-autostart", "ComfyUI otomatik başlatma", _go)
     else:
         _go()
     return True
