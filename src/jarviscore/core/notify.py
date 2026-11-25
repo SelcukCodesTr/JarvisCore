@@ -12,6 +12,28 @@ import sys
 
 _APP_ID = ("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}"
            "\\WindowsPowerShell\\v1.0\\powershell.exe")
+_AUMID = "JarvisCore"
+_aumid_done = False
+
+
+def _ensure_aumid() -> None:
+    """AUMID'i HKCU registry'sine kaydet — Windows toast bildirim
+    iznini AUMID başına hatırlar; kayıtsız AUMID'de her açılışta
+    'bildirim göndermek istiyor' izni sorabiliyor."""
+    global _aumid_done
+    if _aumid_done or sys.platform != "win32":
+        return
+    _aumid_done = True
+    try:
+        import winreg
+        key = winreg.CreateKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Classes\AppUserModelId\JarvisCore")
+        winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ,
+                          "JarvisCore")
+        winreg.CloseKey(key)
+    except Exception:
+        pass
 
 
 def _toast_ps(title: str, body: str) -> str:
@@ -62,6 +84,7 @@ def toast(title: str, body: str, timeout: int = 15,
     çalışan masaüstü pencere öne getirilir (raise sinyali)."""
     if sys.platform != "win32":
         return False
+    _ensure_aumid()
     try:
         from win11toast import toast as _w11
         kw = {}
@@ -81,7 +104,7 @@ def toast(title: str, body: str, timeout: int = 15,
         # Ayrı AppUserModelID: varsayılan 'Python' tüm python
         # uygulamalarıyla çakışıp Windows bildirim iznini hatırlamıyor
         # — her açılışta izin soruyordu. Kararlı kimlik = kalıcı izin.
-        kw.setdefault("app_id", "JarvisCore")
+        kw.setdefault("app_id", _AUMID)
         _w11(title[:60], body[:200], **kw)
         return True
     except ImportError:

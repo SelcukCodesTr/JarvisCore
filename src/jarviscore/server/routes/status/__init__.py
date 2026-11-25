@@ -19,6 +19,23 @@ router = APIRouter()
 
 # --- Durum / persona / proaktif -------------------------------------------------
 
+# nvidia-smi raporu + boş VRAM her /api/status çağrısında ayrı süreç
+# açıyordu (~200-500ms x2). Donanım değerleri saniyeler içinde anlamlı
+# değişmez — 10sn TTL cache durum çubuğu/mod geçişini hızlandırır.
+_HW_CACHE: dict = {"ts": 0.0, "hardware": None, "vram_free": None}
+_HW_TTL = 10.0
+
+
+def _hw_snapshot() -> tuple[dict, int | None]:
+    now = time.time()
+    if now - _HW_CACHE["ts"] > _HW_TTL:
+        _HW_CACHE["hardware"] = _srv.HardwareProbe.report()
+        _HW_CACHE["vram_free"] = getattr(
+            _srv.llm, "_free_vram_mb", lambda: None)()
+        _HW_CACHE["ts"] = now
+    return _HW_CACHE["hardware"], _HW_CACHE["vram_free"]
+
+
 @router.get("/api/status")
 def status():
     active = _srv._active_model(prefer_chat=True)
@@ -49,10 +66,10 @@ def status():
         "ollama": oll_st,
         "media": _srv.media.status(),
         "active_model": (active.name if active else None),
-        "hardware": _srv.HardwareProbe.report(),
+        "hardware": _hw_snapshot()[0],
         "resources": {
             "ram_free_mb": getattr(_srv.llm, "_free_ram_mb", lambda: None)(),
-            "vram_free_mb": getattr(_srv.llm, "_free_vram_mb", lambda: None)(),
+            "vram_free_mb": _hw_snapshot()[1],
             "llama_managed": llm_st.get("managed"),
             # Bizim başlatmadığımız llama-server'lar — RAM/VRAM yiyen
             # orphan süreçleri görünür kılar (tespit, otomatik öldürme yok)

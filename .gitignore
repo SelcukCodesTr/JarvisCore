@@ -34,3 +34,8 @@ secrets*.json
 
 # UI olcum harness ciktilari (tools/ui_shot.py) — uretilen dosyalar
 docs/ui_shots/
+
+# Kullanici arac betikleri (repo disi amacli, proje kodu degil)
+tmp_*.py
+ue_remote.py
+tools/remove_ue*.ps1

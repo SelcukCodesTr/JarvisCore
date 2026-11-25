@@ -15,11 +15,18 @@ zorunlu; public için "PUBLIC_TO_EVERYONE").
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
 from . import hosting
 from .base import PostContent, PostResult, SocialAdapter, TT_API
+
+_TT_OAUTH = "https://open.tiktokapis.com/v2/oauth/token/"
+# TikTok access_token ~24 saat yaşar; refresh_token ~1 yıl.
+# Süresi dolan token'la post atılamaz — çağrı öncesi yenilenir.
+_AUTH_CODES = {"access_token_invalid", "invalid_token", "token_expired",
+               "unauthorized", "auth_failed"}
 
 _PRIVACY = {
     "public": "PUBLIC_TO_EVERYONE",
@@ -39,6 +46,50 @@ class TikTokAdapter(SocialAdapter):
     def _token(self) -> str:
         return str(self.account().get("access_token") or "")
 
+    @staticmethod
+    def _auth_failed(resp: dict[str, Any]) -> bool:
+        err = resp.get("error") or {}
+        code = str(err.get("code") or "").lower()
+        return resp.get("_http") == 401 or code in _AUTH_CODES \
+            or "token" in code
+
+    def _refresh(self) -> bool:
+        """refresh_token ile access_token yeniler; başarılıysa
+        accounts.json'a yazar. Gerekli alanlar yoksa False."""
+        acc = self.account()
+        ck = str(acc.get("client_key") or acc.get("client_id") or "")
+        cs = str(acc.get("client_secret") or "")
+        rt = str(acc.get("refresh_token") or "")
+        if not (ck and cs and rt):
+            return False
+        resp = self._json(_TT_OAUTH, method="POST",
+                          headers={"Content-Type":
+                                   "application/json; charset=UTF-8"},
+                          data=json.dumps({
+                              "client_key": ck, "client_secret": cs,
+                              "grant_type": "refresh_token",
+                              "refresh_token": rt}).encode(),
+                          timeout=30)
+        data = resp.get("data") or {}
+        tok = data.get("access_token")
+        if not tok:
+            return False
+        fields: dict[str, Any] = {
+            "access_token": tok,
+            "token_expires_at": time.time()
+            + int(data.get("expires_in") or 86400)}
+        if data.get("refresh_token"):
+            fields["refresh_token"] = data["refresh_token"]
+        self.store.save(self.platform, **fields)
+        return True
+
+    def _call(self, fn, *args, **kw):
+        """Tek seferlik auth-hatası yenileme sarmalayıcısı."""
+        resp = fn(*args, **kw)
+        if self._auth_failed(resp) and self._refresh():
+            resp = fn(*args, **kw)
+        return resp
+
     def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         return self._json(f"{TT_API}{path}", method="POST",
                           headers={"Authorization": f"Bearer {self._token()}",
@@ -49,9 +100,14 @@ class TikTokAdapter(SocialAdapter):
     def verify(self) -> tuple[bool, str]:
         if not self.configured():
             return False, "access_token + open_id gerekli"
-        resp = self._json(f"{TT_API}/user/info/", params={
-            "fields": "open_id,display_name"},
-            headers={"Authorization": f"Bearer {self._token()}"})
+        def _fetch() -> dict[str, Any]:
+            # Bearer token çağrı anında okunur — refresh sonrası
+            # ikinci deneme yeni token'ı kullanır.
+            return self._json(f"{TT_API}/user/info/",
+                              params={"fields": "open_id,display_name"},
+                              headers={"Authorization":
+                                       f"Bearer {self._token()}"})
+        resp = self._call(_fetch)
         user = (resp.get("data") or {}).get("user") or {}
         if user.get("display_name") or user.get("open_id"):
             return True, str(user.get("display_name")
@@ -105,7 +161,8 @@ class TikTokAdapter(SocialAdapter):
                 "post_mode": "DIRECT_POST" if direct else "UPLOAD",
                 "media_type": "VIDEO",
             }
-            resp = self._post("/post/publish/video/init/", payload)
+            resp = self._call(self._post, "/post/publish/video/init/",
+                              payload)
             data = resp.get("data") or {}
             if resp.get("error", {}).get("code") not in (None, "ok") \
                     or not data.get("publish_id"):

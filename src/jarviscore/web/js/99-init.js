@@ -458,11 +458,20 @@ $("#input").addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
 });
 $("#mode-select").onchange = async e => {
-  await api("/api/policy/mode", {
-    method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({mode: e.target.value}),
-  });
-  refreshStatus();
+  const mode = e.target.value;
+  // İyimser güncelleme — status yanıtını beklemeden etiket değişir;
+  // /api/status ~1-2sn sürdüğü için await'li akış mod geçişini
+  // hissedilir şekilde yavaşlatıyordu.
+  const ml = $("#mode-label"), sb = $("#sb-mode");
+  if (ml) ml.textContent = mode;
+  if (sb) sb.textContent = "mod: " + mode;
+  try {
+    await api("/api/policy/mode", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({mode: mode}),
+    });
+  } catch (_) {}
+  refreshStatus();  // arka planda tazelenir — await yok
 };
 $("#input").addEventListener("input", function() {
   this.style.height = "auto";

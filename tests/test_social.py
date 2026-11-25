@@ -218,6 +218,65 @@ class TestInstagramAdapter:
         assert ok and "kullanici" in detail
 
 
+# ---------- TikTok adaptörü (refresh akışı) -----------------------------------
+
+class TestTikTokRefresh:
+    def _adapter(self, tmp_path):
+        from jarviscore.core.social.tiktok import TikTokAdapter
+        cs = CredentialStore(tmp_path)
+        cs.save("tiktok", access_token="eski", open_id="oid",
+                client_key="ck", client_secret="cs",
+                refresh_token="rt-eski")
+        return TikTokAdapter(cs)
+
+    def test_refresh_saves_new_tokens(self, tmp_path, monkeypatch):
+        ad = self._adapter(tmp_path)
+
+        def fake_json(url, **kw):
+            if "oauth/token" in url:
+                return {"data": {"access_token": "yeni",
+                                 "refresh_token": "rt-yeni",
+                                 "expires_in": 86400}}
+            return {"error": {"code": "access_token_invalid"}}
+
+        monkeypatch.setattr(ad, "_json", fake_json)
+        assert ad._refresh() is True
+        acc = ad.account()
+        assert acc["access_token"] == "yeni"
+        assert acc["refresh_token"] == "rt-yeni"
+        assert acc["token_expires_at"] > 0
+
+    def test_call_retries_once_after_refresh(self, tmp_path, monkeypatch):
+        ad = self._adapter(tmp_path)
+        state = {"n": 0}
+
+        def fake_json(url, **kw):
+            if "oauth/token" in url:
+                return {"data": {"access_token": "yeni",
+                                 "refresh_token": "rt2"}}
+            return {}
+
+        monkeypatch.setattr(ad, "_json", fake_json)
+
+        def flaky():
+            state["n"] += 1
+            # İlk çağrı eski token'la auth hatası, ikincisi başarılı
+            if state["n"] == 1:
+                return {"error": {"code": "access_token_invalid"}}
+            return {"data": {"user": {"open_id": "oid"}}}
+
+        resp = ad._call(flaky)
+        assert state["n"] == 2
+        assert resp["data"]["user"]["open_id"] == "oid"
+
+    def test_refresh_without_creds_is_noop(self, tmp_path):
+        from jarviscore.core.social.tiktok import TikTokAdapter
+        cs = CredentialStore(tmp_path)
+        cs.save("tiktok", access_token="t", open_id="o")
+        ad = TikTokAdapter(cs)
+        assert ad._refresh() is False
+
+
 # ---------- Sohbet tool dispatch (_impl._social_post_intent) -----------------
 
 class _FakeDecision:

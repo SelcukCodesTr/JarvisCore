@@ -305,8 +305,13 @@ async function loadSettings() {
     const s = await api("/api/settings");
     appSettings = s.values;
     applyThemeAndScale();
+    // İzin yalnızca BİR KEZ istenir — kullanıcı reddederse veya
+    // pencereyi kapatırsa her açılışta tekrar sormayız (localStorage
+    // bayrağı). Kullanıcı Ayarlar'dan elle değiştirebilir.
     if (appSettings.ui?.os_notifications && "Notification" in window &&
-        Notification.permission === "default") {
+        Notification.permission === "default" &&
+        !localStorage.getItem("jc_notif_asked")) {
+      localStorage.setItem("jc_notif_asked", "1");
       Notification.requestPermission();
     }
   } catch (e) {}
