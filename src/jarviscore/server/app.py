@@ -149,6 +149,8 @@ models = ModelInventory(DATA / "models.json")
 llm = LlamaCppServer()
 ollama = OllamaServer()
 media = MediaService()
+from jarviscore.core.social import SocialService  # noqa: E402
+social = SocialService(journal=lambda *a, **k: journal.append(*a, **k))
 _interrupted = task_queue.recover()
 if _interrupted:
     journal.append("system",
@@ -408,6 +410,25 @@ def _exec_pending_kw(kw: dict) -> str:
                     f"— sonraki: {when}")
         except Exception as e:
             return f"⚠ Hatırlatma kurulamadı: {e}"
+    if kw.get("kind") == "social_post":
+        try:
+            from jarviscore.core.social.base import PostContent
+            c = kw.get("content") or {}
+            res = social.post(kw.get("platform") or "",
+                              PostContent(
+                                  text=c.get("text") or "",
+                                  title=c.get("title") or "",
+                                  media_paths=c.get("media_paths") or [],
+                                  media_urls=c.get("media_urls") or [],
+                                  kind=c.get("kind") or "post",
+                                  tags=c.get("tags") or []),
+                              approved=True)
+            if res.ok:
+                return (f"📣 Paylaşıldı: {kw.get('platform')} → "
+                        f"{res.url or res.post_id}")
+            return f"⚠ Paylaşım başarısız: {res.error}"
+        except Exception as e:  # noqa: BLE001
+            return f"⚠ Sosyal post başarısız: {e}"
     body = ToolCallIn(**{**{k: v for k, v in kw.items()
                             if k not in ("kind", "spec")},
                          "approved": True})
@@ -472,6 +493,13 @@ def _pending_summary() -> list[dict]:
             spec = kw.get("spec") or {}
             out.append({"kind": "reminder", "idx": i,
                         "desc": f"⏰ {spec.get('text', '')[:100]}", **why})
+        elif kw.get("kind") == "social_post":
+            c = kw.get("content") or {}
+            out.append({"kind": "social_post", "idx": i,
+                        "platform": kw.get("platform"),
+                        "desc": f"📣 {kw.get('platform')}: "
+                                f"{(c.get('title') or c.get('text') or '')[:100]}",
+                        **why})
         else:
             out.append({"kind": "tool", "idx": i,
                         "tool": kw.get("tool"),
@@ -1318,6 +1346,10 @@ app.include_router(_models_routes.router)
 # ---------- medya routes/media'da ----------
 from jarviscore.server.routes import media as _media_routes  # noqa: E402
 app.include_router(_media_routes.router)
+
+# ---------- sosyal medya routes/social'da ----------
+from jarviscore.server.routes import social as _social_routes  # noqa: E402
+app.include_router(_social_routes.router)
 # sohbet akışı video kare çıkarımını kullanır — routes/media'dan geri al
 from jarviscore.server.routes.media import (  # noqa: E402
     _extract_video_frames, _video_intent_path)

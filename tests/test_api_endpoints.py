@@ -76,6 +76,11 @@ def client(tmp_path, monkeypatch):
         monkeypatch.setattr(mod, "DATA_PATH",
                             tmp_path / f"{mod.__name__.split('.')[-1]}.json")
         monkeypatch.setattr(mod, "_store", None)
+    # Onay kuyruğu: import'ta gerçek data/pending_approvals.json'dan
+    # yüklenir — testleri izole etmek için boşalt + dosyayı tmp'ye bağla.
+    monkeypatch.setattr(srv, "_PENDING_FILE",
+                        tmp_path / "pending_approvals.json")
+    monkeypatch.setattr(srv, "_pending_tools", [])
 
     class _Dead:
         def status(self):
