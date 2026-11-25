@@ -92,10 +92,17 @@ class OllamaServer:
         if not self.exe:
             return {"ok": False, "error": "ollama.exe bulunamadı."}
         try:
+            si = None
+            _si_cls = getattr(subprocess, "STARTUPINFO", None)
+            if _si_cls is not None:
+                si = _si_cls()
+                si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                si.wShowWindow = 0  # SW_HIDE
             self._proc = subprocess.Popen(
                 [self.exe, "serve"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                startupinfo=si)
         except OSError as e:
             return {"ok": False, "error": f"ollama serve başlatılamadı: {e}"}
         import time as _t

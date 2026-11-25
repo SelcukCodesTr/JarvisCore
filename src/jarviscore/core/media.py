@@ -43,13 +43,25 @@ def _hidden_si():
     return si
 
 
+def _default_python() -> str:
+    """media-venv python'u — pythonw.exe varsa onu tercih et.
+
+    pythonw GUI-alt sistemli çalışır: hiçbir flag'e ihtiyaç duymadan
+    konsol penceresi AÇAMAZ. creationflags/STARTUPINFO bazı ebeveyn
+    kombinasyonlarında (konsol sahibi süreç → detached çocuk) yine de
+    pencere gösterme riski taşıdığından son çare olarak pythonw."""
+    p = Path(DEFAULT_PYTHON)
+    w = p.with_name(p.stem + "w" + p.suffix)   # pythonw.exe
+    return str(w if w.exists() else p)
+
+
 class MediaService:
     """Ses/video işlemlerini media-venv alt süreci üzerinden yürütür."""
 
     def __init__(self, python: str | Path | None = None,
                  cli: str | Path | None = None,
                  timeout: int = 900) -> None:
-        self.python = str(python or DEFAULT_PYTHON)
+        self.python = str(python or _default_python())
         self.cli = str(cli or MEDIA_CLI)
         self.timeout = timeout
         # Ayarlardan gelen varsayılanlar (app.py _apply_settings doldurur)

@@ -564,10 +564,17 @@ class LlamaCppServer:
         except OSError:
             self._log_f = None
         try:
+            si = None
+            _si_cls = getattr(subprocess, "STARTUPINFO", None)
+            if _si_cls is not None:
+                si = _si_cls()
+                si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                si.wShowWindow = 0  # SW_HIDE
             self._proc = subprocess.Popen(
                 cmd, stdout=self._log_f or subprocess.DEVNULL,
                 stderr=self._log_f or subprocess.DEVNULL,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                startupinfo=si)
         except OSError as e:
             if self._log_f:
                 self._log_f.close()

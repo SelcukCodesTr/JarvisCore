@@ -52,10 +52,17 @@ class MCPConnection:
         env = dict(**__import__("os").environ)
         env.update({k: str(v) for k, v in
                     (self.cfg.get("env") or {}).items()})
+        si = None
+        _si_cls = getattr(subprocess, "STARTUPINFO", None)
+        if _si_cls is not None:
+            si = _si_cls()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            si.wShowWindow = 0  # SW_HIDE
         self.proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, env=env,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            startupinfo=si)
         self._reader = threading.Thread(target=self._read_loop,
                                         daemon=True)
         self._reader.start()

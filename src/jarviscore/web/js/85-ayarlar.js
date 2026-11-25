@@ -351,14 +351,19 @@ function showUiToast() {
   _updateToast = document.createElement("div");
   _updateToast.className = "jc-toast";
   _updateToast.innerHTML = `<b>Arayüz güncellendi</b><br>
-    <small>Yeni görünüm hazır — sayfayı yenileyin.</small>
+    <small>Yeni görünüm hazır — 6 sn içinde sayfa yenilenecek (sunucu çalışmaya devam eder).</small>
     <div style="margin-top:8px;display:flex;gap:8px">
-      <button id="ui-reload" class="primary" style="padding:4px 12px">Yenile</button>
-      <button id="ui-close" style="padding:4px 12px">Daha sonra</button>
+      <button id="ui-reload" class="primary" style="padding:4px 12px">Şimdi yenile</button>
+      <button id="ui-close" style="padding:4px 12px">Vazgeç</button>
     </div>`;
   $("#toast-stack").appendChild(_updateToast);
-  $("#ui-reload").onclick = () => location.reload();
+  let cancelled = false;
+  const timer = setTimeout(() => { if (!cancelled) location.reload(); }, 6000);
+  const doReload = () => { cancelled = true; clearTimeout(timer); location.reload(); };
+  $("#ui-reload").onclick = doReload;
   $("#ui-close").onclick = () => {
+    cancelled = true;
+    clearTimeout(timer);
     _updateToast.classList.add("out");
     setTimeout(() => _updateToast?.remove(), 300);
     _updateToast = null;

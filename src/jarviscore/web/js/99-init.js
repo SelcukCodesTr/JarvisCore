@@ -631,7 +631,8 @@ $("#conv-search-x")?.addEventListener("click",
 })();
 
 initUX?.();      // N/P/Q arayüz davranışları (98-ux.js)
-checkVersion();  // açılışta tek seferlik güncelleme denetimi — periyodik yok
+checkVersion();  // açılışta + periyodik — UI güncellemesi sayfa yenilemeyle gelir
+setInterval(checkVersion, 60000);
 // olay güdümlü tazeleme — sunucu değişince SSE ile haber verir,
 // istemci yalnızca ilgili açık paneli yeniden çizer (periyodik yok)
 (function () {
