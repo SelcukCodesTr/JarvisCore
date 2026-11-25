@@ -154,6 +154,10 @@ class TestMediaServiceUnit:
         svc = MediaService(python="python", cli="cli.py")
         monkeypatch.setattr(svc, "available", lambda: True)
         monkeypatch.setattr(svc, "_free_vram_mb", lambda: 12 * 1024)
+        # RAM kontrolü ortama bağlı — test makinede boş RAM az olabilir
+        from jarviscore.core.models import LlamaCppServer
+        monkeypatch.setattr(LlamaCppServer, "_free_ram_mb",
+                            staticmethod(lambda: 64 * 1024))
 
         class _Proc:
             def __init__(self):
