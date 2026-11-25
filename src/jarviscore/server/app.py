@@ -1444,10 +1444,36 @@ app.include_router(_ui_routes.router)
 
 
 # ---------- bildirimler routes/reminders.py'de ----------
+# Sesli anons tekrar koruması — aynı metin 10 dk'da bir, aynı etiket
+# (reminder/brief/say) 60 sn'de bir çalınır. Tekrarlayan hatırlatma
+# spam'ini keser; journal'a "atlandı" düşer.
+_VOICE_RECENT: dict[str, float] = {}
+_VOICE_SAME_TEXT_S = 600.0
+_VOICE_TAG_GAP_S = 60.0
+
+
 def _voice_say(text: str, tag: str = "say") -> None:
     """Metni Piper TTS ile seslendirip arka planda oynatır."""
     try:
         short = re.sub(r"[#*`\[\]]", "", text)[:600]
+        now = time.time()
+        import hashlib
+        sig = f"{tag}:{hashlib.md5(short.encode('utf-8', 'ignore')).hexdigest()}"
+        if now - _VOICE_RECENT.get(sig, 0.0) < _VOICE_SAME_TEXT_S:
+            journal.append("media", f"Sesli {tag} atlandı (aynı metin)",
+                           data={"tag": tag, "text": short[:80]})
+            return
+        gsig = f"__tag__{tag}"
+        if now - _VOICE_RECENT.get(gsig, 0.0) < _VOICE_TAG_GAP_S:
+            journal.append("media", f"Sesli {tag} atlandı (sık)",
+                           data={"tag": tag, "text": short[:80]})
+            return
+        _VOICE_RECENT[sig] = now
+        _VOICE_RECENT[gsig] = now
+        # İstek anında journal'a düş — sesin kaynağını her zaman izlenebilir
+        # kılar (geçmişte ses çalınıp journal'da iz yoktu).
+        journal.append("media", f"Sesli {tag} istendi",
+                       data={"tag": tag, "text": short[:120]})
         out = str(Path(r"E:\JarvisCoreModels\out")
                   / f"{tag}_{int(time.time())}.wav")
         res = media.synthesize(short, out_path=out, voice=_tts_voice())
