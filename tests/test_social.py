@@ -203,3 +203,98 @@ class TestInstagramAdapter:
         r = ad.post(PostContent(
             text="t", media_urls=["https://x/pic.jpg"]))
         assert not r.ok and "bad token" in r.error
+
+
+# ---------- Sohbet tool dispatch (_impl._social_post_intent) -----------------
+
+class _FakeDecision:
+    def __init__(self, allowed, requires_approval=False, reason=""):
+        self.allowed = allowed
+        self.requires_approval = requires_approval
+        self.reason = reason
+        self.risk = "yüksek"
+        self.matched_rule = "always-approval:social_post"
+
+
+class _FakeEngine:
+    def __init__(self, decision):
+        self._d = decision
+
+    def evaluate(self, action):
+        return self._d
+
+
+class _FakeSocial:
+    def __init__(self, ok=True):
+        self.ok = ok
+        self.calls = []
+
+    def post(self, platform, content, *, approved=False):
+        self.calls.append((platform, content, approved))
+        return PostResult(self.ok, platform,
+                          post_id="pid" if self.ok else "",
+                          url="https://x/post/1" if self.ok else "",
+                          error="" if self.ok else "api hatası")
+
+
+class TestSocialChatTool:
+    @pytest.fixture
+    def impl(self, monkeypatch):
+        from jarviscore.server import app as srv
+        from jarviscore.server.routes.chat import _impl
+        monkeypatch.setattr(_impl, "_pending_tools", [])
+        monkeypatch.setattr(_impl, "_pending_save", lambda: None)
+        monkeypatch.setattr(srv, "_journal_decision", lambda *a, **k: None)
+        return _impl, srv
+
+    def test_alias_and_pending(self, impl, monkeypatch):
+        i, srv = impl
+        monkeypatch.setattr(i, "engine", _FakeEngine(
+            _FakeDecision(False, requires_approval=True,
+                          reason="onay gerekli")))
+        out = i._social_post_intent(
+            {"tool": "social_post", "platform": "insta",
+             "text": "merhaba"})
+        assert "onay" in out["reply"]
+        pend = i._pending_tools[0]
+        assert pend["kind"] == "social_post"
+        assert pend["platform"] == "instagram"
+        assert pend["content"]["text"] == "merhaba"
+
+    def test_allowed_posts_directly(self, impl, monkeypatch):
+        i, srv = impl
+        monkeypatch.setattr(i, "engine", _FakeEngine(
+            _FakeDecision(True)))
+        fake = _FakeSocial(ok=True)
+        monkeypatch.setattr(srv, "social", fake)
+        out = i._social_post_intent(
+            {"tool": "social_post", "platform": "youtube",
+             "title": "Test", "text": "açıklama",
+             "media_paths": ["C:/x/v.mp4"]})
+        assert "Paylaşıldı" in out["reply"]
+        plat, content, approved = fake.calls[0]
+        assert plat == "youtube" and approved
+        assert content.media_paths == ["C:/x/v.mp4"]
+        assert content.kind == "video"
+
+    def test_unknown_platform(self, impl, monkeypatch):
+        i, srv = impl
+        out = i._social_post_intent(
+            {"tool": "social_post", "platform": "myspace", "text": "x"})
+        assert "platform" in out["reply"].lower()
+
+    def test_empty_content_rejected(self, impl, monkeypatch):
+        i, srv = impl
+        out = i._social_post_intent(
+            {"tool": "social_post", "platform": "instagram"})
+        assert "Ne paylaşayım" in out["reply"]
+
+    def test_denied_by_policy(self, impl, monkeypatch):
+        i, srv = impl
+        monkeypatch.setattr(i, "engine", _FakeEngine(
+            _FakeDecision(False, requires_approval=False,
+                          reason="yasak mod")))
+        out = i._social_post_intent(
+            {"tool": "social_post", "platform": "tiktok", "text": "x"})
+        assert "engellendi" in out["reply"]
+        assert not i._pending_tools

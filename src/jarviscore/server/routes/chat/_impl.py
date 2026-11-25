@@ -855,6 +855,105 @@ def _schedule_reminder_intent(intent: dict):
             "pending_count": len(_pending_tools)}
 
 
+_SOCIAL_ALIASES = {
+    "instagram": "instagram", "insta": "instagram", "ig": "instagram",
+    "instagr.am": "instagram",
+    "tiktok": "tiktok", "tik tok": "tiktok", "tik-tok": "tiktok",
+    "youtube": "youtube", "yt": "youtube", "you tube": "youtube",
+    "youtu.be": "youtube",
+}
+_SOCIAL_PLATFORMS = ("instagram", "tiktok", "youtube")
+
+
+def _social_post_intent(intent: dict):
+    """social_post araç niyetini doğrular; SOCIAL_POST politikası
+    gereği onay gerekiyorsa pending kuyruğuna düşürür, serbestse
+    doğrudan paylaşır."""
+    global _pending_tools
+    platform = str(intent.get("platform") or intent.get("site")
+                   or intent.get("network") or "").strip().lower()
+    platform = _SOCIAL_ALIASES.get(platform, platform)
+    if platform not in _SOCIAL_PLATFORMS:
+        return {"reply": "Hangi platforma paylaşayım? Geçerli: "
+                "instagram, tiktok, youtube.", "backend": "orchestrator"}
+
+    text = str(intent.get("text") or intent.get("content")
+               or intent.get("caption") or "").strip()
+    title = str(intent.get("title") or "").strip()
+    media = intent.get("media_paths") or intent.get("media") or []
+    if isinstance(media, str):
+        media = [media]
+    media_urls = intent.get("media_urls") or []
+    if isinstance(media_urls, str):
+        media_urls = [media_urls]
+    tags = intent.get("tags") or []
+    if isinstance(tags, str):
+        tags = [t.strip() for t in tags.replace(",", " ").split()
+                if t.strip()]
+    kind = str(intent.get("kind") or "").strip().lower()
+    if not kind:
+        joined = " ".join(str(m) for m in media).lower()
+        kind = ("video" if any(e in joined for e in
+                               (".mp4", ".mov", ".webm", ".mkv"))
+                else "post")
+    if kind not in ("post", "reel", "story", "short", "video", "image"):
+        kind = "post"
+
+    if not text and not title and not media and not media_urls:
+        return {"reply": "Ne paylaşayım? Metin (caption) veya medya "
+                "dosyası belirt — örn. 'şu görseli Instagram'a at'.",
+                "backend": "orchestrator"}
+
+    content = {"platform": platform, "text": text, "title": title,
+               "media_paths": [str(m) for m in media],
+               "media_urls": [str(u) for u in media_urls],
+               "kind": kind, "tags": [str(t) for t in tags]}
+
+    action = Action(type=ActionType.SOCIAL_POST,
+                    detail=f"{platform}: {(title or text)[:120]}")
+    decision = engine.evaluate(action)
+    _srv._journal_decision(action, decision)
+    if not decision.allowed:
+        if decision.requires_approval:
+            with _PENDING_LOCK:
+                _pending_tools.append({
+                    "kind": "social_post", "platform": platform,
+                    "content": content,
+                    "_ts": time.time(),
+                    "reason": str(decision.reason or
+                                  "Sosyal paylaşım açık onay gerektirir.")[:300],
+                    "risk": str(getattr(decision.risk, "value",
+                                        decision.risk) or "yüksek")[:60],
+                    "rule": str(decision.matched_rule or "")[:120]})
+                _pending_save()
+            return {"reply": (f"📣 **{platform}** paylaşım önerisi — "
+                              f"onayınızı bekliyor:\n"
+                              f"• {(title or text)[:140] or 'medya'}\n\n"
+                              f"Onaylamak için **Onayla** butonuna basın "
+                              f"veya `/onay` yazın; vazgeçmek için "
+                              f"**Vazgeç** / `/reddet`."),
+                    "backend": "orchestrator",
+                    "pending_count": len(_pending_tools)}
+        return {"reply": f"Paylaşım engellendi: {decision.reason}",
+                "backend": "orchestrator"}
+
+    from jarviscore.core.social.base import PostContent
+    res = _srv.social.post(platform, PostContent(
+        text=text, title=title,
+        media_paths=content["media_paths"],
+        media_urls=content["media_urls"],
+        kind=kind, tags=content["tags"]), approved=True)
+    if res.ok:
+        return {"reply": (f"📣 Paylaşıldı: **{platform}** → "
+                          f"{res.url or res.post_id or 'tamam'}"),
+                "backend": "social"}
+    return {"reply": (f"⚠ {platform} paylaşımı başarısız: "
+                      f"{res.error}\n"
+                      f"(Hesap bağlı değilse Ayarlar → Sosyal Medya "
+                      f"panelinden bağlayın.)"),
+            "backend": "social"}
+
+
 def _run_plan(text: str, project_id: str | None = None,
               force: bool = False):
     """Çok adımlı isteği planlayıp adım adım çalıştırır (orkestra şefi).
@@ -1036,6 +1135,9 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
 
     if tool == "schedule_reminder":
         return _schedule_reminder_intent(intent)
+
+    if tool == "social_post":
+        return _social_post_intent(intent)
 
     # "buraya/buna/klasöre" gibi belirsiz veya göreli yollar → seçili
     # proje köküne bağla ("bu klasöre not.txt yaz" → kök\not.txt)

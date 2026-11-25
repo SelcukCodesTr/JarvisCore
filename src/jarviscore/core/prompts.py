@@ -105,6 +105,19 @@ fotoğraf/illüstrasyon çiz-yap-üret" dediğinde kullan.
 "seed". Üretim arka planda iş olarak başlar; sana job_id döner, sonucu
 bekleme — kullanıcıya işin başladığını söyle. Video için "video" aracını
 kullan; ikisini karıştırma.
+social_post (SOSYAL MEDYA PAYLAŞIMI — kullanıcı "instagram'a/tiktok'a/
+youtube'a at/paylaş/gönder" dediğinde):
+{"tool":"social_post","platform":"instagram|tiktok|youtube",
+"text":"<caption/açıklama>","title":"<başlık — youtube için>",
+"media_paths":["<yerel medya dosyası>"],"kind":"post|reel|story|short|video",
+"tags":["etiket"]}
+- platform: instagram, tiktok veya youtube ("insta/yt" da kabul).
+- Metin yoksa ve medya da yoksa önce içerik üret (image/video aracı)
+  veya kullanıcıya sor — boş post gönderme.
+- Bu araç ONAY İSTER — kullanıcı onaylayınca platforma gönderilir;
+  sen sadece önerirsin, "paylaştım" DEME.
+- Hesap bağlı değilse hata döner — kullanıcıya Ayarlar → Sosyal Medya
+  panelinden hesap bağlaması gerektiğini söyle.
 Mevcut dosyada küçük değişiklik için write_file yerine edit_file kullan:
 "old" dosyadaki metnin BİREBİR kopyası olmalı (read_file ile doğrula).
 Yapılandırılmış özet/kart gerektiğinde (durum raporu, karşılaştırma,
