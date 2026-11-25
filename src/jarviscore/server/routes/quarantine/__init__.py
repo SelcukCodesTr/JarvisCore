@@ -33,6 +33,31 @@ def quarantine_submit(body: QuarantineIn):
     return res
 
 
+@router.get("/api/quarantine/{qid}/content")
+def quarantine_content(qid: str):
+    """Onay öncesi güvenli dosya önizlemesi (metin: ilk 8 KB)."""
+    res = quarantine.content(qid)
+    if not res.get("ok"):
+        raise HTTPException(404, res.get("error"))
+    return res
+
+
+@router.delete("/api/quarantine/{qid}")
+def quarantine_delete(qid: str):
+    res = quarantine.delete(qid)
+    if not res.get("ok"):
+        raise HTTPException(404, res.get("error"))
+    return res
+
+
+@router.post("/api/quarantine/purge")
+def quarantine_purge(body: dict | None = None):
+    """Kararı verilmiş kayıtları toplu temizler (pending=False ile
+    bekleyenler korunur)."""
+    pending = bool((body or {}).get("pending"))
+    return quarantine.purge(pending=pending)
+
+
 @router.post("/api/quarantine/{qid}/decision")
 def quarantine_decide(qid: str, body: dict):
     approve = bool(body.get("approve"))

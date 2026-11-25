@@ -686,3 +686,29 @@ class ReminderStore:
             if n:
                 self._save(data)
         return n
+
+    def delete_notification(self, nid: str) -> bool:
+        """Tek bildirimi akıştan siler."""
+        with self._lock:
+            data = self._load()
+            ns = data.get("notifications", [])
+            kept = [n for n in ns if n.get("id") != nid]
+            if len(kept) == len(ns):
+                return False
+            data["notifications"] = kept
+            self._save(data)
+        return True
+
+    def clear_notifications(self, *, read_only: bool = False) -> int:
+        """Bildirim akışını temizler — read_only=True ile yalnızca
+        okunmuşlar silinir (okunmamışlar korunur)."""
+        with self._lock:
+            data = self._load()
+            ns = data.get("notifications", [])
+            kept = [n for n in ns
+                    if read_only and not n.get("read")]
+            removed = len(ns) - len(kept)
+            if removed:
+                data["notifications"] = kept
+                self._save(data)
+        return removed

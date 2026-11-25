@@ -291,26 +291,45 @@ async function renderKarantina() {
                onclick="karar('${r.id}',true)">Onayla</button>
              <button style="padding:3px 10px;font-size:12px"
                onclick="karar('${r.id}',false)">Reddet</button></div>` : "";
+      const delBtn = r.verdict !== "pending"
+        ? `<button title="Kaydı sil" style="background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:12px"
+             onclick="karantinaSil('${r.id}')">🗑</button>` : "";
       const hist = (r.history || []).map(h =>
         `<small style="color:var(--text-dim)">· ${new Date(h.ts*1000)
           .toLocaleString("tr-TR", {day:"2-digit",month:"2-digit",
             hour:"2-digit",minute:"2-digit"})} ${h.event}${h.findings != null ? " (" + h.findings + " bulgu)" : ""}</small>`).join("<br>");
       return `<div class="proj-item" style="flex-direction:column;align-items:stretch;gap:4px">
-        <div style="display:flex;justify-content:space-between">
-          <b style="font-size:12.5px">${escapeHtml(r.name)}</b>
+        <div style="display:flex;justify-content:space-between;align-items:flex-start">
+          <div style="flex:1">
+            <b style="font-size:12.5px">${escapeHtml(r.name)}</b>
+            <button title="İçeriği önizle" style="background:none;border:1px solid var(--border);border-radius:4px;padding:0 6px;margin-left:6px;cursor:pointer;font-size:11px"
+              onclick="karantinaOnizle('${r.id}',this)">👁</button>${delBtn}
+          </div>
           <small>${badge}</small></div>
         <small style="color:var(--text-dim)">${r.bytes ? Math.round(r.bytes/1024)+" KB" : ""}
           ${r.origin ? "· " + escapeHtml(r.origin) : ""}</small>
+        <div class="quar-preview" data-qid="${r.id}" style="display:none;margin-top:4px"></div>
         ${findings}${actions}${hist ? `<div style="margin-top:2px">${hist}</div>` : ""}</div>`;
     }).join("");
+    const decidedCount = items.filter(r => r.verdict !== "pending").length;
     p.innerHTML = `<div class="panel-section"><h3>Karantina — Kod Onayları</h3>
       <div id="quar-drop" style="border:1px dashed var(--border);border-radius:8px;
         padding:10px;text-align:center;color:var(--text-dim);font-size:12px;
         cursor:pointer;margin-bottom:10px">📥 Kod dosyası sürükle-bırak veya tıkla</div>
       <input type="file" id="quar-file" multiple style="display:none">
+      ${decidedCount ? `<div style="margin-bottom:8px"><button id="quar-purge" style="font-size:11.5px">🧹 Kararı verilmiş ${decidedCount} kaydı temizle</button></div>` : ""}
       <small style="color:var(--text-dim);display:block;margin-bottom:8px">
-      Üçüncü taraf/indirilen kodlar burada taranır; onaylanmadan çalıştırılmaz.</small>
+      Üçüncü taraf/indirilen kodlar burada taranır; onaylanmadan çalıştırılmaz.
+      👁 ile onaylamadan önce içeriği görebilirsin.</small>
       <div>${rows || '<small style="color:var(--text-dim)">Karantinada kayıt yok</small>'}</div></div>`;
+    const qp = $("#quar-purge");
+    if (qp) qp.onclick = async () => {
+      if (!await uiConfirm(`${decidedCount} karar verilmiş kayıt silinsin mi? (bekleyenler korunur)`, {danger:true})) return;
+      const r = await api("/api/quarantine/purge", {method: "POST",
+        headers: {"Content-Type": "application/json"}, body: "{}"});
+      toast(r.ok ? `🧹 ${r.removed} kayıt temizlendi` : "Temizleme hatası");
+      renderKarantina();
+    };
     // sürükle-bırak + dosya seçici → karantina yükleme
     const dz = $("#quar-drop");
     const quarUpload = async f => {
@@ -353,4 +372,34 @@ async function renderKarantina() {
     }
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Karantina alınamadı: " + escapeHtml(String(e)); }
 }
+
+// karantina dosya önizlemesi — ilk tıkta içerik çekilir, sonraki tıklar aç/kapat
+window.karantinaOnizle = async (qid, btn) => {
+  const box = document.querySelector(`.quar-preview[data-qid="${qid}"]`);
+  if (!box) return;
+  if (box.dataset.loaded) {
+    box.style.display = box.style.display === "none" ? "" : "none";
+    return;
+  }
+  box.dataset.loaded = "1";
+  box.innerHTML = '<small style="color:var(--text-dim)">Yükleniyor…</small>';
+  box.style.display = "";
+  try {
+    const d = await api(`/api/quarantine/${qid}/content`);
+    if (d.binary) {
+      box.innerHTML = `<small style="color:var(--text-dim)">İkili dosya — önizleme yok (${d.bytes ? Math.round(d.bytes/1024)+" KB" : ""})</small>`;
+      return;
+    }
+    box.innerHTML = `<pre style="background:var(--bg-2,#14161c);border:1px solid var(--border);border-radius:6px;padding:8px;font-size:11px;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:0">${escapeHtml(d.text || "")}${d.truncated ? "\n… (kısaltıldı)" : ""}</pre>`;
+  } catch (e) {
+    box.innerHTML = `<small style="color:var(--warn,#e0a050)">Önizleme alınamadı: ${escapeHtml(String(e))}</small>`;
+  }
+};
+
+window.karantinaSil = async qid => {
+  if (!await uiConfirm("Karantina kaydı ve dosyası silinsin mi?", {danger: true})) return;
+  const r = await api(`/api/quarantine/${qid}`, {method: "DELETE"});
+  if (r.ok) { toast("🗑 Karantina kaydı silindi"); renderKarantina(); }
+  else toast("Silinemedi: " + escapeHtml(JSON.stringify(r.detail || r)));
+};
 // ---------- yetenekler (capabilities) ----------

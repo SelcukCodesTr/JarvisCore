@@ -73,6 +73,26 @@ def test_notifications(tmp_path):
     assert store.notifications(unread_only=True) == []
 
 
+def test_notification_delete_and_clear(tmp_path):
+    store = ReminderStore(tmp_path / "r.json")
+    a = store.notify("A", "a", kind="test", os_toast=False)
+    b = store.notify("B", "b", kind="test", os_toast=False)
+    store.mark_all_read()
+    c = store.notify("C", "c", kind="test", os_toast=False)
+    # tek silme
+    assert store.delete_notification(a["id"]) is True
+    assert store.delete_notification(a["id"]) is False
+    ids = [n["id"] for n in store.notifications()]
+    assert a["id"] not in ids and b["id"] in ids and c["id"] in ids
+    # read_only temizliği: okunmuşlar gider, okunmamış kalır
+    assert store.clear_notifications(read_only=True) == 1
+    ids = [n["id"] for n in store.notifications()]
+    assert ids == [c["id"]]
+    # tamamını temizle
+    assert store.clear_notifications() == 1
+    assert store.notifications() == []
+
+
 def test_special_names_cover_aliases():
     names = special_names()
     assert "dini:ramazan_bayrami" in names

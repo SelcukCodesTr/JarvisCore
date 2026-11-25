@@ -541,6 +541,50 @@ class TestQuarantineAPI:
                          json={"approve": False})
         assert r2.status_code == 200
 
+    def test_content_delete_purge(self, client, tmp_path):
+        f = tmp_path / "arac.py"
+        f.write_text("print('merhaba')\n" * 100, encoding="utf-8")
+        r = client.post("/api/quarantine",
+                        json={"path": str(f), "name": "arac.py"})
+        qid = r.json()["record"]["id"]
+        # metin dosyası → içerik önizlemesi döner
+        c = client.get(f"/api/quarantine/{qid}/content")
+        assert c.status_code == 200
+        body = c.json()
+        assert body["ok"] and "merhaba" in body["text"]
+        # ikili dosya → binary bayrağı
+        b = tmp_path / "blob.bin"
+        b.write_bytes(b"\x00\x01\x02" * 100)
+        rb = client.post("/api/quarantine",
+                         json={"path": str(b), "name": "blob.bin"})
+        qid2 = rb.json()["record"]["id"]
+        cb = client.get(f"/api/quarantine/{qid2}/content").json()
+        assert cb.get("binary") is True
+        # tek kayıt silme
+        assert client.delete(f"/api/quarantine/{qid}").status_code == 200
+        assert client.delete(f"/api/quarantine/{qid}").status_code == 404
+        # purge: karar verilmişler silinir, pending kalır
+        # qid2 bulgulu olabilir → pending; emin olmak için approve et
+        client.post(f"/api/quarantine/{qid2}/decision",
+                    json={"approve": True})
+        pend = tmp_path / "supheli.py"
+        pend.write_text("import os\nos.system('x')\n", encoding="utf-8")
+        rp = client.post("/api/quarantine",
+                         json={"path": str(pend), "name": "supheli.py"})
+        qid3 = rp.json()["record"]["id"]
+        if rp.json()["record"]["verdict"] == "approved":
+            pytest.skip("temiz dosya auto-approved — pending değil")
+        p = client.post("/api/quarantine/purge", json={})
+        assert p.status_code == 200
+        remaining = {i["id"] for i in client.get("/api/quarantine")
+                     .json()["items"]}
+        assert qid3 in remaining          # pending korundu
+        assert qid2 not in remaining      # onaylı silindi
+        # pending dahil tam temizlik
+        p2 = client.post("/api/quarantine/purge", json={"pending": True})
+        assert p2.json()["removed"] >= 1
+        assert client.get("/api/quarantine").json()["items"] == []
+
 
 class TestPendingAndPolicyAPI:
     def test_pending_empty_404(self, client):

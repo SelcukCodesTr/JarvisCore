@@ -26,7 +26,14 @@ async function renderProfil() {
         style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button></div>`;
     const jarvisLearned = (d.learned || []).filter(e => e.scope !== "user");
     const userEntries = (d.user?.entries || []);
+    const worldEntries = (d.learned || []).filter(e => e.scope === "world");
+    const lim = window._pfAll ? 9999 : 15;
+    const moreBtn = (total, label) => total > lim
+      ? `<button class="pf-more" data-n="${total}"
+          style="margin-top:6px;width:100%;font-size:11.5px">${label} — tümünü göster (${total})</button>` : "";
     p.innerHTML = `
+      <div class="panel-section"><input id="pf-q" placeholder="Öğrenilenlerde ara…"
+        style="width:100%;margin-bottom:8px;font-size:12.5px"></div>
       <div class="panel-section"><h3>🤖 Jarvis</h3>
         <div class="kv"><span>Çalışma süresi</span><b>${up}</b></div>
         <div class="kv"><span>İlk aktivite</span><b>${first}</b></div>
@@ -39,28 +46,43 @@ async function renderProfil() {
       <div class="panel-section"><details class="pf-fold" open>
         <summary><h3 style="display:inline">🧠 Jarvis'in öğrendikleri</h3></summary>
         <div class="pf-list">
-        ${jarvisLearned.slice(0, 15).map(entryRow).join("") ||
+        ${jarvisLearned.slice(0, lim).map(entryRow).join("") ||
           '<small style="color:var(--text-dim)">Henüz kayıt yok — sohbet ettikçe dolar.</small>'}
-        </div></details>
+        </div>${moreBtn(jarvisLearned.length, "Jarvis'in öğrendikleri")}</details>
       </div>
       <div class="panel-section"><details class="pf-fold">
         <summary><h3 style="display:inline">👤 Senin hakkında</h3></summary>
         <div class="pf-list">
-        ${userEntries.slice(0, 15).map(entryRow).join("") ||
+        ${userEntries.slice(0, lim).map(entryRow).join("") ||
           '<small style="color:var(--text-dim)">Henüz profil yok — "bunu hatırla …" yaz veya tercihlerini belirt.</small>'}
-        </div>
+        </div>${moreBtn(userEntries.length, "Senin hakkında")}
         <div class="readonly-note">Düzeltmelerin ("yanlış", "olmaz") da
           öğrenme sinyali olarak kaydedilir.</div></details>
       </div>
       <div class="panel-section"><details class="pf-fold">
         <summary><h3 style="display:inline">🌍 Dünya bilgisi</h3></summary>
         <div class="pf-list">
-        ${(d.learned || []).filter(e => e.scope === "world").slice(0, 10).map(entryRow).join("") ||
+        ${worldEntries.slice(0, lim).map(entryRow).join("") ||
           '<small style="color:var(--text-dim)">Ziyaret edilen kaynaklar burada birikir.</small>'}
-        </div></details>
+        </div>${moreBtn(worldEntries.length, "Dünya bilgisi")}</details>
       </div>`;
     p.querySelectorAll(".pf-del").forEach(b => b.onclick = async () => {
+      const row = b.closest(".mem-row");
+      const txt = (row?.querySelector("span")?.textContent || "").slice(0, 60);
+      if (!await uiConfirm(`"${txt}…" unutulsun mu?`, {danger: true})) return;
       await api(`/api/persona/${b.dataset.id}`, {method: "DELETE"});
+      renderProfil();
+    });
+    // arama — öğrenilen satırlarını istemcide filtreler
+    $("#pf-q").oninput = e => {
+      const q = e.target.value.trim().toLowerCase();
+      p.querySelectorAll(".pf-list .mem-row").forEach(r => {
+        r.style.display = !q || r.textContent.toLowerCase().includes(q)
+          ? "" : "none";
+      });
+    };
+    p.querySelectorAll(".pf-more").forEach(b => b.onclick = () => {
+      window._pfAll = true;
       renderProfil();
     });
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Profil alınamadı: " + e; }
@@ -103,7 +125,9 @@ async function renderBildirimler() {
     const notLimit = (window._notifLimit = window._notifLimit || 5);
     const notRows = (notif.notifications || []).slice(0, notLimit).map(n => `
       <div class="mem-row nt-row" data-nid="${n.id || ""}" data-kind="${esc(n.kind || "")}" style="cursor:pointer;${n.read ? "opacity:.55" : ""}">
-        <b>${n.read ? "" : "🔵 "}${esc(n.title || "Bildirim")}</b>
+        <b style="flex:1">${n.read ? "" : "🔵 "}${esc(n.title || "Bildirim")}</b>
+        ${n.id ? `<button class="nt-del" data-nid="${n.id}" title="Bildirimi sil"
+          style="background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:11px">✕</button>` : ""}
         <div class="nt-body" style="display:none;margin-top:4px">
           <small style="color:var(--text-dim);white-space:pre-wrap">${esc(n.body || "")}</small>
           <br><small style="color:var(--text-dim)">${new Date(n.ts*1000).toLocaleString("tr-TR")}</small>
@@ -141,7 +165,10 @@ async function renderBildirimler() {
         ${remRows || '<small style="color:var(--text-dim)">Henüz hatırlatma yok.</small>'}
       </div>
       <div class="panel-section"><h3>🔔 Son Bildirimler</h3>
-        ${notif.unread ? `<button id="nr-read" style="margin-bottom:6px">${notif.unread} okunmamış — tümünü okundu işaretle</button>` : ""}
+        <div style="display:flex;gap:6px;margin-bottom:6px">
+          ${notif.unread ? `<button id="nr-read" style="flex:1">${notif.unread} okunmamış — tümünü okundu işaretle</button>` : ""}
+          ${(notif.notifications || []).length ? `<button id="nt-clear" style="flex:1">🧹 Akışı temizle</button>` : ""}
+        </div>
         ${notRows || '<small style="color:var(--text-dim)">Bildirim yok.</small>'}
         ${notTotal > notLimit ? `<button id="nt-more" style="margin-top:6px;width:100%;font-size:11.5px">Daha fazlasını göster (${notTotal - notLimit})</button>` : ""}
       </div>
@@ -184,6 +211,21 @@ async function renderBildirimler() {
       await api("/api/notifications/read", {method: "POST"});
       updateNotifBadge(); renderBildirimler();
     };
+    const nc = $("#nt-clear");
+    if (nc) nc.onclick = async () => {
+      if (!await uiConfirm("Tüm bildirimler silinsin mi?", {danger: true})) return;
+      const r = await api("/api/notifications/clear?read_only=false",
+                          {method: "POST"});
+      toast(`🧹 ${r.removed || 0} bildirim silindi`);
+      updateNotifBadge(); renderBildirimler();
+    };
+    // tek bildirim silme — satır tıklamasını tetiklemesin
+    p.querySelectorAll(".nt-del").forEach(b => b.onclick = async e => {
+      e.stopPropagation();
+      const r = await api(`/api/notifications/${b.dataset.nid}`,
+                          {method: "DELETE"});
+      if (r.ok) { updateNotifBadge(); renderBildirimler(); }
+    });
     p.querySelectorAll(".nt-del").forEach(b => b.onclick = async () => {
       await api(`/api/reminders/${b.dataset.id}`, {method: "DELETE"});
       renderBildirimler();

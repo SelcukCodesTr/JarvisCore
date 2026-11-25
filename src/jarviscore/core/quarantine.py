@@ -183,6 +183,75 @@ class Quarantine:
     def get(self, qid: str) -> dict[str, Any] | None:
         return _meta_load().get(qid)
 
+    _TEXT_SUFFIXES = {
+        ".py", ".js", ".ts", ".jsx", ".tsx", ".md", ".txt", ".json",
+        ".html", ".htm", ".css", ".yml", ".yaml", ".xml", ".csv",
+        ".ini", ".cfg", ".conf", ".sh", ".bash", ".ps1", ".bat",
+        ".cmd", ".log", ".sql", ".toml", ".env", ".gitignore",
+    }
+    _PREVIEW_BYTES = 8 * 1024
+
+    def content(self, qid: str) -> dict[str, Any]:
+        """Onay öncesi dosya önizlemesi — metin dosyalarında ilk 8 KB,
+        ikili dosyalarda yalnızca meta döner (içerik asla ham
+        gönderilmez)."""
+        rec = self.get(qid)
+        if not rec:
+            return {"ok": False, "error": "Kayıt yok"}
+        out = {"ok": True, "id": qid, "name": rec.get("name"),
+               "bytes": rec.get("bytes"), "findings": rec.get("findings"),
+               "verdict": rec.get("verdict")}
+        path = Path(rec.get("path") or "")
+        if path.suffix.lower() not in self._TEXT_SUFFIXES \
+                or not path.exists():
+            out["binary"] = True
+            return out
+        try:
+            raw = path.read_bytes()[: self._PREVIEW_BYTES]
+            out["text"] = raw.decode("utf-8", errors="replace")
+            out["truncated"] = path.stat().st_size > len(raw)
+        except OSError as e:
+            out["binary"] = True
+            out["error"] = str(e)
+        return out
+
+    def delete(self, qid: str) -> dict[str, Any]:
+        """Kayıt + karantina dosyasını siler (red kararı zaten dosyayı
+        silmiş olabilir — missing_ok)."""
+        meta = _meta_load()
+        rec = meta.pop(qid, None)
+        if rec is None:
+            return {"ok": False, "error": "Kayıt yok"}
+        try:
+            Path(rec.get("path") or "").unlink(missing_ok=True)
+        except OSError:
+            pass
+        _meta_save(meta)
+        self.journal.append("security",
+                            f"Karantina kaydı silindi: {rec.get('name')}",
+                            data={"id": qid})
+        return {"ok": True}
+
+    def purge(self, *, pending: bool = False) -> dict[str, Any]:
+        """Toplu temizlik — varsayılan yalnızca kararı verilmiş
+        (approved/rejected) kayıtları siler; pending=True ile bekleyenler
+        de dahil edilir."""
+        meta = _meta_load()
+        doomed = [qid for qid, r in meta.items()
+                  if pending or r.get("verdict") != "pending"]
+        for qid in doomed:
+            rec = meta.pop(qid)
+            try:
+                Path(rec.get("path") or "").unlink(missing_ok=True)
+            except OSError:
+                pass
+        _meta_save(meta)
+        if doomed:
+            self.journal.append(
+                "security", f"Karantina temizlendi: {len(doomed)} kayıt",
+                data={"ids": doomed[:20]})
+        return {"ok": True, "removed": len(doomed)}
+
     def decide(self, qid: str, approve: bool) -> dict[str, Any]:
         """Onay → approved; red → dosya silinir, kayıt rejected."""
         meta = _meta_load()

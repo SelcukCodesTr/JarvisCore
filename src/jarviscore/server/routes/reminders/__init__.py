@@ -137,6 +137,20 @@ def read_notifications():
     return {"ok": True, "marked": _srv.reminders.mark_all_read()}
 
 
+@router.delete("/api/notifications/{nid}")
+def delete_notification(nid: str):
+    if not _srv.reminders.delete_notification(nid):
+        raise HTTPException(404, "Bildirim yok")
+    return {"ok": True}
+
+
+@router.post("/api/notifications/clear")
+def clear_notifications(read_only: bool = False):
+    return {"ok": True,
+            "removed": _srv.reminders.clear_notifications(
+                read_only=read_only)}
+
+
 @router.post("/api/test-notify")
 def test_notify():
     """Toast + uygulama bildirimi testi."""
