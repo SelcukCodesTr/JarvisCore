@@ -114,7 +114,7 @@ class _PendingToolsProxy:
 
 from ._impl_helpers import (  # noqa: F401
     _DEFAULT_CONV_ID, _REM_MUT_STRIP_RE, _RULES_CACHE,
-    _compress_history, _est_tokens, _format_tool_result_raw,
+    _compress_history, _eff_ctx_limit, _est_tokens, _format_tool_result_raw,
     _mcp_text, _norm_special, _parse_subtasks, _project_rules,
     _reminder_mutation, _reminder_when, _req_mode_token,
     _resolve_conv_id, _rule_reply, _sources_from_result,
@@ -717,7 +717,7 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
         if _prev_sum:
             mem_ctx = (_prev_sum + "\n" + mem_ctx).strip()
         # Kademeli bağlam yönetimi: %80 → hafif özet, %95 → agresif rebuild
-        ctx_limit = int(settings.get("models", "ctx_size", 8192))
+        ctx_limit = _eff_ctx_limit(active)
         probe = model_messages(body.message, history=history,
                                project_name=proj_name, memory_context=mem_ctx)
         usage = _est_tokens(probe) / max(ctx_limit, 1)
@@ -1388,7 +1388,7 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
 
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
     ctx_used = _est_tokens(messages)
-    ctx_limit = int(settings.get("models", "ctx_size", 8192))
+    ctx_limit = _eff_ctx_limit(active)
     eff_mode = req_mode.value if req_mode else engine.mode.value
     # Checkpoint: ajan araç turu limitine çarptıysa/erken kapandıysa
     # görevi işaretle — "devam et" ile resume edilir.

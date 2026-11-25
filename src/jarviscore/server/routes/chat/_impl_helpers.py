@@ -291,6 +291,21 @@ def _est_tokens(messages: list[dict]) -> int:
     return sum(len(str(m.get("content", ""))) for m in messages) // 3
 
 
+def _eff_ctx_limit(model_rec=None) -> int:
+    """Efektif context limiti — model kaydındaki ctx_size (>0) global
+    ayarın yerine geçer (_load_args ile aynı kural). Gösterge ve
+    sıkıştırma eşiği gerçek sunucu ctx'ine göre hesaplanmalı —
+    yoksa 16K'lık model 64K göstergesiyle çalışır ve sıkıştırma
+    çok geç tetiklenir (v2.2.11 fix)."""
+    try:
+        mctx = int(getattr(model_rec, "ctx_size", 0) or 0)
+    except Exception:
+        mctx = 0
+    if mctx > 0:
+        return mctx
+    return int(settings.get("models", "ctx_size", 8192))
+
+
 _RULES_CACHE: dict[str, tuple[float, str]] = {}
 
 
