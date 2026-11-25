@@ -69,7 +69,8 @@ def _sweep_stray_servers(me_pid: int) -> None:
     try:
         out = subprocess.run(
             ["powershell", "-NoProfile", "-Command",
-             "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
+             "Get-CimInstance Win32_Process -Filter \"Name='python.exe' "
+             "or Name='pythonw.exe'\" | "
              "Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress"],
             capture_output=True, text=True, timeout=30).stdout
         import json
@@ -80,7 +81,8 @@ def _sweep_stray_servers(me_pid: int) -> None:
             pid = p.get("ProcessId")
             cmd = p.get("CommandLine") or ""
             if (pid and pid != me_pid and pid != os.getpid()
-                    and "jarviscore.server.app" in cmd):
+                    and ("jarviscore.server.app" in cmd
+                         or "jarviscore.desktop" in cmd)):
                 pids.add(pid)
     except Exception:
         pass

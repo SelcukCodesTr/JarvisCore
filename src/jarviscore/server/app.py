@@ -1471,9 +1471,17 @@ def _voice_say(text: str, tag: str = "say") -> None:
         _VOICE_RECENT[sig] = now
         _VOICE_RECENT[gsig] = now
         # İstek anında journal'a düş — sesin kaynağını her zaman izlenebilir
-        # kılar (geçmişte ses çalınıp journal'da iz yoktu).
+        # kılar (geçmişte ses çalınıp journal'da iz yoktu). PID + arayan
+        # fonksiyon eklendi: zombi süreç şüphesinde ayırt edici.
+        try:
+            import inspect
+            caller = inspect.currentframe().f_back
+            caller_name = (caller.f_code.co_name if caller else "?")
+        except Exception:
+            caller_name = "?"
         journal.append("media", f"Sesli {tag} istendi",
-                       data={"tag": tag, "text": short[:120]})
+                       data={"tag": tag, "text": short[:120],
+                             "pid": os.getpid(), "caller": caller_name})
         out = str(Path(r"E:\JarvisCoreModels\out")
                   / f"{tag}_{int(time.time())}.wav")
         res = media.synthesize(short, out_path=out, voice=_tts_voice())
@@ -2138,6 +2146,11 @@ def _maybe_self_improve() -> None:
 _reminder_thread = threading.Thread(target=_reminder_loop, daemon=True,
                                      name="reminder-scheduler")
 _reminder_thread.start()
+# Açılış kaydı — hangi PID'nin scheduler'ları çalıştırdığı journal'dan
+# doğrulanabilir (hayalet süreç / çift backend ayırt etme için).
+journal.append("system", "Backend açıldı",
+               data={"pid": os.getpid(), "version": APP_VERSION,
+                     "surface": os.environ.get("JARVIS_SURFACE", "?")})
 try:
     _clipboard.start()
 except Exception:

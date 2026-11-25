@@ -115,7 +115,8 @@ def _kill_lingering_processes() -> int:
                 "powershell",
                 "-NoProfile",
                 "-Command",
-                "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
+                "Get-CimInstance Win32_Process -Filter \"Name='python.exe' "
+                "or Name='pythonw.exe'\" | "
                 "Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress",
             ],
             capture_output=True,
@@ -132,7 +133,9 @@ def _kill_lingering_processes() -> int:
         for p in procs:
             proc_id = p.get("ProcessId")
             cmd = p.get("CommandLine") or ""
-            if proc_id and proc_id != my_pid and "jarviscore.server.app" in cmd:
+            if proc_id and proc_id != my_pid and (
+                    "jarviscore.server.app" in cmd
+                    or "jarviscore.desktop" in cmd):
                 subprocess.run(
                     ["taskkill", "/PID", str(proc_id), "/T", "/F"],
                     capture_output=True,
