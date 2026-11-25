@@ -36,11 +36,19 @@ def _hw_snapshot() -> tuple[dict, int | None]:
     return _HW_CACHE["hardware"], _HW_CACHE["vram_free"]
 
 
-@router.get("/api/status")
-def status():
-    active = _srv._active_model(prefer_chat=True)
-    # llama.cpp ve Ollama probları birbirini beklemeden paralel çalışır —
-    # ikisi de kapalıyken ~8sn süren seri timeout'lar ~3sn'ye iner.
+# v2.2.9 — /api/status ~1.2sn sürüyordu: llm/ollama health probları
+# kapalı portta timeout'un tamamını yakıyor (SYN düşmesi), media.status
+# içinde nvidia-smi + comfyui probe var. UI bunu ~15sn'de bir soruyor;
+# yavaş probe demetini 3sn cache'lemek tekrar çağrıları ~50ms'e indirir.
+# Canlı alanlar (mode, active_model, pending sayıları) cache DIŞINDA.
+_SLOW_CACHE: dict = {"ts": 0.0, "data": None}
+_SLOW_TTL = 3.0
+
+
+def _slow_probes() -> dict:
+    now = time.time()
+    if _SLOW_CACHE["data"] and now - _SLOW_CACHE["ts"] < _SLOW_TTL:
+        return _SLOW_CACHE["data"]
     probe: dict = {}
 
     def _probe(name, fn):
@@ -58,30 +66,47 @@ def status():
     llm_st = probe.get("llm") or {"reachable": False, "running": False}
     oll_st = probe.get("ollama") or {"reachable": False,
                                    "installed": bool(_srv.ollama.exe)}
-    return {
-        "name": "JarvisCore",
-        "version": APP_VERSION,
-        "mode": _srv.engine.mode.value,
+    lw = _srv._loadwatch.status()
+    data = {
         "llm": llm_st,
         "ollama": oll_st,
         "media": _srv.media.status(),
-        "active_model": (active.name if active else None),
-        "hardware": _hw_snapshot()[0],
         "resources": {
-            "ram_free_mb": getattr(_srv.llm, "_free_ram_mb", lambda: None)(),
+            "ram_free_mb": getattr(_srv.llm, "_free_ram_mb",
+                                   lambda: None)(),
             "vram_free_mb": _hw_snapshot()[1],
             "llama_managed": llm_st.get("managed"),
             # Bizim başlatmadığımız llama-server'lar — RAM/VRAM yiyen
-            # orphan süreçleri görünür kılar (tespit, otomatik öldürme yok)
+            # orphan süreçleri görünür kılar (tespit, öldürme yok)
             "foreign_llama": (_srv.llm.foreign_llama_servers()
                               if hasattr(_srv.llm, "foreign_llama_servers")
                               else []),
             "embed": _srv.embedder.status(),
             "embedded_msgs": _srv.archive.embedded_count(),
             "gpu": {"busy": _srv._loadwatch.is_busy(),
-                    "util": _srv._loadwatch.status().get("util"),
-                    "temp_c": _srv._loadwatch.status().get("temp_c")},
+                    "util": lw.get("util"),
+                    "temp_c": lw.get("temp_c")},
         },
+    }
+    _SLOW_CACHE["ts"] = now
+    _SLOW_CACHE["data"] = data
+    return data
+
+
+@router.get("/api/status")
+def status():
+    active = _srv._active_model(prefer_chat=True)
+    slow = _slow_probes()
+    return {
+        "name": "JarvisCore",
+        "version": APP_VERSION,
+        "mode": _srv.engine.mode.value,
+        "llm": slow["llm"],
+        "ollama": slow["ollama"],
+        "media": slow["media"],
+        "active_model": (active.name if active else None),
+        "hardware": _hw_snapshot()[0],
+        "resources": slow["resources"],
         "finance_block": "aktif — istisnasız",
     }
 
