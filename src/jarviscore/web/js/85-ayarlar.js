@@ -26,9 +26,19 @@ async function renderAyarlar() {
       '</div>' +
       '<div class="readonly-note">⚠ Finansal sistem engeli bu listede ' +
       'yoktur — değiştirilemez. Tehlikeli ayarlar anında uygulanır ve günlüğe yazılır.</div>';
+    // grup bazlı varsayılanlar — "tümünü sıfırla" için
+    const grpDefaults = {};
+    for (const [g, specs] of Object.entries(s.schema))
+      grpDefaults[g] = Object.fromEntries(
+        specs.filter(sp => sp.default !== undefined)
+             .map(sp => [sp.key, sp.default]));
     for (const [grp, specs] of Object.entries(s.schema)) {
       const vals = s.values[grp] || {};
-      html += `<div class="set-group" id="setgrp-${grp}"><h4>${GROUP_LABELS[grp] || grp}</h4>`;
+      const grpReset = Object.keys(grpDefaults[grp] || {}).length
+        ? ` <button class="set-grp-reset" data-g="${grp}"
+             title="Gruptaki tüm ayarları varsayılana döndür"
+             style="font-size:10px;padding:0 6px">↺ grup</button>` : "";
+      html += `<div class="set-group" id="setgrp-${grp}"><h4>${GROUP_LABELS[grp] || grp}${grpReset}</h4>`;
       for (const sp of specs) {
         const v = vals[sp.key];
         const restart = sp.restart ? ' <span class="set-badge">↻ restart</span>' : "";
@@ -125,6 +135,9 @@ async function renderAyarlar() {
         <button id="prof-name-btn" style="font-size:11px">Adlandır+Kaydet</button>
         <button id="prof-load" style="font-size:11px">Yükle</button>
         <button id="prof-del" style="font-size:11px">Sil</button>
+        <button id="set-export" style="font-size:11px" title="Tüm ayarları JSON olarak indir">⬇ Dışa aktar</button>
+        <button id="set-import" style="font-size:11px" title="Daha önce dışa aktarılmış ayarları yükle">⬆ İçe aktar</button>
+        <input type="file" id="set-import-file" accept=".json,application/json" style="display:none">
       </div>
       <small style="color:var(--text-dim)">Anlık görüntü bu tarayıcıda saklanır;
       yükleme tüm grupları değiştirir ve günlüğe yazılır.</small></div>`;
@@ -185,6 +198,53 @@ async function renderAyarlar() {
       const all = profStore(); delete all[name];
       localStorage.setItem("jc_set_profiles", JSON.stringify(all));
       renderAyarlar();
+    });
+    // grup bazlı sıfırlama
+    p.querySelectorAll(".set-grp-reset").forEach(b => b.onclick = async () => {
+      const g = b.dataset.g;
+      const defs = grpDefaults[g] || {};
+      if (!Object.keys(defs).length) return;
+      if (!await uiConfirm(`"${GROUP_LABELS[g] || g}" grubundaki tüm ayarlar varsayılana dönsün mü?`, {danger: true})) return;
+      const r = await api(`/api/settings/${g}`, {method: "PUT",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(defs)});
+      if (r.ok) { toast("↺ " + (GROUP_LABELS[g] || g) + " varsayılana döndü"); renderAyarlar(); }
+      else toast("Sıfırlanamadı: " + JSON.stringify(r.errors || r.detail || r));
+    });
+    // ayar dışa/içe aktarım — profil setlerinden bağımsız tam yedek
+    $("#set-export")?.addEventListener("click", () => {
+      const blob = new Blob([JSON.stringify(appSettings, null, 2)],
+                            {type: "application/json"});
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `jarviscore-ayarlar-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      toast("⬇ Ayarlar indirildi");
+    });
+    $("#set-import")?.addEventListener("click", () => $("#set-import-file").click());
+    $("#set-import-file")?.addEventListener("change", async e => {
+      const f = e.target.files[0];
+      e.target.value = "";
+      if (!f) return;
+      try {
+        const snap = JSON.parse(await f.text());
+        if (!snap || typeof snap !== "object" || Array.isArray(snap))
+          throw new Error("geçersiz dosya");
+        if (!await uiConfirm("İçe aktarılan ayarlar tüm gruplara uygulanacak. Devam?", {danger: true})) return;
+        let ok = 0, fail = 0;
+        for (const [g, vals] of Object.entries(snap)) {
+          if (!vals || typeof vals !== "object") { fail++; continue; }
+          try {
+            const r = await api(`/api/settings/${g}`, {method: "PUT",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify(vals)});
+            if (r.ok) ok++; else fail++;
+          } catch (_) { fail++; }
+        }
+        toast(`📥 ${ok} grup uygulandı${fail ? `, ${fail} grup atlandı` : ""}`);
+        renderAyarlar();
+      } catch (err) { toast("İçe aktarma hatası: " + err); }
     });
     // varsayılana dön
     p.querySelectorAll(".set-reset").forEach(b => b.onclick = async () => {

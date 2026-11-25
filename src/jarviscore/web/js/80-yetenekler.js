@@ -86,7 +86,8 @@ async function renderYetenekler() {
       </div>
       </div>
       <div class="yt-pane" data-yt-pane="mcp">
-      <div class="panel-section"><h3>🔌 MCP Sunucuları</h3>
+      <div class="panel-section"><h3>🔌 MCP Sunucuları
+        <button id="mcp-refresh" style="font-size:10.5px;margin-left:8px">🔄 Yeniden Tara</button></h3>
         <div id="mcp-list"></div>
         <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
           <input id="mcp-name" placeholder="Sunucu adı" style="font-size:12.5px">
@@ -217,6 +218,16 @@ async function renderYetenekler() {
         <code style="display:block;margin-top:4px;font-size:11px;color:var(--text-dim);
           white-space:normal;word-break:break-all">${escapeHtml(toolNames)}</code></details>`;
     } catch (e) { $("#mcp-list") && ($("#mcp-list").innerHTML = "MCP listesi alınamadı: " + e); }
+  };
+  const mcpRefreshBtn = $("#mcp-refresh");
+  if (mcpRefreshBtn) mcpRefreshBtn.onclick = async () => {
+    mcpRefreshBtn.disabled = true; mcpRefreshBtn.textContent = "taranıyor…";
+    try {
+      await api("/api/mcp/refresh", {method: "POST"});
+      toast("🔌 MCP sunucuları yeniden tarandı");
+    } catch (e) { toast("Tarama hatası: " + e); }
+    mcpRefreshBtn.disabled = false; mcpRefreshBtn.textContent = "🔄 Yeniden Tara";
+    mcpRender();
   };
   mcpRender();
   const mcpAdd = $("#mcp-add");
@@ -721,6 +732,8 @@ async function ctToggle(id, enabled) {
   renderYetenekler();
 }
 async function ctDel(id) {
+  const t = (window._ctMap || {})[id];
+  if (!await uiConfirm(`"${t?.name || id}" aracı silinsin mi?`, {danger: true})) return;
   const r = await api(`/api/custom-tools/${id}`, {method: "DELETE"});
   const err = apiErr(r);
   if (err) toast("Araç silinemedi: " + err);
