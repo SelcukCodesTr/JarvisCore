@@ -86,6 +86,18 @@ def recover_interrupted() -> int:
     return n
 
 
+def delete(jid: str) -> bool:
+    """S38/F9 — job silmeyi `_lock` altında read-modify-write yapar."""
+    with _lock:
+        path = JOBS_FILE
+        jobs = _load(path)
+        keep = [j for j in jobs if j.get("id") != jid]
+        if len(keep) == len(jobs):
+            return False
+        _save(keep, path)
+        return True
+
+
 def start(kind: str, label: str, fn: Callable[..., Any],
           *args: Any, retries: int = 0, backoff: float = 5.0,
           **kwargs: Any) -> str:
@@ -145,4 +157,6 @@ def start(kind: str, label: str, fn: Callable[..., Any],
     return jid
 
 
-recover_interrupted()
+# S35/F6 — `recover_interrupted()` artık import anında çağrılmaz.
+# Import etmek kullanıcı verisini (data/jobs.json) değiştirmemeli;
+# gerçek açılışta server/app.py startup hook'u bunu açıkça yapar.

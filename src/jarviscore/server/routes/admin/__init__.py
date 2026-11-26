@@ -227,9 +227,9 @@ def job_delete(jid: str):
         raise HTTPException(404, "İş yok")
     if target.get("status") == "running":
         raise HTTPException(400, "Çalışan iş silinemez")
-    _jobs.JOBS_FILE.write_text(
-        json.dumps([j for j in _jobs._load() if j.get("id") != jid],
-                   ensure_ascii=False, indent=1), encoding="utf-8")
+    # S38/F9 — doğrudan dosya yazımı `_lock` dışında kalıyordu; artık
+    # jobs modülünün kilitli silme fonksiyonunu kullan.
+    _jobs.delete(jid)
     return {"ok": True}
 
 

@@ -744,6 +744,22 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
                         or 0)
             packs = len(skillpacks.list_packs())
             pend = len(_pending_tools)
+            # S11 — otonomi metni gerçek ayarlardan okunur; "tam otonomi
+            # kapalı" iddiası social_autonomy=otomatik ile yalan olmasın.
+            autonomy = str(settings.get("policy", "social_autonomy", "onay")
+                           or "onay")
+            social_appr = settings.get("policy", "require_approval_social",
+                                       True)
+            if autonomy == "otomatik" and social_appr is not False:
+                autonomy = "onay"   # açık require_approval_social kazanır
+            max_h = int(settings.get("policy", "social_max_posts_hour", 0) or 0)
+            max_d = int(settings.get("policy", "social_max_posts_day", 0) or 0)
+            autonomy_note = (
+                "Otomatik paylaşım AÇIK — içerik hattı ve zamanlanmış "
+                f"postlar onaysız yayınlanır (saatlik {max_h or '∞'}, "
+                f"günlük {max_d or '∞'} post limiti)."
+                if autonomy == "otomatik" else
+                "Sosyal paylaşımlar onayına düşer (otomatik mod kapalı).")
             lines = [
                 "**Otonomi Durumu**\n",
                 f"- 🤖 Zamanlanmış ajan görevleri: **{len(agent_rems)}**"
@@ -755,12 +771,13 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
                 f"- 💾 Otomatik yedekleme: **{'açık (' + str(bdays) + ' günde bir)' if bdays else 'kapalı'}**",
                 f"- 📦 Skill paketleri: **{packs}**",
                 f"- 🛡 Bekleyen onay: **{pend}**",
+                f"- 🔓 Sosyal özerklik: **{autonomy}** — {autonomy_note}",
                 "\n**Eklenebilecekler:** periyodik ajan raporu "
                 "(`/hatirlat ... | agent`), klasör izleme + kod taraması, "
                 "otomatik yedekleme (Ayarlar → Sistem), skill paketleri "
-                "(Yetenekler paneli). Onay gerektiren işler her zaman "
-                "senin onayından geçer — tam otonomi bilinçli olarak "
-                "kapalı.",
+                "(Yetenekler paneli). Onay gerektiren dosya/komut/silme "
+                "işleri her zaman senin onayından geçer; sosyal paylaşım "
+                "özerkliği yukarıdaki ayarla yönetilir.",
             ]
             return {"reply": "\n".join(lines), "backend": "orchestrator"}
         except Exception as e:

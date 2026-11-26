@@ -79,6 +79,10 @@ async function renderAyarlar() {
             data-def='${JSON.stringify(sp.default ?? "")}'
             title="Varsayılana dön">↺</button></div>`;
       }
+      // S5/Q5 — persona tonu için canlı önizleme (kaydetmeden gör)
+      if (grp === "persona") {
+        html += `<div class="persona-preview" id="persona-preview"></div>`;
+      }
       html += `</div>`;
     }
     // hesap bağlantıları — gmail/github/openai vb. dış servisler
@@ -272,7 +276,10 @@ async function renderAyarlar() {
         applySetTab();
       }
     };
+    refreshPersonaPreview();
     p.querySelectorAll("[data-g]").forEach(el => {
+      if (el.dataset.g === "persona")
+        el.addEventListener("input", refreshPersonaPreview);
       el.onchange = async () => {
         const g = el.dataset.g, k = el.dataset.k;
         let v;
@@ -340,6 +347,35 @@ async function renderAyarlar() {
       renderAyarlar();
     });
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Ayarlar alınamadı: " + e; }
+}
+
+// S5 — persona ton ayarları için örnek yanıt önizlemesi.
+function refreshPersonaPreview() {
+  const host = document.getElementById("persona-preview");
+  if (!host) return;
+  const val = k => {
+    const el = document.querySelector(`#setgrp-persona [data-k="${k}"]`);
+    return el ? String(el.value ?? "") : "";
+  };
+  const hitap = val("hitap") === "siz" ? "siz" : "sen";
+  const emoji = val("emoji") || "orta";
+  const uzunluk = val("uzunluk") || "dengeli";
+  const ton = val("ses_tonu") || "ciddi";
+  const marks = emoji === "çok" ? " 🎉✨🚀" : (emoji === "az" ? "" : " ✨");
+  const opening = hitap === "siz"
+    ? "Tamam, dosyayı sizin için güncelledim."
+    : "Tamam, dosyayı senin için güncelledim.";
+  let body = " Değişiklik tek satırda; testler geçti.";
+  if (uzunluk === "kısa") body = " Testler geçti.";
+  else if (uzunluk === "detaylı")
+    body = " Önce yedek aldım, sonra satırı değiştirdim, " +
+           "ardından ilgili testleri çalıştırdım — 1041 test geçti.";
+  const mood = ton === "neşeli" ? "harika!" :
+               (ton === "kısa" ? "bitti." : "tamamlandı.");
+  host.innerHTML = `<div class="pv-label">Önizleme</div>` +
+    `<div class="pv-bubble">${escapeHtml(opening + body + " " + mood + marks)}</div>` +
+    `<div class="pv-meta">${escapeHtml(hitap)} hitap · ${escapeHtml(emoji)} emoji · ` +
+    `${escapeHtml(uzunluk)} uzunluk · ${escapeHtml(ton)} ton</div>`;
 }
 
 function applyThemeAndScale() {

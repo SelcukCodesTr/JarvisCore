@@ -476,8 +476,18 @@ def catalog() -> list[dict[str, Any]]:
     for c in MCP_CATALOG:
         item = {k: v for k, v in c.items() if k != "keywords"}
         item["keywords"] = list(c["keywords"])
-        item["installed"] = c["id"] in installed_ids or \
-            any(c["id"] in n for n in installed_ids)
+        # S7 — 'git-mcp' gibi id'ler add_server adında geçmeyebilir;
+        # id, görünen ad ve anahtar kelimelerin normalize edilmiş
+        # biçimlerini karşılaştır.
+        cid = str(c["id"]).lower().replace("_", "-")
+        aliases = {cid, str(c.get("name", "")).lower().replace("_", "-")}
+        aliases.update(str(k).lower().replace("_", "-")
+                       for k in c.get("keywords", []))
+        item["installed"] = any(
+            alias == n or alias in n.replace("_", "-") or
+            n.replace("_", "-") in alias
+            for alias in aliases for n in installed_ids
+        )
         if c.get("runtime") == "node" and not node:
             item["runtime_missing"] = "node"
         out.append(item)

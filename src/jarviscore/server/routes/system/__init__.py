@@ -29,14 +29,39 @@ class WatchIn(BaseModel):
 
 @router.get("/api/gpu")
 def gpu_status():
-    """GPU yük/gözlem durumu — auto-pause kararı + sıcaklık/geçmiş."""
+    """Tek GPU ucu — S21/F6: iki farklı şema çakışmasını giderir.
+
+    Loadwatch (auto-pause) alanları korunur; durum grafiğinin beklediği
+    `ok`/`util_pct`/`mem*_mb` alanları da eklenir. nvidia-smi yoksa
+    loadwatch değerleri kullanılır.
+    """
     st = _loadwatch.status()
-    return {"busy": st.get("busy"), "util": st.get("util"),
-            "mem_used": st.get("mem_used"), "mem_total": st.get("mem_total"),
-            "temp_c": st.get("temp_c"), "power_w": st.get("power_w"),
-            "external_gpu": st.get("external_gpu") or [],
-            "ts": st.get("ts"), "error": st.get("error"),
-            "history": _loadwatch.history(60)}
+    out = {"busy": st.get("busy"), "util": st.get("util"),
+           "mem_used": st.get("mem_used"), "mem_total": st.get("mem_total"),
+           "temp_c": st.get("temp_c"), "power_w": st.get("power_w"),
+           "external_gpu": st.get("external_gpu") or [],
+           "ts": st.get("ts"), "error": st.get("error"),
+           "history": _loadwatch.history(60)}
+    ok = not st.get("error")
+    util, mu, mt = st.get("util"), st.get("mem_used"), st.get("mem_total")
+    try:
+        import subprocess
+        raw = subprocess.run(
+            ["nvidia-smi",
+             "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        ).stdout.strip().splitlines()[0]
+        u, mu_s, mt_s, t = [x.strip() for x in raw.split(",")][:4]
+        util, mu, mt = int(u), int(mu_s), int(mt_s)
+        out["temp_c"] = int(t)
+        ok = True
+    except Exception:
+        pass
+    out.update({"ok": ok, "util_pct": util,
+                "mem_used_mb": mu, "mem_total_mb": mt})
+    return out
 
 
 @router.get("/api/clipboard")

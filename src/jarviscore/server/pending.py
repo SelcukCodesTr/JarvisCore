@@ -132,6 +132,9 @@ def _exec_pending_kw(kw: dict) -> str:
     body = ToolCallIn(**{**{k: v for k, v in kw.items()
                             if k not in ("kind", "spec")},
                          "approved": True})
+    # S41/F13 — bozuk/eski kayıt tüm toplu onay işlemini düşürmesin.
+    if body.tool not in _TOOL_MAP:
+        return f"⚠ Bilinmeyen araç ({body.tool}) — kayıt atlandı"
     result = _TOOL_MAP[body.tool](tools, body)
     return _format_tool_result(result)
 
@@ -146,7 +149,12 @@ def _approve_pending() -> str:
         pending = list(_pending_tools)
         _pending_tools.clear()
         _pending_save()
-    lines = [_exec_pending_kw(kw) for kw in pending]
+    lines = []
+    for kw in pending:
+        try:
+            lines.append(_exec_pending_kw(kw))
+        except Exception as exc:  # noqa: BLE001 — tek kayır toplu onayı öldürmesin
+            lines.append(f"⚠ İşlem hatası: {exc}")
     head = (f"✅ {len(pending)} onaylı işlem:" if len(pending) > 1 else "")
     return head + "\n".join(lines)
 

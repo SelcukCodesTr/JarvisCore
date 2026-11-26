@@ -10,6 +10,8 @@ Location → PUT video bytes → video id → opsiyonel thumbnail.
 from __future__ import annotations
 
 import json
+import re
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -79,11 +81,11 @@ class YouTubeAdapter(SocialAdapter):
                     "status": {"privacyStatus": "public",
                                "selfDeclaredMadeForKids": False}}
             # Resumable upload: init → Location header → PUT bytes
-            loc = self._resumable_init(meta, token)
+            size = self._media_size(video)
+            loc = self._resumable_init(meta, token, size)
             if not loc:
                 return PostResult(False, self.platform,
                                   error="Upload başlatılamadı")
-            size = self._media_size(video)
             code, raw = self._resumable_put(loc, token, video, size)
             vid = ""
             try:
@@ -122,13 +124,14 @@ class YouTubeAdapter(SocialAdapter):
 
     # -- resumable yardımcılar ------------------------------------------------
 
-    def _resumable_init(self, meta: dict, token: str) -> str:
+    def _resumable_init(self, meta: dict, token: str,
+                        size: int = 0) -> str:
         req = urllib.request.Request(
             f"{YT_UPLOAD}?uploadType=resumable&part=snippet,status",
             data=json.dumps(meta).encode(), method="POST",
             headers={"Authorization": f"Bearer {token}",
                      "Content-Type": "application/json; charset=UTF-8",
-                     "X-Upload-Content-Length": "0",
+                     "X-Upload-Content-Length": str(size or 0),
                      "X-Upload-Content-Type": "video/*"})
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
@@ -144,24 +147,67 @@ class YouTubeAdapter(SocialAdapter):
 
     def _resumable_put(self, loc: str, token: str, src: str,
                        size: int) -> tuple[int, bytes]:
-        """Basit tek-parça PUT — küçük/orta videolar için yeterli.
-        Büyük dosyalarda Google 308 ResumeIncomplete döner; o zaman
-        chunked upload gerekir (sonraki iterasyon)."""
-        headers = {"Authorization": f"Bearer {token}",
-                   "Content-Type": "video/*"}
-        if size:
-            headers["Content-Length"] = str(size)
+        """S12 — parçalı (chunked) resumable PUT.
+
+        Google büyük dosyalarda 308 ResumeIncomplete döner ve `Range`
+        başlığıyla ne kadar aldığını bildirir. Parçalı gönderip bu
+        başlığı takip ederek kaldığı yerden devam ederiz; bağlantı
+        koparsa aynı `loc` üzerinden yeniden denenir.
+        """
+        chunk = 8 * 1024 * 1024     # 8 MiB — Google'ın 256 KiB katlarına uyar
         if src.startswith("http"):
             with urllib.request.urlopen(src, timeout=300) as r:
                 data = r.read()
-            headers["Content-Length"] = str(len(data))
         else:
             data = Path(src).read_bytes()
-            headers["Content-Length"] = str(len(data))
-        req = urllib.request.Request(loc, data=data, method="PUT",
-                                     headers=headers)
-        try:
-            with urllib.request.urlopen(req, timeout=900) as r:
-                return r.status, r.read()
-        except urllib.error.HTTPError as e:
-            return e.code, e.read()
+        total = len(data)
+        offset = 0
+        last: tuple[int, bytes] = (0, b"")
+        for _attempt in range(5):
+            end = min(offset + chunk, total)
+            body = data[offset:end]
+            headers = {
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "video/*",
+                "Content-Length": str(len(body)),
+            }
+            if total:
+                headers["Content-Range"] = (
+                    f"bytes {offset}-{end - 1}/{total}")
+            req = urllib.request.Request(loc, data=body, method="PUT",
+                                         headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=900) as r:
+                    return r.status, r.read()
+            except urllib.error.HTTPError as e:
+                last = (e.code, e.read())
+                if e.code != 308:
+                    return last
+                # Range: bytes=0-N → sunucu N+1 byte aldı
+                received = e.headers.get("Range", "")
+                m = re.search(r"bytes=0-(\d+)", received, re.I)
+                if not m:
+                    return last
+                nxt = int(m.group(1)) + 1
+                if nxt <= offset or nxt > total:
+                    return last
+                offset = nxt
+            except (TimeoutError, OSError):
+                # Bağlantı koptu — sunucuya kaç byte ulaştığını sor
+                # (Content-Range: bytes */total, boş PUT).
+                probe = urllib.request.Request(
+                    loc, data=b"", method="PUT",
+                    headers={"Authorization": f"Bearer {token}",
+                             "Content-Length": "0",
+                             "Content-Range": f"bytes */{total}"})
+                try:
+                    with urllib.request.urlopen(probe, timeout=60):
+                        pass
+                except urllib.error.HTTPError as pe:
+                    m = re.search(r"bytes=0-(\d+)",
+                                  pe.headers.get("Range", ""), re.I)
+                    if m and int(m.group(1)) + 1 > offset:
+                        offset = int(m.group(1)) + 1
+                if offset >= total:
+                    break
+        return last

@@ -37,6 +37,10 @@ _GIT_EXE_CACHE: str | None = None
 
 REQUEST_MODE: contextvars.ContextVar = contextvars.ContextVar(
     "jarvis_request_mode", default=None)
+# S31/F3 — HTTP isteğini doğrulayan token scope'u (admin|write|read|None).
+# None = doğrudan yerel çağrı/test (eski davranış korunur).
+REQUEST_SCOPE: contextvars.ContextVar = contextvars.ContextVar(
+    "jarvis_request_scope", default=None)
 
 
 def _git_exe() -> str | None:
@@ -338,6 +342,25 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin):
             fromfile=f"a/{path}", tofile=f"b/{path}", n=3))
 
 
+    @staticmethod
+    def _is_delete_command(command: str) -> bool:
+        """S32/F4 — silme komutunu kabuk sarmalayıcıları ve zincirleri
+        içinde de yakalar. Regex öneki yerine segment bazlı ilk token
+        kontrolü yapılır; `cmd /c del`, `echo & rd`, `pwsh -c rm` kaçmaz."""
+        text = str(command or "").lower()
+        text = re.sub(
+            r"\b(?:cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh)\s+"
+            r"(?:/c|-c|-command)\s*", "", text)
+        text = re.sub(r"\bstart\s+", "", text)
+        delete_cmds = {"del", "erase", "rmdir", "rd", "rm",
+                       "remove-item", "remove-itemproperty", "ri"}
+        for seg in re.split(r"&&|\|\||[&|;\n]", text):
+            seg = seg.strip().lstrip("\"'")
+            m = re.match(r"([a-z][a-z0-9._-]*)\b", seg)
+            if m and m.group(1) in delete_cmds:
+                return True
+        return bool(re.search(r"\bremove-item(?:property)?\b", text))
+
     def run_command(self, command: str, *, cwd: str | None = None,
                     timeout: int = 60, approved: bool = False) -> ToolResult:
         # Model timeout parametresi önerebilir — sınırlı tut (5sn-15dk)
@@ -354,8 +377,7 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin):
         # onay kapısından kaçamak ve yanlış-yol riski taşımasın.
         # Komut zinciri başlangıcında veya &&/||/;/| sonrası "del",
         # "erase", "rmdir", "rd", "rm -", "Remove-Item" yakalanır.
-        if re.search(r"(?i)(^|&&|\|\||[;|\n])\s*(del|erase|rmdir|rd)\b|"
-                     r"\brm\s+-|Remove-Item\b", command):
+        if self._is_delete_command(command):
             return ToolResult(False, "run_command", {}, {
                 "error": "Silme komutları run_command ile yapılamaz. "
                          "delete_path aracını kullan (politika onayından "

@@ -100,8 +100,9 @@ def zip_backup(root: Path, version: int | None = None) -> str:
     root.mkdir(parents=True, exist_ok=True)
     backups = root / "backups"
     backups.mkdir(exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    path = backups / f"pre-migrate-{stamp}.zip"
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    suffix = f"-v{version}" if version is not None else ""
+    path = backups / f"pre-migrate{suffix}-{stamp}.zip"
     with ZipFile(path, "w", ZIP_DEFLATED) as zf:
         for item in sorted(root.rglob("*")):
             if not item.is_file() or backups in item.parents:

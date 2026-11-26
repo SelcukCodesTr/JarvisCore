@@ -119,6 +119,21 @@ def list_releases() -> list[dict]:
     return items
 
 
+@router.get("/api/releases/seen")
+def release_seen() -> dict:
+    """S4 — 'görüldü' bayrağını sunucudan oku (cihaz bağımsız).
+
+    Dinamik ``{version}`` rotasından ÖNCE kayıtlı olmalı.
+    """
+    value = ""
+    try:
+        value = (_data_dir() / SEEN_RELEASE_NAME).read_text(
+            encoding="utf-8").strip().splitlines()[0].strip()
+    except (OSError, IndexError):
+        pass
+    return {"seen": bool(value), "version": value}
+
+
 @router.get("/api/releases/{version}")
 def get_release(version: str):
     """Tek sürüm notunu markdown olarak döner; yol traversal engelli."""

@@ -259,13 +259,17 @@ async function renderSohbetler() {
 function renderMsgEl(m) {
   if (m.role !== "user" && m.role !== "assistant") return null;
   addDateSep(m.ts || Date.now() / 1000);
-  const el = addMsg(m.content, m.role === "user" ? "user" : "bot",
+  // S26/F12 — eski kayıtlarda kalmış ham ```tool blokları tekrar görünmesin.
+  const content = m.role === "assistant"
+    ? stripToolBlocks(m.content || "") : (m.content || "");
+  const el = addMsg(content, m.role === "user" ? "user" : "bot",
                     undefined, m.ts);
   if (m.role === "assistant") {
     applyRich(el);
     if (m.meta?.artifacts?.length) addArtifacts(el, m.meta.artifacts);
     if (m.meta?.sources?.length) attachSources(el, m.meta.sources);
     attachToolsBadges(el, m.meta?.tools, m.meta?.sources);
+    attachParseBadge(el, m.meta?.unparsed_tool_blocks);
     const _mh = {tools: m.meta?.tools, sources: m.meta?.sources,
                  report: m.meta?.report, timeline: m.meta?.timeline};
     attachSteps(el, _mh); attachTimeline(el, _mh); attachResultReport(el, _mh);
@@ -391,6 +395,25 @@ function attachToolsBadges(el, tools, sources) {
   (meta || el).appendChild(bar);
 }
 
+// R2 — ham ```tool bloğu gizlenir; yerine açıklaması olan, katlanabilir
+// bir uyarı rozeti gösterilir. Sayı arşiv meta'sından da gelir.
+function attachParseBadge(el, n) {
+  if (!el || !n || el.querySelector(".parse-warn")) return;
+  const count = Number(n) || 0;
+  if (!count) return;
+  const d = document.createElement("details");
+  d.className = "parse-warn";
+  const sum = document.createElement("summary");
+  sum.textContent = `⚠ ${count} araç çağrısı anlaşılamadı`;
+  d.appendChild(sum);
+  const body = document.createElement("div");
+  body.textContent = "Model tanınmayan bir araç formatı üretti; ham blok "
+    + "sohbete eklenmedi. Yanıtı yeniden deneyebilir veya farklı bir model "
+    + "seçebilirsin. Ayrıntı günlükte 'Parse edilemeyen tool bloğu' kaydında.";
+  d.appendChild(body);
+  (el.querySelector(".meta") || el).appendChild(d);
+}
+
 // ---------- N1 — bağlam paneli (tıklanabilir mesajlar, geri alma) ----------
 let _ctxState = null;
 async function openCtxPanel() {
@@ -456,14 +479,21 @@ document.addEventListener("click", async (ev) => {
     ev.target.closest(".msg")?.querySelector(".timeline")?.classList.toggle("open");
   }
   const ctrl = ev.target?.closest?.("[data-step-cancel],[data-step-skip]");
-  if (ctrl && r_steps_run_id) {
+  if (ctrl) {
+    // S20/F5 — her kontrol kendi run id'sini taşır; eski global id
+    // başka bir mesajın run'ını işaret edebilir.
+    const rid = ctrl.dataset.run
+      || ctrl.closest("[data-run]")?.dataset.run || r_steps_run_id;
+    if (!rid) return;
     const kind = ctrl.dataset.stepCancel ? "cancel" : "skip";
-    const url = `/api/agentruns/${encodeURIComponent(r_steps_run_id)}/steps/${ctrl.dataset.idx}/${kind}`;
+    const url = `/api/agentruns/${encodeURIComponent(rid)}/steps/${ctrl.dataset.idx}/${kind}`;
     try { await api(url, {method: "POST"}); ctrl.textContent = kind === "skip" ? "⏭ atlandı" : "⏹ iptal"; }
     catch (e) { toast("Adım güncellenemedi"); }
   }
 });
 let r_steps_run_id = "";
+// N3 — kullanıcı "kaldığı yerden devam" seçtiğinde gönderilecek run id.
+let pendingResumeRunId = null;
 
 // ---------- O1/O2 — adım durumu ve zaman çizelgesi ----------
 function _normSteps(r) {
@@ -504,6 +534,40 @@ function attachSteps(el, r) {
     }
     bar.appendChild(d);
   });
+  if (r.run_id) {
+    const tools = document.createElement("div");
+    tools.className = "steps-tools";
+    // O5 — planı değiştir (backend endpoint'i vardı, UI eksikti).
+    const edit = document.createElement("button");
+    edit.textContent = "✎ planı düzenle"; edit.className = "step-ctrl";
+    edit.onclick = async () => {
+      const raw = prompt("Plan adımları (satır satır):",
+        steps.map(_stepText).join("\n"));
+      if (raw === null) return;
+      const lines = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      const res = await api(`/api/agentruns/${encodeURIComponent(r.run_id)}/plan`,
+        {method: "PUT", headers: {"Content-Type": "application/json"},
+         body: JSON.stringify({steps: lines, extend: false})});
+      const err = apiErr(res);
+      toast(err ? "❌ " + escapeHtml(err) : `✅ ${lines.length} adım güncellendi`);
+      if (!err) bar.remove(), attachSteps(el, {...r, steps: lines.map(
+        label => ({label, status: "pending"}))});
+    };
+    // N3 — kaldığı yerden devam: orijinal isteği resume_run_id ile gönder.
+    const resume = document.createElement("button");
+    resume.textContent = "▶ kaldığı yerden devam"; resume.className = "step-ctrl";
+    resume.onclick = async () => {
+      const rec = await api(`/api/agentruns/${encodeURIComponent(r.run_id)}`);
+      const msg = rec?.run?.message || rec?.message || "";
+      if (apiErr(rec) || !msg) { toast("Bu çalışma sürdürülemiyor"); return; }
+      $("#input").value = msg;
+      pendingResumeRunId = r.run_id;
+      $("#input").focus();
+      if (typeof send === "function") send();
+    };
+    tools.append(edit, " ", resume);
+    bar.appendChild(tools);
+  }
   el.appendChild(bar);
 }
 function attachTimeline(el, r) {
@@ -551,8 +615,19 @@ function attachResultReport(el, r) {
   if (rep?.undo_available) {
     const undo = document.createElement("button");
     undo.className = "result-undo"; undo.textContent = "↩ Geri al";
-    undo.onclick = () => api("/api/snapshots", {method: "GET"}).then(() =>
-      toast("Geri alma için Durum › Anlık görüntüler bölümünü aç."));
+    // S23/F8 — stub değil: anlık görüntüler Botlar panelinde; orayı aç
+    // ve ilgili geri yükleme düğmesine yönlendir (diff+onay orada yapılır).
+    undo.onclick = () => {
+      openSection("botlar");
+      setTimeout(() => {
+        const b = $("#panel")?.querySelector(".sn-res");
+        if (b) {
+          b.scrollIntoView({block: "center"});
+          b.style.outline = "2px solid var(--accent)";
+        }
+        toast("📸 Geri almak için işaretlenen anlık görüntüde 'geri yükle'ye bas.");
+      }, 180);
+    };
     card.appendChild(undo);
   }
   if (r.run_id) {
@@ -562,10 +637,14 @@ function attachResultReport(el, r) {
       const b = document.createElement("button");
       b.textContent = icon; b.title = "Bu sonucu değerlendir";
       b.onclick = async () => {
-        try { await api(`/api/agentruns/${encodeURIComponent(r.run_id)}/feedback`, {
-          method: "POST", headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({vote, detail: "result-card"})});
-          fb.textContent = "Teşekkürler"; } catch (e) { toast("Geri bildirim kaydedilemedi"); }
+        try {
+          const fr = await api(`/api/agentruns/${encodeURIComponent(r.run_id)}/feedback`, {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({vote, detail: "result-card"})});
+          const err = apiErr(fr);
+          fb.textContent = err ? "Kaydedilemedi" : "Teşekkürler";
+          if (err) toast("❌ " + escapeHtml(err));
+        } catch (e) { toast("Geri bildirim kaydedilemedi"); }
       };
       fb.appendChild(b);
     });
@@ -1102,8 +1181,14 @@ function richHtml(text) {
         .map((a, i) => {
           const cmd = a.cmd ?? a.command ?? "";
           const api = a.api ?? "";
+          // S13 — api aksiyonu artık method/body da taşıyabilir
+          // (P7 öneri kartındaki kabul/red/geri al düğmeleri).
+          const method = a.method ? ` data-method="${E(a.method)}"` : "";
+          const body = a.body ? ` data-body="${E(typeof a.body === "string"
+            ? a.body : JSON.stringify(a.body))}"` : "";
           return `<button class="uc-btn" data-cmd="${E(cmd)}" ` +
-                 `data-api="${E(api)}">${E(a.label ?? cmd ?? api ?? "?")}</button>`;
+                 `data-api="${E(api)}"${method}${body}>` +
+                 `${E(a.label ?? cmd ?? api ?? "?")}</button>`;
         }).join("") + "</div>";
     }
     return h + "</div>";
@@ -1164,8 +1249,22 @@ function applyRich(d) {
       // doğrudan API çağrısı (onay gibi) — mesaj göndermeden
       b.disabled = true;
       try {
-        const r = await api(apiPath, {method: "POST"});
-        toast("✓ " + (r.reply || "Tamam"));
+        const opt = {method: b.dataset.method || "POST"};
+        if (b.dataset.body) {
+          opt.body = b.dataset.body;
+          opt.headers = {"Content-Type": "application/json"};
+        }
+        const r = await api(apiPath, opt);
+        const err = apiErr(r);
+        toast(err ? "❌ " + escapeHtml(err)
+                  : "✓ " + (r.reply || r.message || "Tamam"));
+        if (err) b.disabled = false;
+        else if (opt.method !== "GET") {
+          b.textContent = "✓";
+          d.querySelectorAll(".uc-btn").forEach(x => {
+            if (x !== b) x.disabled = true;
+          });
+        }
       } catch (e) { toast("Hata: " + e); b.disabled = false; }
       return;
     }
@@ -1326,6 +1425,7 @@ function botExtras(bot, r, replyText) {
   }
   bot.appendChild(meta);
   attachToolsBadges(bot, r.tools, r.sources);
+  attachParseBadge(bot, r.unparsed_tool_blocks);
   attachSteps(bot, r);
   attachTimeline(bot, r);
   attachResultReport(bot, r);
@@ -1633,8 +1733,12 @@ async function send() {
                    mode, image_path: imgs[0]?.path || null,
                    image_paths: imgs.map(i => i.path),
                    project_id: $("#project-select").value || null,
-                   conversation_id: activeConvId};
-  let streamed = false;
+                   conversation_id: activeConvId,
+                   resume_run_id: pendingResumeRunId || undefined};
+  pendingResumeRunId = null;   // N3 — tek seferlik
+  // S18/F3 — akış başladıktan sonra asla tam-yanıt POST'una düşme:
+  // sunucu isteği zaten çalıştırmış olabilir (araç/dosya yan etkileri).
+  let streamed = false, streamStarted = false;
   const abort = new AbortController();
   activeStream = {abort, stream_id: ""};
   $("#stream-stop")?.classList.add("on");
@@ -1644,7 +1748,7 @@ async function send() {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify(payload), signal: abort.signal});
     if (resp.ok && resp.body) {
-      streamed = true;
+      streamed = true; streamStarted = true;
       const bot = addMsg("", "bot");
       const node = bot.firstChild;
       let acc = "", buf = "", final = null, errInfo = null;
@@ -1679,7 +1783,8 @@ async function send() {
           }
         }
       }
-      const replyText = (final && final.reply) || acc || "(boş yanıt)";
+      const replyText = stripToolBlocks(
+        (final && final.reply) || acc || "(boş yanıt)");
       bot.dataset.full = replyText;
       node.textContent = replyText;
       if (errInfo) {
@@ -1693,8 +1798,20 @@ async function send() {
       if (final) { botExtras(bot, final, replyText); stampMsgNow(bot); }
     }
   } catch (e) {
-    if (e.name !== "AbortError") streamed = false;
-    else streamed = true;
+    // Akış başlamışsa kopma kullanıcıya haber verilir; istek tekrar
+    // gönderilmez (çift yan etki riski).
+    if (!streamStarted && e.name !== "AbortError") streamed = false;
+    else {
+      streamed = true;
+      const host = $("#messages");
+      if (host && e.name !== "AbortError") {
+        const note = document.createElement("div");
+        note.className = "error-card";
+        note.textContent = "Bağlantı koptu — yanıt kısmi olabilir. "
+          + "İstek yeniden gönderilmedi (yan etkileri önlemek için).";
+        host.appendChild(note);
+      }
+    }
   } finally {
     activeStream = null;
     $("#stream-stop")?.classList.remove("on");

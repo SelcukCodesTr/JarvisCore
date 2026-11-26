@@ -222,15 +222,19 @@ async function renderBildirimler() {
       toast(`🧹 ${r.removed || 0} bildirim silindi`);
       updateNotifBadge(); renderBildirimler();
     };
-    // tek bildirim silme — satır tıklamasını tetiklemesin
+    // S19/F4 — hatırlatıcı ve bildirim silme aynı sınıfı kullanıyordu;
+    // ikinci handler birincinin üstüne yazıyordu. Tek handler, veri
+    // özniteliğine göre doğru uca gider.
     p.querySelectorAll(".nt-del").forEach(b => b.onclick = async e => {
       e.stopPropagation();
-      const r = await api(`/api/notifications/${b.dataset.nid}`,
-                          {method: "DELETE"});
-      if (r.ok) { updateNotifBadge(); renderBildirimler(); }
-    });
-    p.querySelectorAll(".nt-del").forEach(b => b.onclick = async () => {
-      await api(`/api/reminders/${b.dataset.id}`, {method: "DELETE"});
+      const nid = b.dataset.nid, rid = b.dataset.id;
+      if (!nid && !rid) return;
+      const path = nid ? `/api/notifications/${encodeURIComponent(nid)}`
+                       : `/api/reminders/${encodeURIComponent(rid)}`;
+      const r = await api(path, {method: "DELETE"});
+      const err = apiErr(r);
+      if (err) { toast("❌ " + escapeHtml(err)); return; }
+      if (nid) updateNotifBadge();
       renderBildirimler();
     });
     p.querySelectorAll(".nt-toggle").forEach(b => b.onclick = async () => {
@@ -791,12 +795,16 @@ function renderNotifyMenu() {
   }
   m.classList.toggle("open");
 }
+// S16/F1 — yalnızca gerçekten kayıtlı SECTIONS anahtarları; S27/F13 —
+// gizlenen rail bölümleri de palete eklenir (Q4 sözü).
 const PAL_SECTIONS = [
   ["chat", "💬 Sohbet"], ["sohbetler", "🗨 Sohbetler"],
-  ["durum", "📊 Canlı Durum"], ["medya", "🎬 Medya"],
-  ["projeler", "📁 Projeler"], ["dosyalar", "🗂 Dosyalar"],
+  ["durum", "📊 Canlı Durum"], ["modeller", "🧠 Modeller"],
+  ["medya", "🎬 Medya"], ["projeler", "📁 Projeler"],
   ["ayarlar", "⚙ Ayarlar"], ["gunluk", "📜 Günlük"],
   ["karantina", "🛡 Karantina"], ["yetenekler", "🧩 Yetenekler"],
+  ["profil", "👤 Profil"], ["bildirimler", "🔔 Bildirimler"],
+  ["botlar", "🤖 Botlar"], ["sosyal", "📣 Sosyal"],
 ];
 let palItems = [], palSel = 0;
 
@@ -806,6 +814,14 @@ async function palOpen() {
   q.value = ""; q.focus();
   palItems = PAL_SECTIONS.map(([sec, label]) =>
     ({label, hint: "bölüm", run: () => openSection(sec)}));
+  // Gizlenen bölümler rail'de yok — paletten ulaşılabilir kalır.
+  try {
+    const hidden = JSON.parse(localStorage.getItem("jc_rail_hidden") || "[]");
+    const labels = new Map(PAL_SECTIONS);
+    hidden.filter(s => labels.has(s)).forEach(s => palItems.push({
+      label: `${labels.get(s)} (gizli)`, hint: "bölüm",
+      run: () => openSection(s)}));
+  } catch (e) { /* bozuk localStorage — yoksay */ }
   palItems.push({label: "+ Yeni sohbet", hint: "eylem",
     run: () => { openSection("sohbetler"); setTimeout(() => $("#conv-new")?.click(), 300); }});
   // N7/Q2 — ayar şeması + capabilities + yeni eylemler

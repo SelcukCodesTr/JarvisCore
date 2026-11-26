@@ -10,16 +10,54 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from jarviscore.server import app as _srv
+from jarviscore.server import approval_tokens
 
 router = APIRouter()
 
 
+def _approval_payload(body: _srv.ToolCallIn) -> dict:
+    return body.model_dump(exclude={"approved", "approval_token"})
+
+
+def _tool_fn(tool: str):
+    fn = _srv._TOOL_MAP.get(tool)
+    if not fn:
+        raise HTTPException(400, f"Bilinmeyen araç: {tool}. "
+                            f"Seçenekler: {sorted(_srv._TOOL_MAP)}")
+    return fn
+
+
+@router.post("/api/tools/approve")
+def tool_approve(body: _srv.ToolCallIn):
+    """S30/F2 — onay kararını sunucu verir; istemci bayrak değil.
+
+    Önce aynı çağrıyı ``approved=False`` ile çalıştırıp kararı alır; gerçek
+    onay gerekliyse çağrının parmak izine bağlı, tek kullanımlık jeton
+    üretir. Bu endpoint admin kapsamına kapalıdır — `write` scope jeton
+    üretemez.
+    """
+    result = _tool_fn(body.tool)(_srv.tools,
+                                 body.model_copy(update={"approved": False}))
+    out = result.to_dict()
+    if (out.get("data") or {}).get("pending_approval"):
+        out["approval_token"] = approval_tokens.issue(_approval_payload(body))
+    else:
+        out["approval_token"] = None
+    return out
+
+
 @router.post("/api/tools/call")
 def tool_call(body: _srv.ToolCallIn):
-    fn = _srv._TOOL_MAP.get(body.tool)
-    if not fn:
-        raise HTTPException(400, f"Bilinmeyen araç: {body.tool}. "
-                            f"Seçenekler: {sorted(_srv._TOOL_MAP)}")
+    fn = _tool_fn(body.tool)
+    if body.approved and not approval_tokens.consume(
+            body.approval_token, _approval_payload(body)):
+        # İstemci kendi onay bayrağını veremez — kararı yeniden göster.
+        result = fn(_srv.tools, body.model_copy(update={"approved": False}))
+        out = result.to_dict()
+        data = out.setdefault("data", {})
+        data.setdefault("pending_approval", True)
+        data.setdefault("hint", "Önce /api/tools/approve ile onay jetonu alın.")
+        return out
     result = fn(_srv.tools, body)
     return result.to_dict()
 

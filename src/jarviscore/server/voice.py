@@ -153,13 +153,21 @@ def voice_replay_pending() -> int:
             age = _VOICE_QUEUE_MAX_AGE_S + 1
         if age > _VOICE_QUEUE_MAX_AGE_S:
             continue                      # bayat — sessizce düşür
+        if not isinstance(it, dict):
+            keep.append(it)                # S37 — bilinmeyen kaydı koru
+            continue
         tag, text = str(it.get("tag") or "say"), str(it.get("text") or "")
         if not text:
+            keep.append(it)
             continue
         journal.append("media", f"Sesli {tag} kuyruktan yeniden",
                        data={"tag": tag, "text": text[:80]})
         if _voice_play(text, tag):
             played += 1
+        else:
+            # S37/F8 — sentez/oynatma başarısızsa isteği kaybetme;
+            # bir sonraki açılışta yeniden denensin.
+            keep.append(it)
     _vq_save(keep)
     return played
 

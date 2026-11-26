@@ -1064,8 +1064,9 @@ class TestLinkCheck:
             status = 200
             def __enter__(self): return self
             def __exit__(self, *a): return False
-        import urllib.request
-        monkeypatch.setattr(urllib.request, "urlopen",
+        # S40 — linkcheck artık yönlendirme-kontrollü opener kullanıyor;
+        # ağ katmanı yerine o geçidi patch'le.
+        monkeypatch.setattr(ci, "_linkcheck_open",
                             lambda *a, **k: calls.append(1) or FakeResp())
         u = "https://example.com/x"
         r1 = client.get("/api/linkcheck", params={"url": u}).json()
@@ -1082,7 +1083,7 @@ class TestModelSwitchAndSanitize:
         class Rec:
             def __init__(self, i, n, size=1, en=True):
                 self.id, self.name, self.size_bytes = i, n, size
-                self.enabled, self.backend, self.path = en, "gguf", f"E:\m\{i}.gguf"
+                self.enabled, self.backend, self.path = en, "gguf", rf"E:\m\{i}.gguf"
                 self.profile = "hizli"
         class Inv:
             def __init__(self, recs): self._r = recs
@@ -1098,11 +1099,11 @@ class TestModelSwitchAndSanitize:
         inv = self._fake_models(monkeypatch, srv)([
             type("R", (), {"id": "qwen3-coder-30b", "name": "Qwen3-Coder-30B",
                            "size_bytes": 20e9, "enabled": True,
-                           "backend": "gguf", "path": "E:\m\a.gguf",
+                           "backend": "gguf", "path": r"E:\m\a.gguf",
                            "profile": "hizli"})(),
             type("R", (), {"id": "qwen3-vl-8b", "name": "Qwen3-VL-8B",
                            "size_bytes": 5e9, "enabled": True,
-                           "backend": "gguf", "path": "E:\m\b.gguf",
+                           "backend": "gguf", "path": r"E:\m\b.gguf",
                            "profile": "dengeli"})(),
         ])
         monkeypatch.setattr(srv, "models", inv)
@@ -1118,7 +1119,7 @@ class TestModelSwitchAndSanitize:
             r = type("R", (), {})()
             r.id, r.name, r.size_bytes = i, i, sz
             r.enabled, r.backend = True, "gguf"
-            r.path, r.profile = f"E:\m\{i}.gguf", "hizli"
+            r.path, r.profile = rf"E:\m\{i}.gguf", "hizli"
             recs.append(r)
         class Inv:
             def all(self, enabled_only=False):

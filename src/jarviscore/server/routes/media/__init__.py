@@ -18,6 +18,17 @@ from jarviscore.server import app as _srv
 router = APIRouter()
 
 
+def _explicit_user_approval() -> bool:
+    """S34/F11 — medya üretimi kullanıcının doğrudan tıkladığı işlemdir.
+
+    Yerel (tokensız) ve admin kapsamında bu kullanıcı eylemi zaten onay
+    sayılır; `write` kapsamındaki API istemcisi için ise
+    `require_approval_*` ayarları gerçekten uygulanır (sabit `True` değil).
+    """
+    from jarviscore.core import tools as _tools
+    return _tools.REQUEST_SCOPE.get() in (None, "admin")
+
+
 @router.get("/api/media/status")
 def media_status():
     st = _srv.media.status()
@@ -211,7 +222,7 @@ def media_tts(body: _srv.TtsIn):
     """Metni Türkçe sesle WAV dosyasına sentezler (Piper)."""
     action = Action(type=ActionType.RUN_COMMAND,
                     command=f"tts:{len(body.text)} karakter",
-                    detail="Ses sentezi", approved=True)
+                    detail="Ses sentezi", approved=_explicit_user_approval())
     decision = _srv.engine.evaluate(action)
     if not decision.allowed:
         _srv._journal_decision(action, decision)
@@ -232,7 +243,7 @@ def media_video(body: _srv.VideoIn):
     """Metinden video üretimini arka planda başlatır (Wan2.2 TI2V-5B)."""
     action = Action(type=ActionType.RUN_COMMAND,
                     command=f"video:{body.prompt[:80]}",
-                    detail="Video üretimi", approved=True)
+                    detail="Video üretimi", approved=_explicit_user_approval())
     decision = _srv.engine.evaluate(action)
     if not decision.allowed:
         _srv._journal_decision(action, decision)
@@ -260,7 +271,7 @@ def media_image(body: _srv.ImageIn):
     Z-Image-Turbo)."""
     action = Action(type=ActionType.RUN_COMMAND,
                     command=f"image:{body.prompt[:80]}",
-                    detail="Görsel üretimi", approved=True)
+                    detail="Görsel üretimi", approved=_explicit_user_approval())
     decision = _srv.engine.evaluate(action)
     if not decision.allowed:
         _srv._journal_decision(action, decision)

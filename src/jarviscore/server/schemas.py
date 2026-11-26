@@ -88,6 +88,7 @@ class ToolCallIn(BaseModel):
     semantic: bool = False               # memory_search: anlamsal mod
     arguments: dict | None = None     # MCP araç argümanları (JSON nesnesi)
     approved: bool = False
+    approval_token: str | None = None  # S30 — /api/tools/approve çıktısı
     timeout: int = 60
 
 

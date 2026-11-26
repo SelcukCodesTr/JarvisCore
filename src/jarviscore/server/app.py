@@ -102,6 +102,9 @@ _ADMIN_WRITE_PREFIXES = (
     "/api/snapshots", "/api/mcp", "/api/custom-tools",
     "/api/quarantine", "/api/bots", "/api/jobs",
     "/api/capability/install", "/api/conversations-import",
+    # S30/F2 — onay jetonu yalnızca admin tarafından üretilebilir; S31/F3 —
+    # global mod değişimi write scope ile yapılamaz.
+    "/api/tools/approve", "/api/policy/mode",
 )
 # Read scope'a kapalı GET'ler (veri sızıntısı yüzeyi):
 _ADMIN_READ_BLOCK = ("/api/backups/", "/api/conversations-export")
@@ -139,30 +142,41 @@ async def _local_guard(request, call_next):
     host = urlparse("//" + request.headers.get("host", "")).hostname or ""
     if host.lower() not in _LOCAL_HOSTS:
         return JSONResponse({"detail": "Yetkisiz host"}, status_code=403)
-    if _SCOPES and request.url.path.startswith("/api/"):
-        tok = (request.headers.get("x-jarvis-token")
-               or request.query_params.get("token")
-               or request.cookies.get("jarvis_token") or "")
-        scope = next((s for t, s in _SCOPES.items()
-                      if hmac.compare_digest(tok, t)), None)
-        if scope is None:
-            return JSONResponse({"detail": "Token gerekli"},
-                                status_code=401)
-        if not _scope_allows(scope, request.method, request.url.path):
-            return JSONResponse(
-                {"detail": f"Yetki yetersiz (scope: {scope})"},
-                status_code=403)
-    resp = await call_next(request)
-    # Statik JS/CSS de no-cache — WebView2 eski modülü cache'leyip
-    # index.html ile karışık sürüm yüklemesin (bozuk görünüm).
-    if request.url.path.startswith("/static/"):
-        resp.headers["Cache-Control"] = "no-cache"
-    # Token modunda UI sayfası cookie bırakır — aynı-origin fetch,
-    # EventSource ve form istekleri bunu otomatik taşır.
-    if _API_TOKEN and request.url.path in _UI_PATHS:
-        resp.set_cookie("jarvis_token", _API_TOKEN,
-                        httponly=True, samesite="strict")
-    return resp
+    tok = (request.headers.get("x-jarvis-token")
+           or request.query_params.get("token")
+           or request.cookies.get("jarvis_token") or "")
+    scope = next((s for t, s in _SCOPES.items()
+                  if hmac.compare_digest(tok, t)), None) if _SCOPES else None
+    # S31/F3 — scope'u istek bağlamına taşı; chat mode override'ı ve
+    # araç kapıları aynı kapsamı görsün.
+    _scope_token = _tools_mod.REQUEST_SCOPE.set(scope)
+    try:
+        if _SCOPES and request.url.path.startswith("/api/"):
+            if scope is None:
+                return JSONResponse({"detail": "Token gerekli"},
+                                    status_code=401)
+            if not _scope_allows(scope, request.method, request.url.path):
+                return JSONResponse(
+                    {"detail": f"Yetki yetersiz (scope: {scope})"},
+                    status_code=403)
+        resp = await call_next(request)
+        # Statik JS/CSS de no-cache — WebView2 eski modülü cache'leyip
+        # index.html ile karışık sürüm yüklemesin (bozuk görünüm).
+        if request.url.path.startswith("/static/"):
+            resp.headers["Cache-Control"] = "no-cache"
+        # Token modunda UI sayfası cookie bırakır — aynı-origin fetch,
+        # EventSource ve form istekleri bunu otomatik taşır.
+        # S33/F5 — cookie yalnızca admin token değil, isteği doğrulayan
+        # herhangi bir token olur; aksi halde read/write token modunda UI
+        # kendi API'sine 401 alır.
+        if _SCOPES and request.url.path in _UI_PATHS:
+            cookie_token = tok if scope else _API_TOKEN
+            if cookie_token:
+                resp.set_cookie("jarvis_token", cookie_token,
+                                httponly=True, samesite="strict")
+        return resp
+    finally:
+        _tools_mod.REQUEST_SCOPE.reset(_scope_token)
 
 @app.middleware("http")
 async def _perf_log(request, call_next):
@@ -697,22 +711,22 @@ app.mount("/static", StaticFiles(directory=WEB), name="static")
 _MIGRATION_RESULT = None
 
 def _pre_migrate_backup(root, version):
-    """Q7 — migrate öncesi yalnızca etkilenen ayar dosyasını yedekler."""
+    """Q7/S6/S36 — her migrasyon adımı öncesi tüm veri dizinini zip'ler.
+
+    Eskiden yalnızca `settings.json` kopyalanıyordu ve ilgisiz
+    `JARVIS_SKIP_COMFY_START` env var'ı yedeği tamamen atlardı.
+    """
     import os as _os
-    import shutil as _shutil
-    import time as _time
-    if _os.environ.get("PYTEST_CURRENT_TEST") or _os.environ.get("JARVIS_SKIP_COMFY_START"):
+    if _os.environ.get("PYTEST_CURRENT_TEST"):
         return None
-    src = Path(root) / "settings.json"
-    if not src.exists():
-        return None
-    bdir = Path(root) / "backups"
+    from jarviscore.core.migrations import zip_backup
     try:
-        bdir.mkdir(parents=True, exist_ok=True)
-        dst = bdir / f"pre-migrate-v{version}-{int(_time.time())}.json"
-        _shutil.copy2(src, dst)
-        return str(dst)
-    except Exception:
+        return zip_backup(Path(root), version)
+    except Exception as exc:
+        try:
+            journal.append("system", f"Migrasyon yedeği alınamadı: {exc}")
+        except Exception:
+            pass
         return None
 
 try:
@@ -759,6 +773,21 @@ for _name in ('DEBATE_ROLES', 'SLASH_COMMANDS', 'SwarmIn', 'TEAM_ROLES', 'TeamIn
 # model calismalarini arka planda devam ettirir.
 
 _AGENT_RESUME_DELAY = 30.0   # sn — sunucu yerlesmeden baslama
+
+
+@app.on_event("startup")
+def _on_startup_jobs_recover() -> None:
+    """S35/F6 — yarim kalan isleri yalnizca gerçek açılışta isaretle.
+
+    Modül import'unda yapılırsa testler/CLI/ikinci süreç aktif sunucunun
+    'running' islerini sessizce 'interrupted' yapardı.
+    """
+    try:
+        from jarviscore.core import jobs as _jobs_mod
+        _jobs_mod.recover_interrupted()
+    except Exception:
+        pass
+
 
 def _resume_agent_run(r: dict) -> None:
     """Tek yarim kalan calismayi orijinal istekle yeniden calistirir."""

@@ -1063,6 +1063,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
                               "dene.")
             return {"reply": reply_text if dropped else raw,
                     "unparsed_tool": unparsed or None,
+                    "unparsed_tool_blocks": dropped,
                     "tool_calls": exec_total,
                     "final": True, "tools": tool_names,
                     "tool_outputs": tool_outputs,

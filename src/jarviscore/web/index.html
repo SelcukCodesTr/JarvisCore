@@ -786,6 +786,13 @@
     background: var(--bg-elev); border: 1px solid var(--border);
     color: var(--accent); white-space: nowrap; max-width: 100%;
     overflow: hidden; text-overflow: ellipsis; }
+  /* R2 — anlaşılamayan tool bloğu yerine zarif uyarı */
+  .parse-warn { margin-top: 5px; font-size: 10.5px; color: var(--accent-warm);
+    max-width: 100%; }
+  .parse-warn summary { cursor: pointer; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; }
+  .parse-warn div { padding: 4px 6px; line-height: 1.45; color: var(--text-dim);
+    border-left: 2px solid var(--accent-warm); }
   /* O1 — adım checklist + O4 — sonuç raporu */
   .steps-bar { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; }
   .step-item { font-size: 11px; color: var(--text-dim); }
@@ -1056,6 +1063,14 @@
   .step-ctrl { font-size:10px; padding:0 6px; border:1px solid var(--border);
     background:none; color:var(--text-dim); border-radius:6px; cursor:pointer; }
   .step-ctrl:hover { color:var(--accent); border-color:var(--accent); }
+  .steps-tools { display:flex; flex-wrap:wrap; gap:5px; margin-top:4px; }
+  .persona-preview { margin:8px 0 4px; padding:8px 10px; border:1px solid
+    var(--border); border-radius:8px; background:var(--bg-elev); }
+  .persona-preview .pv-label { font-size:10px; color:var(--text-dim);
+    text-transform:uppercase; letter-spacing:.06em; margin-bottom:5px; }
+  .persona-preview .pv-bubble { font-size:12px; line-height:1.55; }
+  .persona-preview .pv-meta { font-size:10px; color:var(--text-dim);
+    margin-top:5px; }
   .approval-diff { font-size:10.5px; max-height:90px; overflow:auto;
     background:var(--bg-elev); border-radius:6px; padding:4px 6px; margin-top:4px; }
 
@@ -1158,7 +1173,7 @@
 <a class="skip-link" href="#input">Goster / icerik</a>
 <header>
   <div class="logo">Jarvis<span>Core</span></div>
-  <div class="status-chip"><span class="dot" id="dot-llm"></span>Yerel model</div>
+  <div class="status-chip"><span class="dot" id="dot-llm"></span>Yerel model: <b id="st-llm">…</b></div>
   <div class="status-chip"><span class="dot warn"></span>Mod: <b id="mode-label">kısıtlı</b></div>
   <div class="status-chip"><span class="dot off"></span>Finans: engelli</div>
   <div class="spacer"></div>

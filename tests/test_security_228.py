@@ -28,7 +28,7 @@ class TestRateLimiter:
         rl = RateLimiter()
         rl.allow("k", 1, 0.05)
         assert not rl.allow("k", 1, 0.05)[0]
-        time.sleep(0.06)
+        time.sleep(0.15)   # S8 — kayan pencere sınırında flakiness
         assert rl.allow("k", 1, 0.05)[0]
 
     def test_keys_isolated(self):

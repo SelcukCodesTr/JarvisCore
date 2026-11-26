@@ -227,6 +227,16 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       "paylaşılır (riskli — herkese açık içerik "
                       "geri alınamaz). require_approval_social "
                       "açıkça ayarlandıysa o kazanır."),
+        "social_max_posts_hour": SettingSpec(
+            "social_max_posts_hour", type_="int", default=10,
+            label="Saatlik paylaşım limiti",
+            help_text="Otomatik modda bir saatte en fazla kaç post "
+                      "paylaşılır (0 = sınırsız)."),
+        "social_max_posts_day": SettingSpec(
+            "social_max_posts_day", type_="int", default=50,
+            label="Günlük paylaşım limiti",
+            help_text="Otomatik modda günde en fazla kaç post "
+                      "paylaşılır (0 = sınırsız)."),
         "critical_dirs": SettingSpec(
             "critical_dirs", type_="list", default=[],
             label="Korumalı klasörler",
@@ -401,7 +411,24 @@ class SettingsStore:
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # S39/F10 — bozuk dosya sessizce sıfırlanmasın: karantinaya alınır
+        # ve onarılana kadar yazma kapatılır (üstüne yazma veri kaybı).
+        self.corrupt = False
         self._data: dict[str, dict[str, Any]] = self._load()
+
+    def _quarantine(self) -> None:
+        import shutil
+        import time
+        self.corrupt = True
+        try:
+            bdir = self.path.parent / "backups"
+            bdir.mkdir(parents=True, exist_ok=True)
+            dst = bdir / f"corrupt-settings-{int(time.time())}.json"
+            shutil.copy2(self.path, dst)
+            (self.path.parent / "settings.corrupt").write_text(
+                f"{dst.name}\n", encoding="utf-8")
+        except OSError:
+            pass
 
     def _load(self) -> dict[str, dict[str, Any]]:
         data: dict[str, dict[str, Any]] = {}
@@ -410,11 +437,17 @@ class SettingsStore:
             for grp, vals in raw.items():
                 if isinstance(vals, dict):
                     data[grp] = vals
-        except (OSError, json.JSONDecodeError):
+        except json.JSONDecodeError:
+            self._quarantine()
+        except OSError:
             pass
         return data
 
     def _save(self) -> None:
+        if self.corrupt:
+            raise RuntimeError(
+                "Ayar dosyası bozuk — karantina kopyasından onarılana kadar "
+                "yazma yapılamaz")
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self._data, ensure_ascii=False,
                                   indent=2), encoding="utf-8")
@@ -462,6 +495,9 @@ class SettingsStore:
         specs = SCHEMA.get(group)
         if specs is None:
             return {"ok": False, "errors": {"_": f"Bilinmeyen grup: {group}"}}
+        if self.corrupt:
+            return {"ok": False, "errors": {
+                "_": "Ayar dosyası bozuk; karantina kopyasından onarılmalı"}}
         errors: dict[str, str] = {}
         applied: dict[str, Any] = {}
         grp_data = self._data.setdefault(group, {})

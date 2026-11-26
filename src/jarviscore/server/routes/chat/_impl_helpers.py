@@ -391,6 +391,16 @@ def _req_mode_token(body: ChatIn):
         m = _mode_enum(body.mode)
     except ValueError:
         raise HTTPException(400, f"Geçersiz mod: {body.mode}")
+    # S31/F3 — write/read scope kendi isteği için global moddan daha
+    # gevşek bir mod seçemez (aksi halde kısıtlı mod atlanır).
+    scope = _tools_mod.REQUEST_SCOPE.get()
+    if scope in ("read", "write"):
+        order = {_mode_enum(x.value): i for i, x in
+                 enumerate((_mode_enum("yasak"), _mode_enum("kisitli"),
+                            _mode_enum("serbest")))}
+        if order.get(m, 0) > order.get(_srv.engine.mode, 0):
+            raise HTTPException(
+                403, "İstek modu mevcut yetki kapsamını gevşetemez")
     return _tools_mod.REQUEST_MODE.set(m)
 
 

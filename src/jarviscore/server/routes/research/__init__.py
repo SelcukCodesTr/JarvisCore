@@ -57,11 +57,18 @@ def _download(url: str, timeout: int = 8) -> tuple[bytes, str]:
         ctx = ssl.create_default_context()
     req = urllib.request.Request(
         url, headers={"User-Agent": "JarvisCore/2.0 (favicon)"})
-    opener = urllib.request.build_opener(
-        urllib.request.HTTPSHandler(context=ctx))
-    with opener.open(req, timeout=timeout) as r:
-        ctype = r.headers.get("Content-Type", "").split(";")[0].strip().lower()
-        raw = r.read(_MAX_IMG)
+    # S29/F1 — favicon/og:image yönlendirmelerinde de finans engeli ve
+    # SSRF koruması yeniden uygulanır.
+    from jarviscore.policy.redirect import (
+        PolicyRedirectError, guarded_opener)
+    opener = guarded_opener(
+        _srv.engine, handlers=(urllib.request.HTTPSHandler(context=ctx),))
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            ctype = r.headers.get("Content-Type", "").split(";")[0].strip().lower()
+            raw = r.read(_MAX_IMG)
+    except PolicyRedirectError as exc:
+        raise HTTPException(403, str(exc)) from exc
     return raw, ctype
 
 

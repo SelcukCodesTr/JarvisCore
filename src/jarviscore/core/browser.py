@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from jarviscore.policy.model import Action, ActionType
+
 MAX_TEXT = 12000
 MAX_ELEMENTS = 120
 
@@ -23,8 +25,8 @@ def available() -> bool:
         return False
 
 
-def observe(url: str, *, timeout_ms: int = 20000,
-            wait_ms: int = 1500) -> dict[str, Any]:
+def observe(url: str, *, timeout_ms: int = 20000, wait_ms: int = 1500,
+            engine: Any = None, approved: bool = False) -> dict[str, Any]:
     """URL'yi headless açar; {title, url, text, elements, truncated}
     döndürür. Playwright yoksa ok=False + error."""
     if not url or not re.match(r"^https?://", url):
@@ -43,8 +45,31 @@ def observe(url: str, *, timeout_ms: int = 20000,
                 browser = pw.chromium.launch(headless=True)
             try:
                 page = browser.new_page()
+                # S29/F1 — yönlendirmeler dahil her isteği yeniden politika
+                # kapısından geçir; ilk URL temiz olsa bile finans sitesine
+                # yönlenen bir zincir engellenir.
+                if engine is not None:
+                    def _policy_route(route):
+                        try:
+                            decision = engine.evaluate(Action(
+                                type=ActionType.NETWORK_READ,
+                                url=route.request.url, approved=approved))
+                            if decision.allowed:
+                                route.continue_()
+                            else:
+                                route.abort()
+                        except Exception:
+                            route.abort()
+                    page.route("**/*", _policy_route)
                 page.goto(url, timeout=timeout_ms,
                           wait_until="domcontentloaded")
+                if engine is not None:
+                    decision = engine.evaluate(Action(
+                        type=ActionType.NETWORK_READ,
+                        url=page.url, approved=approved))
+                    if not decision.allowed:
+                        return {"ok": False, "error":
+                                f"Yönlendirme engellendi: {decision.reason}"}
                 page.wait_for_timeout(wait_ms)
                 title = page.title()
                 text = page.evaluate(

@@ -12,6 +12,8 @@ import queue
 import re
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -1337,15 +1339,29 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
         reply = re.sub(r"<think>.*?</think>", "", reply,
                        flags=re.DOTALL).strip()
 
-    # Parse edilemeyen tool bloğu: kullanıcıya gösterilmedi ama format
-    # varyantını teşhis edebilmek için journal'a düşer (R2+).
+    # Parse edilemeyen tool bloğu: ham blok gizlenir (R2), ancak sayı
+    # cevap meta'sına taşınır ve UI'da zarif bir uyarı rozetine dönüşür.
+    # İlk karşılaşmada bir kezlik format ipucu eklenir (FIX-2.0.2).
+    _unp_n = 0
+    _unp_hint = False
     try:
-        _unp = agent.get("unparsed_tool") if "agent" in locals() else None
-        if _unp:
+        _ag_unp = agent if "agent" in locals() and agent else {}
+        _unp = _ag_unp.get("unparsed_tool")
+        _unp_n = int(_ag_unp.get("unparsed_tool_blocks") or 0)
+        if _unp_n:
             journal.append("system", "Parse edilemeyen tool bloğu",
-                           data={"snippet": _unp})
+                           data={"snippet": _unp, "blocks": _unp_n})
+            _msgs = (conversations.get(_resolve_conv_id(body)) or {}).get(
+                "messages") or []
+            _unp_hint = not any(
+                (m.get("meta") or {}).get("unparsed_tool_blocks")
+                for m in _msgs if isinstance(m, dict))
+            if _unp_hint:
+                reply += ("\n\n_ℹ İpucu: araç çağrılarını "
+                          "```tool\n{...}\n``` biçiminde ver; tanınmayan "
+                          "bloklar güvenle atlanır._")
     except Exception:
-        pass
+        _unp_hint = False
 
     # İddia doğrulama (Faz 16): yanıtın işlem iddialarını bu turda
     # gerçekten çalışan araçlarla çapraz kontrol et; şüphede şeffaf
@@ -1411,14 +1427,36 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
     # P7 — tekrarlanan niyet izleme + proaktif öneri (onay anında kayıt
     # /api/intent-suggestions/confirm ucunda yapılır).
     try:
-        from jarviscore.core.intentsuggest import store as _intent_store
+        import json as _json
+        from urllib.parse import quote as _quote
+        from jarviscore.core.intentsuggest import (
+            normalize as _norm_intent, store as _intent_store)
         _irec = _intent_store.observe(body.message)
         if _irec and _intent_store.should_suggest(body.message):
             _itxt = _intent_store.suggest(body.message)
             if _itxt:
-                reply += ("\n\n💡 " + _itxt +
-                          "\n_(Kabul etmek için 'evet/kabul/olur', "
-                          "reddetmek için 'hayır' yaz.)_")
+                # S13 — P7 önerisi düz metin değil, kabul/red/geri al
+                # düğmeli kart (backend endpoint'leri zaten var).
+                _ikey = _norm_intent(body.message) or ""
+                _icard = {
+                    "title": "💡 Tekrarlanan istek — komut önerisi",
+                    "rows": [{"k": "Öneri", "v": _itxt}],
+                    "actions": [
+                        {"label": "✅ Kabul et",
+                         "api": "/api/intent-suggestions/confirm",
+                         "method": "POST",
+                         "body": {"intent": _ikey, "text": "evet"}},
+                        {"label": "❌ Reddet (30 gün)",
+                         "api": "/api/intent-suggestions/confirm",
+                         "method": "POST",
+                         "body": {"intent": _ikey, "text": "hayır"}},
+                        {"label": "↩ Geri al",
+                         "api": "/api/intent-suggestions/" + _quote(_ikey, safe=""),
+                         "method": "DELETE"},
+                    ],
+                }
+                reply += ("\n\n```uicard\n" +
+                          _json.dumps(_icard, ensure_ascii=False) + "\n```")
     except Exception:
         pass
     # P2 — ilk öğrenilen adda görünür onay sorusu
@@ -1483,6 +1521,8 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             "tools": _tools,
             "run_id": _ar.get("id"),
             "steps": _steps, "timeline": _timeline, "report": _report,
+            "unparsed_tool_blocks": _unp_n,
+            "unparsed_tool_hint": _unp_hint,
             "stopped": bool(_agent.get("stopped")),
             "checkpoint": _ckpt,
             "checkpoint_task": body.message[:160] if _ckpt else None,
@@ -1506,6 +1546,10 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
         for _k in ("run_id", "steps", "timeline", "report", "stopped"):
             if res.get(_k):
                 _meta[_k] = res[_k]
+        # R2 — bozuk tool bloğu sayısı arşivde de kalsın (sonraki turlarda
+        # bir kezlik ipucu tekrar verilmesin diye kullanılır).
+        if res.get("unparsed_tool_blocks"):
+            _meta["unparsed_tool_blocks"] = res["unparsed_tool_blocks"]
         if res.get("checkpoint_task"):
             _meta["checkpoint"] = res["checkpoint_task"]
         # 2.3.5 — modelin uydurduğu slash komutlarını temizle
@@ -1612,9 +1656,42 @@ def _linkcheck_blocked_host(url: str) -> bool:
             ip = ipaddress.ip_address(host)
             return ip.is_private or ip.is_loopback or ip.is_link_local
         except ValueError:
-            return False   # domain — DNS çözümü yok, geç
+            # S40/F12 — domain'i çözmeden geçmek iç ağ yoklamasına açık;
+            # localhost'a/private IP'ye çözülen hostları da engelle.
+            import socket
+            try:
+                for info in socket.getaddrinfo(host, None):
+                    ip = ipaddress.ip_address(info[4][0])
+                    if ip.is_private or ip.is_loopback or ip.is_link_local \
+                            or ip.is_reserved or ip.is_multicast:
+                        return True
+            except (OSError, ValueError):
+                return True   # çözülemeyen host — güvenli tarafta kal
+            return False
     except Exception:
         return True
+
+
+class _LinkcheckRedirect(urllib.request.HTTPRedirectHandler):
+    """S40 — yönlendirme hedeflerini de aynı SSRF/politika kontrolünden geçir."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if _linkcheck_blocked_host(newurl):
+            raise urllib.error.URLError("iç adrese yönlendirme engellendi")
+        try:
+            d = engine.evaluate(Action(type=ActionType.NETWORK_READ,
+                                       url=newurl))
+            if not d.allowed:
+                raise urllib.error.URLError(d.reason or "yönlendirme engellendi")
+        except NameError:
+            pass
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _linkcheck_open(req, timeout: int = 6):
+    """Testlerin ve politikanın ortak ağ geçidi (S40)."""
+    return urllib.request.build_opener(
+        _LinkcheckRedirect).open(req, timeout=timeout)
 
 
 @router.get("/api/linkcheck")
@@ -1628,21 +1705,19 @@ def linkcheck(url: str = ""):
     hit = _LINKCHECK_CACHE.get(url)
     if hit and now - hit[0] < _LINKCHECK_TTL:
         return {"ok": hit[1], "cached": True}
-    import urllib.error
-    import urllib.request
     ua = {"User-Agent": "JarvisCore-LinkCheck/1.0"}
     status: int | None = None
     try:
         req = urllib.request.Request(url, method="HEAD", headers=ua)
         try:
-            with urllib.request.urlopen(req, timeout=6) as r:
+            with _linkcheck_open(req, timeout=6) as r:
                 status = r.status
         except urllib.error.HTTPError as e:
             status = e.code
             if e.code in (403, 405, 501):   # HEAD'i reddeden siteler
                 try:
                     req = urllib.request.Request(url, headers=ua)
-                    with urllib.request.urlopen(req, timeout=6) as r:
+                    with _linkcheck_open(req, timeout=6) as r:
                         status = r.status
                 except urllib.error.HTTPError as e2:
                     status = e2.code

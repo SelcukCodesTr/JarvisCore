@@ -234,9 +234,14 @@ function renderDosyalar() {
     if (wr.data?.pending_approval) {
       if (await uiConfirm("Onay gerekiyor:\n" + (wr.data.reason || "") +
                   "\n\nYine de yazılsın mı?")) {
+        // S30 — onay kararı sunucuda üretilir; jetonu iletmeden
+        // `approved:true` göndermek artık kapıyı açmıyor.
+        const tok = await apiApprovalToken(
+          {tool: "write_file", path, content: ""});
         wr = await api("/api/fs/write", {
           method: "POST", headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({path, content: "", approved: true})});
+          body: JSON.stringify({path, content: "", approved: true,
+                                approval_token: tok})});
       }
     }
     toast(wr.ok ? `✓ ${escapeHtml(name.trim())}` :
@@ -247,15 +252,17 @@ function renderDosyalar() {
     const name = prompt("Klasör adı:");
     if (!name || !name.trim()) return;
     const path = joinPath(fsPath, name.trim());
-    const call = approved => api("/api/tools/call", {
+    const payload = {tool: "run_command", command: `mkdir "${path}"`};
+    const call = (approved, approval_token) => api("/api/tools/call", {
       method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({tool: "run_command",
-        command: `mkdir "${path}"`, approved})});
+      body: JSON.stringify({...payload, approved, approval_token})});
     let r = await call(false);
     const d = r.data || r;
     if (d?.pending_approval) {
       if (await uiConfirm("Onay gerekiyor:\n" + (d.reason || "") +
-                  "\n\nYine de yapılsın mı?")) r = await call(true);
+                  "\n\nYine de yapılsın mı?")) {
+        r = await call(true, await apiApprovalToken(payload));
+      }
     }
     const rd = r.data || r;
     toast(rd?.ok === false ? "❌ " + escapeHtml(rd.error || "hata")

@@ -18,6 +18,7 @@ class FsWriteIn(BaseModel):
     path: str
     content: str
     approved: bool = False
+    approval_token: str | None = None  # S30 — /api/tools/approve çıktısı
 
 
 class OpenPathIn(BaseModel):
@@ -75,5 +76,16 @@ def fs_file(path: str, approved: bool = False):
 
 @router.post("/api/fs/write")
 def fs_write(body: FsWriteIn):
-    return _srv.tools.write_file(body.path, body.content,
-                                 approved=body.approved).to_dict()
+    approved = body.approved
+    if approved:
+        from jarviscore.server import approval_tokens
+        payload = {"tool": "write_file", "path": body.path,
+                   "content": body.content}
+        if not approval_tokens.consume(body.approval_token, payload):
+            approved = False
+    out = _srv.tools.write_file(body.path, body.content,
+                                approved=approved).to_dict()
+    if approved is False and body.approved:
+        out.setdefault("data", {}).setdefault(
+            "hint", "Önce /api/tools/approve ile onay jetonu alın.")
+    return out

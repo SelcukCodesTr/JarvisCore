@@ -1,4 +1,4 @@
-# JarvisCore — Planlama Başlangıcı
+# JarvisCore — Yerel Yapay Zekâ Çalışma Ortamı (v2.2.24)
 
 JarvisCore, yerel modelleri kullanarak yazılım projelerini sohbet üzerinden planlayan, geliştiren, test eden ve takip eden kişisel yapay zekâ çalışma ortamıdır.
 
@@ -10,7 +10,7 @@ JarvisCore, yerel modelleri kullanarak yazılım projelerini sohbet üzerinden p
 
 Önce güvenilir bir metin + kod ajanı yapılır. Ses, görsel ve video becerileri aynı çekirdeğe sonradan modül olarak eklenir. Böylece sistem erken kullanılabilir olur, karmaşıklık kontrollü artar.
 
-## Çalıştırma (v0.1)
+## Çalıştırma (v2.2)
 
 ```bat
 JarvisCore.bat

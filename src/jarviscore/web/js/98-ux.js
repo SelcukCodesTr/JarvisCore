@@ -23,11 +23,21 @@ async function initWizard(close, always) {
     let opts = [];
     try {
       const [s, ms] = await Promise.all([api("/api/status"), api("/api/models")]);
-      const free = s.resources?.vram_free_mb || 0;
-      const models = (ms.models || ms.items || []).slice(0, 4);
-      opts = models.map(m => ({id: m.id || m.name,
-        label: `${m.name || m.id}${m.size_gb ? ` · ~${Math.round(m.size_gb)}GB` : ""}`,
-        fit: free >= (m.min_vram_mb || 0)}));
+      // S17/F2 — /api/models gerçek şeması inventory[] + size_bytes;
+      // min_vram_mb diye bir alan yok, VRAM ihtiyacını boyuttan tahmin et.
+      const freeMb = Number(s.resources?.vram_free_mb) || 0;
+      const hwVramGb = Number(ms.hardware?.gpu?.vram_gb) || 0;
+      const models = (ms.inventory || ms.models || ms.items || [])
+        .filter(m => m && m.enabled !== false).slice(0, 6);
+      opts = models.map(m => {
+        const gb = (Number(m.size_bytes) || 0) / 1e9;
+        const needGb = gb * 1.2 + 1;   // KV cache + çalışma alanı payı
+        const fit = freeMb ? freeMb / 1024 >= needGb
+          : hwVramGb ? hwVramGb >= needGb : false;
+        return {id: m.id || m.name,
+          label: `${m.name || m.id}${gb ? ` · ~${Math.round(gb)}GB` : ""}` +
+            `${fit ? " · sığar" : ""}`, fit};
+      }).sort((a, b) => Number(b.fit) - Number(a.fit));
     } catch (e) { /* model listesi yoksa adımı geç */ }
     body.innerHTML = `<div class="land-logo" style="font-size:30px">🧠</div>
       <div style="font-size:14px">Boş VRAM’e göre bir model önerelim</div>
@@ -39,9 +49,15 @@ async function initWizard(close, always) {
         const b = document.createElement("button");
         b.className = "wizard-opt"; b.textContent = (o.fit ? "✨ " : "") + o.label;
         b.onclick = async () => {
-          if (o.id) { try { await api("/api/models/active", {method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({id: o.id})}); } catch (e) { /* yoksay */ } }
+          if (o.id) {
+            try {
+              const r = await api("/api/models/active", {method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({model_id: o.id})});
+              const err = apiErr(r);
+              if (err) toast("Model seçilemedi: " + err);
+            } catch (e) { toast("Model seçilemedi: " + e.message); }
+          }
           taskStep();
         };
         host.appendChild(b);
@@ -148,10 +164,12 @@ function injectEmptyState(sec) {
     const b = document.createElement("button");
     b.textContent = label;
     b.onclick = () => {
+      // S25/F11 — "tek tık" gerçekten tek tık: doldur + gönder.
       const t = cmds[label] || label;
-      if (t.startsWith("/")) { closePanel(); openSection("chat"); $("#input").value = t; }
-      else { closePanel(); openSection("chat"); $("#input").value = t; }
+      closePanel(); openSection("chat");
+      $("#input").value = t;
       $("#input").focus();
+      if (typeof send === "function") send();
     };
     acts.appendChild(b);
   });
@@ -238,12 +256,26 @@ async function initVersionBadge() {
         body: JSON.stringify({version: v.version})}); } catch (e) { /* yoksay */ }
     };
   } catch (e) { /* sürüm bilgisi alınamadı */ }
-  // ilk açılışta bir kez "yenilikler" kartı
+  // S4 — "bir kez göster" artık sunucu bayrağıyla da garanti;
+  // localStorage yalnızca çevrimdışı/ilk yanıt öncesi fallback.
   try {
-    const seen = localStorage.getItem("jc_seen_release");
-    if (!seen) {
-      localStorage.setItem("jc_seen_release", "1");
+    const ver = String(v.version || "");
+    let serverSeen = false;
+    try {
+      const sr = await api("/api/releases/seen");
+      serverSeen = !!sr.seen && (!sr.version || sr.version === ver);
+    } catch (e) { /* sunucu bayrağı yok — localStorage'a düş */ }
+    const localKey = "jc_seen_release_" + ver;
+    const legacy = localStorage.getItem("jc_seen_release");
+    if (!serverSeen && !localStorage.getItem(localKey) && !legacy) {
+      localStorage.setItem(localKey, "1");
       b.click();
+    } else if (!serverSeen) {
+      // Eski cihaz bayrağı varsa sunucuya da yaz ki diğer
+      // tarayıcılar tekrar görmesin.
+      api("/api/releases/seen", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({version: ver})}).catch(() => {});
     }
   } catch (e) { /* yoksay */ }
 }
@@ -379,7 +411,7 @@ async function renderBriefCard(force) {
 function uxPaletteActions() {
   return [
     {title: "⏰ Hatırlatıcı kur", hint: "görev", run: () => {
-      openSection("hatirlatıcı");
+      openSection("bildirimler");
       setTimeout(() => $("#nr-text")?.focus(), 80);
     }},
     {title: "💾 Yedek al", hint: "yedekleme", run: async () => {

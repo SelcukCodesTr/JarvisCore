@@ -9,16 +9,41 @@ let appSettings = null;
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
-  return r.json();
+  let body;
+  try { body = await r.json(); } catch (e) { body = {}; }
+  // S22/F7 — HTTP hata kodu artık yanıtta görünür (throw edilmez; yüzlerce
+  // çağrı yeri mevcut). Yazma yolları apiErr() ile kontrol etmeli.
+  if (body && typeof body === "object") {
+    try {
+      Object.defineProperty(body, "_status", {value: r.status, enumerable: false});
+      Object.defineProperty(body, "_ok", {value: r.ok, enumerable: false});
+    } catch (e) { /* donmuş obje */ }
+  }
+  return body;
 }
 
 // API hata ayıklayıcı: FastAPI {detail} veya {ok:false,error} dönerse
 // mesajı verir, yoksa null. api() HTTP hatasında throw etmez — mutlaka kontrol et.
 function apiErr(r) {
   if (!r || typeof r !== "object") return null;
+  if (r._status && r._status >= 400) {
+    if (r.detail) return typeof r.detail === "string" ? r.detail : JSON.stringify(r.detail);
+    return r.error || r.reason || `HTTP ${r._status}`;
+  }
   if (r.ok === false) return r.error || r.reason || "bilinmeyen hata";
   if (r.detail) return typeof r.detail === "string" ? r.detail : JSON.stringify(r.detail);
   return null;
+}
+
+// S30 — onay jetonu: kullanıcı onayı sonrası sunucudan tek kullanımlık
+// jeton alınır; istemci `approved:true` göndererek kapıyı açamaz.
+async function apiApprovalToken(payload) {
+  try {
+    const r = await api("/api/tools/approve", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload)});
+    return r?.approval_token || null;
+  } catch (e) { return null; }
 }
 
 // E1: tek HTML-kaçış kaynağı. Tüm modüller bu global fonksiyonu kullanır
@@ -80,17 +105,22 @@ function panelStart() { return ++_panelGid; }
 function panelAlive(g) { return g === _panelGid; }
 
 function openSection(name) {
-  if (activeSec === name) { closePanel(); return; }
+  const render = SECTIONS[name];
+  // S16/F1 — palet/eski bağlantılar artık var olmayan bölüm adları
+  // çağırabilir; panel durumunu bozmadan güvenle reddet.
+  if (typeof render !== "function") return false;
+  if (activeSec === name) { closePanel(); return true; }
   activeSec = name;
   _panelGid++;   // bekleyen render'ları geçersiz kıl
   $$(".rail-btn[data-sec]").forEach(b =>
     b.classList.toggle("active", b.dataset.sec === name));
   $("#panel").classList.add("open");
-  SECTIONS[name]();
+  render();
   // N4 — boş panellere "ilk yapılacak 3 şey" önerisi
   if (typeof injectEmptyState === "function") {
     setTimeout(() => injectEmptyState(name), 120);
   }
+  return true;
 }
 function closePanel() {
   activeSec = null;

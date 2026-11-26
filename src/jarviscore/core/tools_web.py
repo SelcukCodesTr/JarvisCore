@@ -64,8 +64,12 @@ class ToolsWebMixin:
                 ctx = ssl.create_default_context()
             req = urllib.request.Request(
                 url, headers={"User-Agent": "JarvisCore/0.1 (research)"})
-            opener = urllib.request.build_opener(
-                urllib.request.HTTPSHandler(context=ctx))
+            # S29/F1 — yönlendirme hedefleri de aynı politikadan geçer;
+            # aksi halde finans engeli ilk URL'i temiz gösterip aşılır.
+            from jarviscore.policy.redirect import guarded_opener
+            opener = guarded_opener(
+                self.engine, approved=approved,
+                handlers=(urllib.request.HTTPSHandler(context=ctx),))
             with opener.open(req, timeout=timeout) as r:
                 ctype = r.headers.get("Content-Type", "")
                 raw = r.read(MAX_READ_BYTES)
@@ -184,7 +188,8 @@ class ToolsWebMixin:
         d, early = self._gate(action)
         if early:
             return early
-        res = browser.observe(url, timeout_ms=min(timeout, 60) * 1000)
+        res = browser.observe(url, timeout_ms=min(timeout, 60) * 1000,
+                              engine=self.engine, approved=approved)
         self.journal.append("tool", f"Tarayıcı gözlemi: {url[:120]}",
                             data={"url": url, "ok": res.get("ok"),
                                   "title": res.get("title", "")[:120]})

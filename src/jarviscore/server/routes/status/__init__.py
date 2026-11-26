@@ -216,9 +216,13 @@ def brief():
                 "error": str(e)}
 
 
-@router.get("/api/gpu")
+@router.get("/api/gpu/stats")
 def gpu_stats():
-    """Canlı GPU istatistiği — nvidia-smi ile (varsa)."""
+    """Canlı GPU istatistiği — nvidia-smi ile (varsa).
+
+    S21/F6 — `/api/gpu` system router'ında tek çıkış noktasıdır;
+    çakışan ikinci kayıt bu ayrı yola taşındı.
+    """
     try:
         out = subprocess.run(
             ["nvidia-smi",

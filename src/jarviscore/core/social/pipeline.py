@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+from collections import deque
 from typing import Any, Callable
 
 from .base import PostContent, PostResult
@@ -55,6 +56,9 @@ class ContentPipeline:
         self.journal = journal or (lambda *a, **k: None)
         self.drafts = drafts          # DraftStore — taslak stüdyosu
         self.image_wait = image_wait_seconds
+        # S11 — otomatik modda saatlik/günlük paylaşım limiti
+        self._post_times: deque[float] = deque()
+        self._post_lock = threading.Lock()
 
     # -- araştırma ---------------------------------------------------------
 
@@ -252,12 +256,47 @@ class ContentPipeline:
         draft.pop("_image_out", None)
         return draft
 
+    def _limit_reached(self) -> str:
+        """S11 — otomatik modda saatlik/günlük paylaşım limiti.
+
+        Limit ayarları 'policy' grubundadır; 0 veya ayar okunamadıysa
+        sınırsız kabul edilir (mevcut davranış korunur).
+        """
+        try:
+            from jarviscore.server import app as _srv
+            st = getattr(_srv, "settings", None)
+            if st is None:
+                return ""
+            hour = int(st.get("policy", "social_max_posts_hour", 0) or 0)
+            day = int(st.get("policy", "social_max_posts_day", 0) or 0)
+        except Exception:
+            return ""
+        if not hour and not day:
+            return ""
+        now = time.time()
+        with self._post_lock:
+            self._post_times = deque(t for t in self._post_times
+                                     if now - t < 86400)
+            if day and len(self._post_times) >= day:
+                return "Günlük paylaşım limiti doldu"
+            if hour and sum(1 for t in self._post_times
+                            if now - t < 3600) >= hour:
+                return "Saatlik paylaşım limiti doldu"
+            self._post_times.append(now)
+        return ""
+
     def publish(self, drafts: dict[str, dict[str, Any]], *,
                 approved: bool = False,
                 draft_id: str | None = None
                 ) -> dict[str, PostResult]:
         """Tüm platform taslaklarını paylaşır; sonuçları platforma göre
         döndürür. Politika onayı çağıranın sorumluluğu."""
+        limit_err = self._limit_reached()
+        if limit_err:
+            self.journal("system", "Sosyal paylaşım limiti", {
+                "reason": limit_err})
+            return {p: PostResult(platform=p, ok=False, error=limit_err)
+                    for p in drafts}
         results: dict[str, PostResult] = {}
         for platform, draft in drafts.items():
             d = self.materialize(dict(draft))
