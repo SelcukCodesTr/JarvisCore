@@ -85,9 +85,19 @@ def segment_words(text: str) -> list[str] | None:
     if not _load():
         return None
     try:
-        return _tn.correct_text_without_space(text) or None
+        res = _tn.correct_text_without_space(text)
     except Exception:  # noqa: BLE001
         return None
+    if not res:
+        return None
+    if isinstance(res, str):
+        return res.split()
+    if isinstance(res, (list, tuple)):
+        out: list[str] = []
+        for item in res:
+            out.extend(str(item).split())
+        return out or None
+    return None
 
 
 def is_turkish(text: str) -> bool | None:

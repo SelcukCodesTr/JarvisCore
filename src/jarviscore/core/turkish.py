@@ -179,14 +179,45 @@ def _best(word: str) -> str | None:
     return idx[k][0]
 
 
+def _split_or_none(orig: str) -> str | None:
+    """Sözlükte olmayan uzun bitişik yazıyı kelimelere böler.
+
+    turkishnlp'nin correct_text_without_space'i kullanır; bölünen
+    her parça sözlükteyse "kelime1 kelime2" döner, aksi halde None.
+    """
+    f = fold(orig)
+    if len(f) < 6:
+        return None
+    try:
+        from jarviscore.core import turkish_nlp  # noqa: PLC0415
+        parts = turkish_nlp.segment_words(orig)
+    except Exception:  # noqa: BLE001
+        return None
+    if not parts or len(parts) < 2:
+        return None
+    idx = _load()
+    words = []
+    for p in parts:
+        fp = fold(str(p).strip(".,!?;:\"'"))
+        if not fp or fp not in idx:
+            return None
+        words.append(_tr_lower(str(p)))
+    return " ".join(words)
+
+
 def correct(text: str) -> str:
     """Yalnizca yuksek-guven benzerliginde kelime degistirir.
 
     Turkce eklemeli oldugundan agresif duzeltme tehlikelidir;
     esik 0.80 + min 4 harf. Ozgun buyuk harf korunur.
+    Sözlükte olmayan uzun bitişik yazılar önce kelimelere ayrılmayı
+    dener (turkishnlp), olmazsa benzerlik düzeltmesine düşer.
     """
     def sub(m: re.Match) -> str:
         orig = m.group(0)
+        split = _split_or_none(orig)
+        if split:
+            return split
         best = _best(orig)
         if not best:
             return orig

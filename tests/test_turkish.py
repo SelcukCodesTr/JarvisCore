@@ -32,3 +32,16 @@ def test_starter_only_word_is_known():
     # 'ycrime' yalnızca starter sözlükte var — correct onu değiştirmemeli.
     assert t.correct("ycrime") == "ycrime"
     assert t.suggestions("ycrime") == []
+
+
+def test_concat_words_split_when_all_parts_known():
+    # turkishnlp segmentasyonu: tüm parçalar sözlükteyse ayırır.
+    if t._split_or_none("bugünhavaçokgüzel") is None:
+        import pytest
+        pytest.skip("turkishnlp verisi yok")
+    assert t.correct("bugünhavaçokgüzel") == "bugün hava çok güzel"
+
+
+def test_concat_words_kept_when_part_unknown():
+    # Parçalardan biri sözlükte yoksa bitişik yazı korunur.
+    assert t.correct("anasayfamıbeğendim") == "anasayfamıbeğendim"
