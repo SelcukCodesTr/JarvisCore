@@ -23,11 +23,18 @@ async function renderAyarlar() {
         `<button class="set-chip" data-g="${g}" style="font-size:11px;padding:2px 10px;border-radius:10px">${GROUP_LABELS[g] || g}</button>`).join("") +
       `<button class="set-chip" data-g="history" style="font-size:11px;padding:2px 10px;border-radius:10px">Geçmiş</button>` +
       `<button class="set-chip" data-g="profiles" style="font-size:11px;padding:2px 10px;border-radius:10px">Profiller</button>` +
+      `<button class="set-chip" data-g="integrations" style="font-size:11px;padding:2px 10px;border-radius:10px">Entegrasyonlar</button>` +
       '</div>' +
       '<div class="readonly-note">⚠ Finansal sistem engeli bu listede ' +
       'yoktur — değiştirilemez. Tehlikeli ayarlar anında uygulanır ve günlüğe yazılır.</div>' +
       '<div class="set-group" id="setgrp-plugins"><h4>Eklentiler</h4>' +
-      '<div id="plugins-sum" style="font-size:12px;color:var(--text-dim)">Yükleniyor…</div></div>';
+      '<div id="plugins-sum" style="font-size:12px;color:var(--text-dim)">Yükleniyor…</div></div>' +
+      '<div class="set-group" id="setgrp-integrations"><h4>Entegrasyonlar</h4>' +
+      '<div id="int-sum" style="font-size:12px;color:var(--text-dim)">Yükleniyor…</div>' +
+      '<div id="int-search" style="margin-top:8px;display:none">' +
+      '<div style="display:flex;gap:6px"><input id="int-q" placeholder="Vektör hafızada ara…" style="flex:1;font-size:12px">' +
+      '<button id="int-go" style="font-size:11px">Ara</button></div>' +
+      '<div id="int-res" style="font-size:11.5px;margin-top:6px"></div></div></div>';
     // grup bazlı varsayılanlar — "tümünü sıfırla" için
     const grpDefaults = {};
     for (const [g, specs] of Object.entries(s.schema))
@@ -196,6 +203,55 @@ async function renderAyarlar() {
       const el = p.querySelector("#plugins-sum");
       if (el) el.innerHTML = parts.join(" · ") +
         ` — yönetim: <a href="#yetenekler" style="color:var(--accent)">Yetenekler</a>`;
+    } catch (e) {}
+    // Entegrasyonlar — litellm/instructor, turkishnlp, qdrant + subagent'lar
+    try {
+      const [ist, subs] = await Promise.all([
+        api("/api/integrations/status"), api("/api/subagents")]);
+      const el = p.querySelector("#int-sum");
+      if (el) {
+        const mark = ok => ok ? "✅" : "⚪";
+        const L = ist.litellm_instructor || {};
+        const T = ist.turkishnlp || {};
+        const V = ist.vectormem || {};
+        el.innerHTML =
+          `<div class="kv"><span>LiteLLM + Instructor</span>` +
+          `<b>${mark(L.litellm)} ${L.litellm ? "kurulu" : "yok"}` +
+          `${L.providers && L.providers.length ? " · " + L.providers.length + " anahtar" : ""}</b></div>` +
+          `<div class="kv"><span>TurkishNLP</span>` +
+          `<b>${mark(T.turkishnlp)} ${T.data_ready ? "veri hazır" : "veri yok"}</b></div>` +
+          `<div class="kv"><span>Vektör Hafıza (Qdrant)</span>` +
+          `<b>${mark(V.qdrant)} ${V.points ?? 0} kayıt · ${escapeHtml(V.collection || "")}</b></div>` +
+          `<div class="kv"><span>Subagent Profilleri</span>` +
+          `<b>${(subs.profiles || []).length} rol — /bol görevlerinde otomatik</b></div>` +
+          `<div style="margin-top:6px;font-size:11px;color:var(--text-dim)">` +
+          `Roller: ${(subs.profiles || []).map(x => escapeHtml(x.name)).join(", ")}</div>`;
+        if (V.qdrant) {
+          const sb = p.querySelector("#int-search");
+          if (sb) sb.style.display = "";
+          const go = p.querySelector("#int-go");
+          if (go && !go.dataset.bound) {
+            go.dataset.bound = "1";
+            go.onclick = async () => {
+              const q = (p.querySelector("#int-q") || {}).value || "";
+              const res = p.querySelector("#int-res");
+              if (!q.trim() || !res) return;
+              res.innerHTML = "aranıyor…";
+              try {
+                const r = await api("/api/vectormem/search", {
+                  method: "POST",
+                  headers: {"Content-Type": "application/json"},
+                  body: JSON.stringify({query: q, k: 5})});
+                res.innerHTML = (r.results || []).length
+                  ? r.results.map(h =>
+                      `<div class="kv"><span>${h.score.toFixed(2)}</span>` +
+                      `<b style="font-weight:400">${escapeHtml((h.text || "").slice(0, 120))}</b></div>`).join("")
+                  : '<span style="color:var(--text-dim)">sonuç yok</span>';
+              } catch (e) { res.innerHTML = "hata"; }
+            };
+          }
+        }
+      }
     } catch (e) {}
     // TTS sesi: piper klasöründeki gerçek .onnx'leri listele
     try {
