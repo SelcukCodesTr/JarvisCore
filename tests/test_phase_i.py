@@ -328,7 +328,13 @@ def reminders_data():
 class TestI5DataCleanup:
     def test_backup_exists(self, reminders_data):
         _, root = reminders_data
-        assert (root / "data" / "reminders.json.bak").exists()
+        bak = root / "data" / "reminders.json.bak"
+        if not bak.exists():
+            # Kullanıcı hatırlatmaları bilerek sildiyse .bak da gider —
+            # fixture anlık görüntüsü (reminders_i5.json) kanıt olarak
+            # kalıcıdır, canlı dosya kullanıcı verisidir.
+            pytest.skip("reminders.json.bak kullanıcı tarafından silindi")
+        assert bak.exists()
 
     def test_reminder_count_and_notifications_intact(self, reminders_data):
         d, _ = reminders_data

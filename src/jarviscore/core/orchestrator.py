@@ -147,6 +147,20 @@ def _dir_targets(msg: str, low: str) -> list[str]:
 _REM_WEEKDAYS = {"pazartesi": 0, "sali": 1, "salı": 1, "carsamba": 2,
                  "çarşamba": 2, "persembe": 3, "perşembe": 3,
                  "cuma": 4, "cumartesi": 5, "pazar": 6}
+
+# Zamanlama işaretleri — "saat 3'te", "00:30", "bugün/yarın",
+# "5 dk sonra", "her sabah". Medya/otonomi kurallarını gözetir.
+_SCHED_TIME_RE = re.compile(
+    r"(saat\s+\d|\d{1,2}[:：]\d{2}|bugun|bugün|yarin|yarın|"
+    r"\d+\s*(dakika|saat)\s+sonra|her\s+(gun|gün|sabah|aksam|"
+    r"akşam|hafta))")
+# Görev/ajan işaretleri — bunlar da anlık medya/otonomi niyetini
+# baskılar (zamanlı istekte schedule_reminder→agent'e düşer).
+_AGENT_MARK_RE = re.compile(
+    r"(ajan\b|agent|gorev|görev|hatirlat|bildir|baslat|başlat|"
+    r"calistir|çalıştır|otonom\s+olarak)")
+
+
 def _reminder_rule(msg: str, low: str) -> dict | None:
     """Doğal dil hatırlatma kalıplarını schedule_reminder niyetine çevirir.
 
@@ -162,12 +176,18 @@ def _reminder_rule(msg: str, low: str) -> dict | None:
         m = re.search(r"saat\s+(\d{1,2})\b", low)
         if m:
             hm = f"{int(m.group(1)):02d}:00"
-        elif "sabah" in low:
-            hm = "08:00"
-        elif "öğle" in low or "ogle" in low:
-            hm = "12:00"
-        elif "akşam" in low or "aksam" in low:
-            hm = "20:00"
+        else:
+            # "9'da", "20'de" gibi saat eki — "saat" kelimesiz kullanım
+            m = re.search(r"\b(\d{1,2})\s*['’]?(?:da|de|ta|te)\b", low)
+            if m:
+                hm = f"{int(m.group(1)):02d}:00"
+        if hm is None:
+            if "sabah" in low:
+                hm = "08:00"
+            elif "öğle" in low or "ogle" in low:
+                hm = "12:00"
+            elif "akşam" in low or "aksam" in low:
+                hm = "20:00"
     if hm is None:
         hm = "09:00"
 
@@ -186,6 +206,37 @@ def _reminder_rule(msg: str, low: str) -> dict | None:
                       text=_reminder_text(msg, low),
                       date=when.strftime("%Y-%m-%d"),
                       time=when.strftime("%H:%M"))
+        return intent
+
+    # "bugün/yarın" → tek seferlik için tarih (yoksa 'daily'ye düşerdi)
+    day_m = re.search(r"\b(bugun|bugün|yarin|yarın)\b", low)
+    day_date = None
+    if day_m:
+        delta = 1 if day_m.group(1).startswith("yar") else 0
+        day_date = (datetime.now() + timedelta(days=delta)
+                    ).strftime("%Y-%m-%d")
+
+    # Otonom görev: "otonom/ajan/agent/görev/başlat/çalıştır" içeren
+    # zamanlı istekler bildirim değil, chat pipeline'ından geçen ajan
+    # görevidir (sched.action="agent" → _fire_agent_action).
+    agent_task = bool(re.search(
+        r"(otonom|ajan\b|agent|gorev|görev|kendi\s*bas\w*|"
+        r"kendin|calistir|çalıştır|baslat|başlat|"
+        r"otomatik\s+(?:olarak|gorev|görev|ajan))", low)) \
+        or bool(re.search(r"\b(video|gorsel|görsel|resim|foto|image)"
+                          r"\w*", low)
+                and re.search(r"olustur|uret|yap\b|hazirla", low))
+    if agent_task:
+        intent.update(type="agent", text=_reminder_text(msg, low))
+        if day_date:
+            intent["date"] = day_date
+        else:
+            days = sorted({i for name, i in _REM_WEEKDAYS.items()
+                           if re.search(rf"\b{name}\b", low)})
+            if days:
+                intent["days"] = days
+        if not intent.get("text"):
+            intent["text"] = "Otonom görev"
         return intent
 
     # tür
@@ -235,22 +286,39 @@ def _reminder_rule(msg: str, low: str) -> dict | None:
             else:
                 intent.update(type="daily", text=_reminder_text(msg, low))
 
+    # "bugün/yarın" tarihli istekler tek seferliğe çevrilir — aksi halde
+    # 'daily' kalıp her gün tekrar ateşlenirdi.
+    if day_date and intent.get("type") == "daily":
+        intent["type"] = "once"
+        intent["date"] = day_date
+    elif day_date and intent.get("type") == "once" \
+            and not intent.get("date"):
+        intent["date"] = day_date
+
     if not intent.get("text"):
         intent["text"] = "Hatırlatma"
     return intent
 def _reminder_text(msg: str, low: str) -> str:
     """Zaman ifadelerini atıp hatırlatma metnini çıkarır."""
     t = msg
-    t = re.sub(r"(?i)\b(hatirlat\w*|bildir\w*|bana|her\s+\w+|saat\s+\d+"
+    t = re.sub(r"(?i)\b(hatirlat\w*|bildir\w*|bana|her\s+\w+|saat\s+\d+\s*['’]?(?:da|de|ta|te)?|"
                r"|\d{1,2}[:：]\d{2}'?(de|da|te|ta)?|pazartesi|salı|sali|"
                r"çarşamba|carsamba|perşembe|persembe|cuma|cumartesi|"
                r"pazar|sabah|aksam|akşam|öğle|ogle|öğlen|oglen|"
                r"hafta\s+içi|hafta\s+ici|hafta\s+sonu|bir\s+kez|"
                r"birkez|ayın|ayin|gününde|gununde|günlük|gunluk|"
                 r"\d+\s*(dakika|saat)\s+sonra|dakika|sonra|"
-               r"özet|ozet|gönder|gonder|ver|at|yap|lütfen|lutfen)\b",
+               r"özet|ozet|gönder|gonder|ver|at|yap|lütfen|lutfen|"
+               r"bugun|bugün|yarin|yarın|otonom|ajan|agent|gorev|görev|"
+               r"baslat|başlat|calistir|çalıştır|olarak|kendi|"
+               r"basina|başına|ile|için|için|bunu|buna|şunu|sunu|"
+               r"baslatabilir|başlatabilir|yapabilir|olusturabilir|"
+               r"oluşturabilir|uretebilir|üretebilir|"
+               r"abilir\s*misin|abilir\s*mısın|misin|mısın|musun|"
+               r"misiniz|mısınız|musunuz|"
+               r"\d{1,2}\s*['’]?(?:da|de|ta|te))\b",
                " ", t)
-    t = re.sub(r"\s+", " ", t).strip(" .,-")
+    t = re.sub(r"\s+", " ", t).strip(" .,-:;'")
     # çok uzunsa başı kes
     if len(t) > 140:
         t = t[:140].rsplit(" ", 1)[0]
@@ -368,7 +436,9 @@ def rule_intent(message: str) -> dict[str, Any] | None:
     # "kendini yönet" → modele bırakma; deterministik durum+kurulum raporu
     if re.search(r"\botonom\w*\b|\botomasyon\w*\b", low) and re.search(
             r"\b(kur\w*|ac\w*|baslat\w*|etkin|mod\w*|ayar\w*|durum\w*|"
-            r"yap\w*|olustur\w*|kurulumu|anlat|goster|soyle)\b", low):
+            r"yap\w*|olustur\w*|kurulumu|anlat|goster|soyle)\b", low) \
+            and not _SCHED_TIME_RE.search(low) \
+            and not _AGENT_MARK_RE.search(low):
         return {"tool": "autonomy_status"}
 
     # ayar/bilgi soruları — "context limit nerede", "bağlam kaç",
@@ -504,7 +574,13 @@ def rule_intent(message: str) -> dict[str, Any] | None:
         path = _find_path(msg)
         if path:
             return {"tool": "stt", "path": path}
-    if not is_q and "video" in low and re.search(r"olustur|uret|yap\b|hazirla", low):
+    # Zamanlanmış/otonom istekler medya kuralını tetiklemez —
+    # "bugün 00:30'da otonom video oluştur" şimdi değil, schedule
+    # reminder (agent) niyetine düşmeli.
+    if not is_q and not _SCHED_TIME_RE.search(low) \
+            and not _AGENT_MARK_RE.search(low) \
+            and "video" in low \
+            and re.search(r"olustur|uret|yap\b|hazirla", low):
         mv = re.search(r"\bvideo\w*", low)
         mo = re.search(r"\b(olustur\w*|uret\w*|yap\w*|hazirla\w*)\b", low)
         start = (mo.end() if mo and mv and mo.start() > mv.start()
@@ -631,11 +707,19 @@ def rule_intent(message: str) -> dict[str, Any] | None:
     # hatırlatma / zamanlanmış otomasyon — "her sabah 8'de özet gönder",
     # "bana Cuma 18:00'de hatırlat", "ramazan bayramında bildir"
     # I3: "akşam/sabah/öğle 20:00", "5 dakika sonra" kalıpları da tetikler.
-    if not is_q and re.search(r"(hatirlat\w*|bildir\w*|otomat\w*|brifing|"
-                 r"ozet\w*\s+(gonder\w*|ver\w*|at\w*))", low) \
+    # "mısın/misin" nezaket kalıbı istek de olabilir — "?" yoksa soru
+    # sayma ("başlatabilir misin" → görev isteği).
+    if (not is_q or "?" not in msg) \
+            and re.search(r"(hatirlat\w*|bildir\w*|otomat\w*|brifing|"
+                 r"ozet\w*\s+(gonder\w*|ver\w*|at\w*)|otonom|ajan\b|"
+                 r"agent|gorev\w*|görev\w*|baslat\w*|başlat\w*|"
+                 r"calistir\w*|çalıştır\w*|video\w*|gorsel\w*|görsel\w*|"
+                 r"resim\w*|foto\w*|image|medya\w*|"
+                 r"\d+\s*(dakika|saat)\s+sonra)", low) \
             and re.search(r"(her\s|saat|zaman|gun|hafta|ay|yil|"
                           r"bayram|kandil|arefe|özel|ozel|bir\s*kez|"
-                          r"gün\s|gun\s|aksam|akşam|sabah|ogle|öğle|"
+                          r"gün\s|gun\s|bugun|bugün|yarin|yarın|"
+                          r"aksam|akşam|sabah|ogle|öğle|"
                           r"dakika|sonra)", low):
         intent = _reminder_rule(msg, low)
         if intent:

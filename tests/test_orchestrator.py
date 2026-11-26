@@ -536,3 +536,47 @@ class TestModelSwitchNaturalLanguage:
     def test_aktif_modeli_still_works(self):
         i = rule_intent("aktif modeli qwen yap")
         assert i["tool"] == "switch_model" and i["model"] == "qwen"
+
+
+class TestAutonomousTaskIntent:
+    """2.3.5 — 'saat X'te Y yap' → schedule_reminder(type=agent)."""
+
+    def test_otonom_bugun_agent(self):
+        i = rule_intent(
+            "bunu bugün saat 00:30'da başlatabilir misin otonom "
+            "olarak görsel ve video oluştur")
+        assert i["tool"] == "schedule_reminder"
+        assert i["type"] == "agent" and i["time"] == "00:30"
+        assert i["date"]            # bugün → once
+        assert "görsel" in i["text"]
+
+    def test_agent_weekly(self):
+        i = rule_intent("her cuma 18:00'de görev: haftalık rapor")
+        assert i["type"] == "agent" and i["days"] == [4]
+
+    def test_yarin_agent(self):
+        i = rule_intent("yarın sabah 9'da agent ile brifing hazırla")
+        assert i["type"] == "agent" and i["date"]
+        assert i["time"] == "09:00"
+
+    def test_scheduled_video_is_agent_not_now(self):
+        i = rule_intent("saat 3'te video oluştur: kedi dansı")
+        assert i["tool"] == "schedule_reminder" and i["type"] == "agent"
+        # anlık video işi DEĞİL
+        assert i.get("prompt") is None
+
+    def test_plain_video_still_now(self):
+        i = rule_intent("video oluştur: kedi dansı")
+        assert i == {"tool": "video", "prompt": "kedi dansı"}
+
+    def test_bugun_plain_reminder_once(self):
+        i = rule_intent("bugün saat 20:00'de annemi ara diye hatırlat")
+        assert i["type"] == "once" and i["date"]
+
+    def test_relative_minutes_still_works(self):
+        i = rule_intent("5 dakika sonra süt al")
+        assert i["type"] == "once" and i["date"]
+
+    def test_autonomy_status_not_hijacked(self):
+        i = rule_intent("otonom modu aç")
+        assert i == {"tool": "autonomy_status"}
