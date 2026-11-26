@@ -489,7 +489,9 @@ $("#mode-select").onchange = async e => {
 $("#input").addEventListener("input", function() {
   this.style.height = "auto";
   this.style.height = Math.min(this.scrollHeight, 160) + "px";
+  draftSave?.();
 });
+draftLoad?.(activeConvId);   // önceki oturumdan kalan taslak
 
 loadSettings();
 refreshStatus();

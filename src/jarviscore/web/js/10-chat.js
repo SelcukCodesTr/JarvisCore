@@ -705,7 +705,9 @@ function bpClose() {
   $("#bp-frame").src = "about:blank";
 }
 async function openConversation(cid) {
+  draftSave();          // eski sohbetin taslağını sakla
   activeConvId = cid;
+  draftLoad(cid);       // yeni sohbetin taslağını geri yükle
   const page = await api(`/api/conversations/${cid}/messages?limit=50`);
   messages.innerHTML = "";
   convHasMore = !!page.has_more;
@@ -1712,6 +1714,25 @@ function stripToolBlocks(s) {
   return out;
 }
 
+// ---------- taslak mesajlar ----------
+// Gönderilmemiş metin sohbet başına localStorage'da tutulur —
+// ani kapanış, pencere değişimi veya sohbet geçişinde kaybolmaz.
+const _dk = cid => "jc_draft_" + (cid || "new");
+function draftSave() {
+  try {
+    const v = $("#input")?.value || "";
+    const k = _dk(activeConvId);
+    if (v) localStorage.setItem(k, v); else localStorage.removeItem(k);
+  } catch (_) {}
+}
+function draftLoad(cid) {
+  try { $("#input").value = localStorage.getItem(_dk(cid)) || ""; } catch (_) {}
+}
+function draftClear(cid) {
+  try { localStorage.removeItem(_dk(cid === undefined ? activeConvId : cid)); }
+  catch (_) {}
+}
+
 // ---------- sohbet gönder ----------
 let lastUserMsg = null;
 async function send() {
@@ -1734,6 +1755,7 @@ async function send() {
   }
   addDateSep(Date.now() / 1000);
   $("#input").value = "";
+  draftClear();
   const imgs = pendingImages.splice(0);
   addMsg(lastUserMsg, "user", imgs[0]?.path);
   stickBottom = true;   // kendi mesajını gönderince dibe dön
