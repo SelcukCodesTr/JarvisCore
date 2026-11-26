@@ -387,6 +387,17 @@ async function renderBriefCard(force) {
     if (grid && host.querySelector(".brief-card")) {
       grid.innerHTML = html;
       localStorage.setItem("jc_brief_ts", String(Date.now()));
+      // handler'ı her tazelemede yeniden bağla — DOM yeniden kurulmuş
+      // olabilir, eski onclick sessizce ölmüş olabilir.
+      const rb = $("#brief-refresh");
+      if (rb && !rb.dataset.bound) {
+        rb.dataset.bound = "1";
+        rb.onclick = e => {
+          e.stopPropagation();
+          rb.textContent = "…";
+          renderBriefCard(true).finally(() => { rb.textContent = "↻"; });
+        };
+      }
       return;
     }
     host.innerHTML = `<div class="brief-card"><h4 style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" id="brief-toggle">` +
@@ -402,11 +413,14 @@ async function renderBriefCard(force) {
       $("#brief-chev").textContent = nowCollapsed ? "▾" : "▸";
       localStorage.setItem("jc_brief_collapsed", nowCollapsed ? "0" : "1");
     };
-    $("#brief-refresh").onclick = e => {
+    const rb = $("#brief-refresh");
+    rb.onclick = e => {
       e.stopPropagation();
-      const b = e.currentTarget;
-      b.textContent = "…";
-      renderBriefCard(true).finally(() => { b.textContent = "↻"; });
+      rb.textContent = "…";
+      renderBriefCard(true)
+        .then(() => toast("☀️ Brifing güncellendi"))
+        .catch(() => toast("⚠ Brifing alınamadı"))
+        .finally(() => { rb.textContent = "↻"; });
     };
     localStorage.setItem("jc_brief_ts", String(Date.now()));
     localStorage.setItem("jc_brief_day", new Date().toDateString());

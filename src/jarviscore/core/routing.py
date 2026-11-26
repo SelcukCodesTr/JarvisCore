@@ -161,6 +161,14 @@ class RoutingTable:
             "healthy": bool(healthy), "latency_ms": latency_ms, "ts": time.time()}
         HEALTH_FILE.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
 
+    def health_known(self, model_id: str) -> bool:
+        """Model için kayıtlı sağlık probu var mı?"""
+        try:
+            d = json.loads(HEALTH_FILE.read_text(encoding="utf-8"))
+            return model_id in d.get("models", {})
+        except Exception:
+            return False
+
     def get_health(self, model_id: str) -> float:
         """0..1 — sağlıklı: 1, kısmen sağlıklı: 0.4, sapkın: 0."""
         try:

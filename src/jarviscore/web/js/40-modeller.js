@@ -13,6 +13,17 @@ const VERDICT = {
 let lastBench = JSON.parse(localStorage.getItem("jc_last_bench") || "null");
 const MCAT = {code: "kod", deep: "derin", vision: "görsel",
               light: "hafif", default: "varsayılan"};
+async function mmAddModel(b) {
+  b.disabled = true; b.textContent = "ekleniyor…";
+  try {
+    await api("/api/models/add", {method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({name: b.dataset.name, path: b.dataset.path,
+                            backend: "gguf"})});
+    toast("➕ Envantere eklendi: " + b.dataset.name);
+  } catch (e) { toast("Hata: " + e); b.disabled = false; b.textContent = "+ Ekle"; return; }
+  renderModeller();
+}
 async function renderModeller() {
   const p = $("#panel");
   const g = panelStart();
@@ -70,12 +81,13 @@ async function renderModeller() {
         ${m.ngl != null && m.ngl >= 0 ? `<div class="kv"><span>Öneri</span><b>-ngl ${m.ngl === -1 ? "tümü" : m.ngl}${m.cpu_moe ? " + --cpu-moe" : ""}</b></div>` : ""}
         ${rt.models?.[m.id] ? (() => {
           const d = rt.models[m.id];
-          const hp = Math.round((d.health ?? 0.5) * 100);
-          const hc = hp >= 80 ? "var(--ok,#4caf50)" : hp >= 50 ? "#e0a050" : "#e06c75";
+          const hp = d.health == null ? null : Math.round(d.health * 100);
+          const hc = hp == null ? "var(--text-dim)"
+            : hp >= 80 ? "var(--ok,#4caf50)" : hp >= 50 ? "#e0a050" : "#e06c75";
           const profs = Object.entries(d.profiles || {})
             .map(([c, v]) => `${MCAT[c] || c} %${Math.round(v * 100)}`)
             .join(" · ");
-          return `<div class="kv"><span title="Son probe denemelerinde başarı oranı + gecikme puanı (0-100)">Son yanıt başarısı</span><b style="color:${hc}" title="Yanıt verdiği son denemelerin oranı ve gecikme; model erişilebilirliği">${hp}%</b></div>
+          return `<div class="kv"><span title="Son yanıtlarda başarı oranı + gecikme puanı (0-100)">Son yanıt başarısı</span><b style="color:${hc}" title="Yanıt verdiği son denemelerin oranı ve gecikme; model erişilebilirliği">${hp == null ? "ölçülmedi" : hp + "%"}</b></div>
             ${d.latency_ms != null ? `<div class="kv"><span>Ortalama yanıt süresi</span><b>${Math.round(d.latency_ms)} ms</b></div>` : ""}
             ${profs ? `<div class="kv"><span>BFCL profil</span><b><small>${profs}</small></b></div>` : ""}`;
         })() : ""}
@@ -90,18 +102,26 @@ async function renderModeller() {
     const invPaths = new Set((md.inventory || md.models || md.items || [])
       .map(m => m.path));
     const scanned = (md.scanned || []).filter(s => !invPaths.has(s.path));
-    if (scanned.length) {
-      html += `<div class="panel-section" style="border-left:3px solid var(--text-dim)">
+    html += `<div class="panel-section" style="border-left:3px solid var(--text-dim)">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <h3 style="margin:0">🔍 Diskte bulunan modeller</h3>
-        <small style="color:var(--text-dim)">Envantere eklenmemiş —
+        <button id="mm-rescan" style="font-size:11px" title="Kökleri yeniden tara (önbelleği atlar)">↻ Yeniden tara</button>
+      </div>
+      <div style="display:flex;gap:6px;margin-top:6px;align-items:center">
+        <input id="mm-scan-path" placeholder="Özel klasör — örn. D:\Modeller"
+          style="flex:1;min-width:160px;font-size:11.5px">
+        <button id="mm-scan-go" style="font-size:11px">Tara</button>
+      </div>
+      <div id="mm-scan-out"></div>
+      ${scanned.length ? `<small style="color:var(--text-dim);display:block;margin-top:6px">Envantere eklenmemiş —
         ekleyince yükleme planı ve yönlendirmede görünür.</small>
         ${scanned.map(s => `<div class="kv"><span>${escapeHtml(s.name)}</span><b>${
           Math.round((s.size_bytes || 0) / 1048576)} MB
           <button class="mm-add" data-name="${escapeHtml(s.name)}"
             data-path="${escapeHtml(s.path)}"
-            style="font-size:10.5px;margin-left:6px">+ Ekle</button></b></div>`).join("")}
-      </div>`;
-    }
+            style="font-size:10.5px;margin-left:6px">+ Ekle</button></b></div>`).join("")}`
+      : `<small style="color:var(--text-dim);display:block;margin-top:6px">Tarama köklerinde eklenmemiş GGUF yok.</small>`}
+    </div>`;
     // rol-bazlı yönlendirme tablosu
     const CAT = {code: "💻 Kod", deep: "🧠 Derin", vision: "👁 Görsel",
                  light: "⚡ Hafif", default: "🎯 Varsayılan"};
@@ -157,17 +177,38 @@ async function renderModeller() {
       } catch (e) { toast("Hata: " + e); }
       renderModeller();
     });
-    p.querySelectorAll(".mm-add").forEach(b => b.onclick = async () => {
-      b.disabled = true; b.textContent = "ekleniyor…";
-      try {
-        await api("/api/models/add", {method: "POST",
-          headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({name: b.dataset.name, path: b.dataset.path,
-                                backend: "gguf"})});
-        toast("➕ Envantere eklendi: " + b.dataset.name);
-      } catch (e) { toast("Hata: " + e); b.disabled = false; b.textContent = "+ Ekle"; return; }
+    p.querySelectorAll(".mm-add").forEach(b => b.onclick = () => mmAddModel(b));
+    const rs = $("#mm-rescan");
+    if (rs) rs.onclick = async () => {
+      rs.disabled = true; rs.textContent = "taranıyor…";
+      try { await api("/api/models?refresh=1"); } catch (_) {}
       renderModeller();
-    });
+    };
+    const scanGo = $("#mm-scan-go");
+    if (scanGo) scanGo.onclick = async () => {
+      const inp = $("#mm-scan-path");
+      const path = (inp && inp.value || "").trim();
+      const out = $("#mm-scan-out");
+      if (!path) { toast("Klasör yolu girin"); return; }
+      out.innerHTML = '<small style="color:var(--text-dim)">Taranıyor…</small>';
+      scanGo.disabled = true;
+      try {
+        const r = await api("/api/models/scan?path=" + encodeURIComponent(path));
+        const list = (r.scanned || []).filter(s => !invPaths.has(s.path));
+        out.innerHTML = list.length
+          ? list.map(s => `<div class="kv"><span>${escapeHtml(s.name)}</span><b>${
+              Math.round((s.size_bytes || 0) / 1048576)} MB
+              <button class="mm-add" data-name="${escapeHtml(s.name)}"
+                data-path="${escapeHtml(s.path)}"
+                style="font-size:10.5px;margin-left:6px">+ Ekle</button></b></div>`).join("")
+          : '<small style="color:var(--text-dim)">Bu klasörde GGUF bulunamadı.</small>';
+        out.querySelectorAll(".mm-add").forEach(b => b.onclick = () => mmAddModel(b));
+      } catch (e) {
+        out.innerHTML = '<small style="color:var(--err, #e06c75)">Tarama hatası: ' +
+          escapeHtml(String(e)) + "</small>";
+      }
+      scanGo.disabled = false;
+    };
     p.querySelectorAll(".mm-bench").forEach(b => b.onclick = async () => {
       const active = (d.items || []).find(m => m.active);
       if (!active) { toast("Önce bir model aktif olmalı"); return; }

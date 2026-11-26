@@ -40,12 +40,16 @@ def _invalidate_caches():
 
 
 @router.get("/api/models")
-def list_models():
+def list_models(refresh: bool = False, extra: str = ""):
+    scanned = [r.to_dict() for r in
+               _srv.models.scan_roots(_srv.MODEL_ROOTS, refresh=refresh)]
+    if extra:
+        scanned += [r.to_dict() for r in
+                    _srv.models.scan_directory(extra)]
     return {
         "inventory": [r.to_dict() for r in _srv.models.all()],
         "model_roots": _srv.MODEL_ROOTS,
-        "scanned": [r.to_dict() for r in
-                    _srv.models.scan_roots(_srv.MODEL_ROOTS)],
+        "scanned": scanned,
         "llm": _cached_status("llm"),
         "ollama": _cached_status("ollama"),
         "active_model": (_srv._active_model(prefer_chat=True).name
@@ -53,6 +57,15 @@ def list_models():
                          else None),
         "hardware": HardwareProbe.report(),
     }
+
+
+@router.get("/api/models/scan")
+def scan_models_path(path: str = ""):
+    """Özel klasörde GGUF taraması — salt-okunur öneri listesi."""
+    if not path.strip():
+        raise HTTPException(400, "path gerekli")
+    return {"scanned": [r.to_dict() for r in
+                        _srv.models.scan_directory(path)]}
 
 
 @router.post("/api/models/ollama/start")
@@ -344,7 +357,8 @@ def get_routing():
         profs = {c: round(routing.profile_score(mid, c), 2)
                  for c in CATEGORIES}
         detail[mid] = {
-            "health": round(routing.get_health(mid), 2),
+            "health": (round(routing.get_health(mid), 2)
+                       if routing.health_known(mid) else None),
             "latency_ms": routing.get_latency(mid),
             "profiles": {c: v for c, v in profs.items() if v > 0},
         }

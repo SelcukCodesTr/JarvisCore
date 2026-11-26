@@ -1191,6 +1191,8 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
 
         def _llm_call(msgs):
             _activity("llm", f"Model düşünüyor: {active.name}")
+            _t_call = time.perf_counter()
+            _call_ok = False
             try:
                 if on_delta is not None:
                     parts = []
@@ -1204,10 +1206,12 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                             continue
                         parts.append(ch)
                         on_delta(ch)
+                    _call_ok = True
                     return {"text": "".join(parts),
                             "finish_reason": finish or None}
                 r = llm.chat(msgs)
                 _llm_meta["reasoning"] = r.get("reasoning", "")
+                _call_ok = bool(r["ok"])
                 if r["ok"]:
                     return {"text": r["reply"],
                             "finish_reason": r.get("finish_reason")}
@@ -1215,6 +1219,13 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                         "text": f"Model hatası: {r.get('error')}"}
             finally:
                 _activity_done("llm")
+                try:
+                    from jarviscore.core.routing import routing as _rt
+                    _rt.set_health(getattr(active, "id", None)
+                                   or active.name, _call_ok,
+                                   (time.perf_counter() - _t_call) * 1000)
+                except Exception:
+                    pass
 
         def _run_gguf(model_rec):
             """Bir GGUF modelini yükle + ajan döngüsünü çalıştır."""
