@@ -85,6 +85,15 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       "yoksa özellik devre dışı kalır; sohbet "
                       "modelini etkilemez.",
             restart=True),
+        "embed_ngl": SettingSpec(
+            "embed_ngl", type_="int", default=0,
+            label="Embedding GPU katmanları",
+            help_text="0 = tamamen CPU (varsayılan — VRAM'e dokunmaz, "
+                      "ram dostu). 99 = tüm katmanlar GPU'da (daha "
+                      "hızlı anlamsal arama, ~1 GB VRAM harcar). "
+                      "Değişiklik bir sonraki embed çağrısında "
+                      "geçerli olur; sunucu kendini yeniden başlatır.",
+            options=[0, 99]),
         "auto_offload": SettingSpec(
             "auto_offload", type_="bool", default=True,
             label="Akıllı katman dağıtımı",

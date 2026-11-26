@@ -1,14 +1,16 @@
 """JarvisCore yeniden başlatma yardımcısı.
 
-/api/system/restart tarafından ayrı süreç olarak başlatılır:
-1. Kısa bekleme (yanıt tarayıcıya ulaşsın)
-2. Eski süreci kapat (masaüstü penceresi dahil — desktop.py'nin çocuğu)
-3. Yüzeye göre yeniden başlat:
-   - JARVIS_SURFACE=desktop (pywebview ile açıldı) → `python -m jarviscore.desktop`
-   - aksi halde (baslat.bat / doğrudan uvicorn) → yalnızca sunucu,
-     pencere AÇILMAZ.
+/api/system/restart tarafından ayrı süreç olarak başlatılır.
+İki aşamalıdır — taskkill /T tüm alt süreç ağacını öldürdüğü için
+yardımcı, eski sürecin çocuğu olarak kalırsa kendini de öldürür:
 
-Kullanım: python tools/restart_app.py <eski_pid>
+1. Başlatıcı (bu betiğin ilk örneği): işi hemen yetim bir "worker"a
+   devreder ve kendisi çıkar. Worker'ın ebeveyni ölünce süreç ağacından
+düşer; eski sürecin taskkill /T'si onu yakalayamaz.
+2. Worker: bekler → eski süreci + artık sunucuları kapatır → yüzeye
+   göre yeniden başlatır (desktop → pywebview, diğer → yalnız uvicorn).
+
+Kullanım: python tools/restart_app.py <eski_pid> [--worker]
 """
 
 import os
@@ -18,6 +20,16 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LOG = ROOT / "data" / "logs" / "restart.log"
+
+
+def _log(msg: str) -> None:
+    try:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+    except Exception:
+        pass
 
 
 def _spawn(args: list[str], env: dict) -> None:
@@ -90,15 +102,8 @@ def _sweep_stray_servers(me_pid: int) -> None:
         _kill_pid(pid)
 
 
-def main() -> None:
-    old_pid = int(sys.argv[1]) if len(sys.argv) > 1 else 0
-    time.sleep(2.5)
-    if old_pid:
-        _kill_pid(old_pid)
-    time.sleep(1.0)
-    _sweep_stray_servers(os.getpid())
-    time.sleep(0.5)
-    env = dict(os.environ)
+def _respawn(env: dict) -> None:
+    env = dict(env)
     env["PYTHONPATH"] = str(ROOT / "src")
     env["PYTHONIOENCODING"] = "utf-8"
 
@@ -111,6 +116,36 @@ def main() -> None:
         _spawn([sys.executable, "-m", "uvicorn",
                 "jarviscore.server.app:app",
                 "--host", "127.0.0.1", "--port", "8765"], env)
+
+
+def _worker(old_pid: int) -> None:
+    time.sleep(2.5)
+    if old_pid:
+        _log(f"eski pid öldürülüyor: {old_pid}")
+        _kill_pid(old_pid)
+    time.sleep(1.0)
+    _sweep_stray_servers(os.getpid())
+    time.sleep(0.5)
+    surface = os.environ.get("JARVIS_SURFACE", "?")
+    _log(f"yeniden başlatılıyor (surface={surface})")
+    _respawn(dict(os.environ))
+    _log("bırakıldı")
+
+
+def main() -> None:
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    old_pid = int(args[0]) if args else 0
+    if "--worker" not in sys.argv:
+        # Başlatıcı: işi yetim worker'a devret ve hemen çık.
+        # Böylece eski sürecin taskkill /T'si worker'ı yakalayamaz —
+        # worker'ın ebeveyni (bu süreç) çoktan ölmüştür.
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
+        _spawn([sys.executable, str(Path(__file__).resolve()),
+                "--worker", str(old_pid)], env)
+        _log(f"worker devredildi (old_pid={old_pid})")
+        return
+    _worker(old_pid)
 
 
 if __name__ == "__main__":

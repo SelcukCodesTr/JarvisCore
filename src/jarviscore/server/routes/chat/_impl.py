@@ -179,6 +179,10 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
       `/hatirlat Toplanti | haftalik 09:00 0,2,4`
       `/hatirlat Haftalik brifing | zincir 09:00`
 
+• `/isler` — arka plan işlerini listele (indirme/üretim kuyruğu).
+• `/mcp` — MCP sunucularının bağlantı/araç durumunu göster.
+• `/surum` — uygulama sürümünü göster.
+
 Yetki: her komut önce politika motorundan geçer. Riskli eylemler
 (sistem klasörü, korumalı proje, silme, kurulum vb.) önce onay ister;
 finansal hedefler her zaman engellenir. Mod: Yasak / Kısıtlı / Serbest."""
@@ -196,6 +200,8 @@ SLASH_COMMANDS = [
     "/site", "/web", "/link", "/pano",
     "/arastir", "/arastirma", "/araştır", "/araştırma", "/research",
     "/bol", "/parcala", "/parçala", "/swarm",
+    "/isler", "/jobs", "/gorevler", "/mcp", "/mcp-durum",
+    "/surum", "/version", "/v",
 ]
 
 # 2.3.5 — modelin uydurduğu slash komutlarını temizleyen bekçi.
@@ -440,6 +446,45 @@ def _tool_reply(msg: str, project_id: str | None = None):
                          "`/bol C:\\proje için README + testler + "
                          "CI dosyası hazırla`")
         return _run_swarm(arg, project_id=project_id)
+    if cmd in ("/isler", "/jobs", "/gorevler"):
+        from jarviscore.core import jobs as _jobs
+        items = _jobs.list_jobs(12)
+        if not items:
+            return {"reply": "Arka plan işi yok — kuyruk temiz.",
+                    "backend": "arac"}
+        lines = []
+        for j in items:
+            dur = ""
+            t0, t1 = j.get("ts_start"), j.get("ts_end")
+            if t0 and t1:
+                dur = f" · {t1 - t0:.0f}sn"
+            lines.append(f"• `{j.get('id')}` {j.get('kind','?')} — "
+                         f"**{j.get('status','?')}**{dur}"
+                         + (f" — {str(j.get('detail') or '')[:80]}"
+                            if j.get("detail") else ""))
+        return {"reply": "⚙️ Son işler:\n" + "\n".join(lines),
+                "backend": "arac"}
+    if cmd in ("/mcp", "/mcp-durum"):
+        svs = _mcp.status()
+        if not svs:
+            return {"reply": "Kayıtlı MCP sunucusu yok — "
+                             "Yetenekler → MCP'den ekleyebilirsin.",
+                    "backend": "arac"}
+        lines = []
+        for s in svs:
+            st = ("🟢 bağlı" if s.get("connected")
+                  else "🟡 açık ama bağlı değil" if s.get("enabled")
+                  else "⚪ kapalı")
+            p = s.get("probe") or {}
+            if p and not p.get("ok") and s.get("enabled"):
+                st += f" (⚠ {str(p.get('error') or '')[:50]})"
+            lines.append(f"• **{s.get('name') or s.get('id')}** — {st}"
+                         f" · {s.get('tools', 0)} araç")
+        return {"reply": "🔌 MCP sunucuları:\n" + "\n".join(lines),
+                "backend": "arac"}
+    if cmd in ("/surum", "/version", "/v"):
+        from jarviscore import __version__ as _ver
+        return {"reply": f"JarvisCore **v{_ver}**", "backend": "arac"}
     if cmd.startswith("/"):
         return {"reply": f"Bilinmeyen komut: {cmd}. `/yardim` yazın.", "backend": "arac"}
     return None

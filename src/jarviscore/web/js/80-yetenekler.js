@@ -238,11 +238,16 @@ async function renderYetenekler() {
         mcpRender();
       });
       el.querySelectorAll(".mcp-tgl").forEach(b => b.onclick = async () => {
+        b.disabled = true;
         const r = await api(`/api/mcp/servers/${b.dataset.id}/enable`, {method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({enabled: b.dataset.en === "1"})});
         const err = apiErr(r);
         if (err) toast("MCP güncellenemedi: " + err);
+        else if (r.probe && !r.probe.ok)
+          toast("⚠ Sunucu açıldı ama bağlantı testi başarısız: " +
+                (r.probe.error || "").slice(0, 80));
+        b.disabled = false;
         mcpRender();
       });
       el.querySelectorAll(".mcp-del").forEach(b => b.onclick = async () => {

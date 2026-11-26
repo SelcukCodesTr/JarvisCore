@@ -375,3 +375,32 @@ class TestCompressAgentMessages:
                 {"role": "user", "content": "kısa"}]
         assert not compress_agent_messages(msgs)
         assert len(msgs) == 2
+
+
+class TestUnparsedToolBlock:
+    """R2 uçtan uca: tanınmayan ```tool formatı ham blok olarak
+    sohbete düşmez — temizlenir, sayaç meta'ya taşınır."""
+
+    def test_garbage_tool_block_hidden_from_reply(self):
+        def model(m):
+            return {"text": ("Tamam, hallediyorum.\n```tool\n"
+                             "BU-BIR-ARAC-DEGIL\n{bozuk json!!!\n```\n"
+                             "Bitti."),
+                    "finish_reason": "stop"}
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "x")
+        assert out["final"]
+        assert "```tool" not in out["reply"]
+        assert "Bitti." in out["reply"]
+        assert out["unparsed_tool_blocks"] >= 1
+
+    def test_only_garbage_block_gets_fallback_reply(self):
+        def model(m):
+            return {"text": "```tool\n{tamamen bozuk",
+                    "finish_reason": "stop"}
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "x")
+        assert "```tool" not in out["reply"]
+        assert "anlaşılamadı" in out["reply"]

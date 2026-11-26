@@ -104,8 +104,9 @@ class MCPEnableIn(BaseModel):
 def mcp_enable_server(sid: str, body: MCPEnableIn):
     if not _mcp.set_enabled(sid, body.enabled):
         raise HTTPException(404, "Sunucu bulunamadı")
+    probe = _mcp.probe(sid) if body.enabled else None
     _srv._register_mcp_tools(refresh=True)
-    return {"ok": True}
+    return {"ok": True, "probe": probe}
 
 
 @router.post("/api/mcp/refresh")

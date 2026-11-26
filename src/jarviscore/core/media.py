@@ -139,6 +139,30 @@ class MediaService:
                 "port": self.comfyui_port,
                 "extra_args": self.comfyui_extra_args}
 
+    def comfyui_free(self) -> dict[str, Any]:
+        """ComfyUI'deki yüklü modelleri + önbelleği boşaltır (POST /free).
+
+        Üretim sonrası VRAM'i serbest bırakmanın manuel yolu — paneldeki
+        'VRAM boşalt' butonu bunu çağırır. Sunucu kapalıysa hata döner,
+        asla başlatmaz."""
+        url = self.comfyui_url.rstrip("/")
+        try:
+            import json as _json
+            import urllib.request
+            req = urllib.request.Request(
+                url + "/free", method="POST",
+                data=_json.dumps({"unload_models": True,
+                                  "free_memory": True}).encode(),
+                headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                code = getattr(resp, "status", 200) or 200
+            if not (200 <= int(code) < 400):
+                return {"ok": False,
+                        "error": f"ComfyUI /free → HTTP {code}"}
+            return {"ok": True, "url": url}
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:200], "url": url}
+
     def _comfy_env(self) -> dict[str, str]:
         """media_cli alt sürecine ComfyUI yapılandırmasını ortamdan verir."""
         env = os.environ.copy()

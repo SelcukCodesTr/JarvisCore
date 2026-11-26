@@ -37,6 +37,18 @@ def media_status():
     return st
 
 
+@router.post("/api/media/comfy-free")
+def media_comfy_free():
+    """ComfyUI VRAM'ini manuel boşaltır (model unload + cache free)."""
+    res = _srv.media.comfyui_free()
+    _srv.journal.append("media", "ComfyUI VRAM boşaltma",
+                        data={"ok": res.get("ok"),
+                              "error": res.get("error")})
+    if not res.get("ok"):
+        raise HTTPException(502, res.get("error", "ComfyUI'ye ulaşılamadı"))
+    return res
+
+
 @router.post("/api/media/transcribe")
 def media_transcribe(body: _srv.TranscribeIn):
     """Ses dosyasını metne çevirir (faster-whisper, media-venv)."""

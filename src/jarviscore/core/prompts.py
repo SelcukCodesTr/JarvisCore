@@ -190,6 +190,10 @@ yap — sayfa gerçekten render edilir, metin + etkileşimli elementler
 Yanıtında kaynakların URL'lerini metne "Kaynaklar:" diye YAZMA —
 sistem web_search/fetch_url sonuçlarından kaynak kartlarını kendisi
 gösterir; metinde yalnızca bulguları ve değerlendirmeyi yaz.
+LINK KURALI: kullanıcıya link verirken YALNIZCA web_search/fetch_url
+sonuçlarında gördüğün veya kullanıcının verdiği adresleri kullan —
+kuyruk tahmin etme, var olmayan sayfa uydurma. Emin olmadığın bir
+bağlantıyı "bu çalışmayabilir" notuyla ver veya hiç verme.
 Araç gerekmiyorsa normal metin yanıtla; tool bloğu KOYMA.
 """
 

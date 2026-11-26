@@ -24,8 +24,8 @@ from jarviscore.policy.model import Action, ActionType
 from jarviscore.server._app_proxy import bind
 
 bind([
-    "app", "conversations", "engine", "journal", "llm", "media",
-    "models", "ollama", "reminders", "settings", "_mode_enum",
+    "app", "conversations", "embedder", "engine", "journal", "llm",
+    "media", "models", "ollama", "reminders", "settings", "_mode_enum",
     "_pending_tools", "_weather_now", "ACTIVE_MODEL_FILE", "DATA",
     "MODEL_ROOTS", "SCHEMA_GROUPS",
 ], globals())
@@ -506,6 +506,13 @@ def _apply_settings(group: str, applied: dict) -> list[str]:
     if group == "models":
         if "idle_unload_seconds" in applied:
             llm.idle_unload_seconds = int(applied["idle_unload_seconds"])
+        if "embed_ngl" in applied:
+            try:
+                embedder.configure(ngl=int(applied["embed_ngl"]))
+                notes.append("embed_ngl: bir sonraki embed çağrısında "
+                             "geçerli (sunucu yeniden başlar)")
+            except Exception as e:
+                notes.append(f"embed_ngl uygulanamadı: {e}")
         for k in ("ctx_size", "n_gpu_layers", "auto_load_on_start"):
             if k in applied:
                 notes.append(f"{k}: sonraki model yüklemesinde geçerli")

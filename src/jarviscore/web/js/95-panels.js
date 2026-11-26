@@ -312,6 +312,22 @@ async function renderBildirimler() {
         if (n.kind === "approval") {
           items.push({icon: "🔐", label: "Onayları göster (Sohbet)",
             fn: () => openSection("chat")});
+          // Onay tipli bildirimden doğrudan onay/red — tüm bekleyenleri
+          // etkiler, o yüzden önce onay dialogu.
+          items.push({icon: "✅", label: "Tüm bekleyenleri onayla",
+            fn: async () => {
+              if (!await uiConfirm("Tüm bekleyen işlemler onaylanıp çalıştırılsın mı?")) return;
+              const r = await api("/api/approve", {method: "POST"});
+              toast(r.reply || "Onaylandı");
+              updateNotifBadge(); renderBildirimler();
+            }});
+          items.push({icon: "❌", label: "Tüm bekleyenleri reddet", danger: true,
+            fn: async () => {
+              if (!await uiConfirm("Tüm bekleyen işlemler reddedilsin mi?", {danger: true})) return;
+              const r = await api("/api/reject", {method: "POST"});
+              toast(r.reply || "Reddedildi");
+              updateNotifBadge(); renderBildirimler();
+            }});
         }
         items.push({sep: true},
           {icon: "🗑", label: "Bildirimi sil", danger: true, fn: async () => {

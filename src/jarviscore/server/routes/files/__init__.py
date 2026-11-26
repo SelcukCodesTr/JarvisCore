@@ -36,9 +36,16 @@ def fs_read(path: str):
 
 
 # B4: kısayol/betik dosyalarını explorer ile açmak keyfi kod çalıştırabilir.
+# Karar (v2.3.4): whitelist yerine genişletilmiş denylist — explorer açma
+# çoğunlukla gezinme (klasör/çıktı dizini) ve meşru yollar E:\JarvisCoreModels
+# gibi ev/repo kökleri dışında da yaşayabilir; risk vektörü yürütülebilir/
+# kısayol tipleridir, suffix bloğu onları kapsar.
 _EXECUTABLE_SUFFIXES = {".lnk", ".url", ".exe", ".bat", ".cmd", ".ps1",
                         ".hta", ".scr", ".js", ".vbs", ".wsf", ".jar",
-                        ".msi", ".reg"}
+                        ".msi", ".reg", ".library-ms", ".search-ms",
+                        ".searchconnector-ms", ".diagcab",
+                        ".settingcontent-ms", ".appref-ms", ".rdp",
+                        ".theme", ".deskthemepack", ".icls"}
 
 
 @router.post("/api/fs/open")

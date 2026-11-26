@@ -49,6 +49,7 @@ class EmbedServer:
         self.model_path = model_path or DEFAULT_MODEL
         self.port = port
         self.binary = _find_binary()
+        self.ngl = 0          # 0=CPU, 99=tüm katmanlar GPU
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
         self._last_used = 0.0
@@ -90,7 +91,7 @@ class EmbedServer:
             self._kill_port()
         args = [self.binary, "-m", self.model_path,
                 "--host", "127.0.0.1", "--port", str(self.port),
-                "--embeddings", "-c", "8192", "-ngl", "0",
+                "--embeddings", "-c", "8192", "-ngl", str(self.ngl),
                 "--threads", "4",
                 # ubatch 512'de tek uzun mesaj 500 veriyordu
                 "-b", "4096", "-ub", "4096"]
@@ -138,6 +139,20 @@ class EmbedServer:
                         subprocess, "CREATE_NO_WINDOW", 0))
         except Exception:
             pass
+
+    def configure(self, *, ngl: int | None = None,
+                  model_path: str | None = None) -> None:
+        """Çalışma ayarlarını günceller; değiştiyse sunucuyu yeniden
+        başlatır (sonraki embed çağrısında yeni argümanlarla açılır)."""
+        changed = False
+        if ngl is not None and int(ngl) != self.ngl:
+            self.ngl = int(ngl)
+            changed = True
+        if model_path and str(model_path) != self.model_path:
+            self.model_path = str(model_path)
+            changed = True
+        if changed:
+            self.stop()
 
     def stop(self) -> None:
         if self._proc and self._proc.poll() is None:

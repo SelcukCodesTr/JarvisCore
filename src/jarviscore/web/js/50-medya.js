@@ -56,6 +56,9 @@ async function renderMedya() {
         <div class="kv"><span>Görsel (z-image)</span><b>${m.image?.ready ? "✓ hazır" : "—"}${
           m.image?.engine === "comfyui"
             ? (m.image.reachable ? " · comfyui ✓" : " · <span style='color:var(--danger)'>comfyui kapalı</span>") : ""
+        }${m.image?.engine === "comfyui" && m.image?.reachable ?
+          ` <button id="comfy-free" style="padding:1px 8px;font-size:10.5px"
+             title="ComfyUI'deki yüklü modelleri ve VRAM'i boşalt">VRAM boşalt</button>` : ""
         }</b></div>
       </div>
       <div class="panel-section"><h3>Video işleri</h3>${jobRows}
@@ -72,6 +75,16 @@ async function renderMedya() {
     const sm = $("#stt-model");
     if (sm) sm.onchange = () =>
       localStorage.setItem("jc_stt_model", sm.value);
+    const cf = $("#comfy-free");
+    if (cf) cf.onclick = async () => {
+      cf.disabled = true; cf.textContent = "boşaltılıyor…";
+      try {
+        const r = await api("/api/media/comfy-free", {method: "POST"});
+        const err = apiErr(r);
+        toast(err ? "VRAM boşaltılamadı: " + err : "✅ ComfyUI VRAM boşaltıldı");
+      } catch (e) { toast("VRAM boşaltma hatası: " + e); }
+      cf.disabled = false; cf.textContent = "VRAM boşalt";
+    };
     renderMediaGallery();
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Medya durumu alınamadı: " + e; }
 }

@@ -346,6 +346,7 @@ _embed_path = settings.get("models", "embed_model",
                            embedder.model_path)
 if _embed_path:
     embedder.model_path = str(_embed_path)
+embedder.ngl = int(settings.get("models", "embed_ngl", 0) or 0)
 embedder.start()  # arşiv backfill işçisini başlat
 from jarviscore.core import reminders as _rem_mod  # noqa: E402
 _rem_mod.set_custom_days_source(
