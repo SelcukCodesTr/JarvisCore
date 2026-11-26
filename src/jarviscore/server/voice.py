@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -17,6 +18,13 @@ from pathlib import Path
 from jarviscore.server._app_proxy import bind
 
 bind(["journal", "media", "settings", "_tts_voice"], globals())
+
+
+def _muted() -> bool:
+    """Test/izolasyon sesi kapatma: env bayrağı veya pytest altında
+    TTS sentezi + hoparlör + kuyruk yazımı yapılmaz (v2.2.21)."""
+    return os.environ.get("JARVIS_MUTE_VOICE") == "1" \
+        or "pytest" in sys.modules
 
 # Sesli anons tekrar koruması — aynı metin 10 dk'da bir, aynı etiket
 # (reminder/brief/say) 60 sn'de bir çalınır. Tekrarlayan hatırlatma
@@ -102,6 +110,8 @@ def _vq_remove(sig: str) -> None:
 
 def _voice_play(short: str, tag: str) -> bool:
     """Sentez + oynatma; dedup/kuyruk yok — voice_say ve replay paylaşır."""
+    if _muted():
+        return False
     out = str(Path(r"E:\JarvisCoreModels\out")
               / f"{tag}_{int(time.time())}.wav")
     try:
@@ -129,6 +139,8 @@ def voice_replay_pending() -> int:
 
     Kuyruktan ancak 15 dk'dan genç kayıtlar alınır — eski istekler
     (örn. dünün hatırlatması) açılışta ansızın çalmasın."""
+    if _muted():
+        return 0
     items = _vq_load()
     if not items:
         return 0
@@ -163,6 +175,8 @@ def _synth_with_timeout(text: str, out: str) -> dict:
 
 def voice_say(text: str, tag: str = "say") -> None:
     """Metni Piper TTS ile seslendirip arka planda oynatır."""
+    if _muted():
+        return
     try:
         _voice_load()
         short = re.sub(r"[#*`\[\]]", "", text)[:600]
@@ -213,6 +227,8 @@ def reminder_sound(rem: dict) -> None:
     Seslendirme arka plan thread'inde: TTS sentezi saniyeler sürebilir,
     scheduler döngüsünü bloklamamalı.
     """
+    if _muted():
+        return
     try:
         import winsound
         winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)

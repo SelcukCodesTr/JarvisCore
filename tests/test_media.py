@@ -209,6 +209,7 @@ class TestVoiceDedupPersist:
 
         monkeypatch.setattr(vm, "media", _M())
         monkeypatch.setattr(vm, "_tts_voice", lambda: "v")
+        monkeypatch.setattr(vm, "_muted", lambda: False)  # testi bilinçli aç
         # Popen'u sustur
         monkeypatch.setattr(vm.subprocess, "Popen",
                             lambda *a, **k: None)

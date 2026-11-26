@@ -582,18 +582,23 @@ def _gpu_busy_reply(force: bool = False) -> dict | None:
                       "veya 'zorla' de."),
             "backend": "medya", "gpu_busy": True}
 
-_reminder_thread = threading.Thread(target=_reminder_loop, daemon=True,
-                                     name="reminder-scheduler")
-_reminder_thread.start()
-# Açılış kaydı — hangi PID'nin scheduler'ları çalıştırdığı journal'dan
-# doğrulanabilir (hayalet süreç / çift backend ayırt etme için).
-journal.append("system", "Backend açıldı",
-               data={"pid": os.getpid(), "version": APP_VERSION,
-                     "surface": os.environ.get("JARVIS_SURFACE", "?")})
-# Yarım kalan ses istekleri (restart'ta ölen synth thread'leri) bir kez
-# tekrarlanır — voice_queue.json 15 dk'dan genç kayıtları tutar.
-threading.Thread(target=_voice_replay_pending, daemon=True,
-                 name="voice-replay").start()
+# pytest altında scheduler/ses yan etkileri kapalı — testler gerçek
+# data/ dosyalarına yazmasın, hoparlörden ses çalmasın (v2.2.21).
+_IN_PYTEST = "pytest" in sys.modules
+if not _IN_PYTEST:
+    _reminder_thread = threading.Thread(target=_reminder_loop,
+                                         daemon=True,
+                                         name="reminder-scheduler")
+    _reminder_thread.start()
+    # Açılış kaydı — hangi PID'nin scheduler'ları çalıştırdığı journal'dan
+    # doğrulanabilir (hayalet süreç / çift backend ayırt etme için).
+    journal.append("system", "Backend açıldı",
+                   data={"pid": os.getpid(), "version": APP_VERSION,
+                         "surface": os.environ.get("JARVIS_SURFACE", "?")})
+    # Yarım kalan ses istekleri (restart'ta ölen synth thread'leri) bir kez
+    # tekrarlanır — voice_queue.json 15 dk'dan genç kayıtları tutar.
+    threading.Thread(target=_voice_replay_pending, daemon=True,
+                     name="voice-replay").start()
 try:
     _clipboard.start()
 except Exception:
