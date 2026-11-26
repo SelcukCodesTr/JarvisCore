@@ -28,6 +28,71 @@ _FILLER = re.compile(
     r"ki|ile|için|icin|gibi|olan|olarak)\b")
 
 
+def _mask_nested(text: str) -> str:
+    """Tırnak ve parantez içeriğini boşluğa çevirir (aynı uzunlukta).
+
+    "(örn. a, sonra, b)" gibi listelerdeki bağlaçlar adım sınırı
+    değildir — desenler maskelenmiş metinde aranır, bölme orijinal
+    metinde yapılır.
+    """
+    out = list(text)
+    quote = None
+    depth = 0
+    for i, ch in enumerate(text):
+        if quote:
+            if ch != "\n":
+                out[i] = " "
+            if ch == quote:
+                quote = None
+            continue
+        if ch in "'\"`":
+            quote = ch
+            out[i] = " "
+        elif ch in "([{":
+            depth += 1
+            out[i] = " "
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+            out[i] = " "
+        elif depth > 0:
+            out[i] = " "
+    return "".join(out)
+
+
+def _top_level_parts(text: str, delim: str) -> list[str]:
+    """`;` gibi ayraçları yalnızca tırnak/parantez dışında böler.
+
+    "import json;json.load(...)" veya "(ağırlık; örn.)" içindeki
+    noktalı virgüller adım sınırı DEĞİLDİR — komut/parantez içi
+    kullanımlar korunur.
+    """
+    parts, buf = [], []
+    quote = None
+    depth = 0
+    pairs = {")": "(", "]": "[", "}": "{"}
+    for ch in text:
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in "'\"`":
+            quote = ch
+            buf.append(ch)
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        if ch == delim and depth == 0:
+            parts.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    parts.append("".join(buf))
+    return parts
+
+
 def _clean(step: str) -> str:
     s = step.strip(" \t\n;,.")
     return s[:400]
@@ -48,9 +113,17 @@ def split_steps(text: str) -> list[str]:
     if len(lines) >= 2 and all(_BULLET.match(l) for l in lines):
         return [_clean(_BULLET.sub("", l)) for l in lines if _clean(_BULLET.sub("", l))]
 
-    # 2) Sıralı bağlaçlarla böl
-    parts = _SEQ.split(text)
-    if len(parts) > 1:
+    # 2) Sıralı bağlaçlarla böl — yalnızca tırnak/parantez DIŞINDAKİ
+    # bağlaçlar sayılır (maskelenmiş metinde eşleşme aranır)
+    masked = _mask_nested(text)
+    seq_matches = list(_SEQ.finditer(masked))
+    if seq_matches:
+        parts = []
+        prev = 0
+        for m in seq_matches:
+            parts.append(text[prev:m.start()])
+            prev = m.end()
+        parts.append(text[prev:])
         # ilk parça "önce X" ise "önce"yi at; bağlaçlar parçalar arasında
         # kaybolur — baştaki "önce"yi temizle
         steps = [_clean(p) for p in parts if _clean(p)]
@@ -58,9 +131,10 @@ def split_steps(text: str) -> list[str]:
             steps[0] = steps[0][5:].strip()
         return [s for s in steps if len(s) > 2]
 
-    # 3) ";" ile ayrılmış ve her parça fiil taşıyorsa
+    # 3) ";" ile ayrılmış ve her parça fiil taşıyorsa — yalnızca
+    # tırnak/parantez DIŞINDAKİ ayraçlar sayılır
     if ";" in text:
-        parts = [p.strip() for p in text.split(";") if p.strip()]
+        parts = [p.strip() for p in _top_level_parts(text, ";") if p.strip()]
         if len(parts) >= 2:
             return [_clean(p) for p in parts]
 

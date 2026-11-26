@@ -413,6 +413,12 @@ def rule_intent(message: str) -> dict[str, Any] | None:
     is_q = bool(re.search(r"\b(misiniz|misin|musun|musunuz|miyim|miyiz)\b",
                           low))
 
+    # Çok adımlı numaralı istek ("1) oku 2) ekle 3) doğrula") — tek
+    # niyetli kural eşleştirici ilk eşleşen fiili ("listele"→list_dir
+    # gibi) tüm mesajı gaspeder; bunlar model ajanına bırakılır.
+    if len(re.findall(r"\d+[.)]", msg)) >= 2:
+        return None
+
     # sistem aracı kurulumu — "node.js kur", "ffmpeg yükle" → winget
     # hattı. Model turuna bırakılırsa sorma/teşhis döngüsüne girer.
     if not is_q:
