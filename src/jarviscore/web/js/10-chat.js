@@ -1099,6 +1099,168 @@ function highlightCode(raw, lang) {
   });
 }
 
+// --- zengin metin: inline markdown + renk + güvenli HTML alt kümesi ---
+const _MD_COLORS = {kirmizi: "#e5484d", yesil: "#46a758", mavi: "#3e8ef7",
+  turuncu: "#f0883e", mor: "#a26df0", pembe: "#e35d9c", sari: "#d9a514",
+  gri: "#8a8f98", turkuaz: "#2bb3c0", beyaz: "#e8e8e8", siyah: "#20242a",
+  lacivert: "#3b4fd8", kahverengi: "#8a5a2b"};
+const _SAFE_TAGS = new Set(("b strong i em u s strike del ins mark small " +
+  "sub sup code kbd samp var br hr wbr span div p section article header " +
+  "footer main aside nav figure figcaption blockquote q cite dfn time " +
+  "data ruby rt rp bdi bdo output details summary ul ol li dl dt dd " +
+  "table thead tbody tfoot tr td th caption colgroup col pre h1 h2 h3 " +
+  "h4 h5 h6 a abbr progress meter").split(" "));
+const _ALLOWED_ATTRS = {
+  a: {href: 1, title: 1}, span: {style: 1}, details: {open: 1},
+  progress: {value: 1, max: 1}, meter: {value: 1, max: 1},
+  td: {colspan: 1, rowspan: 1}, th: {colspan: 1, rowspan: 1},
+  ol: {start: 1, type: 1, reversed: 1}, col: {span: 1},
+  colgroup: {span: 1}, time: {datetime: 1}, data: {value: 1},
+};
+const _NUM_ATTR = /^(value|max|colspan|rowspan|start|span)$/;
+
+// escape edilmiş metindeki &lt;tag&gt; kalıplarını güvenli alt kümeye indirger.
+function sanitizeUserHtml(t) {
+  return t.replace(/&lt;(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:(?!&gt;)[\s\S])*?)&gt;/g,
+    (m, close, tagRaw, attrRaw) => {
+      const tag = tagRaw.toLowerCase();
+      if (!_SAFE_TAGS.has(tag)) return m;      // riskli etiket → metin kalsın
+      if (close) return "</" + tag + ">";
+      const allowed = _ALLOWED_ATTRS[tag] || {};
+      const out = [];
+      // tırnaklar escape EDİLMEZ (esc yalnız &<> çevirir) — ham ", ' ve
+      // &quot; birlikte gelebilir; üç biçimi de yakala.
+      const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*"([^"]*)"|([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*'([^']*)'|([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*&quot;([\s\S]*?)&quot;|([a-zA-Z_:][-a-zA-Z0-9_:.]*)/g;
+      let am;
+      while ((am = re.exec(attrRaw))) {
+        const name = (am[1] || am[3] || am[5] || am[7] || "").toLowerCase();
+        const val = am[2] !== undefined ? am[2]
+                  : am[4] !== undefined ? am[4]
+                  : am[6] !== undefined ? am[6] : "";
+        const bare = am[8] !== undefined;
+        if (name.startsWith("on")) continue;
+        if (!(name in allowed) && name !== "title") continue;
+        if (bare) {
+          // yalnızca bilinen boolean nitelikler boş bırakılabilir
+          if (name === "open" || name === "reversed") out.push(name);
+          continue;
+        }
+        if (name === "href") {
+          const u = val.replace(/&amp;/g, "&");
+          if (/^(https?:\/\/|mailto:|#|\/)/i.test(u))
+            out.push(`href="${u.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`);
+        } else if (name === "style") {
+          const cm = val.match(/color\s*:\s*([^;]+)/i);
+          const col = cm && cm[1].trim();
+          if (col && /^[#a-zA-Z0-9(),.%\s]+$/.test(col) &&
+              !/javascript|expression|url\s*\(|@import/i.test(col))
+            out.push(`style="color:${col.replace(/"/g, "")}"`);
+        } else if (_NUM_ATTR.test(name)) {
+          if (/^\d{1,5}$/.test(val)) out.push(`${name}="${val}"`);
+        } else if (name === "type") {
+          if (/^[1aAiI]$/.test(val)) out.push(`type="${val}"`);
+        } else if (name === "datetime") {
+          if (/^[\w:+\-.,/ ]{1,40}$/.test(val))
+            out.push(`datetime="${val}"`);
+        } else {
+          out.push(`${name}="${val.replace(/"/g, "&quot;")}"`);
+        }
+      }
+      return "<" + tag + (out.length ? " " + out.join(" ") : "") + ">";
+    });
+}
+
+// Gerçek <tag>leri markdown/linkify işleminden korumak için placeholder'a al.
+// mark: '\x01' üretilen tag'ler, '\x02' kullanıcı HTML'i — çakışmasın.
+function stripTags(t, mark) {
+  const tags = [];
+  const ph = mark || "\x01";
+  const out = t.replace(/<\/?[a-zA-Z][a-zA-Z0-9]*(?:\s[^<>]*)?\/?>/g,
+    mm => { tags.push(mm); return ph + (tags.length - 1) + ph; });
+  return [out, tags];
+}
+function restoreTags(t, tags, mark) {
+  const ph = mark || "\x01";
+  const re = new RegExp(ph.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") +
+                       "(\\d+)" +
+                       ph.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g");
+  return t.replace(re, (m, i) => tags[+i] || m);
+}
+
+// Blok seviyesi: başlık, ayraç, liste, alıntı (escape'li metin üzerinde).
+function mdBlocks(t) {
+  const lines = t.split("\n");
+  const out = [];
+  let i = 0;
+  const isUl = l => /^[ \t]*[-*•][ \t]+\S/.test(l);
+  const isOl = l => /^[ \t]*\d{1,2}[.)][ \t]+\S/.test(l);
+  // not: metin escape'li — ">" &gt; olarak gelir
+  const isQ = l => /^[ \t]*&gt;[ \t]?/.test(l);
+  while (i < lines.length) {
+    const l = lines[i];
+    const h = l.match(/^[ \t]{0,3}(#{1,4})[ \t]+(\S.*)$/);
+    if (h) {
+      out.push(`<div class="md-h md-h${Math.min(h[1].length, 4)}">`
+               + h[2] + "</div>");
+      i++; continue;
+    }
+    if (/^[ \t]{0,3}([-*_][ \t]*){3,}$/.test(l)) {
+      out.push('<hr class="md-hr">'); i++; continue;
+    }
+    if (isUl(l)) {
+      const items = [];
+      while (i < lines.length && isUl(lines[i])) {
+        items.push("<li>" + lines[i].replace(/^[ \t]*[-*•][ \t]+/, "")
+                  + "</li>");
+        i++;
+      }
+      out.push('<ul class="md-ul">' + items.join("") + "</ul>");
+      continue;
+    }
+    if (isOl(l)) {
+      const items = [];
+      while (i < lines.length && isOl(lines[i])) {
+        items.push("<li>" + lines[i].replace(/^[ \t]*\d{1,2}[.)][ \t]+/, "")
+                  + "</li>");
+        i++;
+      }
+      out.push('<ol class="md-ol">' + items.join("") + "</ol>");
+      continue;
+    }
+    if (isQ(l)) {
+      const qs = [];
+      while (i < lines.length && isQ(lines[i])) {
+        qs.push(lines[i].replace(/^[ \t]*&gt;[ \t]?/, ""));
+        i++;
+      }
+      out.push('<blockquote class="md-q">' + qs.join("\n")
+               + "</blockquote>");
+      continue;
+    }
+    out.push(l); i++;
+  }
+  return out.join("\n");
+}
+
+// Satır içi: `kod`, **kalın**, *eğik*, ~~üstüçizili~~, ==vurgu==, [renk]..[/]
+function mdInline(t) {
+  const codes = [];
+  t = t.replace(/`([^`\n]+)`/g, (m, c) => {
+    codes.push('<code class="ic">' + c + "</code>");
+    return "\x00" + (codes.length - 1) + "\x00";
+  });
+  t = t.replace(/\[(kirmizi|yesil|mavi|turuncu|mor|pembe|sari|gri|turkuaz|beyaz|siyah|lacivert|kahverengi|#[0-9a-fA-F]{3,8})\]([\s\S]*?)\[\/\]/g,
+    (m, name, inner) => {
+      const col = name[0] === "#" ? name : _MD_COLORS[name];
+      return col ? `<span style="color:${col}">${inner}</span>` : m;
+    });
+  t = t.replace(/\*\*(\S(?:[^*]*?\S)?)\*\*/g, "<strong>$1</strong>");
+  t = t.replace(/\*(\S(?:[^*\n]*?\S)?)\*/g, "<em>$1</em>");
+  t = t.replace(/~~(\S(?:[^~]*?\S)?)~~/g, "<del>$1</del>");
+  t = t.replace(/==(\S(?:[^=\n]*?\S)?)==/g, "<mark>$1</mark>");
+  return t.replace(/\x00(\d+)\x00/g, (m, i) => codes[+i] || m);
+}
+
 function richHtml(text) {
   const esc = s => String(s).replace(/[&<>]/g,
     c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
@@ -1205,7 +1367,17 @@ function richHtml(text) {
         num + ". " + rest + "</span>");
   };
   return parts.map((part, i) => {
-    if (i % 2 === 0) return tableify(choiceify(linkify(part)));
+    if (i % 2 === 0) {
+      // 1) kullanıcı HTML'i &lt;tag&gt; → güvenli gerçek tag
+      // 2) \x02 placeholder — linkify/tableify attr içine karışmasın
+      // 3) üretilen tag'ler (link/tablo/choice) \x01 ile korunur
+      const [t1, utags] = stripTags(sanitizeUserHtml(part), "\x02");
+      const linked = tableify(choiceify(linkify(t1)));
+      const [t2, gtags] = stripTags(linked, "\x01");
+      let out = restoreTags(mdInline(mdBlocks(t2)), gtags, "\x01");
+      out = restoreTags(out, utags, "\x02");
+      return out;
+    }
     const m = part.match(/```(\w*)\n?([\s\S]*?)```/);
     if (!m) return part;
     if (m[1] === "uicard") {
