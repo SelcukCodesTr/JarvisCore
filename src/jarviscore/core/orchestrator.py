@@ -363,15 +363,28 @@ def _system_install_rule(low: str) -> dict | None:
     girer (Node.js vakası); burada winget kurulum hattına doğrudan
     bağlanır. Alias yoksa None → model/ajan halleder.
     """
-    if not re.search(r"\b(kur\w*|yukle\w*|install\w*|ekle\w*)\b", low):
+    # "install"/"kur" fiili URL/yol içinde geçebilir ("/api/x/install") —
+    # öncesi / veya \ olan eşleşmeleri ele.
+    verbs = list(re.finditer(
+        r"(?<![/\\])\b(kur\w*|yukle\w*|install\w*|ekle\w*)\b", low))
+    if not verbs:
         return None
     # "node nedir", "git kullanımı" gibi bilgi soruları elenir —
     # kurulum fiili şart.
     m = _SYS_INSTALL_ALIAS_RE.search(low)
     if not m:
         return None
-    return {"tool": "system_install",
-            "name": _SYS_INSTALL_ALIASES[m.group(1)]}
+    # Fiil ile alias birbirine yakın olmalı. Aksi halde
+    # ".../skillpacks/install ... python X.py çalıştır" gibi mesajlarda
+    # alakasız fiil+alias çakışması winget kurulumunu tetikliyordu.
+    a0, a1 = m.span()
+    for v in verbs:
+        v0, v1 = v.span()
+        gap = max(v0 - a1, a0 - v1, 0)
+        if gap <= 48:
+            return {"tool": "system_install",
+                    "name": _SYS_INSTALL_ALIASES[m.group(1)]}
+    return None
 
 
 def rule_intent(message: str) -> dict[str, Any] | None:
@@ -719,6 +732,9 @@ def rule_intent(message: str) -> dict[str, Any] | None:
     # I3: "akşam/sabah/öğle 20:00", "5 dakika sonra" kalıpları da tetikler.
     # "mısın/misin" nezaket kalıbı istek de olabilir — "?" yoksa soru
     # sayma ("başlatabilir misin" → görev isteği).
+    # İkinci regex'teki (?<![a-z]) öneki: "gun/ay/yil" yalnız kelime
+    # BAŞINDA — "uygun", "dosyayı", "sayısı", "yapay" gibi kelime-içi
+    # eşleşmeler sahte hatırlatma üretmesin.
     if (not is_q or "?" not in msg) \
             and re.search(r"(hatirlat\w*|bildir\w*|otomat\w*|brifing|"
                  r"ozet\w*\s+(gonder\w*|ver\w*|at\w*)|otonom|ajan\b|"
@@ -726,10 +742,10 @@ def rule_intent(message: str) -> dict[str, Any] | None:
                  r"calistir\w*|çalıştır\w*|video\w*|gorsel\w*|görsel\w*|"
                  r"resim\w*|foto\w*|image|medya\w*|"
                  r"\d+\s*(dakika|saat)\s+sonra)", low) \
-            and re.search(r"(her\s|saat|zaman|gun|hafta|ay|yil|"
-                          r"bayram|kandil|arefe|özel|ozel|bir\s*kez|"
-                          r"gün\s|gun\s|bugun|bugün|yarin|yarın|"
-                          r"aksam|akşam|sabah|ogle|öğle|"
+            and re.search(r"(her\s|saat|zaman|(?<![a-z])gun|(?<![a-z])ay|"
+                          r"(?<![a-z])yil|hafta|bayram|kandil|arefe|özel|"
+                          r"ozel|bir\s*kez|\bgün\s|\bgun\s|bugun|bugün|"
+                          r"yarin|yarın|aksam|akşam|sabah|ogle|öğle|"
                           r"dakika|sonra)", low):
         intent = _reminder_rule(msg, low)
         if intent:
@@ -789,9 +805,8 @@ def rule_intent(message: str) -> dict[str, Any] | None:
                 cmd = qm.group(1)
         if cmd:
             return {"tool": "run_command", "command": cmd}
-        path = _find_path(msg)
-        if path:
-            return {"tool": "run_command", "command": f"dir {path}"}
+        # Komut çıkarılamadıysa "dir <path>" tahminine düşme — alakasız
+        # mesajlar ("X dosyasını çalıştır" gibi) modele/ajana kalsın.}
 
     # ara
     if "ara" in low or "bul" in low:
