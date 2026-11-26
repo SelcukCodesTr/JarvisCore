@@ -21,6 +21,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from jarviscore.core import subagents
 from jarviscore.core.hardware_probe import HardwareProbe
 from jarviscore.server import app as _srv
 
@@ -1944,15 +1945,24 @@ def _run_swarm(task: str, project_id: str | None = None,
                         "tek ajanla çalıştırıldı."}
 
     # 2) Alt ajanlar: izole bağlam, sıralı icra, birikimli özet
+    # Alt görev metnine göre rol profili seçilir (subagents.py) —
+    # eşleşme yoksa varsayılan "Alt görev" akışı.
     passes: list[dict] = []
     ctx = ""
     for i, sub_task in enumerate(subs, 1):
-        role = f"Alt görev {i}/{len(subs)}"
+        prof_key = subagents.pick_profile(sub_task)
+        if prof_key:
+            role = subagents.name_for(prof_key)
+            role_prompt = subagents.prompt_for(prof_key)
+        else:
+            role = f"Alt görev {i}/{len(subs)}"
+            role_prompt = ""
         _emit({"type": "pass", "role": role})
         prev = ("\n\nÖnceki alt görev sonuçları (bağlam — tekrar "
                 "etme, üzerine inşa et):\n" + ctx[-3000:]) if ctx else ""
         res = _run(
-            f"[ALT GÖREV {i}/{len(subs)}]\n{sub_task}\n{prev}\n\n"
+            f"[ALT GÖREV {i}/{len(subs)} — {role}]\n"
+            f"{role_prompt}\n{sub_task}\n{prev}\n\n"
             "Bu alt görevi tamamla; gereken araçları kullan. Kısa ve "
             "net sonuç ver.", role=role)
         out = (res.get("reply") or "(boş yanıt)")[:4000]

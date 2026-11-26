@@ -54,6 +54,14 @@ class MemoryStore:
         }
         data.setdefault("entries", []).append(entry)
         self._save(data)
+        # Vektör indeksi — opsiyonel; hata ana akışı etkilemez
+        try:
+            from jarviscore.core import vectormem  # noqa: PLC0415
+            vectormem.index(
+                kind, content, project_id=project_id, ref=entry["id"],
+                extra={"source": source})
+        except Exception:  # noqa: BLE001
+            pass
         return entry
 
     def recall(self, project_id: str | None = None, *,
@@ -79,6 +87,11 @@ class MemoryStore:
             return False
         data["entries"] = new
         self._save(data)
+        try:
+            from jarviscore.core import vectormem  # noqa: PLC0415
+            vectormem.forget_memory(entry_id)
+        except Exception:  # noqa: BLE001
+            pass
         return True
 
     def export(self) -> str:

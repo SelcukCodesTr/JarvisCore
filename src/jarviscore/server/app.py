@@ -759,6 +759,10 @@ from jarviscore.server.routes import research as _research_routes  # noqa: E402
 app.include_router(_status_routes.router)
 app.include_router(_research_routes.router)
 
+# ---------- harici entegrasyonlar routes/integrations'da ----------
+from jarviscore.server.routes import integrations as _int_routes  # noqa: E402
+app.include_router(_int_routes.router)
+
 # ---------- sohbet routes/chat'de ----------
 from jarviscore.server.routes import chat as _chat_routes  # noqa: F401
 app.include_router(_chat_routes.router)
