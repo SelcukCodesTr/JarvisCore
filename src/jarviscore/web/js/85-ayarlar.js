@@ -213,14 +213,16 @@ async function renderAyarlar() {
     } catch (e) {}
     // Entegrasyonlar — litellm/instructor, turkishnlp, qdrant + subagent'lar
     try {
-      const [ist, subs] = await Promise.all([
-        api("/api/integrations/status"), api("/api/subagents")]);
+      const [ist, subs, up] = await Promise.all([
+        api("/api/integrations/status").catch(() => null),
+        api("/api/subagents").catch(() => null),
+        api("/api/userprofile").catch(() => null)]);
       const el = p.querySelector("#int-sum");
       if (el) {
         const mark = ok => ok ? "✅" : "⚪";
-        const L = ist.litellm_instructor || {};
-        const T = ist.turkishnlp || {};
-        const V = ist.vectormem || {};
+        const L = (ist && ist.litellm_instructor) || {};
+        const T = (ist && ist.turkishnlp) || {};
+        const V = (ist && ist.vectormem) || {};
         el.innerHTML =
           `<div class="kv"><span>LiteLLM + Instructor</span>` +
           `<b>${mark(L.litellm)} ${L.litellm ? "kurulu" : "yok"}` +
@@ -231,9 +233,20 @@ async function renderAyarlar() {
           `<div class="kv"><span>Vektör Hafıza (Qdrant)</span>` +
           `<b>${mark(V.qdrant)} ${V.points ?? 0} kayıt · ${escapeHtml(V.collection || "")}</b></div>` +
           `<div class="kv"><span>Subagent Profilleri</span>` +
-          `<b>${(subs.profiles || []).length} rol — /bol görevlerinde otomatik</b></div>` +
+          `<b>${((subs && subs.profiles) || []).length} rol — /bol görevlerinde otomatik</b></div>` +
+          (up ? `<div class="kv"><span>Kullanıcı Profili</span>` +
+            `<b>${up.messages || 0} mesaj · ${up.facts || 0} tercih` +
+            ` · ${up.keywords || 0} konu` +
+            ` <button id="up-reset" style="font-size:10px;margin-left:6px">sıfırla</button></b></div>` : "") +
           `<div style="margin-top:6px;font-size:11px;color:var(--text-dim)">` +
-          `Roller: ${(subs.profiles || []).map(x => escapeHtml(x.name)).join(", ")}</div>`;
+          `Roller: ${((subs && subs.profiles) || []).map(x => escapeHtml(x.name)).join(", ")}</div>` +
+          (up && up.context ? `<details style="margin-top:6px;font-size:11px;color:var(--text-dim)"><summary>profil bağlamı (modele giden)</summary><pre style="white-space:pre-wrap;font-size:10.5px">${escapeHtml(up.context)}</pre></details>` : "");
+        const ur = p.querySelector("#up-reset");
+        if (ur) ur.onclick = async () => {
+          if (!confirm("Kullanıcı profili sıfırlansın mı?")) return;
+          await api("/api/userprofile/reset", {method: "POST"});
+          renderAyarlar && renderAyarlar();
+        };
         if (V.qdrant) {
           const sb = p.querySelector("#int-search");
           if (sb) sb.style.display = "";

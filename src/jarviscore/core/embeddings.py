@@ -19,6 +19,7 @@ import queue
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -80,14 +81,37 @@ class EmbedServer:
                 "queued": self._q.qsize(),
                 "binary": self.binary}
 
+    def _wait_ready(self, timeout: float = 45.0) -> bool:
+        """8086 /health 200 olana dek bekle — model yüklenirken 503
+        döner, o durumda ölmeyi bekler (öldürmek ısınmayı sıfırlar)."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                with urllib.request.urlopen(
+                        f"{self.base_url}/health", timeout=2) as r:
+                    if r.status == 200:
+                        return True
+            except urllib.error.HTTPError as e:
+                if e.code != 503:
+                    return False
+            except Exception:  # noqa: BLE001
+                return False
+            time.sleep(1.0)
+        return False
+
     def _ensure(self) -> bool:
         """Sunucu ayakta değilse başlat; hazır olana dek bekle."""
         if self._proc is not None and self._proc.poll() is None:
             return True
         if not self.available():
             return False
-        # Bayat süreç kalıntısı portu tutuyor olabilir — temizle
+        # Portu tutan süreç backend'den bağımsız (yetim) olabilir —
+        # sağlıklıysa SAHİPLEN: öldürüp yeniden başlatmak ~60sn'lik
+        # model yüklemesini her restart'ta tekrarlatırdı. Yalnızca
+        # sağlıksız/zombie bir port sahibi temizlenir.
         if self._port_open():
+            if self._wait_ready(45):
+                return True
             self._kill_port()
         args = [self.binary, "-m", self.model_path,
                 "--host", "127.0.0.1", "--port", str(self.port),
