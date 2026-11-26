@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from jarviscore.core.hardware_probe import HardwareProbe
 from jarviscore.server import app as _srv
 
 router = APIRouter()
@@ -183,14 +184,31 @@ finansal hedefler her zaman engellenir. Mod: Yasak / Kısıtlı / Serbest."""
 # Kanonik slash-komut listesi — /api/capabilities ve UI buradan beslenir.
 # _tool_reply'deki handler'larla senkron tut.
 SLASH_COMMANDS = [
-    "/yardim", "/onay", "/onay-tum", "/reddet",
+    "/yardim", "/help", "/onay", "/onay-tum", "/onay-tumu",
+    "/onayla", "/reddet", "/approve", "/approve-all", "/deny",
     "/model", "/modeller", "/derin",
     "/ozet", "/rapor", "/plan",
     "/hatirlat", "/hatirla", "/ruh", "/checkpoint", "/test",
     "/oku", "/yaz", "/ls", "/calistir", "/ara",
     "/konus", "/dinle", "/video", "/resim", "/yazim",
-    "/site", "/pano", "/arastir", "/bol",
+    "/site", "/web", "/link", "/pano",
+    "/arastir", "/arastirma", "/araştır", "/araştırma", "/research",
+    "/bol", "/parcala", "/parçala", "/swarm",
 ]
+
+# 2.3.5 — modelin uydurduğu slash komutlarını temizleyen bekçi.
+# Backtick içindeki `/xyz` kalıpları yalnızca bilinen listedeyse
+# kalır; aksi halde backtick'siz düz metne çevrilir ("/sistem_detalari"
+# vakası — komut yok ama model önerdi).
+_SLASH_KNOWN = frozenset(c.lower() for c in SLASH_COMMANDS)
+_SLASH_RE = re.compile(r"`(/[a-zçğıöşüâ_-]+)`")
+
+
+def _sanitize_slash(text: str) -> str:
+    def _rep(m: "re.Match") -> str:
+        tok = m.group(1).lower()
+        return m.group(0) if tok in _SLASH_KNOWN else tok
+    return _SLASH_RE.sub(_rep, text)
 
 def _tool_reply(msg: str, project_id: str | None = None):
     """'/komut' önekli mesajları araç katmanına yönlendirir."""
@@ -885,6 +903,24 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
     else:
         rt_lines.append("- Aktif model yok — sohbet için model "
                         "seçilmeli.")
+    # Donanım gerçekleri — "sistem/bilgisayar özellikleri" sorularında
+    # modelin uydurma yapmasını engeller (i7/RTX4090 vakası, 2.3.5).
+    # Rapor 10 dk önbellekli; ~40 token ekler.
+    try:
+        _hw = HardwareProbe.report()
+        _gpu = _hw.get("gpu") or {}
+        _gpu_txt = (_gpu.get("name") or "yok")
+        if _gpu.get("vram_gb"):
+            _gpu_txt += f" ({_gpu['vram_gb']} GB VRAM)"
+        rt_lines.append(
+            "- Donanım (doğrulanmış, uydurma YAPMA): "
+            f"CPU {_hw.get('cpu') or '?'}, "
+            f"RAM {_hw.get('ram_gb') or '?'} GB, GPU {_gpu_txt}, "
+            f"OS {_hw.get('os') or '?'}. Donanımla ilgili sorularda "
+            "SADECE bunları söyle; emin değilsen run_command ile "
+            "sorgula.")
+    except Exception:
+        pass
     # Proaktif bağlam: model günün programını/onayları/yarım görevleri
     # her turda bilir — "toplantım var mı?" gibi soruları uydurmadan
     # cevaplar. Hava 30 dk önbellekli; toplam ~400 karakterle sınırlı.
@@ -1471,6 +1507,9 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
                 _meta[_k] = res[_k]
         if res.get("checkpoint_task"):
             _meta["checkpoint"] = res["checkpoint_task"]
+        # 2.3.5 — modelin uydurduğu slash komutlarını temizle
+        if "/" in (res.get("reply") or ""):
+            res["reply"] = _sanitize_slash(res["reply"])
         reply = (res.get("reply") or "")[:2000]
         # Tekrar koruması: model aynı yanıtı (özellikle aynı uicard'ı)
         # üst üste üretirse arşive not düşülür — kullanıcıya canlı

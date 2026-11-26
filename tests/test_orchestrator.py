@@ -504,3 +504,35 @@ class TestSystemInstallIntent:
 
     def test_bilinmeyen_arac(self):
         assert rule_intent("blender kur") is None
+
+
+class TestModelSwitchNaturalLanguage:
+    """2.3.5 — model değiştirme doğal dil kalıpları (gece sohbeti 2)."""
+
+    def test_baska_model_next(self):
+        i = rule_intent("başka model ile soruma cevap ver")
+        assert i == {"tool": "switch_model", "model": "__next__"}
+
+    def test_farkli_model(self):
+        i = rule_intent("farklı bir modelle devam edelim")
+        assert i == {"tool": "switch_model", "model": "__next__"}
+
+    def test_modeliyle_pattern(self):
+        i = rule_intent("qwen 30b modeliyle cevap ver")
+        assert i["tool"] == "switch_model" and i["model"] == "qwen 30b"
+
+    def test_bare_model_name(self):
+        i = rule_intent("qwen coder 30b")
+        assert i["tool"] == "switch_model"
+
+    def test_bare_name_not_question(self):
+        i = rule_intent("qwen orada mısın?")
+        assert i is None or i.get("tool") != "switch_model"
+
+    def test_conversation_not_switch(self):
+        i = rule_intent("gpt ile konuşalım")
+        assert i is None or i.get("tool") != "switch_model"
+
+    def test_aktif_modeli_still_works(self):
+        i = rule_intent("aktif modeli qwen yap")
+        assert i["tool"] == "switch_model" and i["model"] == "qwen"

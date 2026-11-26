@@ -376,15 +376,50 @@ class LlamaCppServer:
                   "need_mb": need_mb,
                   "ram_free_mb": ram_free, "vram_free_mb": vram_free}
         if avail and need_mb > avail * 0.92:
+            # 2.3.5 — teşhis: toplam havuz yanıltıcıydı (48.6GB istek vs
+            # ~50GB boş ama %92 bütçesi ~46GB → red). Bütçeyi açıkça
+            # göster + VRAM'i kimin tuttuğunu listele.
+            budget_mb = int(avail * 0.92)
+            hogs = self._gpu_hogs()
+            hog_txt = (f"\nGPU'da çalışan süreçler: {', '.join(hogs)}."
+                       if hogs else "")
             return {"ok": False,
-                    "error": (f"Bellek yetersiz: model ~{need_mb/1024:.1f} GB "
+                    "error": (f"Bellek yetersiz: model "
+                              f"~{need_mb/1024:.1f} GB "
                               f"(model {detail['model_mb']/1024:.1f} + KV "
                               f"{detail['kv_mb']/1024:.1f} + overhead) "
-                              f"istiyor; boş RAM+VRAM ~{avail/1024:.1f} GB. "
-                              f"Daha küçük model seçin, ctx_size'i düşürün "
-                              f"veya başka uygulamaları kapatın."),
+                              f"istiyor.\n"
+                              f"Kullanılabilir bütçe ~{budget_mb/1024:.1f} GB "
+                              f"(boş RAM {(ram_free or 0)/1024:.1f} GB + "
+                              f"boş VRAM {(vram_free or 0)/1024:.1f} GB "
+                              f"= {avail/1024:.1f} GB'nin %92'si) — "
+                              f"yetmiyor.\n"
+                              f"Daha küçük model/ctx seçin veya VRAM'i "
+                              f"tutan uygulamaları kapatın "
+                              f"(ComfyUI, tarayıcı, diğer model örnekleri)."
+                              f"{hog_txt}"),
+                    "budget_mb": budget_mb,
                     **detail}
         return {"ok": True, **detail}
+
+    @staticmethod
+    def _gpu_hogs() -> list[str]:
+        """nvidia-smi'dan GPU kullanan süreç adları (teşhis için)."""
+        try:
+            out = subprocess.run(
+                ["nvidia-smi",
+                 "--query-compute-apps=process_name",
+                 "--format=csv,noheader"],
+                capture_output=True, text=True, timeout=6,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            names = []
+            for line in out.stdout.splitlines():
+                n = line.strip().split("\\")[-1].rsplit(".", 1)[0]
+                if n and n not in names:
+                    names.append(n)
+            return names[:8]
+        except Exception:
+            return []
 
     # Çalışan sunucunun başlatma imzası — sahiplenme kararı için
     _ARGS_FILE = RUNTIME_DIR / "llama_args.json"

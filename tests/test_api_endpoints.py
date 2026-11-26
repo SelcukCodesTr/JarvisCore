@@ -1073,3 +1073,65 @@ class TestLinkCheck:
         assert r1["ok"] is True and r2.get("cached") is True
         assert len(calls) == 1
         ci._LINKCHECK_CACHE.clear()
+
+
+class TestModelSwitchAndSanitize:
+    """2.3.5 — _find_model rakam-duyarsız + __next__ + slash temizliği."""
+
+    def _fake_models(self, monkeypatch, srv):
+        class Rec:
+            def __init__(self, i, n, size=1, en=True):
+                self.id, self.name, self.size_bytes = i, n, size
+                self.enabled, self.backend, self.path = en, "gguf", f"E:\m\{i}.gguf"
+                self.profile = "hizli"
+        class Inv:
+            def __init__(self, recs): self._r = recs
+            def all(self, enabled_only=False):
+                return [r for r in self._r if not enabled_only or r.enabled]
+            def get(self, i): return next((r for r in self._r if r.id == i), None)
+            def set_enabled(self, i, v): pass
+        return Inv
+
+    def test_find_model_digitless(self, client, monkeypatch):
+        import jarviscore.server.app as srv
+        import jarviscore.server.modelops as mo
+        inv = self._fake_models(monkeypatch, srv)([
+            type("R", (), {"id": "qwen3-coder-30b", "name": "Qwen3-Coder-30B",
+                           "size_bytes": 20e9, "enabled": True,
+                           "backend": "gguf", "path": "E:\m\a.gguf",
+                           "profile": "hizli"})(),
+            type("R", (), {"id": "qwen3-vl-8b", "name": "Qwen3-VL-8B",
+                           "size_bytes": 5e9, "enabled": True,
+                           "backend": "gguf", "path": "E:\m\b.gguf",
+                           "profile": "dengeli"})(),
+        ])
+        monkeypatch.setattr(srv, "models", inv)
+        # proxy üzerinden — modelops.models app'e delege eder
+        assert mo._find_model("qwen coder 30b") is not None
+        assert mo._find_model("qwen coder 30b").id == "qwen3-coder-30b"
+
+    def test_switch_next_picks_lightest(self, client, monkeypatch):
+        import jarviscore.server.app as srv
+        import jarviscore.server.modelops as mo
+        recs = []
+        for i, sz in (("big-48b", 48e9), ("mid-30b", 18e9), ("small-8b", 5e9)):
+            r = type("R", (), {})()
+            r.id, r.name, r.size_bytes = i, i, sz
+            r.enabled, r.backend = True, "gguf"
+            r.path, r.profile = f"E:\m\{i}.gguf", "hizli"
+            recs.append(r)
+        class Inv:
+            def all(self, enabled_only=False):
+                return [r for r in recs if not enabled_only or r.enabled]
+            def get(self, i): return next((r for r in recs if r.id == i), None)
+            def set_enabled(self, i, v): pass
+        monkeypatch.setattr(srv, "models", Inv())
+        monkeypatch.setattr(srv, "_get_active_id", lambda: "big-48b")
+        out = mo._switch_model("__next__")
+        assert "small-8b" in out["reply"]
+
+    def test_sanitize_slash(self):
+        from jarviscore.server.routes.chat._impl import _sanitize_slash
+        assert "/model" in _sanitize_slash("`/model x` kullan")
+        assert "/sistem_detalari" in _sanitize_slash("`/sistem_detalari` dene")
+        assert "`/sistem_detalari`" not in _sanitize_slash("`/sistem_detalari`")

@@ -265,6 +265,15 @@ def _model_name_ok(cand: str) -> bool:
     if len(c.split()) > 5:
         return False
     return True
+
+
+# Çıplak model-adı kuralında kabul edilen token'lar — rakam içerenler
+# (30b, 4.6) ayrıca geçer; geri kalanı bu kümede olmalı.
+_MODELISH_TOKENS = frozenset("""
+qwen llama gemma glm deepseek mistral phi coder code vl vision ornith
+gpt claude falcon yi mini pro flash turbo next base instruct chat
+kod yazilim model ai llm moe nb xl large small tiny huge air
+""".split())
 # Sistem aracı kurulum aliasları — "node.js kur" gibi istekler model
 # turu (sorma/teşhis döngüsü) yerine doğrudan winget hattına bağlanır.
 _SYS_INSTALL_ALIASES = {
@@ -387,6 +396,27 @@ def rule_intent(message: str) -> dict[str, Any] | None:
         if any(v in low for v in ("listele", "neler", "hangileri", "hangi",
                                   "hangisi var")):
             return {"tool": "list_models"}
+        # "X modeliyle / başka model ile ..." — model adını "model"
+        # kelimesinin önünden al. "başka/farklı" → __next__ sentinel'ı
+        # (modelops aktif olmayan en hafif modeli seçer). Bu kalıp
+        # genel switch regex'inden ÖNCE çalışmalı — yoksa sondaki
+        # serbest kelime yanlış aday olur ("cevap ver" vakası).
+        m_mw = re.search(
+            r"([a-z0-9.\- ]{2,40}?)\s+(?:modeli\w*|"
+            r"model\w*\s+(?:ile|olarak|kullanarak|gec\w*|sec\w*|"
+            r"yap\w*|icin|istiyorum|secil|devam)\b)", low)
+        if m_mw:
+            cand = m_mw.group(1)
+            cand = re.sub(
+                r"(?i)\b(lutfen|bana|simdi|bir|ve|ile|icin|sonra|"
+                r"cevap|yanit|soyle|ver|istiyorum|peki|benim|senin|"
+                r"hangi|mi|mı|ne|nasil|aktif|etkin|lütfen)\b", " ", cand)
+            cand = re.sub(r"[^\w.\- ]", "", cand).strip()[:60]
+            if re.search(r"\b(baska|farkli|obur|diger|another|other)\b",
+                         cand):
+                return {"tool": "switch_model", "model": "__next__"}
+            if _model_name_ok(cand):
+                return {"tool": "switch_model", "model": cand}
         if re.search(r"aktif|degistir|sec\b|kullan|yukle|olsun|gec\b|switch|etkin|yap\b", low):
             seps = ("model\\w*|olarak|yap\\w*|secenek\\w*|sec\\w*|degistir\\w*|"
                     "kullan\\w*|yukle\\w*|aktif\\w*|etkin\\w*|gec\\w*|"
@@ -420,6 +450,28 @@ def rule_intent(message: str) -> dict[str, Any] | None:
         cand = re.sub(r"[^\w.\- ]", "", cand).strip()[:60]
         if _model_name_ok(cand):
             return {"tool": "switch_model", "model": cand}
+
+    # çıplak model adı — "qwen coder 30b", "glm 4.6" gibi kısa ve
+    # sorgusuz mesajlar doğrudan model seçimine bağlanır. Soru
+    # işareti/soru ekleri ve "model" kelimesi olmayan uzun cümleler
+    # elenir ("qwen orada mısın?" vakası).
+    if not is_q and "?" not in msg and len(msg.split()) <= 6 \
+            and "model" not in low:
+        if re.search(r"\b(qwen|llama|gemma|glm|deepseek|mistral|phi|"
+                     r"coder|vl|ornith|gpt|claude|falcon|yi)\b|"
+                     r"\d+\s*b\b", low):
+            cand = re.sub(
+                r"(?i)\b(lutfen|bana|simdi|bir|ve|ile|icin|sonra|"
+                r"lütfen|bi|da|de|ki)\b", " ", msg)
+            cand = re.sub(r"[^\w.\- ]", "", cand).strip()[:60]
+            # Tüm kalan token'lar model-benzeri olmalı — "gpt ile
+            # konuşalım" gibi sohbet cümleleri elenir.
+            toks = [t for t in cand.split() if t]
+            if toks and all(
+                    any(ch.isdigit() for ch in t)
+                    or t in _MODELISH_TOKENS for t in toks) \
+                    and _model_name_ok(cand):
+                return {"tool": "switch_model", "model": cand}
 
     # --- medya niyetleri ---------------------------------------------------
     # "seslendir/söyle/konuş <metin>" → TTS; "dinle <yol>" → STT;

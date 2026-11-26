@@ -16,11 +16,42 @@ from pathlib import Path
 from typing import Any
 
 
+_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+_CACHE_TTL = 600.0   # donanım 10 dk'da bir değişmez — rapor pahalı
+
+
 class HardwareProbe:
     """Çalıştırma donanımı envanteri — model kararı kullanıcıya aittir."""
 
     @staticmethod
     def report() -> dict[str, Any]:
+        now = time.time()
+        if _CACHE["data"] is not None and now - _CACHE["ts"] < _CACHE_TTL:
+            return _CACHE["data"]
+        data = HardwareProbe._probe()
+        _CACHE["ts"], _CACHE["data"] = now, data
+        return data
+
+    @staticmethod
+    def _cpu_name() -> str:
+        """CPU marka/model adı — platform.processor() Win'de çoğu
+        zaman boş döner; CIM sorgusu ~0.5sn ama rapor zaten cache'li."""
+        cpu = platform.processor() or ""
+        try:
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 "(Get-CimInstance Win32_Processor | Select-Object -First 1 "
+                 "-ExpandProperty Name)"],
+                capture_output=True, text=True, timeout=8,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if out.returncode == 0 and out.stdout.strip():
+                return out.stdout.strip().splitlines()[0].strip()
+        except Exception:
+            pass
+        return cpu or platform.machine()
+
+    @staticmethod
+    def _probe() -> dict[str, Any]:
         ram_gb = 0.0
         try:
             import ctypes
@@ -58,7 +89,7 @@ class HardwareProbe:
         return {
             "os": f"{platform.system()} {platform.release()}",
             "machine": platform.machine(),
-            "cpu": platform.processor() or platform.machine(),
+            "cpu": HardwareProbe._cpu_name(),
             "ram_gb": ram_gb,
             "gpu": gpu,
             "python": platform.python_version(),

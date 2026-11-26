@@ -73,6 +73,28 @@ def _find_model(query: str):
                 score = (2 if q == ca else 1) + (1 if rec.enabled else 0)
                 if best is None or score > best[0]:
                     best = (score, rec)
+    if best is None:
+        # Rakam-duyarsız tur — "qwen coder 30b" ≈ "qwen3-coder-30b".
+        # Önce tam eşitlik, sonra ≥6 karakterlik içerme (çakışma riskini
+        # azaltmak için kısa adaylar elenir).
+        q2 = _re.sub(r"\d", "", q)
+        if len(q2) >= 4:
+            for rec in models.all():
+                cands = {_fold(rec.id), _fold(rec.name),
+                         _fold(Path(rec.path).stem if rec.path else "")}
+                for c in cands:
+                    ca2 = _re.sub(r"\d", "",
+                                  _re.sub(r"[^a-z0-9]", "", c))
+                    if not ca2:
+                        continue
+                    hit = (q2 == ca2
+                           or (len(ca2) >= 6 and ca2 in q2)
+                           or (len(q2) >= 6 and q2 in ca2))
+                    if hit:
+                        score = (2 if q2 == ca2 else 1) \
+                            + (1 if rec.enabled else 0)
+                        if best is None or score > best[0]:
+                            best = (score, rec)
     return best[1] if best else None
 
 def _active_model(prefer_chat: bool = False, model_id: str | None = None):
@@ -228,15 +250,34 @@ def _ctx_fit_warning(rec, ctx_size: int) -> str | None:
     return None
 
 def _switch_model(query: str) -> dict:
-    """Modeli aktif seçer: etkinleştirir + active_model.json'a yazar."""
+    """Modeli aktif seçer: etkinleştirir + active_model.json'a yazar.
+
+    query == "__next__" ("başka model" doğal dil isteği): aktif
+    olmayan en hafif GGUF modelini seçer — büyük modelin bellek
+    hatası sonrası kullanıcının "başka bir şeyle cevap ver" demesi
+    için deterministik kaçış yolu.
+    """
     query = (query or "").strip()
-    if not query:
-        return {"reply": "Hangi model? `/modeller` ile listeleyebilirsiniz.",
-                "backend": "orchestrator"}
-    rec = _find_model(query)
-    if rec is None:
-        return {"reply": f"'{query}' ile eşleşen model bulunamadı. "
-                "`/modeller` ile envanteri görün.", "backend": "orchestrator"}
+    via_next = query == "__next__"
+    if via_next:
+        active = _get_active_id()
+        pool = [r for r in models.all(enabled_only=True)
+                if r.id != active and r.backend == "gguf"
+                and str(r.path).lower().endswith(".gguf")]
+        if not pool:
+            return {"reply": "Aktif model dışında etkin GGUF model "
+                    "yok — `/modeller` ile envanteri görün.",
+                    "backend": "orchestrator"}
+        pool.sort(key=lambda r: (r.size_bytes or 0))
+        rec = pool[0]
+    else:
+        if not query:
+            return {"reply": "Hangi model? `/modeller` ile listeleyebilirsiniz.",
+                    "backend": "orchestrator"}
+        rec = _find_model(query)
+        if rec is None:
+            return {"reply": f"'{query}' ile eşleşen model bulunamadı. "
+                    "`/modeller` ile envanteri görün.", "backend": "orchestrator"}
     action = Action(type=ActionType.MODEL_MANAGE,
                     detail=f"activate {rec.id}", approved=True)
     decision = engine.evaluate(action)
@@ -252,7 +293,9 @@ def _switch_model(query: str) -> dict:
                          "backend": rec.backend})
     warn = _model_fit_warning(rec)
     warn_txt = f"\n\n⚠ {warn}" if warn else ""
-    return {"reply": (f"✅ Aktif model: **{rec.name}** "
+    prefix = ("Başka model istedin — en hafif uygun model seçildi: "
+              if via_next else "")
+    return {"reply": (prefix + f"✅ Aktif model: **{rec.name}** "
                       f"(profil: {rec.profile}, backend: {rec.backend})\n"
                       "Sohbet bu modelle devam edecek; ilk mesajda "
                       "belleğe yüklenecek (~birkaç dakika sürebilir)."
