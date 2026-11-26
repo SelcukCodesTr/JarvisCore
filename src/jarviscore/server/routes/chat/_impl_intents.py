@@ -1104,7 +1104,7 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
     if tool == "project_status":
         try:
             projs = workspaces.list_projects()
-            runs = agentruns.list(limit=3)
+            runs = agentruns.runs.list(limit=3)
             lines = ["**Proje Durumu**\n"]
             if not projs:
                 lines.append("- Kayıtlı proje yok.")
