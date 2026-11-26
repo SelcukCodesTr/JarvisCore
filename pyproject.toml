@@ -1,6 +1,6 @@
 [project]
 name = "jarviscore"
-version = "2.3.0"
+version = "2.3.1"
 description = "JarvisCore: PersonAI — yerel yapay zekâ çalışma ortamı"
 requires-python = ">=3.11"
 dependencies = [

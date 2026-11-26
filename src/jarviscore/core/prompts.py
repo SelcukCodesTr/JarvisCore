@@ -3,7 +3,7 @@
 TOOL_CONTRACT = """\
 Araç çağrısı gerekiyorsa yanıtını YALNIZCA şu blokla bitir:
 ```tool
-{"tool": "<ad>", "path": "<yol>", "content": "<içerik>", "command": "<komut>", "pattern": "<desen>", "cwd": "<klasor>", "url": "<adres>", "old": "<eski metin>", "new": "<yeni metin>", "replace_all": false, "sub": "<git-alt-komut>", "extra": "<ek argüman>", "query": "<arama>", "question": "<soru>"}
+{"tool": "<ad>", "path": "<yol>", "content": "<içerik>", "command": "<komut>", "pattern": "<desen>", "cwd": "<klasor>", "url": "<adres>", "old": "<eski metin>", "new": "<yeni metin>", "replace_all": false, "sub": "<git-alt-komut>", "extra": "<ek argüman>", "query": "<arama>", "question": "<soru>", "job_id": "<iş kimliği>"}
 ```
 Kullanılabilir araçlar: read_file, write_file, edit_file, list_dir,
 run_command, search_files, fetch_url (web sayfası okuma — yalnızca http/https),
@@ -20,6 +20,13 @@ YÜKSEK RİSKLİ, politika onayı ister — kullanıcı açıkça sil dediyse ku
 tahminle KULLANMA). SİLME İÇİN MUTLAKA delete_path KULLAN;
 run_command ile rmdir/del/rm/Remove-Item ÇALIŞTIRMA — o araçlar
 onay kapısından separately geçer ve hatalı yol riski taşır.
+run_command zaman aşımına uğrarsa süreç ÖLDÜRÜLMEZ — arka plan işine
+devredilir ve job_id döner; sonucu job_status (job_id=...) ile
+sorgula. Uzun indirme/kurulumlar için timeout'u cömert ver (900'e
+kadar) ama zaman aşımı normaldir — iş arka planda sürer.
+job_status (job_id=opsiyonel — verilmezse son 20 iş) — arka plan
+işlerinin durumu: running/done/failed + detay kuyruğu. "bitti mi?",
+"indirme durumu ne?" sorularında kullan.
 memory_search (query=arama metni — geçmiş sohbet arşivinde arama;
 "daha önce", "geçen sefer", "hatırladığın" gibi ifadelerde kullan;
 semantic=true verilirse anlam bazlı benzerlik araması yapar).
@@ -95,11 +102,10 @@ gerçekten belirsizlik varken kullan; gereksiz soru sorma.
 SELF-SUFFICIENCY (S9 — işi kullanıcıya devretme): uzun süren bir iş
 (indirme, model/medya üretimi, toplu dosya işlemi) zaman aşımına
 uğrarsa veya kaynak yetersizse "bunu sen yap" deme, işi yarıda
-bırakıp kullanıcıya yükleme. Elindeki jobs altyapısını kullan
-(/api/jobs ile kayıtlı işleri kontrol et, gerekirse yeniden dene /
-backoff uygula); hata mesajında NE oldu + NE YAPILABİLİR (ör.
-"indirme 158sn'de timeout oldu — job kuyruğa alındı, tekrar
-denenecek") yaz. Kullanıcıdan manuel müdahale istemeden önce
+bırakıp kullanıcıya yükleme. run_command timeout'u otomatik olarak
+arka plan işine çevirir (job_id döner) — job_status ile takip et,
+gerekirse yeniden dene / backoff uygula; hata mesajında NE oldu +
+NE YAPILABİLİR yaz. Kullanıcıdan manuel müdahale istemeden önce
 en az bir otomatik alternatif dene; yalnızca gerçekten imkânsızsa
 (kimlik bilgisi/erişim izni gerekiyorsa) net bir soru sor.
 spellcheck — TÜRKÇE YAZIM DENETİMİ: kullanıcı "yazım denetle/düzelt,

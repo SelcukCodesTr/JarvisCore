@@ -95,6 +95,61 @@ class TestRunCommand:
         assert r.data.get("pending_approval") or r.ok is False
 
 
+class TestBackgroundHandoff:
+    """S44 — run_command timeout'u süreci öldürmez, jobs'a devreder."""
+
+    def _wait_job(self, jid, timeout=15):
+        import time as _t
+        from jarviscore.core import jobs as _jobs
+        for _ in range(int(timeout / 0.2)):
+            st = [j for j in _jobs.list_jobs() if j.get("id") == jid]
+            if st and st[0].get("status") != "running":
+                return st[0]
+            _t.sleep(0.2)
+        return None
+
+    def test_timeout_detaches_to_job(self, tools, tmp_path, monkeypatch):
+        tl, tmp, _ = tools
+        from jarviscore.core import jobs as _jobs
+        monkeypatch.setattr(_jobs, "JOBS_FILE", tmp_path / "jobs.json")
+        r = tl.run_command(
+            'python -c "import time; time.sleep(7); print(\'bitti\')"',
+            cwd=str(tmp), timeout=5)
+        assert not r.ok
+        assert r.data.get("background") is True
+        jid = r.data["job_id"]
+        assert jid
+        job = self._wait_job(jid)
+        assert job and job["status"] == "done"
+        jr = tl.job_status(jid)
+        assert jr.ok and jr.data["jobs"][0]["status"] == "done"
+        assert "rc=0" in jr.data["jobs"][0]["detail"]
+
+    def test_failed_command_marks_job_failed(self, tools, tmp_path,
+                                             monkeypatch):
+        tl, tmp, _ = tools
+        from jarviscore.core import jobs as _jobs
+        monkeypatch.setattr(_jobs, "JOBS_FILE", tmp_path / "jobs.json")
+        r = tl.run_command(
+            'python -c "import time; time.sleep(6); import sys; '
+            'sys.exit(3)"', cwd=str(tmp), timeout=5)
+        jid = r.data["job_id"]
+        job = self._wait_job(jid)
+        assert job and job["status"] == "failed"
+
+    def test_job_status_lists_recent(self, tools, tmp_path, monkeypatch):
+        tl, tmp, _ = tools
+        from jarviscore.core import jobs as _jobs
+        monkeypatch.setattr(_jobs, "JOBS_FILE", tmp_path / "jobs.json")
+        jid = _jobs.start("test", "hızlı iş", lambda: "tamam")
+        import time as _t
+        _t.sleep(0.3)
+        jr = tl.job_status()
+        assert jr.ok
+        ids = [j["id"] for j in jr.data["jobs"]]
+        assert jid in ids
+
+
 class TestFetchUrl:
     HTML = ("<html><head><title>Test Sayfası</title>"
             "<style>body{color:red}</style><script>bad()</script></head>"

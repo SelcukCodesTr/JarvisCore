@@ -90,6 +90,7 @@ class ToolCallIn(BaseModel):
     approved: bool = False
     approval_token: str | None = None  # S30 — /api/tools/approve çıktısı
     timeout: int = 60
+    job_id: str | None = None          # job_status sorgusu
 
 
 class TtsIn(BaseModel):

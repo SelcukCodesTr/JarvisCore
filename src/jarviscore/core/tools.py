@@ -387,12 +387,33 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin):
             return ToolResult(False, "run_command", d.to_dict(),
                               {"error": f"Çalışma klasörü yok: {workdir}"})
         try:
-            proc = subprocess.run(
-                command, shell=True, cwd=str(workdir) if workdir else None,
-                capture_output=True, text=True, timeout=timeout,
-                encoding="utf-8", errors="replace",
+            # Popen + communicate: timeout'ta süreci ÖLDÜRMEYİP
+            # jobs kuyruğuna devret — uzun indirme/kurulumlar
+            # yarıda kesilmez, agent "sen yap" demez (S44).
+            proc = subprocess.Popen(
+                command, shell=True,
+                cwd=str(workdir) if workdir else None,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace",
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            out = (proc.stdout or "") + (("\n[stderr]\n" + proc.stderr) if proc.stderr else "")
+            try:
+                so, se = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                jid = self._detach_to_job(proc, command, workdir)
+                self.journal.append(
+                    "tool",
+                    f"Komut zaman aşımı → arka plan işi: {command[:120]}",
+                    data={"command": command, "timeout": timeout,
+                          "job_id": jid})
+                return ToolResult(False, "run_command", d.to_dict(), {
+                    "command": command, "background": True,
+                    "job_id": jid,
+                    "error": (f"Komut {timeout} sn içinde bitmedi — "
+                              f"süreç öldürülmedi, arka plan işine "
+                              f"devredildi (job: {jid}). Durumu "
+                              f"job_status aracıyla kontrol edebilirsin; "
+                              f"kullanıcıya 'sen yap' deme.")})
+            out = (so or "") + (("\n[stderr]\n" + se) if se else "")
             truncated = len(out) > MAX_OUTPUT
             self.journal.append("tool", f"Komut çalıştı: {command[:120]}",
                                 data={"command": command, "cwd": str(workdir) if workdir else None,
@@ -402,11 +423,55 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin):
                 "command": command, "returncode": proc.returncode,
                 "output": out[:MAX_OUTPUT], "truncated": truncated,
             })
-        except subprocess.TimeoutExpired:
-            self.journal.append("tool", f"Komut zaman aşımı: {command[:120]}",
-                                data={"command": command, "timeout": timeout})
-            return ToolResult(False, "run_command", d.to_dict(), {
-                "error": f"Komut {timeout} sn içinde bitmedi."})
         except OSError as e:
             return ToolResult(False, "run_command", d.to_dict(), {"error": str(e)})
+
+    @staticmethod
+    def _detach_to_job(proc: subprocess.Popen, command: str,
+                       workdir: Path | None) -> str:
+        """Zaman aşımına uğrayan süreci öldürmeden jobs kuyruğuna
+        devreder — aynı Popen beklemeye devam eder; bitince çıkış
+        kodu + çıktı kuyruğu job kaydına yazılır."""
+        from jarviscore.core import jobs as _jobs
+
+        def _wait() -> str:
+            try:
+                so, se = proc.communicate()
+            except Exception as e:  # noqa: BLE001
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                raise RuntimeError(f"bekleme hatası: {e}") from e
+            tail = ((so or "") + (se or ""))[-1200:]
+            if proc.returncode != 0:
+                raise RuntimeError(f"rc={proc.returncode} · {tail}")
+            return f"rc=0 · {tail}"
+
+        return _jobs.start("command", f"komut: {command[:120]}", _wait)
+
+    def job_status(self, job_id: str = "", *,
+                   approved: bool = False) -> ToolResult:
+        """Arka plan işlerini listeler — run_command zaman aşımı
+        devirleri ve diğer jobs.start kayıtları. job_id verilirse
+        yalnızca o iş döner. Salt-okunur."""
+        from jarviscore.core import jobs as _jobs
+        items = _jobs.list_jobs(20)
+        if job_id:
+            items = [j for j in items if j.get("id") == job_id]
+            if not items:
+                return ToolResult(False, "job_status", {}, {
+                    "error": f"İş bulunamadı: {job_id}"})
+        now = time.time()
+        rows = []
+        for j in items:
+            dur = round((j.get("ts_end") or now) - j.get("ts_start", now))
+            rows.append({
+                "id": j.get("id"), "kind": j.get("kind"),
+                "label": j.get("label"), "status": j.get("status"),
+                "attempts": j.get("attempts", 0),
+                "duration_s": dur,
+                "detail": str(j.get("detail") or "")[:300]})
+        return ToolResult(True, "job_status", {}, {
+            "jobs": rows, "count": len(rows)})
 

@@ -665,6 +665,8 @@ _TOOL_MAP = {
         approved=b.approved),
     "forget_memory": lambda t, b: t.forget_memory(
         b.query or b.pattern or "", approved=b.approved),
+    "job_status": lambda t, b: t.job_status(
+        b.job_id or b.path or "", approved=b.approved),
     "quarantine_file": lambda t, b: _quarantine_tool(b),
     "forge_tool": lambda t, b: t.forge_tool(
         (b.arguments or {}).get("name", ""),
