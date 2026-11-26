@@ -909,11 +909,18 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
                     "etmemi istiyorsun?", "backend": "orchestrator"}
         rep = _tr.analyze(text)
         fixed = _tr.correct(text)
+        if rep["is_turkish"] is False and rep["ok"]:
+            return {"reply": "ℹ️ Metin Türkçe görünmüyor — yazım "
+                    "denetimi Türkçe sözlüğe göre çalışır, öneri "
+                    "çıkmadı.", "backend": "orchestrator"}
         if rep["ok"]:
             return {"reply": f"✅ Yazım denetimi temiz görünüyor "
                     f"({rep['dict_size']} kelimelik sözlük).",
                     "backend": "orchestrator"}
         lines = ["**Yazım denetimi** — olası hatalar:\n"]
+        if rep.get("is_turkish") is False:
+            lines.append("> ⚠️ Metin Türkçe görünmüyor — öneriler "
+                         "güvenilir olmayabilir.\n")
         for e in rep["errors"][:10]:
             sug = ", ".join(f"`{s}`" for s in e["suggestions"])
             lines.append(f"- `{e['word']}` → {sug}")

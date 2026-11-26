@@ -1968,11 +1968,16 @@ def _run_swarm(task: str, project_id: str | None = None,
 
     # 2) Alt ajanlar: izole bağlam, sıralı icra, birikimli özet
     # Alt görev metnine göre rol profili seçilir (subagents.py) —
-    # eşleşme yoksa varsayılan "Alt görev" akışı.
+    # swarm.forced_profile ayarı doluysa tüm görevlere o rol zorlanır.
+    forced = str(settings.get("swarm", "forced_profile", "auto")
+                 or "auto")
+    if forced != "auto" and forced not in subagents.SUBAGENT_PROFILES:
+        forced = "auto"
     passes: list[dict] = []
     ctx = ""
     for i, sub_task in enumerate(subs, 1):
-        prof_key = subagents.pick_profile(sub_task)
+        prof_key = (forced if forced != "auto"
+                    else subagents.pick_profile(sub_task))
         if prof_key:
             role = subagents.name_for(prof_key)
             role_prompt = subagents.prompt_for(prof_key)

@@ -55,6 +55,30 @@ Ollama bağımlılığı yoktur. Modeller GGUF dosyalarıdır; `llama-server`
 bellekte tutulur, ~10 dk boşta kalınca kendini kapatır. Büyük modeller
 `C:\JarvisCore\models`, diğerleri `E:\JarvisCoreModels\gguf` altında.
 
+## Entegrasyonlar (opsiyonel)
+
+Dört harici paket tembel yüklenir — kurulu değilse ilgili özellikler
+kapanır, ana akış etkilenmez. Durum: Ayarlar → Entegrasyonlar.
+
+- **LiteLLM + Instructor** (`litellm`, `instructor`) — harici model
+  tamamlama ve şemalı yapılandırılmış çıktı.
+  `POST /api/extllm/complete`, `POST /api/extllm/structured`.
+  OpenAI/Anthropic anahtarları Ayarlar → Hesap Bağlantıları'ndan
+  otomatik çözülür.
+- **TurkishNLP** (`turkishnlp`) — heceleme, bitişik yazı→kelime
+  ayırma, Türkçe tespiti. `turkish.correct()` bitişik yazıları
+  otomatik ayırır; `analyze()` `is_turkish` alanı döndürür.
+- **Vektör hafıza** (`qdrant-client`, local mod) — anılar ve notlar
+  bge-m3 embedding ile `data/qdrant/` altında indekslenir; sohbet
+  her mesajda ilgili anıları prompt'a enjekte eder.
+  `POST /api/vectormem/{index,search}`.
+- **Subagent profilleri** — `/bol` swarm'ının alt görevlerine 8 rol
+  (Araştırmacı, Kodcu, Testçi, İncelemeci, Güvenlik, Veri, Çevirmen,
+  Planlayıcı) otomatik atanır; `swarm.forced_profile` ayarıyla
+  zorlanabilir. `GET /api/subagents`.
+
+Kalan işler için bkz. [ROADMAP.md](ROADMAP.md).
+
 ## Belgeler
 
 - [Vizyon ve mimari](docs/01-vizyon-ve-mimari.md)

@@ -14,6 +14,8 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from jarviscore.core import subagents as _subagents
+
 
 class SettingSpec:
     """Tek bir ayarın tanımı."""
@@ -273,6 +275,15 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       "eklenir. Yalnızca verilen olgular yorumlanır; "
                       "model kapalıysa veya hata verirse deterministik "
                       "brifing aynen döner. Ek ~birkaç saniye sürer."),
+    },
+    "swarm": {
+        "forced_profile": SettingSpec(
+            "forced_profile", type_="str", default="auto",
+            label="Swarm rol zorlaması",
+            help_text="Boş/auto = her alt göreve metnine göre otomatik "
+                      "rol atanır. Bir profil seçilirse /bol ve /ekip "
+                      "tüm alt görevleri o rolle çalıştırır.",
+            options=["auto"] + sorted(_subagents.SUBAGENT_PROFILES)),
     },
     "ui": {
         "theme": SettingSpec(
