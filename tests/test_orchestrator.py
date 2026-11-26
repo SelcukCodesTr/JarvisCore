@@ -256,6 +256,17 @@ class TestParseFuzz:
         assert parse_model_tool_calls(
             '```tool\nwrite_file\n{"path": broken!!!') == []
 
+    def test_bare_json_whole_reply_accepted(self):
+        """Model fence'siz, yanıtın tamamı tek JSON ise tool sayılır."""
+        tc = parse_model_tool_call('{"tool": "list_dir", "path": "d"}')
+        assert tc and tc["tool"] == "list_dir" and tc["path"] == "d"
+
+    def test_bare_json_inside_prose_rejected(self):
+        """Metin içindeki örnek JSON tool sayılmaz — yanlış tetikleme yok."""
+        text = ('Şöyle kullanılır: {"tool": "list_dir", "path": "d"} '
+                'biçiminde.')
+        assert parse_model_tool_calls(text) == []
+
     def test_strip_tool_blocks(self):
         from jarviscore.core.orc_parse import strip_tool_blocks
         text = ('Güzel, yazıyorum.\n```tool\nwrite_file\n'

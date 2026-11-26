@@ -129,6 +129,20 @@ def parse_model_tool_calls(text: str) -> list[dict[str, Any]]:
         m = _TOOL_NAMED_OPEN_RE.search(text)
         if m:
             _named_tc(m.group(1), m.group(2), seen, out)
+    # Çıplak JSON: model fence'siz {"tool": "...", ...} yazmış olabilir.
+    # Yalnızca yanıtın TÜMÜ tek bir JSON nesnesiyse kabul edilir —
+    # açıklama metni içindeki örnek JSON'lar yanlışlıkla çalışmasın.
+    if not out and text.lstrip().startswith("{"):
+        try:
+            data, _ = json.JSONDecoder().raw_decode(text.lstrip())
+        except json.JSONDecodeError:
+            data = None
+        if isinstance(data, dict) and data.get("tool"):
+            key = json.dumps(data, sort_keys=True, ensure_ascii=False,
+                             default=str)
+            if key not in seen:
+                seen.add(key)
+                out.append(data)
     return out
 
 

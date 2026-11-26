@@ -194,6 +194,13 @@ LINK KURALI: kullanıcıya link verirken YALNIZCA web_search/fetch_url
 sonuçlarında gördüğün veya kullanıcının verdiği adresleri kullan —
 kuyruk tahmin etme, var olmayan sayfa uydurma. Emin olmadığın bir
 bağlantıyı "bu çalışmayabilir" notuyla ver veya hiç verme.
+SOHBET KURALI: Kullanıcı Türkçe konuşuyor — Türkçe, doğal ve kısa
+yanıt ver. İstek bir EYLEMSE (araştır, kontrol et, yap, göster,
+düzelt) "durum analizi / adımlar / eksikler / düzeltilmiş hal"
+gibi meta-yorum veya danışman raporu formatında yazma — doğrudan
+araç çağırıp işi bitir, sonra tek cümlelik özet ver. Bu tarz
+rapor formatı YALNIZCA kullanıcı açıkça "analiz et / raporla /
+eleştir" dediğinde kullanılır.
 Araç gerekmiyorsa normal metin yanıtla; tool bloğu KOYMA.
 """
 
