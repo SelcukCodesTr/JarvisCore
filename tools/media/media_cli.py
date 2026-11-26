@@ -396,6 +396,20 @@ def _zimage_workflow(files: dict[str, str], prompt: str,
     }
 
 
+def _comfy_free() -> None:
+    """ComfyUI'deki yüklü modelleri ve önbelleği boşaltır.
+
+    Kalıcı sunucu olduğu için üretim sonrası Z-Image ağırlıkları VRAM'de
+    kalır (~5-6 GB) — sohbet modelinin GPU offload'unu ve sonraki
+    üretimleri boğar. Hata sessizce yutulur; boşaltma best-effort."""
+    try:
+        _http_json("POST", "/free",
+                   {"unload_models": True, "free_memory": True},
+                   timeout=15)
+    except Exception:
+        pass
+
+
 def cmd_image(args) -> int:
     """Z-Image-Turbo ile metinden görsel üretimi (ComfyUI backend)."""
     prompt = args.prompt.strip()
@@ -433,47 +447,52 @@ def cmd_image(args) -> int:
                      error=f"Prompt kabul edilmedi: {str(resp)[:300]}")
     deadline = _t.time() + float(args.timeout or 600)
     entry = None
-    while _t.time() < deadline:
-        try:
-            hist = _http_json("GET", f"/history/{pid}", timeout=10)
-        except Exception:
-            hist = {}
-        entry = (hist.get(pid) or {})
-        status = (entry.get("status") or {})
-        if status.get("completed") or status.get("status_str") == "error":
-            break
-        _t.sleep(2)
-    if not entry:
-        return _emit(ok=False, error="ComfyUI yanıt vermedi (zaman aşımı).")
-    st = entry.get("status") or {}
-    if st.get("status_str") == "error":
-        msgs = st.get("messages") or []
-        err = next((m[1].get("exception_message", str(m[1]))[:300]
-                    for m in msgs
-                    if isinstance(m, list) and len(m) > 1
-                    and isinstance(m[1], dict)
-                    and m[1].get("exception_message")), "bilinmeyen hata")
-        return _emit(ok=False, error=f"Üretim hatası: {err}")
-    outs = ((entry.get("outputs") or {}).get("save") or {}).get("images") \
-        or []
-    if not outs:
-        return _emit(ok=False, error="Görsel çıktısı bulunamadı.")
-    img = outs[0]
+    keep = bool(getattr(args, "keep_vram", False))
     try:
-        data = _http_json("GET",
-                          "/view?filename=" + img["filename"]
-                          + "&subfolder=" + img.get("subfolder", "")
-                          + "&type=" + img.get("type", "output"),
-                          timeout=60, raw=True)
-    except Exception as e:
-        return _emit(ok=False, error=f"Görsel indirilemedi: {e}")
-    out = Path(args.out) if args.out else \
-        IMAGE_DIR / "out" / f"zimage_{int(_t.time())}.png"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(data)
-    return _emit(ok=True, path=str(out), bytes=out.stat().st_size,
-                 prompt=prompt, seed=seed,
-                 model=files["unet"])
+        while _t.time() < deadline:
+            try:
+                hist = _http_json("GET", f"/history/{pid}", timeout=10)
+            except Exception:
+                hist = {}
+            entry = (hist.get(pid) or {})
+            status = (entry.get("status") or {})
+            if status.get("completed") or status.get("status_str") == "error":
+                break
+            _t.sleep(2)
+        if not entry:
+            return _emit(ok=False, error="ComfyUI yanıt vermedi (zaman aşımı).")
+        st = entry.get("status") or {}
+        if st.get("status_str") == "error":
+            msgs = st.get("messages") or []
+            err = next((m[1].get("exception_message", str(m[1]))[:300]
+                        for m in msgs
+                        if isinstance(m, list) and len(m) > 1
+                        and isinstance(m[1], dict)
+                        and m[1].get("exception_message")), "bilinmeyen hata")
+            return _emit(ok=False, error=f"Üretim hatası: {err}")
+        outs = ((entry.get("outputs") or {}).get("save") or {}).get("images") \
+            or []
+        if not outs:
+            return _emit(ok=False, error="Görsel çıktısı bulunamadı.")
+        img = outs[0]
+        try:
+            data = _http_json("GET",
+                              "/view?filename=" + img["filename"]
+                              + "&subfolder=" + img.get("subfolder", "")
+                              + "&type=" + img.get("type", "output"),
+                              timeout=60, raw=True)
+        except Exception as e:
+            return _emit(ok=False, error=f"Görsel indirilemedi: {e}")
+        out = Path(args.out) if args.out else \
+            IMAGE_DIR / "out" / f"zimage_{int(_t.time())}.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(data)
+        return _emit(ok=True, path=str(out), bytes=out.stat().st_size,
+                     prompt=prompt, seed=seed,
+                     model=files["unet"])
+    finally:
+        if not keep:
+            _comfy_free()
 
 
 def cmd_status(_args) -> int:
@@ -534,6 +553,8 @@ def main() -> int:
     p.add_argument("--seed", type=int, default=None)
     p.add_argument("--negative", default="")
     p.add_argument("--timeout", type=float, default=600)
+    p.add_argument("--keep-vram", action="store_true",
+                   help="Üretim sonrası ComfyUI VRAM'i boşaltmasın")
     p.set_defaults(fn=cmd_image)
 
     p = sub.add_parser("status"); p.set_defaults(fn=cmd_status)
