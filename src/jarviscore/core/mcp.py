@@ -353,3 +353,240 @@ class MCPManager:
 
 
 mcp = MCPManager()
+
+
+# ---------- tıkanma analizi + onaylı kurulum (v2.2.20) ----------
+#
+# PLAN-2.3.5: journal + mcp_servers.json üzerinden tekrarlayan
+# tıkanmaları kümeler, katalogdaki vetted MCP sunucularını eşler.
+# Kurulum yalnızca açık POST ile (kullanıcı onayı) yapılır; argüman
+# hijyeni add_server → _check_args (v2.2.8) hunısından geçer.
+
+import re as _re
+import shutil as _shutil
+import sys as _sys
+
+MCP_CATALOG: list[dict[str, Any]] = [
+    {"id": "fetch", "name": "Fetch — web sayfası çekme",
+     "desc": "URL'den sayfa içeriği çeker (PyPI: mcp-server-fetch).",
+     "command": _sys.executable, "args": ["-m", "mcp_server_fetch"],
+     "pip_pkg": "mcp-server-fetch",
+     "keywords": ["web", "internet", "site", "sayfa", "fetch",
+                  "araştır", "haber", "fiyat", "içerik çek"]},
+    {"id": "sqlite", "name": "SQLite — veritabanı",
+     "desc": "SQLite dosyasında sorgu/şema araçları (mcp-server-sqlite).",
+     "command": _sys.executable,
+     "args": ["-m", "mcp_server_sqlite", "--db-path", "{db}"],
+     "pip_pkg": "mcp-server-sqlite", "requires": ["db"],
+     "keywords": ["sqlite", "veritabanı", "database", "db", "sql"]},
+    {"id": "git-mcp", "name": "Git — repo araçları",
+     "desc": "Commit/diff/log gibi git işlemleri (mcp-server-git).",
+     "command": _sys.executable,
+     "args": ["-m", "mcp_server_git", "--repository", "{repo}"],
+     "pip_pkg": "mcp-server-git", "requires": ["repo"],
+     "keywords": ["git", "repo", "depo", "commit", "branch"]},
+    {"id": "time", "name": "Time — saat/tarih dönüşümleri",
+     "desc": "Zaman dilimi ve format dönüşümleri (mcp-server-time).",
+     "command": _sys.executable, "args": ["-m", "mcp_server_time"],
+     "pip_pkg": "mcp-server-time",
+     "keywords": ["saat", "zaman", "tarih", "time", "timezone"]},
+    {"id": "filesystem", "name": "Filesystem — dosya yöneticisi",
+     "desc": "Klasör/dosya listeleme-okuma-yazma (Node gerekli).",
+     "command": "npx", "args": ["-y",
+        "@modelcontextprotocol/server-filesystem", "{path}"],
+     "runtime": "node", "requires": ["path"],
+     "keywords": ["dosya", "file", "klasör", "directory", "klasorde"]},
+    {"id": "memory", "name": "Memory — kalıcı hafıza",
+     "desc": "Bilgi grafiği tabanlı uzun vadeli bellek (Node gerekli).",
+     "command": "npx", "args": ["-y",
+        "@modelcontextprotocol/server-memory"],
+     "runtime": "node",
+     "keywords": ["bellek", "memory", "hatırla", "unutma", "hafıza"]},
+    {"id": "github", "name": "GitHub — repo/issue/pr",
+     "desc": "GitHub API araçları; GITHUB_TOKEN env gerekir (Node gerekli).",
+     "command": "npx", "args": ["-y",
+        "@modelcontextprotocol/server-github"],
+     "runtime": "node", "env": {"GITHUB_TOKEN": ""},
+     "keywords": ["github", "issue", "pull request", "repo"]},
+]
+
+_ERR_RE = _re.compile(
+    r"hata|error|fail|exception|traceback|başarısız|timeout|"
+    r"time.?out|reddedildi|not found|bulunamadı", _re.I)
+_PATH_RE = _re.compile(r"[A-Za-z]:\\[^\s\"']+|/[\w./-]+")
+_NUM_RE = _re.compile(r"\d+")
+
+
+_TOKDIGIT_RE = _re.compile(r"\b\w*\d\w*\b")
+
+
+def _sig(text: str) -> str:
+    """Kümeleme için normalize imza: yol/token maskeli, 80 kr."""
+    s = _PATH_RE.sub("<yol>", text.lower())
+    s = _TOKDIGIT_RE.sub("<t>", s)
+    s = _NUM_RE.sub("N", s)
+    return _re.sub(r"\s+", " ", s).strip()[:80]
+
+
+def catalog() -> list[dict[str, Any]]:
+    """Katalog + kurulum durumu. Node tabanlılar runtime yoksa
+    'runtime_missing' işaretlenir."""
+    installed_ids = {s.get("name", "").lower() for s in mcp.list_servers()}
+    node_ok = bool(_shutil.which("node") or _shutil.which("npx"))
+    out = []
+    for c in MCP_CATALOG:
+        item = {k: v for k, v in c.items() if k != "keywords"}
+        item["keywords"] = list(c["keywords"])
+        item["installed"] = c["id"] in installed_ids or \
+            any(c["id"] in n for n in installed_ids)
+        if c.get("runtime") == "node" and not node_ok:
+            item["runtime_missing"] = "node"
+        out.append(item)
+    return out
+
+
+def _catalog_entry(cid: str) -> dict[str, Any]:
+    for c in MCP_CATALOG:
+        if c["id"] == cid:
+            return c
+    raise KeyError(cid)
+
+
+def install_catalog(cid: str, *,
+                    vars: dict[str, str] | None = None) -> dict[str, Any]:
+    """Katalog adayını onayla → MCPManager.add_server.
+
+    `{db}`/`{repo}`/`{path}` placeholder'ları vars ile doldurulur;
+    eksik zorunlu değişken ValueError fırlatır. Node tabanlılarda
+    node yoksa OSError yerine ValueError + kurulum ipucu döner.
+    """
+    c = _catalog_entry(cid)
+    vars = vars or {}
+    # requires kontrolü: placeholder doldu mu?
+    missing = [k for k in c.get("requires", [])
+               if not any("{" + k + "}" in orig and
+                          str(vars.get(k) or "").strip()
+                          for orig in c["args"])]
+    if missing:
+        raise ValueError(f"Zorunlu değişken eksik: {', '.join(missing)}")
+    args = []
+    for a in c["args"]:
+        for key in c.get("requires", []):
+            a = a.replace("{" + key + "}", str(vars.get(key)))
+        args.append(a)
+    if any(not a.strip() for a in args):
+        raise ValueError("Argümanlar boş kaldı — değişkenleri kontrol et")
+    if c.get("runtime") == "node" and not (
+            _shutil.which("node") or _shutil.which("npx")):
+        raise ValueError(
+            "Node.js kurulu değil — önce `winget install OpenJS.NodeJS` "
+            "çalıştır veya bu adayı atla")
+    env = {k: str(v) for k, v in (c.get("env") or {}).items()}
+    env.update({k: str(v) for k, v in vars.items()
+                if k not in ("db", "repo", "path")})
+    rec = mcp.add_server(name=c["name"], command=c["command"],
+                         args=args, env=env)
+    pkg = c.get("pip_pkg")
+    installed_pkg = None
+    if pkg:
+        installed_pkg = _pip_install(pkg)
+    return {"ok": True, "server": rec, "pip_pkg": pkg,
+            "pip_installed": installed_pkg}
+
+
+def _pip_install(pkg: str) -> bool | None:
+    """PyPI paketini --user kurar; sonuç None=denenmedi hata."""
+    import subprocess
+    try:
+        r = subprocess.run(
+            [_sys.executable, "-m", "pip", "install", "--user", "-q", pkg],
+            capture_output=True, text=True, timeout=300,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return r.returncode == 0
+    except Exception:
+        return None
+
+
+def stuck_analysis(hours: float = 72,
+                   entries: Any = None) -> dict[str, Any]:
+    """Son N saatin journal'ını tarar: hata kümeleri, politika
+    retleri, MCP sunucu hataları ve katalog eşleşmeleri.
+    `entries` verilmezse server app'indeki journal kullanılır."""
+    if entries is None:
+        from jarviscore.server import app as _srv
+        entries = _srv.journal.iter_all()
+    cutoff = time.time() - max(1.0, hours) * 3600
+    sigs: dict[str, dict] = {}
+    denials: dict[str, int] = {}
+    chat_kw: dict[str, int] = {}
+    srv_err: dict[str, int] = {}
+    kw_index = [(c["id"], c["keywords"]) for c in MCP_CATALOG]
+    servers = mcp.list_servers()
+    for e in entries:
+        try:
+            ts = float(e.get("ts") or 0)
+        except (TypeError, ValueError):
+            continue
+        if ts < cutoff:
+            continue
+        kind = e.get("kind")
+        summary = str(e.get("summary") or "")
+        low = summary.lower()
+        data = e.get("data") if isinstance(e.get("data"), dict) else {}
+        if kind == "policy_decision":
+            dec = data.get("decision")
+            if isinstance(dec, dict) and dec.get("allowed") is False:
+                act = str(data.get("action") or data.get("tool") or "?")
+                denials[act] = denials.get(act, 0) + 1
+            continue
+        err = bool(_ERR_RE.search(summary))
+        if kind in ("tool", "security", "media", "agent", "verify") \
+                and err:
+            s = _sig(summary)
+            rec = sigs.setdefault(s, {"sig": s, "count": 0,
+                                      "kind": kind, "last_ts": ts,
+                                      "sample": summary[:140]})
+            rec["count"] += 1
+            rec["last_ts"] = max(rec["last_ts"], ts)
+        if kind == "chat":
+            for cid, kws in kw_index:
+                if any(k in low for k in kws):
+                    chat_kw[cid] = chat_kw.get(cid, 0) + 1
+        if "mcp" in low and err:
+            sid = next((s.get("id") for s in servers
+                        if s.get("id") in low or
+                        str(s.get("name", "")).lower() in low), None)
+            key = sid or "mcp-genel"
+            srv_err[key] = srv_err.get(key, 0) + 1
+    # sinyal metinlerinde de katalog anahtar kelimesi ara
+    sig_kw: dict[str, int] = {}
+    for rec in sigs.values():
+        low = rec["sample"].lower()
+        for cid, kws in kw_index:
+            if any(k in low for k in kws):
+                sig_kw[cid] = sig_kw.get(cid, 0) + 1
+    suggestions = []
+    for item in catalog():
+        if item.get("installed"):
+            continue
+        cid = item["id"]
+        score = chat_kw.get(cid, 0) * 2 + sig_kw.get(cid, 0) * 3 \
+            + srv_err.get(cid, 0)
+        suggestions.append({**item, "score": score,
+                            "chat_hits": chat_kw.get(cid, 0),
+                            "signal_hits": sig_kw.get(cid, 0)})
+    suggestions.sort(key=lambda x: -x["score"])
+    top_sigs = sorted(sigs.values(), key=lambda r: -r["count"])[:10]
+    top_den = sorted(denials.items(), key=lambda kv: -kv[1])[:8]
+    return {
+        "hours": hours,
+        "signals": top_sigs,
+        "denials": [{"action": a, "count": n} for a, n in top_den],
+        "server_errors": [{"server": k, "errors": n}
+                          for k, n in
+                          sorted(srv_err.items(), key=lambda kv: -kv[1])],
+        "servers": [{"id": s.get("id"), "name": s.get("name"),
+                     "enabled": s.get("enabled", True)}
+                    for s in servers],
+        "suggestions": suggestions[:8],
+    }

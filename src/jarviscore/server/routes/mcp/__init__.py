@@ -5,7 +5,9 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from jarviscore.core.mcp import mcp as _mcp
+from jarviscore.core.mcp import catalog as _mcp_catalog, \
+    install_catalog as _mcp_install_catalog, \
+    mcp as _mcp, stuck_analysis as _mcp_stuck
 from jarviscore.policy.model import Action, ActionType
 from jarviscore.server import app as _srv
 
@@ -16,6 +18,42 @@ router = APIRouter()
 def mcp_status():
     """Kayıtlı MCP sunucuları + keşfedilen araçlar."""
     return {"servers": _mcp.status(), "tools": _mcp.all_tools()}
+
+
+@router.get("/api/mcp/analysis")
+def mcp_analysis(hours: float = 72):
+    """Tıkanma analizi: journal hata kümeleri + katalog önerileri."""
+    return _mcp_stuck(hours)
+
+
+@router.get("/api/mcp/catalog")
+def mcp_catalog():
+    """Onaylı kurulum kataloğu + kurulum durumu."""
+    return {"items": _mcp_catalog()}
+
+
+class MCPInstallIn(BaseModel):
+    id: str
+    vars: dict[str, str] = {}
+
+
+@router.post("/api/mcp/install")
+def mcp_install(body: MCPInstallIn):
+    """Katalog adayını kurar — kullanıcının açık onayı bu POST'tur.
+    Argümanlar _check_args hunısından geçer (v2.2.8 hijyen)."""
+    try:
+        res = _mcp_install_catalog(body.id, vars=body.vars)
+    except KeyError:
+        raise HTTPException(404, "Katalog adayı bulunamadı") from None
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    _srv.journal.append(
+        "system",
+        f"MCP kataloğundan kuruldu: {res['server']['name']}",
+        data={"id": body.id, "args": res["server"].get("args"),
+              "pip_installed": res.get("pip_installed")})
+    _srv._register_mcp_tools(refresh=True)
+    return res
 
 
 class MCPServerIn(BaseModel):

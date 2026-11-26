@@ -101,8 +101,10 @@ async function renderYetenekler() {
       </div>
       <div class="yt-pane" data-yt-pane="mcp">
       <div class="panel-section"><h3>🔌 MCP Sunucuları
-        <button id="mcp-refresh" style="font-size:10.5px;margin-left:8px">🔄 Yeniden Tara</button></h3>
+        <button id="mcp-refresh" style="font-size:10.5px;margin-left:8px">🔄 Yeniden Tara</button>
+        <button id="mcp-analyze" style="font-size:10.5px;margin-left:6px">🔍 Tıkanma Analizi</button></h3>
         <div id="mcp-list"></div>
+        <div id="mcp-analysis" style="margin-top:8px"></div>
         <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
           <input id="mcp-name" placeholder="Sunucu adı" style="font-size:12.5px">
           <input id="mcp-cmd" placeholder="Komut (örn: npx, python)" style="font-size:12.5px;font-family:monospace">
@@ -248,6 +250,62 @@ async function renderYetenekler() {
     mcpRefreshBtn.disabled = false; mcpRefreshBtn.textContent = "🔄 Yeniden Tara";
     mcpRender();
   };
+  // Tıkanma analizi + katalog kurulumu (v2.2.20)
+  const mcpAnalyze = async () => {
+    const box = $("#mcp-analysis");
+    if (!box) return;
+    box.innerHTML = '<small style="color:var(--text-dim)">analiz ediliyor…</small>';
+    try {
+      const d = await api("/api/mcp/analysis?hours=72");
+      const sig = (d.signals || []).slice(0, 5).map(s =>
+        `<div style="font-size:11px;padding:2px 0"><b>×${s.count}</b>
+         <span style="color:var(--text-dim)">${escapeHtml(s.sample)}</span></div>`).join("");
+      const den = (d.denials || []).slice(0, 4).map(x =>
+        `<span style="font-size:11px;margin-right:8px">🚫 ${escapeHtml(x.action)} ×${x.count}</span>`).join("");
+      const sugg = (d.suggestions || []).filter(s => s.score > 0).slice(0, 6);
+      const serr = (d.server_errors || []).map(x =>
+        `<div style="font-size:11px;color:#e0a050">⚠ ${escapeHtml(x.server)}: ${x.errors} hata</div>`).join("");
+      box.innerHTML = `
+        <details ${sugg.length || sig ? "open" : ""}>
+        <summary style="cursor:pointer;font-size:11.5px;color:var(--accent)">Analiz — son ${d.hours}sa</summary>
+        ${serr}
+        ${sig ? `<div style="margin:4px 0"><b style="font-size:11px">Tekrarlayan hatalar</b>${sig}</div>` : ""}
+        ${den ? `<div style="margin:4px 0"><b style="font-size:11px">Politika retleri</b><div>${den}</div></div>` : ""}
+        ${sugg.length ? `<div style="margin:4px 0"><b style="font-size:11px">Önerilen MCP sunucuları</b>` +
+          sugg.map(s => `
+            <div style="padding:4px 0;border-bottom:1px solid var(--border)">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                <span style="font-size:12px"><b>${escapeHtml(s.name)}</b>
+                  <small style="color:var(--text-dim)"> · skor ${s.score}${s.chat_hits ? ` · ${s.chat_hits} istek` : ""}</small></span>
+                <button class="mcp-inst" data-id="${s.id}" data-req='${JSON.stringify(s.requires || [])}'
+                  style="font-size:10.5px">${s.runtime_missing ? "kur (runtime yok)" : "kur"}</button>
+              </div>
+              <small style="color:var(--text-dim);display:block">${escapeHtml(s.desc)}${s.runtime_missing ? " — ⚠ Node.js gerekli" : ""}</small>
+            </div>`).join("") + `</div>` :
+          '<small style="color:var(--text-dim);display:block;margin-top:4px">Eşleşen öneri yok — journal temiz görünüyor.</small>'}
+        </details>`;
+      box.querySelectorAll(".mcp-inst").forEach(b => b.onclick = async () => {
+        const req = JSON.parse(b.dataset.req || "[]");
+        const vars = {};
+        for (const k of req) {
+          const v = prompt(`${k} değeri girin (örn. ${k === "db" ? "C:\\JarvisCore\\data\\app.db" : k === "path" ? "C:\\JarvisCore" : "C:\\JarvisCore"}):`);
+          if (v === null) return;
+          vars[k] = v.trim();
+        }
+        b.disabled = true; b.textContent = "kuruluyor…";
+        const r = await api("/api/mcp/install", {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({id: b.dataset.id, vars})});
+        const err = apiErr(r);
+        if (err) { toast("Kurulum başarısız: " + err); b.disabled = false; b.textContent = "kur"; return; }
+        toast(`MCP kuruldu: ${(r.server || {}).name || b.dataset.id}` +
+              (r.pip_installed === false ? " (pip paketi kurulamadı — elle kurman gerekebilir)" : ""));
+        mcpRender(); mcpAnalyze();
+      });
+    } catch (e) { box.innerHTML = "Analiz alınamadı: " + e; }
+  };
+  const mcpAnalyzeBtn = $("#mcp-analyze");
+  if (mcpAnalyzeBtn) mcpAnalyzeBtn.onclick = mcpAnalyze;
   mcpRender();
   const mcpAdd = $("#mcp-add");
   if (mcpAdd) mcpAdd.onclick = async () => {
