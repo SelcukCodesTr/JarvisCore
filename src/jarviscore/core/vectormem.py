@@ -316,6 +316,36 @@ def search(query: str, *, k: int = 5, kind: str | None = None,
         return []
 
 
+def recent(*, project_id: str | None = None, limit: int = 20
+           ) -> list[dict]:
+    """Son indekslenen kayıtları listeler (skor yok — salt listeleme).
+
+    Proje kokpiti gibi "bu projeye ait vektor anilari goster"
+    kullanımları için; semantic arama değildir.
+    """
+    if not _ensure_collection():
+        return []
+    try:
+        from qdrant_client.models import (  # noqa: PLC0415
+            FieldCondition, Filter, MatchValue)
+        must = []
+        if project_id:
+            must.append(FieldCondition(
+                key="project_id", match=MatchValue(value=project_id)))
+        pts, _ = _client.scroll(
+            _collection_name(),
+            scroll_filter=Filter(must=must) if must else None,
+            limit=max(1, min(limit, 100)),
+            with_payload=True, with_vectors=False)
+        return [{"id": str(p.id), "kind": (p.payload or {}).get("kind", ""),
+                 "text": (p.payload or {}).get("text", ""),
+                 "ref": (p.payload or {}).get("ref", ""),
+                 "project_id": (p.payload or {}).get("project_id", "")}
+                for p in pts]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def forget_memory(entry_id: str) -> bool:
     """MemoryStore id'sine karşılık gelen indeks kaydını siler."""
     if not _ensure_collection():

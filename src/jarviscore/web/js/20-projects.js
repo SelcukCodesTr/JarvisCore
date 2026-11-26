@@ -157,6 +157,20 @@ async function renderCockpit() {
        </div>`).join("")
       || '<small style="color:var(--text-dim)">Kayıt yok</small>';
 
+    // Vektör hafızası — projeye ait semantik indekslenmiş anılar
+    let vmem = "";
+    try {
+      const vr = await api(`/api/vectormem/recent?project_id=` +
+        `${encodeURIComponent(cockpitPid)}&limit=10`);
+      const items = vr.results || [];
+      if (items.length) {
+        vmem = `<h4>Vektör Anılar (${items.length})</h4>` + items.map(v =>
+          `<div class="mem-row" style="display:flex;align-items:center;gap:6px">` +
+          `<span style="flex:1"><b>${esc(v.kind || "not")}</b> · ` +
+          `${esc((v.text || "").slice(0, 140))}</span></div>`).join("");
+      }
+    } catch (e) { /* vektör katmanı opsiyonel */ }
+
     body.innerHTML = `
       <h4>Görevler (${c.tasks.open} açık / ${c.tasks.done} tamam)</h4>
       ${tasks}
@@ -170,6 +184,7 @@ async function renderCockpit() {
         <input id="ck-mem-input" placeholder="Projeye not ekle…">
         <button id="ck-mem-add" style="padding:6px 12px; font-size:12px">Ekle</button>
       </div>
+      ${vmem}
       <h4>Konum</h4>
       <div class="kv"><span>Sınıf</span><b>${c.location.class}</b></div>
       <div class="kv"><span>Kural</span><b style="font-size:11px">${esc(c.location.rule)}</b></div>`;

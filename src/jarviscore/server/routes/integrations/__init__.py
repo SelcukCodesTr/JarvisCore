@@ -87,6 +87,14 @@ def vector_search(body: VectorSearchIn) -> dict:
         body.query, k=body.k, kind=body.kind, project_id=body.project_id)}
 
 
+@router.get("/api/vectormem/recent")
+def vector_recent(project_id: str | None = None,
+                  limit: int = 20) -> dict:
+    """Son indekslenen vektör kayıtları — proje bazlı listeleme."""
+    return {"results": vectormem.recent(
+        project_id=project_id, limit=limit)}
+
+
 class ExtCompleteIn(BaseModel):
     model: str
     messages: list[dict[str, Any]]
