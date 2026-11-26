@@ -744,6 +744,10 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
 
     collected_sources: list[dict] = []
     used_tools: list[str] = []
+    # Ajan araçlarının ürettiği artefaktlar (image_job, video_job,
+    # audio) — dispatch yalnızca metin döndürdüğü için burada
+    # toplanıp final yanıta eklenir; yoksa görsel sessizce kaybolur.
+    agent_artifacts: list[dict] = []
 
     # Son gerçek dosya/araç işlemleri — modelin "neyi yaptım" sorularını
     # günlükten cevaplayabilmesi için (uydurma yerine gerçek kayıt).
@@ -771,6 +775,12 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                 if s.get("url") and all(
                         x.get("url") != s["url"] for x in collected_sources):
                     collected_sources.append(s)
+            for a in res.get("artifacts") or []:
+                key = (a.get("type"), a.get("job_id") or a.get("path"))
+                if key not in {(x.get("type"),
+                                x.get("job_id") or x.get("path"))
+                               for x in agent_artifacts}:
+                    agent_artifacts.append(a)
             return res["reply"]
         finally:
             _activity_done("tool")
@@ -1430,6 +1440,7 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             "elapsed_ms": elapsed_ms,
             "ctx_used": ctx_used, "ctx_limit": ctx_limit,
             "sources": collected_sources[:12],
+            "artifacts": agent_artifacts[:8],
             "thinking": thinking[:4000] if thinking else "",
             "load_ms": t_load_ms,
             "tools": _tools,
@@ -1452,6 +1463,8 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
         _tools = res.get("tools") or []
         if _tools:
             _meta["tools"] = _tools
+        if res.get("artifacts"):
+            _meta["artifacts"] = res["artifacts"][:8]
         # N2/O1/O2/O4 — provenance, adım zaman çizelgesi ve sonuç raporu
         for _k in ("run_id", "steps", "timeline", "report", "stopped"):
             if res.get(_k):
@@ -1538,6 +1551,74 @@ def chat_stop(body: StopIn):
         ev.set()
     return {"ok": True, "stream_id": sid, "stopping": True,
             "message": "Akış durduruluyor…"}
+
+# 2.2.13 — sohbet linkleri için canlılık yoklama (UI'da ölü link rozeti).
+# Üç durum: ok=true (yaşıyor), ok=false (kesin ölü: 4xx/5xx/conn refused),
+# ok=null (belirsiz: timeout vb. — rozet basılmaz). 5dk cache.
+_LINKCHECK_CACHE: dict[str, tuple[float, bool | None]] = {}
+_LINKCHECK_TTL = 300.0
+
+
+def _linkcheck_blocked_host(url: str) -> bool:
+    """LAN/iç ağ hedeflerini engelle (SSRF koruması)."""
+    try:
+        from urllib.parse import urlparse
+        import ipaddress
+        host = (urlparse(url).hostname or "").lower()
+        if host in ("localhost", "localhost.localdomain") or \
+                host.endswith(".local") or host.endswith(".internal"):
+            return True
+        try:
+            ip = ipaddress.ip_address(host)
+            return ip.is_private or ip.is_loopback or ip.is_link_local
+        except ValueError:
+            return False   # domain — DNS çözümü yok, geç
+    except Exception:
+        return True
+
+
+@router.get("/api/linkcheck")
+def linkcheck(url: str = ""):
+    url = (url or "").strip()
+    if not url.startswith(("http://", "https://")) or len(url) > 2000:
+        return {"ok": None, "reason": "geçersiz url"}
+    if _linkcheck_blocked_host(url):
+        return {"ok": None, "reason": "iç adres"}
+    now = time.time()
+    hit = _LINKCHECK_CACHE.get(url)
+    if hit and now - hit[0] < _LINKCHECK_TTL:
+        return {"ok": hit[1], "cached": True}
+    import urllib.error
+    import urllib.request
+    ua = {"User-Agent": "JarvisCore-LinkCheck/1.0"}
+    status: int | None = None
+    try:
+        req = urllib.request.Request(url, method="HEAD", headers=ua)
+        try:
+            with urllib.request.urlopen(req, timeout=6) as r:
+                status = r.status
+        except urllib.error.HTTPError as e:
+            status = e.code
+            if e.code in (403, 405, 501):   # HEAD'i reddeden siteler
+                try:
+                    req = urllib.request.Request(url, headers=ua)
+                    with urllib.request.urlopen(req, timeout=6) as r:
+                        status = r.status
+                except urllib.error.HTTPError as e2:
+                    status = e2.code
+        except Exception:
+            status = None   # timeout/bağlantı — belirsiz
+    except Exception:
+        status = None
+    if status is None:
+        ok = None                      # belirsiz — rozet basma
+    else:
+        ok = status < 400
+    _LINKCHECK_CACHE[url] = (now, ok)
+    if len(_LINKCHECK_CACHE) > 500:
+        for k in list(_LINKCHECK_CACHE)[:100]:
+            _LINKCHECK_CACHE.pop(k, None)
+    return {"ok": ok, "status": status}
 
 @router.post("/api/chat/stream")
 def chat_stream(body: ChatIn):

@@ -263,6 +263,7 @@ function renderMsgEl(m) {
                     undefined, m.ts);
   if (m.role === "assistant") {
     applyRich(el);
+    if (m.meta?.artifacts?.length) addArtifacts(el, m.meta.artifacts);
     if (m.meta?.sources?.length) attachSources(el, m.meta.sources);
     attachToolsBadges(el, m.meta?.tools, m.meta?.sources);
     const _mh = {tools: m.meta?.tools, sources: m.meta?.sources,
@@ -1136,6 +1137,31 @@ function applyRich(d) {
     $("#input").value = cmd;
     send();
   });
+  checkMsgLinks(d);
+}
+
+// 2.2.13 — ölü link koruması: mesajdaki harici linkleri
+// /api/linkcheck ile doğrula; kesin ölü olanlara ⚠ rozeti bas.
+// Belirsiz (timeout) sonuçlara dokunma.
+const _linkCheckCache = new Map();
+function markDeadLink(a) {
+  if (a.classList.contains("link-dead")) return;
+  a.classList.add("link-dead");
+  a.title = "Bu bağlantı çalışmıyor olabilir — doğrulanamadı";
+}
+function checkMsgLinks(d) {
+  const links = [...d.querySelectorAll('a[href^="http"]')];
+  links.slice(0, 8).forEach(a => {
+    const url = a.href;
+    const hit = _linkCheckCache.get(url);
+    if (hit === false) { markDeadLink(a); return; }
+    if (hit !== undefined) return;
+    api("/api/linkcheck?url=" + encodeURIComponent(url))
+      .then(r => {
+        _linkCheckCache.set(url, r.ok);
+        if (r.ok === false) markDeadLink(a);
+      }).catch(() => {});
+  });
 }
 
 // ---------- sabitlenen mesajlar + tarih ayraçları ----------
@@ -1693,3 +1719,41 @@ function slashPick(cmd) {
   $("#input").focus();
   $("#slash-menu").classList.remove("open");
 }
+
+// ---------- 2.2.13 — sohbet mesajlarında sağ tık menüsü ----------
+// Link üstünde: kopyala / web'de aç / web'de ara.
+// Mesaj üstünde: mesajı kopyala + (seçim varsa) seçimi ara.
+document.addEventListener("contextmenu", e => {
+  const msg = e.target.closest(".msg");
+  if (!msg) return;
+  const link = e.target.closest("a[href]");
+  const items = [];
+  if (link && msg.contains(link)) {
+    const url = link.href;
+    items.push(
+      {icon: "🔗", label: "Linki kopyala",
+       fn: () => navigator.clipboard?.writeText(url).catch(() => {})},
+      {icon: "↗", label: "Web'de aç",
+       fn: () => window.open(url, "_blank")},
+      {icon: "🔍", label: "Linki web'de ara",
+       fn: () => window.open("https://duckduckgo.com/?q=" +
+         encodeURIComponent(url), "_blank")});
+  } else {
+    const text = msg.dataset.full || msg.textContent || "";
+    items.push({icon: "📋", label: "Mesajı kopyala",
+      fn: () => navigator.clipboard?.writeText(text).catch(() => {})});
+    const sel = (window.getSelection()?.toString() || "").trim();
+    if (sel) {
+      items.push({icon: "🔍",
+        label: `"${sel.slice(0, 40)}${sel.length > 40 ? "…" : ""}" web'de ara`,
+        fn: () => window.open("https://duckduckgo.com/?q=" +
+          encodeURIComponent(sel), "_blank")});
+      items.push({sep: true});
+    }
+    items.push({icon: "🔍", label: "Mesajı web'de ara",
+      fn: () => window.open("https://duckduckgo.com/?q=" +
+        encodeURIComponent(text.slice(0, 300)), "_blank")});
+  }
+  e.preventDefault();
+  ctxMenu(e.clientX, e.clientY, items);
+});

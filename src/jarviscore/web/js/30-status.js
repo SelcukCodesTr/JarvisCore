@@ -270,6 +270,30 @@ async function refreshStatus() {
     $("#sb-vram").style.color = vf != null && vf < 9216 ? "var(--accent-warm)" : "";
   } catch (e) {}
 }
+// 2.2.13 — durum çubuğu model alanı: tıkla → model işlemleri menüsü
+(function () {
+  const el = document.getElementById("sb-model");
+  if (!el) return;
+  el.style.cursor = "pointer";
+  el.title = "Model işlemleri";
+  el.onclick = e => {
+    e.stopPropagation();
+    ctxMenu(e.clientX, e.clientY, [
+      {icon: "🧠", label: "Modeli serbest bırak (RAM/VRAM boşalt)",
+       fn: async () => {
+         toast("Model boşaltılıyor…");
+         try {
+           const r = await api("/api/models/stop", {method: "POST"});
+           toast((r.stopped || r.ok)
+             ? "✓ Model serbest bırakıldı" : "Model zaten yüklü değil");
+           refreshStatus();
+         } catch (err) { toast("Hata: " + err); }
+       }},
+      {icon: "🔄", label: "Durumu yenile", fn: () => refreshStatus()},
+    ]);
+  };
+})();
+
 // GPU canlı grafiği — son ~5 dk VRAM doluluk örnekleri
 const gpuHist = [];
 async function pollGpu() {

@@ -125,6 +125,9 @@
     text-underline-offset: 2px; }
   .msg a:hover, .panel a:hover, .card a:hover { color: var(--accent-warm); }
   .msg a:visited, .panel a:visited, .card a:visited { color: var(--accent); }
+  /* 2.2.13 — linkcheck'in işaretlediği ölü bağlantılar */
+  .msg a.link-dead { color: var(--danger); opacity: .75; }
+  .msg a.link-dead::before { content: "⚠ "; }
   .pending-bar { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--accent);
     border-radius: 8px; background: color-mix(in srgb, var(--accent) 8%, transparent);
     font-size: 12px; max-width: 90%; }

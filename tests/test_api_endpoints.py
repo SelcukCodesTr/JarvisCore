@@ -1032,3 +1032,44 @@ class TestLogRotation:
         left = sorted(bdir.glob("*.zip"))
         assert len(left) == 2
         assert left[0].name == "jarviscore-20260101-000000.zip"
+
+
+class TestLinkCheck:
+    """2.2.13 — /api/linkcheck: url doğrulama, SSRF engeli, cache."""
+
+    def test_rejects_non_http(self, client):
+        r = client.get("/api/linkcheck", params={"url": "ftp://x"})
+        assert r.status_code == 200
+        assert r.json()["ok"] is None
+
+    def test_blocks_internal(self, client):
+        for u in ("http://localhost:8765/api/status",
+                  "http://127.0.0.1/x", "http://192.168.1.1/",
+                  "http://10.0.0.5/"):
+            r = client.get("/api/linkcheck", params={"url": u})
+            assert r.json()["ok"] is None, u
+
+    def test_dead_host_is_false_or_none(self, client):
+        # var olmayan TLD — DNS çözülemez → ok None veya False, asla True
+        r = client.get("/api/linkcheck",
+                       params={"url": "https://nonexistent-domain-zz9.invalid/"})
+        assert r.json()["ok"] is not True
+
+    def test_cache_hit(self, client, monkeypatch):
+        import jarviscore.server.routes.chat._impl as ci
+        ci._LINKCHECK_CACHE.clear()
+        calls = []
+
+        class FakeResp:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        import urllib.request
+        monkeypatch.setattr(urllib.request, "urlopen",
+                            lambda *a, **k: calls.append(1) or FakeResp())
+        u = "https://example.com/x"
+        r1 = client.get("/api/linkcheck", params={"url": u}).json()
+        r2 = client.get("/api/linkcheck", params={"url": u}).json()
+        assert r1["ok"] is True and r2.get("cached") is True
+        assert len(calls) == 1
+        ci._LINKCHECK_CACHE.clear()
