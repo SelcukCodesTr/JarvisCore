@@ -578,10 +578,37 @@ function attachResultReport(el, r) {
 // ---------- docked tarayıcı paneli ----------
 // Web URL → %60, lokal dosya/önizleme → %30. Genişlik ve taraf
 // localStorage'da kalıcı; kenar drag ile ayarlanır (99-init).
+const _frameableCache = {};
+async function _isFrameable(url) {
+  // iframe'i engelleyen siteler (X-Frame-Options / CSP) sidebar'da
+  // boş görünür — önceden yokla, değilse harici tarayıcıya düş.
+  if (url in _frameableCache) return _frameableCache[url];
+  try {
+    const r = await api(`/api/frameable?url=${encodeURIComponent(url)}`);
+    _frameableCache[url] = !!r.frameable;
+    return _frameableCache[url];
+  } catch (e) { return true; }  // yoklama başarısızsa sidebar dene
+}
 function bpOpen(target) {
   const bp = $("#browser-panel");
   if (!bp) return;
   const isWeb = /^https?:\/\//i.test(target);
+  if (isWeb) {
+    _isFrameable(target).then(ok => {
+      if (!ok) {
+        window.open(target, "_blank");
+        toast("Site sidebar'da gösterilemiyor — tarayıcıda açıldı");
+        return;
+      }
+      _bpShow(target, true);
+    });
+    return;
+  }
+  _bpShow(target, false);
+}
+function _bpShow(target, isWeb) {
+  const bp = $("#browser-panel");
+  if (!bp) return;
   const frame = $("#bp-frame");
   frame.src = isWeb ? target
     : "/api/preview?path=" + encodeURIComponent(target);
@@ -1081,8 +1108,17 @@ function richHtml(text) {
     }
     return h + "</div>";
   };
+  // numaralı seçenekler → tıklanabilir (kullanıcı "1/2/3" yazmadan seçsin)
+  const offerChoice = /tercih|hangisi|hangisini|se[çc]enek|onayla|reddet|devam|ister misin|yapal[ıi]m|se[çc]er misin|onay bekliyorum/i.test(text);
+  const choiceify = t => {
+    if (!offerChoice) return t;
+    return t.replace(/(^|\n)([ \t*_]*)(\d{1,2})[.)][*_]*[ \t]+([^\n]+)/g,
+      (m, nl, pre, num, rest) =>
+        nl + pre + '<span class="opt-pick" title="Bu seçeneği gönder">' +
+        num + ". " + rest + "</span>");
+  };
   return parts.map((part, i) => {
-    if (i % 2 === 0) return tableify(linkify(part));
+    if (i % 2 === 0) return tableify(choiceify(linkify(part)));
     const m = part.match(/```(\w*)\n?([\s\S]*?)```/);
     if (!m) return part;
     if (m[1] === "uicard") {

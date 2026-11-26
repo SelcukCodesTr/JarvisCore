@@ -30,7 +30,7 @@ bind([
     "archive", "customtools", "quarantine", "DATA", "APP_VERSION",
     "_TOOL_MAP", "_unfinished_checkpoints", "_proactive_context",
     "_brief_reply", "_journal_decision", "_gpu_busy_reply",
-    "_persist_chat", "_chat_impl", "_projects_health", "_go",
+    "_persist_chat", "_chat_impl", "ChatIn", "_projects_health", "_go",
     "_scan", "_snap", "content_pipeline", "_mode_enum",
     "_temporal_recall", "_voice_say", "agentruns", "events",
     "_DAILY_NOTIFY_FILE", "_DAILY_NOTIFY_MEM",

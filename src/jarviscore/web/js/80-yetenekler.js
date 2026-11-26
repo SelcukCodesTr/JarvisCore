@@ -286,16 +286,30 @@ async function renderYetenekler() {
         </details>`;
       box.querySelectorAll(".mcp-inst").forEach(b => b.onclick = async () => {
         const req = JSON.parse(b.dataset.req || "[]");
+        // değişken ipuçları — prompt'ta varsayılan gösterilir,
+        // boş bırakılırsa varsayılan kullanılır
+        const HINTS = {db: "C:\\JarvisCore\\data\\app.db",
+                       path: "C:\\JarvisCore",
+                       repo: "C:\\JarvisCore"};
+        const LABELS = {db: "SQLite veritabanı dosyası",
+                        path: "Erişilecek klasör", repo: "Git deposu"};
         const vars = {};
         for (const k of req) {
-          const v = prompt(`${k} değeri girin (örn. ${k === "db" ? "C:\\JarvisCore\\data\\app.db" : k === "path" ? "C:\\JarvisCore" : "C:\\JarvisCore"}):`);
+          const d = HINTS[k] || "";
+          const v = prompt(`${LABELS[k] || k} [${d || "değer"}]:`, d);
           if (v === null) return;
-          vars[k] = v.trim();
+          vars[k] = v.trim() || d;
         }
         b.disabled = true; b.textContent = "kuruluyor…";
-        const r = await api("/api/mcp/install", {method: "POST",
-          headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({id: b.dataset.id, vars})});
+        let r;
+        try {
+          r = await api("/api/mcp/install", {method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({id: b.dataset.id, vars})});
+        } catch (e) {
+          toast("Kurulum isteği başarısız: " + e);
+          b.disabled = false; b.textContent = "kur"; return;
+        }
         const err = apiErr(r);
         if (err) { toast("Kurulum başarısız: " + err); b.disabled = false; b.textContent = "kur"; return; }
         toast(`MCP kuruldu: ${(r.server || {}).name || b.dataset.id}` +

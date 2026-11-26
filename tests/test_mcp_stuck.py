@@ -45,9 +45,23 @@ class TestCatalog:
             install_catalog("yok-boyle")
 
     def test_node_runtime_missing(self, manager, monkeypatch):
-        monkeypatch.setattr(mcp_mod._shutil, "which", lambda x: None)
+        # _find_node PATH dışında kurulum köklerine de bakar —
+        # test makinesinde node kurulu olabilir, fonksiyonu sustur.
+        monkeypatch.setattr(mcp_mod, "_find_node", lambda: None)
         with pytest.raises(ValueError, match="Node"):
             install_catalog("memory")
+
+    def test_node_uses_resolved_command(self, manager, monkeypatch):
+        # Regresyon: node tabanlı adaylarda add_server'a "npx" değil
+        # çözümlenmiş node.exe + npx-cli.js argümanları geçmeli.
+        monkeypatch.setattr(mcp_mod, "_find_node", lambda: {
+            "node": "C:\\node\\node.exe",
+            "npx": "C:\\node\\node_modules\\npm\\bin\\npx-cli.js"})
+        res = install_catalog("memory")
+        assert res["ok"]
+        srv = manager.list_servers()[-1]
+        assert srv["command"] == "C:\\node\\node.exe"
+        assert srv["args"][0].endswith("npx-cli.js")
 
 
 class TestStuckAnalysis:

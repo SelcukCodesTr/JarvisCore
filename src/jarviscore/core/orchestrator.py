@@ -495,6 +495,16 @@ def rule_intent(message: str) -> dict[str, Any] | None:
             parts = [p.strip() for p in re.split(seps, low) if p.strip()]
             name = parts[-1] if parts else ""
             name = re.sub(r"[^\w.\- ]", "", name).strip()[:60]
+            # "model değiştir ve tekrar dene" vakası: kalan token'lar
+            # hep fiil/dolguysa model adı yok demektir → __next__
+            # (aktif olmayan en hafif model) seçilir, hata verilmez.
+            _SW_STOP = {"tekrar", "dene", "yeniden", "guncelle", "simdi",
+                        "lutfen", "bana", "icin", "sonra", "peki", "tamam",
+                        "degistir", "sec", "yukle", "kullan", "gec", "et",
+                        "yap", "model", "bir", "ve", "ile", "olsun"}
+            toks = {t for t in name.split() if t}
+            if not toks or toks <= _SW_STOP:
+                return {"tool": "switch_model", "model": "__next__"}
             if _model_name_ok(name):
                 return {"tool": "switch_model", "model": name}
 

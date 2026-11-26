@@ -149,6 +149,44 @@ async function loadDurIntents() {
   } catch (_) { el.textContent = "alınamadı"; }
 }
 
+// ---------- durum grafikleri hover ipucu ----------
+let _durTip = null;
+function _tipShow(txt, cx, cy) {
+  if (!_durTip) {
+    _durTip = document.createElement("div");
+    _durTip.id = "dur-tip";
+    _durTip.style.cssText = "position:fixed;z-index:9999;pointer-events:none;" +
+      "background:var(--bg-elev,#222);color:var(--text,#ddd);" +
+      "border:1px solid var(--border,#444);border-radius:6px;" +
+      "padding:4px 8px;font-size:11px;max-width:280px;" +
+      "box-shadow:0 4px 14px rgba(0,0,0,.4);display:none";
+    document.body.appendChild(_durTip);
+  }
+  _durTip.textContent = txt;
+  _durTip.style.display = "block";
+  const r = _durTip.getBoundingClientRect();
+  _durTip.style.left = Math.min(cx + 12, innerWidth - r.width - 8) + "px";
+  _durTip.style.top = Math.min(cy + 14, innerHeight - r.height - 8) + "px";
+}
+function _tipHide() { if (_durTip) _durTip.style.display = "none"; }
+function _durHover(cv, count, fmt) {
+  cv._durCount = count;
+  cv._durFmt = fmt;   // her yenilemede güncel veriyle tazelenir
+  if (cv._durBound) return;
+  cv._durBound = true;
+  cv.style.cursor = "crosshair";
+  cv.addEventListener("mousemove", e => {
+    const r = cv.getBoundingClientRect();
+    if (!r.width) return;
+    const n = cv._durCount || 1;
+    const i = Math.max(0, Math.min(n - 1,
+      Math.floor((e.clientX - r.left) / r.width * n)));
+    const t = cv._durFmt && cv._durFmt(i);
+    if (t) _tipShow(t, e.clientX, e.clientY); else _tipHide();
+  });
+  cv.addEventListener("mouseleave", _tipHide);
+}
+
 async function draw24h() {
   const cv = $("#dur-24h");
   if (!cv) return;
@@ -184,6 +222,12 @@ async function draw24h() {
         ctx.fillRect(i * bw + 1, y - seg, bw - 2, seg);
         y -= seg;
       }
+    });
+    _durHover(cv, 24, i => {
+      const b = buckets[i], tot = b.sec + b.pol + b.act;
+      return `${23 - i} sa önce (${String(24 - (23 - i)).padStart(2, "0")}:00–` +
+        `${String(23 - i).padStart(2, "0")}:59): ` +
+        `${tot} kayıt — güvenlik ${b.sec} · politika ${b.pol} · diğer ${b.act}`;
     });
     const total = buckets.reduce((a, b) => a + b.sec + b.pol + b.act, 0);
     const secs = buckets.reduce((a, b) => a + b.sec, 0);
@@ -231,6 +275,14 @@ async function drawGpuHist() {
     const temps = hist.map(p => p.temp_c).filter(t => t != null);
     const avgT = temps.length
       ? Math.round(temps.reduce((a, b) => a + b, 0) / temps.length) : null;
+    _durHover(cv, Math.max(util.length, 1), i => {
+      const p = hist[Math.min(i, hist.length - 1)];
+      if (!p) return "";
+      const ago = hist.length > 1
+        ? ` · ~${Math.round((hist.length - 1 - i) * 30 / 60 * 10) / 10} dk önce` : "";
+      return `GPU %${p.util} util · ${p.temp_c ?? "?"}°C${ago}` +
+        (p.mem_mb != null ? ` · ${p.mem_mb} MB` : "");
+    });
     $("#dur-gpu-n").innerHTML =
       ` son: %${last.util} · ${last.temp_c ?? "?"}°C · ` +
       `${g.busy ? '<span style="color:#e06c75">⏸ meşgul</span>' : "boşta"}` +

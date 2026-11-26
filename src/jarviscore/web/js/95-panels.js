@@ -314,6 +314,7 @@ async function renderBildirimler() {
             await api(`/api/notifications/${nid}`, {method: "DELETE"});
             updateNotifBadge(); renderBildirimler();
           }});
+        ctxMenu(e.clientX, e.clientY, items);
       }));
     const nm = $("#nt-more");
     if (nm) nm.onclick = () => {

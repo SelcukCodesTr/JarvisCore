@@ -142,6 +142,67 @@ def api_favicon(url: str, raw: int = 0):
                              "Content-Security-Policy": "sandbox; default-src 'none'"})
 
 
+_FRAMEABLE_CACHE: dict[str, tuple[float, bool, str]] = {}
+_FRAMEABLE_TTL = 3600
+
+
+@router.get("/api/frameable")
+def api_frameable(url: str):
+    """URL'nin sidebar iframe'inde açılıp açılmayacağını döndürür.
+
+    X-Frame-Options: DENY/SAMEORIGIN veya CSP frame-ancestors kısıtı
+    olan siteler (YouTube vb.) iframe'de boş görünür — bunlar harici
+    tarayıcıya yönlendirilir. HEAD dener, desteklemeyen sunucuda GET'e
+    düşer; sonuç 1 saat önbelleklenir.
+    """
+    u = (url or "").strip()
+    if not u.lower().startswith(("http://", "https://")):
+        raise HTTPException(400, "Yalnızca http/https")
+    now = time.time()
+    hit = _FRAMEABLE_CACHE.get(u)
+    if hit and now - hit[0] < _FRAMEABLE_TTL:
+        return {"frameable": hit[1], "reason": hit[2]}
+    _gate_url(u)
+    try:
+        import certifi
+        ctx = ssl.create_default_context(cafile=certifi.where())
+    except ImportError:  # pragma: no cover
+        ctx = ssl.create_default_context()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ctx))
+    headers = {}
+    try:
+        req = urllib.request.Request(
+            u, method="HEAD",
+            headers={"User-Agent": "JarvisCore/2.0"})
+        with opener.open(req, timeout=6) as r:
+            headers = dict(r.headers.items())
+    except Exception:
+        try:
+            req = urllib.request.Request(
+                u, headers={"User-Agent": "JarvisCore/2.0"})
+            with opener.open(req, timeout=6) as r:
+                headers = dict(r.headers.items())
+                r.close()
+        except Exception:
+            headers = {}
+    low = {k.lower(): v for k, v in headers.items()}
+    xfo = low.get("x-frame-options", "").upper()
+    csp = low.get("content-security-policy", "")
+    blocked = ""
+    if "DENY" in xfo:
+        blocked = "x-frame-options: deny"
+    elif "SAMEORIGIN" in xfo:
+        blocked = "x-frame-options: sameorigin"
+    else:
+        m = re.search(r"frame-ancestors\s+([^;]+)", csp, re.I)
+        if m and "*" not in m.group(1):
+            blocked = "csp frame-ancestors"
+    ok = not blocked
+    _FRAMEABLE_CACHE[u] = (now, ok, blocked or "ok")
+    return {"frameable": ok, "reason": blocked or "ok"}
+
+
 @router.get("/api/linkpreview")
 def api_linkpreview(url: str):
     """og:image/twitter:image + başlık önizlemesi (önbellekli)."""

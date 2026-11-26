@@ -428,18 +428,57 @@ def _sig(text: str) -> str:
     return _re.sub(r"\s+", " ", s).strip()[:80]
 
 
+def _find_node() -> dict[str, str] | None:
+    """node.exe + npx-cli.js çözer.
+
+    shutil.which yetmez: backend eski PATH env'iyle açılmış olabilir
+    (node sonradan kurulduysa). Bilinen kurulum köklerine de bakar:
+    Program Files, nvm, volta, fnm."""
+    import glob as _glob
+    import os as _os
+    from pathlib import Path as _P
+    cands: list[str] = []
+    for exe in ("node.exe", "node"):
+        w = _shutil.which(exe)
+        if w:
+            cands.append(w)
+    pf = _os.environ.get("ProgramFiles", r"C:\Program Files")
+    local = _os.environ.get("LOCALAPPDATA", "")
+    appdata = _os.environ.get("APPDATA", "")
+    roots = [
+        _os.path.join(pf, "nodejs"),
+        _os.path.join(local, "Programs", "nodejs"),
+        _os.path.join(appdata, "nvm"),          # nvm-windows
+        _os.path.join(local, "Volta", "tools", "image", "node"),
+        _os.path.join(local, "fnm_multishells"),
+    ]
+    for r in roots:
+        cands.append(_os.path.join(r, "node.exe"))
+        cands.extend(_glob.glob(_os.path.join(r, "*", "node.exe")))
+        cands.extend(_glob.glob(_os.path.join(r, "*", "*", "node.exe")))
+    seen = set()
+    for c in cands:
+        if not c or c in seen or not _P(c).exists():
+            continue
+        seen.add(c)
+        npx = _P(c).parent / "node_modules" / "npm" / "bin" / "npx-cli.js"
+        if npx.exists():
+            return {"node": c, "npx": str(npx)}
+    return None
+
+
 def catalog() -> list[dict[str, Any]]:
     """Katalog + kurulum durumu. Node tabanlılar runtime yoksa
     'runtime_missing' işaretlenir."""
     installed_ids = {s.get("name", "").lower() for s in mcp.list_servers()}
-    node_ok = bool(_shutil.which("node") or _shutil.which("npx"))
+    node = _find_node()
     out = []
     for c in MCP_CATALOG:
         item = {k: v for k, v in c.items() if k != "keywords"}
         item["keywords"] = list(c["keywords"])
         item["installed"] = c["id"] in installed_ids or \
             any(c["id"] in n for n in installed_ids)
-        if c.get("runtime") == "node" and not node_ok:
+        if c.get("runtime") == "node" and not node:
             item["runtime_missing"] = "node"
         out.append(item)
     return out
@@ -476,20 +515,26 @@ def install_catalog(cid: str, *,
         args.append(a)
     if any(not a.strip() for a in args):
         raise ValueError("Argümanlar boş kaldı — değişkenleri kontrol et")
-    if c.get("runtime") == "node" and not (
-            _shutil.which("node") or _shutil.which("npx")):
-        raise ValueError(
-            "Node.js kurulu değil — önce `winget install OpenJS.NodeJS` "
-            "çalıştır veya bu adayı atla")
+    command = c["command"]
+    if c.get("runtime") == "node":
+        nd = _find_node()
+        if not nd:
+            raise ValueError(
+                "Node.js bulunamadı — kurulum köklerinde de yok. "
+                "Önce Node.js kur veya bu adayı atla")
+        # npx .cmd dosyası shell'siz Popen'da çalışmaz — node.exe +
+        # npx-cli.js ile aynı iş yapılır.
+        command = nd["node"]
+        args = [nd["npx"], *args]
     env = {k: str(v) for k, v in (c.get("env") or {}).items()}
     env.update({k: str(v) for k, v in vars.items()
                 if k not in ("db", "repo", "path")})
-    rec = mcp.add_server(name=c["name"], command=c["command"],
-                         args=args, env=env)
+    # pip paketi önce kurulur — sunucu kaydı sağlıklı olsun diye
+    # add_server'dan önce; hata olsa bile kayıt yine de eklenir.
     pkg = c.get("pip_pkg")
-    installed_pkg = None
-    if pkg:
-        installed_pkg = _pip_install(pkg)
+    installed_pkg = _pip_install(pkg) if pkg else None
+    rec = mcp.add_server(name=c["name"], command=command,
+                         args=args, env=env)
     return {"ok": True, "server": rec, "pip_pkg": pkg,
             "pip_installed": installed_pkg}
 

@@ -128,6 +128,10 @@
   /* 2.2.13 — linkcheck'in işaretlediği ölü bağlantılar */
   .msg a.link-dead { color: var(--danger); opacity: .75; }
   .msg a.link-dead::before { content: "⚠ "; }
+  .msg .opt-pick { cursor: pointer; border-radius: 6px; padding: 0 3px;
+                   transition: background .12s; }
+  .msg .opt-pick:hover { background: rgba(96,165,250,.18);
+                         outline: 1px solid rgba(96,165,250,.45); }
   .pending-bar { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--accent);
     border-radius: 8px; background: color-mix(in srgb, var(--accent) 8%, transparent);
     font-size: 12px; max-width: 90%; }

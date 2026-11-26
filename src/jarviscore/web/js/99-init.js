@@ -434,6 +434,17 @@ function bpSetWidth(pct) {
     rs.addEventListener("pointermove", move);
     rs.addEventListener("pointerup", up);
   });
+  // sohbet içi numaralı seçenekler → tıkla-seç (mesaj gönderir)
+  $("#messages").addEventListener("click", e => {
+    const op = e.target.closest(".opt-pick");
+    if (op) {
+      e.preventDefault();
+      const t = (op.textContent || "")
+        .replace(/^\s*\d{1,2}[.)]\s*/, "").replace(/\*\*/g, "").trim();
+      if (t && $("#input")) { $("#input").value = t; send(); }
+      return;
+    }
+  });
   // sohbet içi web linkleri → panelde aç (Ctrl/Cmd+tık yeni sekme)
   $("#messages").addEventListener("click", e => {
     const a = e.target.closest("a[href^='http']");
