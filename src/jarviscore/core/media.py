@@ -354,6 +354,10 @@ class MediaService:
                 if 0.5 <= sec <= 30:
                     out["seconds"] = sec
                     out["frames"] = max(17, min(121, round(sec * 24)))
+                    if sec * 24 > 121:
+                        # Wan2.2 TI2V tek seferde ~5sn (121 kare) üretir —
+                        # sessiz kırpma yerine çağırana uyarı taşı.
+                        out["duration_clamped_s"] = sec
             except ValueError:
                 pass
         m = cls._RES_RE.search(prompt)
@@ -442,8 +446,14 @@ class MediaService:
             }
         threading.Thread(target=self._video_worker,
                          args=(job_id, args), daemon=True).start()
-        return {"ok": True, "job_id": job_id, "status": "running",
-                "out": str(out)}
+        res = {"ok": True, "job_id": job_id, "status": "running",
+               "out": str(out)}
+        if parsed.get("duration_clamped_s"):
+            res["warning"] = (
+                f"İstenen ~{parsed['duration_clamped_s']:.0f} saniye; "
+                "Wan2.2 TI2V tek seferde en fazla ~5 saniye (121 kare) "
+                "üretebilir — video kısaltılmış başlatıldı.")
+        return res
 
     def generate_image(self, prompt: str, *, out_path: str | None = None,
                        width: int | None = None,

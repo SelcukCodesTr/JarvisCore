@@ -852,8 +852,9 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
                     "backend": "medya"}
         journal.append("media", f"Video (doğal dil): {prompt[:80]}",
                        data={"job_id": res.get("job_id")})
+        warn = (f"\n\n⚠️ {res['warning']}" if res.get("warning") else "")
         return {"reply": f"🎬 Video işi `{res.get('job_id')}` — durum: "
-                         f"`/api/media/video/{res.get('job_id')}`",
+                         f"`/api/media/video/{res.get('job_id')}`" + warn,
                 "backend": "medya",
                 "artifacts": [{"type": "video_job",
                                "job_id": res.get("job_id")}]}

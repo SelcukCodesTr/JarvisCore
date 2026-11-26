@@ -389,10 +389,11 @@ def _tool_reply(msg: str, project_id: str | None = None):
                     "backend": "medya"}
         journal.append("media", f"Video komutu: {arg[:80]}",
                        data={"job_id": res.get("job_id")})
+        warn = (f"\n\n⚠️ {res['warning']}" if res.get("warning") else "")
         return {"reply": f"🎬 Video üretimi başlatıldı (iş: "
                          f"`{res.get('job_id')}`). Durum: "
                          f"`/api/media/video/{res.get('job_id')}` — "
-                         "birkaç dakika sürebilir.",
+                         "birkaç dakika sürebilir." + warn,
                 "backend": "medya",
                 "artifacts": [{"type": "video_job",
                                "job_id": res.get("job_id")}]}
