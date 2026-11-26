@@ -111,6 +111,80 @@ def status():
     }
 
 
+@router.get("/api/smoke")
+def smoke():
+    """Hızlı sağlık kontrolü — restart sonrası ilk isteğin öncesinde
+    kritik servislerin ayakta olduğunu doğrular. Tüm kontroller
+    ucuz/cache'li olmalı; ağır model yüklemesi ASLA tetiklenmez."""
+    checks: dict[str, dict] = {}
+
+    # 1) Politika + ayarlar deposu okunabilir mi
+    try:
+        mode = _srv.engine.mode.value
+        n_settings = len(_srv.settings.all())
+        checks["policy"] = {"ok": True,
+                            "detail": f"mod={mode}, {n_settings} grup"}
+    except Exception as e:  # noqa: BLE001
+        checks["policy"] = {"ok": False, "detail": str(e)[:120]}
+
+    # 2) Model ikilisi: binary var mı + aktif model çözümlenebiliyor mu
+    try:
+        st = _srv.llm.status()
+        active = _srv._active_model(prefer_chat=True)
+        checks["llm"] = {"ok": bool(st.get("binary_found")),
+                         "detail": (f"binary={'var' if st.get('binary_found') else 'YOK'}"
+                                    f" · aktif={active.name if active else 'yok'}"
+                                    f" · reachable={st.get('reachable')}")}
+    except Exception as e:  # noqa: BLE001
+        checks["llm"] = {"ok": False, "detail": str(e)[:120]}
+
+    # 3) Vektör hafıza (qdrant local) — koleksiyon erişilebilir mi
+    try:
+        from jarviscore.core import vectormem  # noqa: PLC0415
+        ok = vectormem.available()
+        pts = vectormem.count() if ok else 0
+        checks["vectormem"] = {"ok": ok,
+                               "detail": f"{pts} nokta"
+                               if ok else vectormem.load_error()}
+    except Exception as e:  # noqa: BLE001
+        checks["vectormem"] = {"ok": False, "detail": str(e)[:120]}
+
+    # 4) Embed sunucusu (opsiyonel — kapalıysa hashing moduna düşer,
+    # hata değil)
+    try:
+        from jarviscore.core.embeddings import embedder  # noqa: PLC0415
+        es = embedder.status()
+        reach = es.get("reachable", False)
+        if not reach:
+            # embed sunucusu backend dışı süreçte çalışıyor olabilir —
+            # /health'e doğrudan bak (2sn, ucuz)
+            import urllib.request as _ur  # noqa: PLC0415
+            try:
+                with _ur.urlopen(
+                        f"{embedder.base_url}/health", timeout=2) as r:
+                    reach = r.status == 200
+            except Exception:  # noqa: BLE001
+                pass
+        checks["embed"] = {"ok": es.get("available", False),
+                           "detail": ("çalışıyor" if reach
+                                      else "kapalı (hashing modu)")}
+    except Exception as e:  # noqa: BLE001
+        checks["embed"] = {"ok": False, "detail": str(e)[:120]}
+
+    # 5) Sohbet arşivi yazılabilir mi (konuşma deposu)
+    try:
+        convs = _srv.conversations.list()
+        checks["archive"] = {"ok": True,
+                             "detail": f"{len(convs)} konuşma"}
+    except Exception as e:  # noqa: BLE001
+        checks["archive"] = {"ok": False, "detail": str(e)[:120]}
+
+    ok_all = all(c["ok"] for k, c in checks.items()
+                 if k != "embed")   # embed opsiyonel
+    return {"ok": ok_all, "checks": checks,
+            "ts": int(time.time())}
+
+
 @router.get("/api/persona")
 def get_persona(scope: str | None = None):
     """Jarvis benlik + kullanıcı profili + öğrenilenler."""
