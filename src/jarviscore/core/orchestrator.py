@@ -675,8 +675,12 @@ def rule_intent(message: str) -> dict[str, Any] | None:
 
     # proje oluştur / görev ekle — yazma kalıplarından ÖNCE kontrol et
     # ("proje oluştur" içindeki "oluştur" write intent'ini tetiklemesin)
-    if not is_q and (("proje" in low or "uygulama" in low)
-            and re.search(r"olustur|yarat|baslat|kur\b", low)):
+    # "X projesi oluştur" — isim ile fiil yakın olmalı; "projede görev
+    # ... başlatmanın" gibi metin-içi eşleşmeler proje açmasın.
+    if not is_q and re.search(
+            r"(?:^|\s)(?:proje|uygulama|projesi|uygulamasi|project|app)"
+            r"\w*\s+(?:olustur\w*|yarat\w*|baslat\w*|ac\w*|kur\w*)",
+            low):
         name_m = re.search(r"([\w\- ]+?)\s*(?:projesi|uygulamasi|proje|uygulama)\s*(?:olustur|yarat|baslat|ac)?", low)
         path = _find_path(msg)
         if name_m or path:

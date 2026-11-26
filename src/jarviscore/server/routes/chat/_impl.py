@@ -526,9 +526,22 @@ def _run_plan(text: str, project_id: str | None = None,
     steps = planner.split_steps(text)
     if len(steps) < 2:
         return None
+    # Plan adımları cümle parçalarıdır — bağlam kaybolunca kural
+    # niyetleri yanlış pozitif üretir ("projede ... başlatmanın" →
+    # create_project; "değiştirdiğini" → write_file ile dosya üzerine
+    # yazma vakası yaşandı). Yıkıcı/yan etkili niyetler plan adımında
+    # deterministik çalıştırılmaz; model adımına düşer.
+    _PLAN_BLOCKED = {"create_project", "write_file", "delete_path",
+                     "create_dir", "run_command", "system_install",
+                     "prepare_project", "add_task", "schedule_reminder"}
     # Ön tarama: hiçbiri niyete çevrilemiyorsa bu plan değil,
     # normal sohbete bırak ("önce kahvaltı sonra işe git" gibi)
-    parsed = [(st, rule_intent(st)) for st in steps]
+    parsed = []
+    for st in steps:
+        intent = rule_intent(st)
+        if intent and intent.get("tool") in _PLAN_BLOCKED:
+            intent = None
+        parsed.append((st, intent))
     if not force and not any(intent for _, intent in parsed):
         return None
 
