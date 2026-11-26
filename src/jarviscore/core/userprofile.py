@@ -46,6 +46,7 @@ def _load() -> dict[str, Any]:
     _cache.setdefault("keywords", {})
     _cache.setdefault("facts", [])
     _cache.setdefault("style", {})
+    _cache.setdefault("dow_kw", {})
     _cache.setdefault("messages", 0)
     _cache.setdefault("updated_at", 0)
     return _cache
@@ -133,7 +134,44 @@ def observe(text: str) -> None:
         if rx.search(t):
             style[k] = int(style.get(k, 0)) + 1
 
+    # Günlük tekrarlar — aynı hafta gününde tekrar eden konular
+    # "rutin" olarak öğrenilir ("her pazartesi docker konuşuyoruz")
+    dow = str(time.localtime().tm_wday)
+    slot = p["dow_kw"].setdefault(dow, {})
+    for w in set(_WORD_RE.findall(low)):
+        if w in _STOP or w.isdigit():
+            continue
+        slot[w] = int(slot.get(w, 0)) + 1
+    if len(slot) > 300:
+        keep = sorted(slot.items(), key=lambda kv: -kv[1])[:200]
+        p["dow_kw"][dow] = dict(keep)
+
     _save()
+
+
+_DAYS_TR = ["Pazartesi", "Salı", "Çarşamba", "Perşembe",
+            "Cuma", "Cumartesi", "Pazar"]
+
+
+def routines(min_count: int = 3, top: int = 3) -> list[str]:
+    """Günlük tekrar eden konular — 'rutin' listesi.
+
+    Aynı hafta gününde ``min_count``+ kez görülen anahtar kelimeler
+    rutin sayılır; profile_context'e ve status'e beslenir."""
+    p = _load()
+    out: list[str] = []
+    for dow, slot in sorted((p.get("dow_kw") or {}).items()):
+        try:
+            day = _DAYS_TR[int(dow)]
+        except (ValueError, IndexError):
+            continue
+        cands = sorted(((w, c) for w, c in (slot or {}).items()
+                        if int(c or 0) >= min_count),
+                       key=lambda kv: -kv[1])[:top]
+        if cands:
+            out.append(day + ": " + ", ".join(
+                f"{w}({c})" for w, c in cands))
+    return out
 
 
 def profile_context(limit_facts: int = 8) -> str:
@@ -161,6 +199,10 @@ def profile_context(limit_facts: int = 8) -> str:
                    "note": "not"}.get(f.get("kind"), "not")
             lines.append(f"- [{tag}] {f.get('text')}")
         parts.append("Kayıtlı tercihler:\n" + "\n".join(lines))
+    ruts = routines()
+    if ruts:
+        parts.append("Rutin konular (haftanın belirli günlerinde "
+                     "tekrar ediyor):\n" + "\n".join(ruts[:5]))
     if not parts:
         return ""
     return ("[Kullanıcı profili — önceki sohbetlerden öğrenilen]\n"
@@ -173,6 +215,7 @@ def status() -> dict:
         "messages": int(p.get("messages") or 0),
         "keywords": len(p.get("keywords") or {}),
         "facts": len(p.get("facts") or []),
+        "routines": routines(),
         "updated_at": int(p.get("updated_at") or 0),
         "context_chars": len(profile_context()),
     }
