@@ -47,6 +47,30 @@ def load_error() -> str | None:
     return _load_err
 
 
+# Model öneki → bağlantı servisi alanı. Kullanıcı Ayarlar → Hesap
+# Bağlantıları'ndan OpenAI/Anthropic anahtarını girdiyse api_key
+# parametresi verilmeden de çözülür.
+_PROVIDER_KEYS = {
+    "openai/": ("openai", "api_key"),
+    "anthropic/": ("anthropic", "api_key"),
+}
+
+
+def _resolve_key(model: str, api_key: str | None) -> str | None:
+    if api_key:
+        return api_key
+    for prefix, (svc, field) in _PROVIDER_KEYS.items():
+        if model.startswith(prefix):
+            try:
+                from jarviscore.core.connections import (  # noqa: PLC0415
+                    ConnectionStore)
+                acc = ConnectionStore().get(svc) or {}
+                return str(acc.get(field) or "") or None
+            except Exception:  # noqa: BLE001
+                return None
+    return None
+
+
 def complete(model: str, messages: list[dict], *,
              api_base: str | None = None, api_key: str | None = None,
              max_tokens: int = 1024, temperature: float = 0.3,
@@ -64,6 +88,7 @@ def complete(model: str, messages: list[dict], *,
     """
     if not _load():
         raise RuntimeError(f"litellm/instructor yüklenemedi: {_load_err}")
+    key = _resolve_key(model, api_key)
     kwargs: dict[str, Any] = {
         "model": model,
         "messages": messages,
@@ -74,8 +99,8 @@ def complete(model: str, messages: list[dict], *,
     }
     if api_base:
         kwargs["api_base"] = api_base
-    if api_key:
-        kwargs["api_key"] = api_key
+    if key:
+        kwargs["api_key"] = key
     resp = _litellm.completion(**kwargs)
     try:
         return resp.choices[0].message.content or ""
@@ -95,6 +120,7 @@ def structured(model: str, messages: list[dict], response_model: type,
         raise RuntimeError(f"litellm/instructor yüklenemedi: {_load_err}")
     client = _instructor.from_litellm(_litellm.completion,
                                       max_retries=max_retries)
+    key = _resolve_key(model, api_key)
     kwargs: dict[str, Any] = {
         "model": model,
         "messages": messages,
@@ -102,14 +128,24 @@ def structured(model: str, messages: list[dict], response_model: type,
     }
     if api_base:
         kwargs["api_base"] = api_base
-    if api_key:
-        kwargs["api_key"] = api_key
+    if key:
+        kwargs["api_key"] = key
     return client.chat.completions.create(response_model=response_model,
                                           **kwargs)
 
 
 def status() -> dict:
     ok = _load()
+    configured = []
+    try:
+        from jarviscore.core.connections import (  # noqa: PLC0415
+            ConnectionStore)
+        cs = ConnectionStore()
+        for svc in ("openai", "anthropic"):
+            if cs.configured(svc):
+                configured.append(svc)
+    except Exception:  # noqa: BLE001
+        pass
     return {
         "litellm": ok,
         "instructor": ok,
@@ -117,4 +153,5 @@ def status() -> dict:
         "providers": sorted(
             k for k in os.environ
             if k.endswith("_API_KEY") and os.environ.get(k)),
+        "connected": configured,
     }

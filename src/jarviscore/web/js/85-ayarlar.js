@@ -217,7 +217,8 @@ async function renderAyarlar() {
         el.innerHTML =
           `<div class="kv"><span>LiteLLM + Instructor</span>` +
           `<b>${mark(L.litellm)} ${L.litellm ? "kurulu" : "yok"}` +
-          `${L.providers && L.providers.length ? " · " + L.providers.length + " anahtar" : ""}</b></div>` +
+          `${(L.connected || []).length ? " · bağlı: " + L.connected.join(", ") : ""}` +
+          `${!(L.connected || []).length && (L.providers || []).length ? " · " + L.providers.length + " env anahtarı" : ""}</b></div>` +
           `<div class="kv"><span>TurkishNLP</span>` +
           `<b>${mark(T.turkishnlp)} ${T.data_ready ? "veri hazır" : "veri yok"}</b></div>` +
           `<div class="kv"><span>Vektör Hafıza (Qdrant)</span>` +
