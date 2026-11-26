@@ -19,6 +19,7 @@ import hashlib
 import math
 import re
 import sys
+import time
 import types
 import uuid
 from pathlib import Path
@@ -31,8 +32,9 @@ _FOLD = str.maketrans({
 })
 
 _FALLBACK_DIM = 384
-_dim: int | None = None          # algılanan embedding boyutu
-_collection: str | None = None
+_dim: int | None = None            # yalnızca GERÇEK boyut cache'lenir
+_probe_fail_at = 0.0               # son başarısız yoklama (cooldown)
+_PROBE_RETRY_SEC = 30.0
 _client = None
 _load_err: str | None = None
 _tried = False
@@ -121,50 +123,115 @@ def _embedder_up() -> bool:
         return False
 
 
+def _embed_port_open() -> bool:
+    import socket  # noqa: PLC0415
+    try:
+        with socket.create_connection(("127.0.0.1", 8086), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def _probe_embed_dim(timeout: int = 6) -> int | None:
+    """8086'daki embed sunucusuna minik istek atar; boyutu döner.
+
+    Sunucu model yüklerken /v1/embeddings 503 verir — bu durumda
+    None döner (caller retry eder). embedder.embed()'in 60sn'lik
+    iç timeout'undan çok daha ucuz bir yoklama.
+    """
+    import json as _json  # noqa: PLC0415
+    import urllib.request  # noqa: PLC0415
+    try:
+        body = _json.dumps({"input": ["boyut"]}).encode()
+        req = urllib.request.Request(
+            "http://127.0.0.1:8086/v1/embeddings", data=body,
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = _json.loads(r.read().decode())
+        vec = data["data"][0]["embedding"]
+        return len(vec) if vec else None
+    except Exception:  # noqa: BLE001 — 503/yükleniyor/kapalı hepsi None
+        return None
+
+
 def _detect_dim() -> int:
-    """Vektör boyutunu bir kez algılar: embedder varsa gerçek boyut,
-    yoksa hashing yedeği."""
-    global _dim
+    """Embed boyutunu Algılar — gerçek boyut bulununca cache'lenir,
+    bulunamazsa 384 döner ama CACHE'LENMEZ (sonraki çağrılar tekrar
+    dener; embed sunucusu geç ısınırsa boyut yükselir).
+
+    Başarısız yoklamadan sonra 30sn cooldown — model yükleme
+    penceresinde her index/search'ün 20sn+ beklemesini önler.
+    """
+    global _dim, _probe_fail_at
     if _dim is not None:
         return _dim
+    now = time.time()
+    if now - _probe_fail_at < _PROBE_RETRY_SEC:
+        return _FALLBACK_DIM
     if _embedder_up():
-        try:
-            from jarviscore.core import embeddings  # noqa: PLC0415
-            vecs = embeddings.embedder.embed(["boyut"])
-            if vecs and vecs[0]:
-                _dim = len(vecs[0])
-        except Exception:  # noqa: BLE001
-            pass
-    if _dim is None:
-        _dim = _FALLBACK_DIM
-    return _dim
+        if _embed_port_open():
+            for _ in range(2):
+                d = _probe_embed_dim()
+                if d:
+                    _dim = d
+                    return _dim
+                time.sleep(6)
+        else:
+            # Sunucu hiç yok — embedder'ın kendi yaşam döngüsü başlatsın
+            try:
+                from jarviscore.core import embeddings  # noqa: PLC0415
+                vecs = embeddings.embedder.embed(["boyut"])
+                if vecs and vecs[0]:
+                    _dim = len(vecs[0])
+                    return _dim
+            except Exception:  # noqa: BLE001
+                pass
+    _probe_fail_at = now
+    return _FALLBACK_DIM
 
 
-def _embed(text: str) -> list[float]:
-    """Metni vektöre çevirir — bge-m3 embedder varsa gerçek embedding,
-    yoksa hashing yedeği."""
+def _http_embed(text: str) -> list[float] | None:
+    """8086 embed sunucusuna doğrudan istek atar (süreç yönetimi yok).
+
+    Sunucu hangi süreçte çalışırsa çalışsın (backend embedder'ı veya
+    yetim) aynı endpoint'i kullanır — embedder.embed()'in portu
+    öldürüp yeniden başlatma davranışını tetiklemez.
+    """
+    import json as _json  # noqa: PLC0415
+    import urllib.request  # noqa: PLC0415
+    try:
+        body = _json.dumps({"input": [text[:4000]]}).encode()
+        req = urllib.request.Request(
+            "http://127.0.0.1:8086/v1/embeddings", data=body,
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = _json.loads(r.read().decode())
+        vec = data["data"][0]["embedding"]
+        if not vec:
+            return None
+        n = math.sqrt(sum(x * x for x in vec)) or 1.0
+        return [x / n for x in vec]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _embed(text: str) -> list[float] | None:
+    """Metni vektöre çevirir — 8086 embed sunucusu varsa gerçek
+    embedding, yoksa hashing yedeği. Boyut uyuşmazlığında None
+    dönebilir (çağıran index/search'ü boş bırakır)."""
     dim = _detect_dim()
     if dim != _FALLBACK_DIM:
-        try:
-            from jarviscore.core import embeddings  # noqa: PLC0415
-            vecs = embeddings.embedder.embed([text[:4000]])
-            if vecs and vecs[0] and len(vecs[0]) == dim:
-                v = vecs[0]
-                n = math.sqrt(sum(x * x for x in v)) or 1.0
-                return [x / n for x in v]
-        except Exception:  # noqa: BLE001
-            pass
-        # embed başarısız oldu — hashing yedeğine boyut uymuyorsa
-        # yine de hash vektörü döndür (koleksiyon dim'i sabit)
-        return _hash_vector(text)
+        v = _http_embed(text)
+        if v is not None and len(v) == dim:
+            return v
+        return None
     return _hash_vector(text)
 
 
 def _collection_name() -> str:
-    global _collection
-    if _collection is None:
-        _collection = f"jc_vectors_d{_detect_dim()}"
-    return _collection
+    # Boyut sonradan yükselebilir (384→1024) — her çağrıda güncel
+    # boyuttan türet; eski koleksiyonlar yerinde kalır.
+    return f"jc_vectors_d{_detect_dim()}"
 
 
 def _ensure_collection() -> bool:
@@ -201,8 +268,11 @@ def index(kind: str, text: str, *, project_id: str = "",
                    "project_id": project_id}
         if extra:
             payload.update({k: str(v)[:200] for k, v in extra.items()})
+        vec = _embed(text)
+        if vec is None:
+            return None
         _client.upsert(_collection_name(), [PointStruct(
-            id=rid, vector=_embed(text), payload=payload)])
+            id=rid, vector=vec, payload=payload)])
         return rid
     except Exception:  # noqa: BLE001 — indeksleme asla ana akışı bozmaz
         return None
@@ -224,8 +294,11 @@ def search(query: str, *, k: int = 5, kind: str | None = None,
             must.append(FieldCondition(
                 key="project_id", match=MatchValue(value=project_id)))
         flt = Filter(must=must) if must else None
+        qvec = _embed(query)
+        if qvec is None:
+            return []
         hits = _client.search(
-            _collection_name(), query_vector=_embed(query),
+            _collection_name(), query_vector=qvec,
             query_filter=flt, limit=max(1, min(k, 50)),
             with_payload=True)
         out = []
@@ -257,18 +330,19 @@ def forget_memory(entry_id: str) -> bool:
         return False
 
 
-_backfill_done = False
+_backfilled_dims: set[int] = set()
 
 
 def sync_memories(store, *, limit: int = 1000) -> int:
     """MemoryStore'daki tüm kayıtları indekse taşır (idempotent).
 
-    Deterministik point id sayesinde tekrar çalıştırmak güvenli;
-    yalnızca ilk çağrıda tüm kayıtlar taranır."""
-    global _backfill_done
-    if _backfill_done:
+    Deterministik point id sayesinde tekrar çalıştırmak güvenli.
+    Boyut değişiminde (384→1024) yeni koleksiyon için yeniden koşar —
+    her boyut bir kez senkronlanır.
+    """
+    dim = _detect_dim()
+    if dim in _backfilled_dims:
         return 0
-    _backfill_done = True
     n = 0
     try:
         for e in store.recall(limit=limit):
@@ -278,6 +352,10 @@ def sync_memories(store, *, limit: int = 1000) -> int:
                 n += 1
     except Exception:  # noqa: BLE001
         pass
+    # Tamamen başarısızsa (embed sunucusu henüz ısınmamış) boyutu
+    # "senkronlandı" sayma — sonraki çağrıda tekrar dener.
+    if n > 0 or not store.recall(limit=1):
+        _backfilled_dims.add(dim)
     return n
 
 
