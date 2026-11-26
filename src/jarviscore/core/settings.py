@@ -114,6 +114,22 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             label="Otomatik derin model eskalasyonu",
             help_text="Hızlı model tur limitini doldurur, hata verir veya "
                       "boş kalırsa derin profile bir kez düşer."),
+        "external_chat_model": SettingSpec(
+            "external_chat_model", type_="str", default="",
+            label="Harici sohbet modeli (litellm)",
+            help_text="Boş = yerel modeller. Doluysa litellm model "
+                      "dizgisi (örn. openai/gpt-4o-mini, "
+                      "openrouter/anthropic/claude-sonnet-4) tüm "
+                      "sohbet çağrılarını üstlenir. API anahtarı "
+                      "Hesap Bağlantıları'ndan veya *_API_KEY env "
+                      "değişkeninden gelir; ücretlendirme sağlayıcıya "
+                      "göre değişir."),
+        "external_api_base": SettingSpec(
+            "external_api_base", type_="str", default="",
+            label="Harici API tabanı",
+            help_text="OpenAI-uyumlu yerel sunucu için "
+                      "(örn. http://localhost:8080/v1). Boş = "
+                      "sağlayıcının varsayılanı."),
     },
     "media": {
         "tts_voice": SettingSpec(

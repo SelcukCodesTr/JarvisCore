@@ -1211,7 +1211,43 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
     # 1) Etkin gguf modeli → llama.cpp (gerekirse ihtiyaç halinde yükle)
     t_load_ms = 0
     vision_note = ""
-    if active is not None and active.backend == "gguf":
+    # Harici litellm modeli ayarlıysa sohbet çağrılarını o üstlenir —
+    # yerel model envanterden bağımsız çalışır (API ücreti sağlayıcıda).
+    ext_model = str(settings.get("models", "external_chat_model", "")
+                    or "").strip()
+    ext_base = str(settings.get("models", "external_api_base", "")
+                   or "").strip() or None
+    if ext_model:
+        from jarviscore.core import extllm as _extllm  # noqa: PLC0415
+
+        def _ext_call(msgs):
+            _activity("llm", f"Harici model: {ext_model}")
+            try:
+                txt = _extllm.complete(
+                    ext_model, msgs, api_base=ext_base,
+                    max_tokens=4096, temperature=0.3)
+                return {"text": txt or "(boş yanıt)"}
+            except Exception as e:  # noqa: BLE001
+                return {"error": str(e)[:200],
+                        "text": f"Model hatası: {e}"}
+            finally:
+                _activity_done("llm")
+
+        agent = _overflow_retry(
+            run_agent(messages, _ext_call, _dispatch_text,
+                      max_rounds=_rounds, on_event=_agent_event,
+                      final_tools={"ask_user"}, should_stop=_should_stop),
+            lambda: run_agent(messages, _ext_call, _dispatch_text,
+                              max_rounds=_rounds, on_event=_agent_event,
+                              final_tools={"ask_user"}, should_stop=_should_stop))
+        reply, used = agent["reply"], f"extllm:{ext_model}"
+        if agent.get("tool_calls"):
+            used += f"+{agent['tool_calls']}arac"
+        _review_call = lambda msgs: _extllm.complete(
+            ext_model, msgs, api_base=ext_base, max_tokens=2048,
+            temperature=0.2) or ""
+    # 2) Etkin gguf modeli → llama.cpp (gerekirse ihtiyaç halinde yükle)
+    elif active is not None and active.backend == "gguf":
         extra = _vision_args(active.path)
         if img_paths and not extra:
             # Görsel eklendi ama aktif model mmproj'suz — envanterde
@@ -1351,7 +1387,7 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
         _review_call = lambda msgs: (
             lambda r: r["reply"] if r.get("ok")
             else f"Model hatası: {r.get('error')}")(llm.chat(msgs))
-    # 2) Etkin ollama modeli (eski backend — geriye dönük uyumluluk)
+    # 3) Etkin ollama modeli (eski backend — geriye dönük uyumluluk)
     elif active is not None and active.backend == "ollama":
         if not ost["reachable"]:
             started = ollama.ensure_running()
@@ -1382,7 +1418,7 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             used += f"+{agent['tool_calls']}arac"
         _review_call = lambda msgs: ollama.chat(
             model_name, msgs).get("message", {}).get("content", "")
-    # 3) Zaten çalışan harici llama-server varsa onu kullan
+    # 4) Zaten çalışan harici llama-server varsa onu kullan
     elif st["reachable"]:
         def _llm_call(msgs):
             r = llm.chat(msgs)
