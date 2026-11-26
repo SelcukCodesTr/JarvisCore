@@ -19,8 +19,10 @@ etiketlenir). Resmi günler sabittir; hareketli resmi günler
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
+import os
 import re
 import threading
 import time
@@ -361,6 +363,7 @@ class ReminderStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._clock_path = self.path.with_name(self.path.name + ".lock")
         if not self.path.exists():
             self._save({"reminders": [], "notifications": []})
 
@@ -369,6 +372,50 @@ class ReminderStore:
             return json.loads(self.path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             return {"reminders": [], "notifications": []}
+
+    @contextlib.contextmanager
+    def _file_lock(self, timeout: float = 10.0):
+        """Süreçler arası kilit — birden çok backend aynı anda
+        reminders.json'a yazarsa son-yazan-kazanır kaybı oluyordu
+        (hatırlatma yeniden tetiklenmesi / silinen kayıtların dirilmesi).
+        Windows'ta msvcrt.locking byte-range kilidi; POSIX'te no-op
+        (ortam tek-process)."""
+        if os.name != "nt":
+            yield
+            return
+        import msvcrt
+        f = open(self._clock_path, "a+b")
+        try:
+            if f.tell() == 0 and os.path.getsize(self._clock_path) == 0:
+                f.write(b"0")
+                f.flush()
+            deadline = time.time() + timeout
+            while True:
+                try:
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.time() > deadline:
+                        raise TimeoutError(
+                            "reminders.json kilidi alınamadı")
+                    time.sleep(0.05)
+            yield
+        finally:
+            try:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+            f.close()
+
+    @contextlib.contextmanager
+    def _xlock(self):
+        """Thread + dosya kilidi — tüm oku-değiştir-yaz bölümleri bunu
+        kullanır; süreçler arası kayıp güncellemeyi önler."""
+        with self._lock:
+            with self._file_lock():
+                yield
 
     def _save(self, data: dict[str, Any]) -> None:
         tmp = self.path.with_suffix(".tmp")
@@ -394,7 +441,7 @@ class ReminderStore:
         text = " ".join(str(text).split())[:300]
         if not text:
             raise ValueError("Hatırlatma metni boş olamaz")
-        with self._lock:
+        with self._xlock():
             data = self._load()
             # I4 — aynı metin + aynı zamanlama zaten etkinse yeniden ekleme;
             # mevcut kaydı ``deduped: True`` ile döndür (API uyumluluğu için
@@ -421,7 +468,7 @@ class ReminderStore:
                schedule: dict | None = None,
                enabled: bool | None = None) -> dict | None:
         """Var olan hatırlatmanın metin/zamanlama/açık durumunu günceller."""
-        with self._lock:
+        with self._xlock():
             data = self._load()
             for r in data.get("reminders", []):
                 if r.get("id") == rid:
@@ -460,7 +507,7 @@ class ReminderStore:
 
     def find_by_text(self, text: str) -> dict | None:
         """Metinle eşleşen hatırlatmayı döndürür (kopya)."""
-        with self._lock:
+        with self._xlock():
             r = self._find_by_text(self._load(), text)
             return dict(r) if r else None
 
@@ -471,7 +518,7 @@ class ReminderStore:
 
         "X hatırlatmasını güncelle/değiştir" gibi isteklerde id gerekmez.
         """
-        with self._lock:
+        with self._xlock():
             data = self._load()
             r = self._find_by_text(data, text)
             if r is None:
@@ -493,7 +540,7 @@ class ReminderStore:
 
         Kaldırılan kaydı döndürür; bulunamazsa None.
         """
-        with self._lock:
+        with self._xlock():
             data = self._load()
             r = self._find_by_text(data, text)
             if r is None:
@@ -517,7 +564,7 @@ class ReminderStore:
         return None
 
     def remove(self, rid: str) -> bool:
-        with self._lock:
+        with self._xlock():
             data = self._load()
             before = len(data["reminders"])
             data["reminders"] = [r for r in data["reminders"]
@@ -528,7 +575,7 @@ class ReminderStore:
         return False
 
     def set_enabled(self, rid: str, enabled: bool) -> bool:
-        with self._lock:
+        with self._xlock():
             data = self._load()
             for r in data["reminders"]:
                 if r["id"] == rid:
@@ -634,7 +681,7 @@ class ReminderStore:
         return out
 
     def mark_fired(self, rid: str) -> None:
-        with self._lock:
+        with self._xlock():
             data = self._load()
             for r in data["reminders"]:
                 if r["id"] == rid:
@@ -645,7 +692,7 @@ class ReminderStore:
 
     def notify(self, title: str, body: str, *, kind: str = "info",
                os_toast: bool = True) -> dict:
-        with self._lock:
+        with self._xlock():
             data = self._load()
             n = {"id": uuid.uuid4().hex[:10], "ts": time.time(),
                  "title": title[:200], "body": body[:800],
@@ -676,7 +723,7 @@ class ReminderStore:
         return list(reversed(ns))[:limit]
 
     def mark_all_read(self) -> int:
-        with self._lock:
+        with self._xlock():
             data = self._load()
             n = 0
             for note in data.get("notifications", []):
@@ -689,7 +736,7 @@ class ReminderStore:
 
     def set_notification_read(self, nid: str, read: bool = True) -> bool:
         """Tek bildirimi okundu/okunmadı işaretler."""
-        with self._lock:
+        with self._xlock():
             data = self._load()
             for n in data.get("notifications", []):
                 if n.get("id") == nid:
@@ -700,7 +747,7 @@ class ReminderStore:
 
     def delete_notification(self, nid: str) -> bool:
         """Tek bildirimi akıştan siler."""
-        with self._lock:
+        with self._xlock():
             data = self._load()
             ns = data.get("notifications", [])
             kept = [n for n in ns if n.get("id") != nid]
@@ -713,7 +760,7 @@ class ReminderStore:
     def clear_notifications(self, *, read_only: bool = False) -> int:
         """Bildirim akışını temizler — read_only=True ile yalnızca
         okunmuşlar silinir (okunmamışlar korunur)."""
-        with self._lock:
+        with self._xlock():
             data = self._load()
             ns = data.get("notifications", [])
             kept = [n for n in ns
