@@ -37,7 +37,7 @@ async function renderDurum() {
         <div id="dur-health" style="font-size:12px">
           yükleniyor…</div>
       </div>
-      <div class="panel-section"><h3>Niyet dağılımı — son 200 kayıt</h3>
+      <div class="panel-section"><h3>Kayıt türü dağılımı — son 200</h3>
         <div id="dur-intents" style="font-size:12px"></div>
       </div>
       <div class="panel-section"><h3>Son 24 saat — olaylar</h3>
@@ -153,7 +153,7 @@ async function draw24h() {
   const cv = $("#dur-24h");
   if (!cv) return;
   try {
-    const j = await api("/api/journal?limit=800");
+    const j = await api("/api/journal?limit=20000&hours=24");
     const now = Date.now() / 1000;
     // saat başına kategori sayıları: güvenlik / politika / diğer
     const cats = ["sec", "pol", "act"];

@@ -60,7 +60,8 @@ class Journal:
             pass
         return entry
 
-    def tail(self, n: int = 100) -> list[dict[str, Any]]:
+    def tail(self, n: int = 100, *,
+             since: float | None = None) -> list[dict[str, Any]]:
         entries: list[dict[str, Any]] = []
         try:
             with self.path.open("r", encoding="utf-8") as f:
@@ -68,9 +69,13 @@ class Journal:
                     line = line.strip()
                     if line:
                         try:
-                            entries.append(json.loads(line))
+                            e = json.loads(line)
                         except json.JSONDecodeError:
                             continue
+                        if since is not None and \
+                                float(e.get("ts") or 0) < since:
+                            continue
+                        entries.append(e)
         except OSError:
             return []
         return entries[-n:]

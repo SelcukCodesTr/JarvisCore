@@ -89,8 +89,10 @@ def watch_scan_now():
 # ---------- günlük ----------
 
 @router.get("/api/journal")
-def get_journal(limit: int = 100):
-    return {"entries": _srv.journal.tail(limit)}
+def get_journal(limit: int = 100, hours: float = 0):
+    since = time.time() - hours * 3600 if hours > 0 else None
+    return {"entries": _srv.journal.tail(
+        min(limit, 20000), since=since)}
 
 
 _JOURNAL_ERR_RE = None

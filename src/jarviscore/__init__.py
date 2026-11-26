@@ -1,3 +1,3 @@
 """JarvisCore: PersonAI — yerel yapay zekâ çalışma ortamı."""
 
-__version__ = "2.2.15"
+__version__ = "2.2.19"
