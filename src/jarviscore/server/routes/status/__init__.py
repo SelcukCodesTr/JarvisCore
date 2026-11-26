@@ -238,6 +238,24 @@ def gpu_stats():
         return {"ok": False, "error": str(e)[:200]}
 
 
+# --- Kullanıcı profili ---------------------------------------------------------
+
+@router.get("/api/userprofile")
+def userprofile_status():
+    """Sohbetlerden öğrenilen kullanıcı profili özeti + modele giden
+    bağlam metni."""
+    from jarviscore.core import userprofile  # noqa: PLC0415
+    return {**userprofile.status(),
+            "context": userprofile.profile_context()}
+
+
+@router.post("/api/userprofile/reset")
+def userprofile_reset():
+    from jarviscore.core import userprofile  # noqa: PLC0415
+    userprofile.reset()
+    return {"ok": True}
+
+
 # --- Politika ---------------------------------------------------------------------
 
 @router.get("/api/policy/mode")

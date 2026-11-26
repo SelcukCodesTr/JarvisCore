@@ -358,6 +358,101 @@ function applyThemePreset(name, density, font) {
 }
 
 // ---------- P6 — birleşik brifing kartı ----------
+function _updBriefStamp() {
+  const ts = +(localStorage.getItem("jc_brief_updated") || 0);
+  if (!ts) return;
+  const txt = new Date(ts).toLocaleTimeString("tr-TR",
+    {hour: "2-digit", minute: "2-digit"});
+  const h4 = document.querySelector("#brief-card-host .brief-card h4");
+  if (!h4) return;
+  let s = h4.querySelector(".brief-upd");
+  if (!s) {
+    s = document.createElement("small");
+    s.className = "brief-upd";
+    s.style.cssText = "color:var(--text-dim);font-weight:400";
+    const sp = h4.querySelector("span");
+    h4.insertBefore(document.createTextNode(" "), sp);
+    h4.insertBefore(s, sp);
+  }
+  s.textContent = `· güncellendi ${txt}`;
+}
+
+function _bindBriefCells(grid) {
+  if (!grid) return;
+  grid.querySelectorAll('.brief-cell[data-act="pending"]')
+    .forEach(c => { c.onclick = e => { e.stopPropagation(); showPendingPanel(); }; });
+}
+
+// Onay bekleyenleri listeleyen kayan panel — brifingdeki ⏳ hücresi
+// ve gerektiğinde başka çağıranlar için ortak görünüm.
+async function showPendingPanel() {
+  let p;
+  try { p = await api("/api/pending"); } catch (e) { return; }
+  if (!p.count) { toast("Onay bekleyen işlem yok"); return; }
+  const old = $("#pending-panel");
+  if (old) old.remove();
+  const panel = document.createElement("div");
+  panel.id = "pending-panel";
+  panel.style.cssText = "position:fixed;top:64px;right:16px;width:360px;" +
+    "max-height:72vh;overflow:auto;z-index:9999;font-size:12px;" +
+    "background:var(--bg-panel);border:1px solid var(--accent);" +
+    "border-radius:10px;padding:12px 14px;box-shadow:0 10px 34px rgba(0,0,0,.45)";
+  const esc = s => escapeHtml(String(s ?? ""));
+  const item = it => {
+    const row = document.createElement("div");
+    row.style.cssText = "border-top:1px solid var(--border);padding:8px 0";
+    row.innerHTML =
+      `<div style="font-weight:600">${esc(it.desc || it.tool || "işlem")}</div>` +
+      `<div style="color:var(--text-dim);font-size:11px;margin-top:2px">` +
+      `${esc(it.reason || "")}${it.risk ? " · risk: " + esc(it.risk) : ""}` +
+      `${it.rule ? " · " + esc(it.rule) : ""}</div>` +
+      `<div style="display:flex;gap:6px;margin-top:6px">` +
+      `<button class="pp-ok" style="flex:1">✓ Onayla</button>` +
+      `<button class="pp-no" style="flex:1">✕ Reddet</button></div>`;
+    row.querySelector(".pp-ok").onclick = async () => {
+      const r = await api(`/api/pending/${it.idx}/approve`, {method: "POST"});
+      toast("Onaylandı"); row.remove(); refreshPendingPanelCount();
+    };
+    row.querySelector(".pp-no").onclick = async () => {
+      const r = await api(`/api/pending/${it.idx}/reject`, {method: "POST"});
+      toast("Reddedildi"); row.remove(); refreshPendingPanelCount();
+    };
+    return row;
+  };
+  const head = document.createElement("div");
+  head.style.cssText = "display:flex;justify-content:space-between;align-items:center;margin-bottom:4px";
+  head.innerHTML = `<b>⏳ ${p.count} onay bekliyor</b>`;
+  const x = document.createElement("button");
+  x.textContent = "✕"; x.style.cssText = "background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:14px";
+  x.onclick = () => panel.remove();
+  head.appendChild(x);
+  panel.appendChild(head);
+  (p.pending || []).forEach(it => panel.appendChild(item(it)));
+  const all = document.createElement("div");
+  all.style.cssText = "display:flex;gap:8px;margin-top:10px;border-top:1px solid var(--border);padding-top:8px";
+  const okAll = document.createElement("button");
+  okAll.className = "btn-primary"; okAll.style.flex = "1";
+  okAll.textContent = "Tümünü onayla";
+  okAll.onclick = async () => {
+    const r = await api("/api/approve", {method: "POST"});
+    toast(r.reply || "Onaylandı"); panel.remove(); renderBriefCard(true);
+  };
+  const noAll = document.createElement("button");
+  noAll.style.flex = "1"; noAll.textContent = "Tümünü reddet";
+  noAll.onclick = async () => {
+    const r = await api("/api/reject", {method: "POST"});
+    toast(r.reply || "Reddedildi"); panel.remove(); renderBriefCard(true);
+  };
+  all.append(okAll, noAll);
+  panel.appendChild(all);
+  document.body.appendChild(panel);
+}
+
+async function refreshPendingPanelCount() {
+  // panel hâlâ açıksa içeriğini tazele
+  if ($("#pending-panel")) showPendingPanel();
+  renderBriefCard(true);
+}
 let _briefTimer = null;
 async function renderBriefCard(force) {
   const host = $("#brief-card-host");
@@ -375,18 +470,22 @@ async function renderBriefCard(force) {
     const cells = [
       ["🌤️ Hava", weather?.text || "—"],
       ["📅 Bugün", reminders.slice(0, 3).map(i => i.text).join(" · ") || "Program yok"],
-      ["⏳ Onay", pending.length ? `${pending.length} bekleyen` : "Yok"],
+      ["⏳ Onay", pending.length ? `${pending.length} bekleyen` : "Yok", "pending"],
       ["📰 Son 24 saat", (brief.reply || brief.summary || "—").slice(0, 160)],
     ];
     const collapsed = localStorage.getItem("jc_brief_collapsed") === "1";
-    const html = cells.map(([k, v]) =>
-      `<div class="brief-cell"><b>${escapeHtml(k)}</b>${escapeHtml(v || "—")}</div>`
+    const html = cells.map(([k, v, act]) =>
+      `<div class="brief-cell"${act === "pending" ? ' data-act="pending" style="cursor:pointer" title="Onay bekleyenleri göster"' : ""}>` +
+      `<b>${escapeHtml(k)}</b>${escapeHtml(v || "—")}</div>`
     ).join("");
     // Kart varsa sadece hücreleri tazele — başlık/katlama durumunu bozma
     const grid = $("#brief-grid");
     if (grid && host.querySelector(".brief-card")) {
       grid.innerHTML = html;
       localStorage.setItem("jc_brief_ts", String(Date.now()));
+      localStorage.setItem("jc_brief_updated", String(Date.now()));
+      _bindBriefCells(grid);
+      _updBriefStamp();
       // handler'ı her tazelemede yeniden bağla — DOM yeniden kurulmuş
       // olabilir, eski onclick sessizce ölmüş olabilir.
       const rb = $("#brief-refresh");
@@ -400,12 +499,19 @@ async function renderBriefCard(force) {
       }
       return;
     }
+    const updTs = +(localStorage.getItem("jc_brief_updated") || 0);
+    const updTxt = updTs
+      ? new Date(updTs).toLocaleTimeString("tr-TR",
+          {hour: "2-digit", minute: "2-digit"}) : "";
     host.innerHTML = `<div class="brief-card"><h4 style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" id="brief-toggle">` +
-      `☀️ Günlük brifing <span style="display:flex;gap:8px;align-items:center">` +
+      `☀️ Günlük brifing` +
+      (updTxt ? ` <small class="brief-upd" style="color:var(--text-dim);font-weight:400">· güncellendi ${updTxt}</small>` : "") +
+      ` <span style="display:flex;gap:8px;align-items:center">` +
       `<button id="brief-refresh" title="Brifingi yenile" ` +
       `style="background:none;border:none;color:var(--text-dim);font-size:13px;cursor:pointer;padding:0 2px">↻</button>` +
       `<span id="brief-chev" style="color:var(--text-dim);font-size:11px">${collapsed ? "▸" : "▾"}</span></span></h4>` +
       `<div class="brief-grid" id="brief-grid" style="${collapsed ? "display:none" : ""}">${html}</div></div>`;
+    _bindBriefCells($("#brief-grid"));
     $("#brief-toggle").onclick = () => {
       const g = $("#brief-grid");
       const nowCollapsed = g.style.display === "none";
@@ -423,7 +529,9 @@ async function renderBriefCard(force) {
         .finally(() => { rb.textContent = "↻"; });
     };
     localStorage.setItem("jc_brief_ts", String(Date.now()));
+    localStorage.setItem("jc_brief_updated", String(Date.now()));
     localStorage.setItem("jc_brief_day", new Date().toDateString());
+    _updBriefStamp();
     if (!_briefTimer) {
       _briefTimer = setInterval(() => renderBriefCard(true), 10 * 60 * 1000);
     }

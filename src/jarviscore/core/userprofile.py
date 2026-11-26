@@ -1,0 +1,187 @@
+"""Kullanıcı profili — sohbetlerden öğrenilen tercih/ilgi özeti.
+
+Her kullanıcı mesajı ``observe()`` ile hafif istatistiklere işlenir:
+konu anahtar kelimeleri (TF sayacı), açık tercihler ("unutma:",
+"her zaman", "asla" kalıpları) ve etkileşim tarzı ipuçları.
+``profile_context()`` bunları modele enjekte edilecek kısa bir
+Türkçe özet olarak döndürür — Jarvis kullanıcının ilgi alanlarını,
+talep tiplerini ve üslubunu her sohbette bilir.
+
+Tamamen opsiyoneldir: dosya yoksa/bozuksa boş profil döner, hiçbir
+akışı bloklamaz. Veri ``data/user_profile.json`` altında tutulur.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+_FILE: Path | None = None
+_cache: dict[str, Any] | None = None
+
+# Kaynak: app DATA dizini — tembel çözülür (testlerde monkeypatch edilebilir)
+def _path() -> Path:
+    global _FILE
+    if _FILE is None:
+        try:
+            from jarviscore.server import app as _srv  # noqa: PLC0415
+            _FILE = _srv.DATA / "user_profile.json"
+        except Exception:  # noqa: BLE001 — core bağımsız kullanıldığında
+            _FILE = Path("data/user_profile.json")
+    return _FILE
+
+
+def _load() -> dict[str, Any]:
+    global _cache
+    if _cache is not None:
+        return _cache
+    try:
+        _cache = json.loads(_path().read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        _cache = {}
+    _cache.setdefault("keywords", {})
+    _cache.setdefault("facts", [])
+    _cache.setdefault("style", {})
+    _cache.setdefault("messages", 0)
+    _cache.setdefault("updated_at", 0)
+    return _cache
+
+
+def _save() -> None:
+    try:
+        p = _path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(_cache, ensure_ascii=False, indent=1),
+                     encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+_WORD_RE = re.compile(r"[A-Za-zÇĞÖŞİÜçğıöşüâîûÂÎÛ]{4,}")
+_STOP = {
+    "bana", "benim", "senin", "için", "gibi", "daha", "çok", "biraz",
+    "şey", "olsun", "yani", "ama", "fakat", "çünkü", "nasıl", "neden",
+    "ne", "mi", "mı", "mu", "mü", "ve", "ile", "de", "da", "ki", "bu",
+    "şu", "o", "ben", "sen", "biz", "siz", "onlar", "her", "hiç",
+    "olan", "olarak", "gibi", "kadar", "göre", "üzere", "sonra",
+    "önce", "şimdi", "bugün", "yarın", "dün", "evet", "hayır", "tamam",
+    "lütfen", "rica", "ederim", "teşekkür", "selam", "merhaba",
+}
+
+# Açık tercih kalıpları → fact kaydı
+_FACT_RES = [
+    (re.compile(r"(?:unutma|hatırla)[:\s,]+(.{10,200})", re.I), "note"),
+    (re.compile(r"her\s+zaman\s+(.{10,160})", re.I), "always"),
+    (re.compile(r"asla\s+(.{10,160})", re.I), "never"),
+    (re.compile(r"tercihim[:\s]+(.{10,160})", re.I), "pref"),
+    (re.compile(r"bana\s+göre[:\s]+(.{10,160})", re.I), "pref"),
+    (re.compile(r"öyle\s+yap[:\s]+(.{10,160})", re.I), "pref"),
+    (re.compile(r"böyle\s+yapma[:\s]+(.{10,160})", re.I), "avoid"),
+]
+
+_STYLE_RES = {
+    "kisa": re.compile(r"kısa\s+(?:cevap|yanıt|tut)|özet\s+geç|detay\s+isteme",
+                       re.I),
+    "uzun": re.compile(r"detaylı\s+(?:anlat|açıkla)|uzun\s+anlat",
+                       re.I),
+    "teknik": re.compile(r"teknik\s+detay|kod\s+örneği|implementasyon",
+                         re.I),
+    "sade": re.compile(r"sade\s+(?:anlat|dil)|basitçe\s+anlat", re.I),
+}
+
+
+def observe(text: str) -> None:
+    """Kullanıcı mesajını profil istatistiklerine işler (ucuz, senkron)."""
+    t = (text or "").strip()
+    if len(t) < 8:
+        return
+    p = _load()
+    p["messages"] = int(p.get("messages") or 0) + 1
+    p["updated_at"] = int(time.time())
+
+    # Konu anahtarları — Türkçe küçük harfe indirgenmiş kelime frekansı
+    low = t.lower()
+    kws = p["keywords"]
+    for w in _WORD_RE.findall(low):
+        if w in _STOP or w.isdigit():
+            continue
+        kws[w] = int(kws.get(w, 0)) + 1
+    # Sözlük şişmesin — en sık 400 kelimeyi tut
+    if len(kws) > 600:
+        keep = sorted(kws.items(), key=lambda kv: -kv[1])[:400]
+        p["keywords"] = dict(keep)
+
+    # Açık tercihler → kalıcı fact (tekrarları önle, 60 ile sınırla)
+    facts = p["facts"]
+    for rx, kind in _FACT_RES:
+        m = rx.search(t)
+        if m:
+            fact = {"kind": kind, "text": m.group(1).strip()[:200],
+                    "ts": int(time.time())}
+            if fact["text"] not in {f.get("text") for f in facts}:
+                facts.append(fact)
+    if len(facts) > 60:
+        p["facts"] = facts[-60:]
+
+    # Üslup ipuçları — sayım olarak biriktir
+    style = p["style"]
+    for k, rx in _STYLE_RES.items():
+        if rx.search(t):
+            style[k] = int(style.get(k, 0)) + 1
+
+    _save()
+
+
+def profile_context(limit_facts: int = 8) -> str:
+    """Modele enjekte edilecek kısa profil özeti (Türkçe)."""
+    p = _load()
+    if not p.get("messages"):
+        return ""
+    parts: list[str] = []
+    top = sorted((p.get("keywords") or {}).items(),
+                 key=lambda kv: -kv[1])[:12]
+    if top:
+        parts.append("Yoğun konular: " + ", ".join(
+            f"{w}({c})" for w, c in top))
+    style = p.get("style") or {}
+    if style:
+        st = sorted(style.items(), key=lambda kv: -kv[1])
+        parts.append("Üslup eğilimleri: " + ", ".join(
+            f"{k}({c})" for k, c in st[:4]))
+    facts = (p.get("facts") or [])[-limit_facts:]
+    if facts:
+        lines = []
+        for f in facts:
+            tag = {"always": "her zaman", "never": "asla",
+                   "pref": "tercih", "avoid": "kaçınma",
+                   "note": "not"}.get(f.get("kind"), "not")
+            lines.append(f"- [{tag}] {f.get('text')}")
+        parts.append("Kayıtlı tercihler:\n" + "\n".join(lines))
+    if not parts:
+        return ""
+    return ("[Kullanıcı profili — önceki sohbetlerden öğrenilen]\n"
+            + "\n".join(parts))
+
+
+def status() -> dict:
+    p = _load()
+    return {
+        "messages": int(p.get("messages") or 0),
+        "keywords": len(p.get("keywords") or {}),
+        "facts": len(p.get("facts") or []),
+        "updated_at": int(p.get("updated_at") or 0),
+        "context_chars": len(profile_context()),
+    }
+
+
+def reset() -> None:
+    global _cache
+    _cache = None
+    try:
+        _path().unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001
+        pass

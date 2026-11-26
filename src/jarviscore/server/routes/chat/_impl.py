@@ -848,6 +848,17 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
     except Exception:  # noqa: BLE001 — vektör katmanı opsiyonel
         pass
 
+    # Kullanıcı profili — önceki sohbetlerden öğrenilen ilgi/tercih
+    # özeti (ucuz, deterministik; model yüklemesi gerektirmez).
+    try:
+        from jarviscore.core import userprofile as _up  # noqa: PLC0415
+        _upctx = _up.profile_context()
+        if _upctx:
+            mem_ctx = (mem_ctx + "\n" + _upctx).strip() \
+                if mem_ctx else _upctx
+    except Exception:  # noqa: BLE001
+        pass
+
     collected_sources: list[dict] = []
     used_tools: list[str] = []
     # Ajan araçlarının ürettiği artefaktlar (image_job, video_job,
@@ -1632,6 +1643,11 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
         conv_id = res.get("conversation_id") or _resolve_conv_id(body)
         res["conversation_id"] = conv_id
         conversations.append(conv_id, "user", body.message)
+        try:
+            from jarviscore.core import userprofile  # noqa: PLC0415
+            userprofile.observe(body.message)
+        except Exception:  # noqa: BLE001 — profil opsiyonel
+            pass
         srcs = (res.get("sources") or [])[:12]
         _meta = {"sources": srcs} if srcs else {}
         _tools = res.get("tools") or []
