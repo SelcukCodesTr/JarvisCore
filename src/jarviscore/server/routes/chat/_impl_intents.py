@@ -1001,6 +1001,135 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
                          fargs.pop("desc", "") or "")
         intent = {**intent, "arguments": fargs}
 
+    # --- deterministik durum/soru niyetleri (model'siz, gerçek veri) ----
+    if tool == "datetime_info":
+        now = datetime.now()
+        gunler = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma",
+                  "Cumartesi", "Pazar"]
+        aylar = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+                 "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"]
+        return {"reply": (f"🕐 **{now.strftime('%H:%M')}** — "
+                f"{now.day} {aylar[now.month - 1]} {now.year}, "
+                f"{gunler[now.weekday()]}"),
+                "backend": "orchestrator"}
+
+    if tool == "version_info":
+        from jarviscore import __version__ as _ver
+        try:
+            from jarviscore.server.routes.releases import _latest_version
+            latest = _latest_version()
+        except Exception:
+            latest = _ver
+        try:
+            vt = lambda s: tuple(int(x) for x in
+                                 re.findall(r"\d+", str(s))[:3])
+            upd = "güncel" if vt(latest) <= vt(_ver) else \
+                f"yeni sürüm mevcut: **{latest}**"
+        except Exception:
+            upd = ""
+        return {"reply": f"JarvisCore **v{_ver}**" +
+                (f" — {upd}" if upd else ""),
+                "backend": "orchestrator"}
+
+    if tool == "system_status":
+        try:
+            from jarviscore.core import jobs as _jobs
+            run_jobs = [j for j in _jobs.list_jobs(20)
+                        if j.get("status") == "running"]
+            pend = len(_pending_tools)
+            lines = ["**Sistem Durumu**\n",
+                     f"- ⚙ Yetki modu: `{settings.get('policy', 'mode', 'kisitli')}`",
+                     f"- 🛠 Bekleyen onay: **{pend}**",
+                     f"- ⚙️ Çalışan arka plan işi: **{len(run_jobs)}**"]
+            try:
+                mst = _model_status_reply()
+                r = mst.get("reply", "") if isinstance(mst, dict) \
+                    else str(mst)
+                if r:
+                    lines.append("\n" + r[:900])
+            except Exception:
+                pass
+            return {"reply": "\n".join(lines), "backend": "orchestrator"}
+        except Exception as e:
+            return {"reply": f"Durum okunamadı: {e}",
+                    "backend": "orchestrator"}
+
+    if tool == "jobs_status":
+        try:
+            from jarviscore.core import jobs as _jobs
+            items = _jobs.list_jobs(12)
+            if not items:
+                return {"reply": "⚙️ Arka plan işi yok — her şey temiz.",
+                        "backend": "orchestrator"}
+            em = {"running": "⏳", "done": "✅", "failed": "❌",
+                  "interrupted": "⚠️"}
+            lines = ["**Arka plan işleri**\n"]
+            for j in items:
+                ic = em.get(j.get("status"), "•")
+                det = str(j.get("detail") or "")[:90]
+                lines.append(
+                    f"- {ic} **{j.get('label') or j.get('id', '?')}**"
+                    f" ({j.get('kind', '')})"
+                    + (f" — {det}" if det else ""))
+            lines.append("\n_detay: /isler veya Görevler paneli_")
+            return {"reply": "\n".join(lines), "backend": "orchestrator"}
+        except Exception as e:
+            return {"reply": f"İş listesi okunamadı: {e}",
+                    "backend": "orchestrator"}
+
+    if tool == "mcp_status":
+        try:
+            srv = _mcp.status()
+            if not srv:
+                return {"reply": "🔌 Kayıtlı MCP sunucusu yok — "
+                        "Yetenekler → MCP'den ekleyebilirsin.",
+                        "backend": "orchestrator"}
+            lines = ["**MCP Sunucuları**\n"]
+            for s in srv:
+                pr = s.get("probe") or {}
+                if s.get("connected"):
+                    ic, extra = "🟢", f"{s.get('tools', 0)} araç"
+                elif pr.get("ok") is False:
+                    ic, extra = "🟡", f"bağlanamadı: {str(pr.get('error'))[:60]}"
+                else:
+                    ic, extra = "⚪", "kapalı" if not s.get("enabled") \
+                        else "test edilmedi"
+                lines.append(f"- {ic} **{s.get('name') or s.get('id')}**"
+                             f" — {extra}")
+            return {"reply": "\n".join(lines), "backend": "orchestrator"}
+        except Exception as e:
+            return {"reply": f"MCP durumu okunamadı: {e}",
+                    "backend": "orchestrator"}
+
+    if tool == "project_status":
+        try:
+            projs = workspaces.list_projects()
+            runs = agentruns.list(limit=3)
+            lines = ["**Proje Durumu**\n"]
+            if not projs:
+                lines.append("- Kayıtlı proje yok.")
+            for pr in projs[:6]:
+                tasks = workspaces.list_tasks(pr["id"])
+                done_st = {"tamamlandi", "iptal", "done", "completed"}
+                open_t = [t for t in tasks
+                          if t.get("status") not in done_st]
+                lines.append(f"- 📁 **{pr.get('name')}** — "
+                             f"`{pr.get('root_path', '')}`")
+                if tasks:
+                    lines.append(f"  - görev: {len(tasks) - len(open_t)}"
+                                 f"/{len(tasks)} tamam")
+                for t in open_t[:3]:
+                    lines.append(f"  - ⬜ {t.get('title', '?')}")
+            if runs:
+                r0 = runs[0]
+                msg = str(r0.get("message") or "")[:90]
+                lines.append(f"\n🤖 Son ajan çalışması: **{msg}** — "
+                             f"{r0.get('status', '?')}")
+            return {"reply": "\n".join(lines), "backend": "orchestrator"}
+        except Exception as e:
+            return {"reply": f"Proje durumu okunamadı: {e}",
+                    "backend": "orchestrator"}
+
     if tool in _TOOL_MAP:
         kw = {k: v for k, v in intent.items() if k in
               ("path", "content", "command", "pattern", "cwd", "url",

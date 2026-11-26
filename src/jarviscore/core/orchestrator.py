@@ -803,6 +803,55 @@ def rule_intent(message: str) -> dict[str, Any] | None:
             path = _find_path(msg) or "."
             return {"tool": "search_files", "pattern": pat, "path": path}
 
+    # --- deterministik durum/soru niyetleri ------------------------------
+    # Hepsi model'siz, gerçek veriden cevap üretir; kalıplar dar
+    # tutuldu — yanlış pozitif riski en aza indirildi. Not: `low`
+    # _fold'dan geçer (Türkçe→ASCII, ekler korunur) — kelime kökleri
+    # bu yüzden \w* ile yazılır ("durumu", "kalmistik" de yakalanır).
+
+    # saat / tarih / gün
+    if re.search(r"\b(saat\s+kac|tarih\s+ne|ayin\s+kac|hangi\s+gun|"
+                 r"gunlerden\s+ne|bugun\s+gunlerden|yarin\s+ne\s+zaman)",
+                 low):
+        return {"tool": "datetime_info"}
+
+    # sürüm sorusu
+    if re.search(r"\b(surum\w*|versiyon\w*|version\w*)\b", low) \
+            and re.search(r"\b(ne|kac|hangi|goster|soyle|mi|mı|durum|"
+                          r"guncel|yeni)\b", low):
+        return {"tool": "version_info"}
+
+    # sistem/makine durumu + selamlaşma ("naber" → canlı durum)
+    if re.search(r"\b(sistem\s+durum\w*|genel\s+durum\w*|"
+                 r"her\s+sey\s+yolunda|naber|nasilsin|nasil\s+gidiyor|"
+                 r"sistem\s+nasil|makine\s+durum\w*|pc\s+durum\w*|"
+                 r"bilgisayar\s+durum\w*|sistemler\s+ne\s+durumda)\b",
+                 low):
+        return {"tool": "system_status"}
+
+    # "nerede kalmıştık / proje durumu" — aktif proje + son ajan işi
+    if re.search(r"\b(nerede\s+kalmis\w*|nerde\s+kalmis\w*|kalmisiz|"
+                 r"kaldigimiz|kaldığımız\s+yer|proje\s+durum\w*|"
+                 r"ne\s+uzerinde|nerede\s+kaldi|kaldigi\s+yer|"
+                 r"en\s+son\s+ne\s+yapiyorduk|"
+                 r"en\s+son\s+neyde\s+kalmis\w*)", low):
+        return {"tool": "project_status"}
+
+    # arka plan işleri — "işler", "job durumu", "indirme durumu"
+    if re.search(r"\b(isler|is\s+durum\w*|job\s+durum\w*|"
+                 r"arka\s+plan\s+is\w*|indirme\s+durum\w*|"
+                 r"kurulum\s+durum\w*|jobs?|gorevler\s+calisiyor)\b",
+                 low) and re.search(
+            r"\b(durum\w*|liste\w*|goster\w*|neler|hangi|var\s+mi|"
+            r"calisiyor|bitti\w*|bekliyor)\b", low):
+        return {"tool": "jobs_status"}
+
+    # MCP durumu — "mcp durumu", "hangi mcp'ler bağlı"
+    if re.search(r"\bmcp\b", low) and re.search(
+            r"\b(durum\w*|liste\w*|goster\w*|neler|hangi|bagli|"
+            r"calisiyor|kurulu|sunucu\w*)\b", low):
+        return {"tool": "mcp_status"}
+
     return None
 MAX_TOOL_ROUNDS = 5
 _FAKE_TOOL_RE = re.compile(

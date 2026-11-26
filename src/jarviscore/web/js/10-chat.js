@@ -20,12 +20,12 @@ async function renderSohbetler() {
       <label style="font-size:11px;color:var(--text-dim);display:flex;gap:5px;align-items:center;margin-bottom:6px">
         <input type="checkbox" id="arch-sem"> anlamsal arama (bge-m3)</label>
       <div id="arch-results"></div>
+      <button id="conv-new" style="width:100%;font-size:12.5px;margin-bottom:6px">+ Yeni sohbet</button>
       <div id="conv-list" style="margin-top:8px"></div>
       <input id="conv-filter" placeholder="Sohbet ara (başlık)…"
         style="width:100%;margin-top:6px;font-size:12px;padding:5px 8px;
         border-radius:6px;border:1px solid var(--border);
         background:var(--bg);color:var(--text)">
-      <button id="conv-new" style="margin-top:8px; width:100%; font-size:12.5px">+ Yeni sohbet</button>
     </div>`;
   $("#conv-export").onclick = async () => {
     const d = await api("/api/conversations-export");
@@ -920,7 +920,9 @@ function addMsg(text, who, imgPath, ts) {
   if (typeof attachMessageActions === "function") {
     attachMessageActions(d, messages.querySelectorAll(".msg").length - 1);
   }
-  messages.scrollTop = messages.scrollHeight;
+  // stickBottom=false iken (kullanıcı yukarı kaydırmış) gelen mesajlar
+  // scroll'u dibe zorlamasın — 'yeni mesajlara dön' rozeti gösterir.
+  if (stickBottom) messages.scrollTop = messages.scrollHeight;
   return d;
 }
 
@@ -1346,7 +1348,7 @@ function addDateSep(ts) {
   sep.className = "date-sep"; sep.dataset.d = lbl;
   sep.innerHTML = `<span>${lbl}</span>`;
   messages.appendChild(sep);
-  messages.scrollTop = messages.scrollHeight;
+  if (stickBottom) messages.scrollTop = messages.scrollHeight;
 }
 
 // yazı animasyonu: bot yanıtını parça parça gösterir (canlı metin hissi)

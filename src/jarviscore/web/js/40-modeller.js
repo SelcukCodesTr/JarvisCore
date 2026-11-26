@@ -85,6 +85,23 @@ async function renderModeller() {
         ${m.backend === "gguf" && !m.active ? `<button class="mm-bench" data-id="${m.id}" style="margin-top:4px;margin-left:4px;font-size:11.5px" title="Aktif modelle karşılaştır (sırayla yükler, tok/s ölçer)">⚖ Aktifle kıyasla</button>` : ""}
       </div>`;
     }
+    // Diskte olup envantere eklenmemiş GGUF'lar — yeni inen modeller
+    // burada görünür; tek tıkla envantere eklenir.
+    const invPaths = new Set((md.inventory || md.models || md.items || [])
+      .map(m => m.path));
+    const scanned = (md.scanned || []).filter(s => !invPaths.has(s.path));
+    if (scanned.length) {
+      html += `<div class="panel-section" style="border-left:3px solid var(--text-dim)">
+        <h3 style="margin:0">🔍 Diskte bulunan modeller</h3>
+        <small style="color:var(--text-dim)">Envantere eklenmemiş —
+        ekleyince yükleme planı ve yönlendirmede görünür.</small>
+        ${scanned.map(s => `<div class="kv"><span>${escapeHtml(s.name)}</span><b>${
+          Math.round((s.size_bytes || 0) / 1048576)} MB
+          <button class="mm-add" data-name="${escapeHtml(s.name)}"
+            data-path="${escapeHtml(s.path)}"
+            style="font-size:10.5px;margin-left:6px">+ Ekle</button></b></div>`).join("")}
+      </div>`;
+    }
     // rol-bazlı yönlendirme tablosu
     const CAT = {code: "💻 Kod", deep: "🧠 Derin", vision: "👁 Görsel",
                  light: "⚡ Hafif", default: "🎯 Varsayılan"};
@@ -138,6 +155,17 @@ async function renderModeller() {
           body: JSON.stringify({model_id: b.dataset.id})});
         toast(r.ok ? "⚡ Model yüklendi" : "Hata: " + (r.detail || "?"));
       } catch (e) { toast("Hata: " + e); }
+      renderModeller();
+    });
+    p.querySelectorAll(".mm-add").forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = "ekleniyor…";
+      try {
+        await api("/api/models/add", {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({name: b.dataset.name, path: b.dataset.path,
+                                backend: "gguf"})});
+        toast("➕ Envantere eklendi: " + b.dataset.name);
+      } catch (e) { toast("Hata: " + e); b.disabled = false; b.textContent = "+ Ekle"; return; }
       renderModeller();
     });
     p.querySelectorAll(".mm-bench").forEach(b => b.onclick = async () => {
