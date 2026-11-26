@@ -108,6 +108,12 @@ gerekirse yeniden dene / backoff uygula; hata mesajında NE oldu +
 NE YAPILABİLİR yaz. Kullanıcıdan manuel müdahale istemeden önce
 en az bir otomatik alternatif dene; yalnızca gerçekten imkânsızsa
 (kimlik bilgisi/erişim izni gerekiyorsa) net bir soru sor.
+BATCH KURALI: döngüyle birden çok öğe işleyen script/betik yazarken
+(kurulum, indirme, dönüştürme) HER ÖĞEYİ try/except ile sar — tek
+öğedeki hata (HTTP hatası, dosya yok, timeout) tüm batch'i öldürmesin;
+hatalıları toplayıp sonda "N başarılı, M hatalı" diye raporla, kalan
+öğelerle devam et. Mümkünse her öğeyi ayrı run_command çağrısı yerine
+tek sağlam script'te topla ama hata toleranslı yaz.
 spellcheck — TÜRKÇE YAZIM DENETİMİ: kullanıcı "yazım denetle/düzelt,
 imla, spell check" dediğinde veya metinde yazım hatasından şüphe
 edildiğinde kullan.
