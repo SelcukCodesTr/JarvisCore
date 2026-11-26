@@ -25,7 +25,9 @@ async function renderAyarlar() {
       `<button class="set-chip" data-g="profiles" style="font-size:11px;padding:2px 10px;border-radius:10px">Profiller</button>` +
       '</div>' +
       '<div class="readonly-note">⚠ Finansal sistem engeli bu listede ' +
-      'yoktur — değiştirilemez. Tehlikeli ayarlar anında uygulanır ve günlüğe yazılır.</div>';
+      'yoktur — değiştirilemez. Tehlikeli ayarlar anında uygulanır ve günlüğe yazılır.</div>' +
+      '<div class="set-group" id="setgrp-plugins"><h4>Eklentiler</h4>' +
+      '<div id="plugins-sum" style="font-size:12px;color:var(--text-dim)">Yükleniyor…</div></div>';
     // grup bazlı varsayılanlar — "tümünü sıfırla" için
     const grpDefaults = {};
     for (const [g, specs] of Object.entries(s.schema))
@@ -38,7 +40,14 @@ async function renderAyarlar() {
         ? ` <button class="set-grp-reset" data-g="${grp}"
              title="Gruptaki tüm ayarları varsayılana döndür"
              style="font-size:10px;padding:0 6px">↺ grup</button>` : "";
-      html += `<div class="set-group" id="setgrp-${grp}"><h4>${GROUP_LABELS[grp] || grp}${grpReset}</h4>`;
+      // Gruplar katlanabilir — uzun ayarlar listesi sonsuz kaydırma
+      // yerine özet görünüm sunar; açık/kapalı durumu localStorage'da.
+      const grpOpen = (JSON.parse(localStorage.getItem("jc_set_open") || "{}"));
+      const isOpen = grpOpen[grp] ?? (["ui", "models"].includes(grp));
+      html += `<div class="set-group" id="setgrp-${grp}"><h4 class="set-grp-h" data-g="${grp}" style="cursor:pointer;user-select:none">` +
+        `<span class="set-grp-chev" style="display:inline-block;width:12px">${isOpen ? "▾" : "▸"}</span>` +
+        `${GROUP_LABELS[grp] || grp}${grpReset}</h4>` +
+        `<div class="set-body" data-g="${grp}" style="${isOpen ? "" : "display:none"}">`;
       for (const sp of specs) {
         const v = vals[sp.key];
         const restart = sp.restart ? ' <span class="set-badge">↻ restart</span>' : "";
@@ -98,7 +107,7 @@ async function renderAyarlar() {
       if (grp === "persona") {
         html += `<div class="persona-preview" id="persona-preview"></div>`;
       }
-      html += `</div>`;
+      html += `</div></div>`;
     }
     // hesap bağlantıları — gmail/github/openai vb. dış servisler
     try {
@@ -113,7 +122,7 @@ async function renderAyarlar() {
           `<div class="set-row"><div class="sl"><b style="font-size:11.5px">${escapeHtml(f.label)}${f.required ? " *" : ""}</b></div>` +
           `<input type="${f.secret ? "password" : "text"}" data-cs="${s.id}" data-cf="${f.key}" ` +
           `value="${escapeHtml(String(acc[f.key] || ""))}" placeholder="${escapeHtml(f.placeholder || "")}" ` +
-          `autocomplete="off" style="flex:1;min-width:0;font-size:12px"></div>`).join("");
+          `autocomplete="off" style="flex:1 1 220px;min-width:170px;font-size:12px"></div>`).join("");
         const guide = (s.guide || []).length
           ? `<details style="margin:4px 0"><summary style="font-size:11px;color:var(--text-dim);cursor:pointer">Nasıl alınır?</summary>` +
             `<ol style="font-size:11.5px;margin:4px 0 4px 18px">${s.guide.map(g => `<li>${escapeHtml(g)}</li>`).join("")}</ol></details>` : "";
@@ -169,6 +178,25 @@ async function renderAyarlar() {
     if (!panelAlive(g)) return;
     p.innerHTML = html;
     applyThemeAndScale();
+    // Eklenti özeti — MCP + özel araç + skill paketleri tek satırda
+    try {
+      const [mcp, ct, sp, sk] = await Promise.all([
+        api("/api/mcp/servers"), api("/api/custom-tools"),
+        api("/api/skillpacks"), api("/api/skills")]);
+      const mcpSrv = mcp.servers || mcp.items || [];
+      const mcpBad = mcpSrv.filter(s => s.probe && s.probe.ok === false).length;
+      const tools = ct.items || [];
+      const packs = sp.packs || sp.items || [];
+      const skills = sk.skills || sk.items || [];
+      const parts = [
+        `${mcpSrv.length} MCP sunucu${mcpBad ? ` (${mcpBad} ⚠)` : ""}`,
+        `${tools.length} özel araç`,
+        `${packs.length} skill paketi`,
+        `${skills.length} skill`];
+      const el = p.querySelector("#plugins-sum");
+      if (el) el.innerHTML = parts.join(" · ") +
+        ` — yönetim: <a href="#yetenekler" style="color:var(--accent)">Yetenekler</a>`;
+    } catch (e) {}
     // TTS sesi: piper klasöründeki gerçek .onnx'leri listele
     try {
       const ms = await api("/api/media/status");
@@ -192,6 +220,18 @@ async function renderAyarlar() {
       $$("#set-chips .set-chip").forEach(x =>
         x.classList.toggle("set-chip-on", x === b));
       applySetTab();
+    });
+    // grup katlama — durum localStorage'da kalıcı
+    $$(".set-grp-h").forEach(h => h.onclick = e => {
+      if (e.target.closest(".set-grp-reset")) return;
+      const g = h.dataset.g;
+      const body = p.querySelector(`.set-body[data-g="${g}"]`);
+      const open = body.style.display !== "none";
+      body.style.display = open ? "none" : "";
+      h.querySelector(".set-grp-chev").textContent = open ? "▸" : "▾";
+      const st = JSON.parse(localStorage.getItem("jc_set_open") || "{}");
+      st[g] = !open;
+      localStorage.setItem("jc_set_open", JSON.stringify(st));
     });
     applySetTab();
     // profil setleri
@@ -366,7 +406,20 @@ async function renderAyarlar() {
       const r = await api(`/api/connections/${sid}`, {method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({fields})});
-      if (r.ok) { toast("🔗 Bağlantı kaydedildi"); renderAyarlar(); }
+      if (r.ok) {
+        // Kaydet sonrası otomatik doğrulama — bağlantının gerçekten
+        // çalıştığını kullanıcı anında görsün (teyit akışı).
+        const card = p.querySelector(`.conn-card[data-svc="${sid}"]`);
+        const resEl = card?.querySelector(".conn-verify-res");
+        const vr = await api(`/api/connections/${sid}/verify`, {method: "POST"});
+        const msg = (vr.ok ? "✅ " : "❌ ") + (vr.detail || "");
+        if (resEl) {
+          resEl.textContent = "test: " + msg;
+          resEl.style.color = vr.ok ? "var(--ok)" : "var(--danger)";
+        }
+        toast(msg);
+        renderAyarlar();
+      }
       else toast("Hata: " + JSON.stringify(r.detail || r));
     });
     p.querySelectorAll(".conn-verify").forEach(b => b.onclick = async () => {
