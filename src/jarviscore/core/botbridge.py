@@ -48,11 +48,61 @@ def add(name: str, token: str, chat_id: str | int) -> dict[str, Any]:
         return {"ok": False, "error": "Bu token zaten kayıtlı"}
     rec = {"id": uuid.uuid4().hex[:10], "name": name.strip() or "bot",
            "token": token, "chat_id": str(chat_id).strip(),
+           "chat_ids": [str(chat_id).strip()],
            "enabled": True, "created": time.time(),
-           "poll_offset": 0}
+           "poll_offset": 0, "conversations": {}}
     _load().append(rec)
     _save()
     return {"ok": True, "bot": public(rec)}
+
+
+def chats(bot: dict[str, Any]) -> list[str]:
+    """Botun izinli chat_id listesi — chat_ids yoksa eski tek
+    chat_id alanına düşer (geriye dönük uyum)."""
+    ids = bot.get("chat_ids")
+    if isinstance(ids, list) and ids:
+        return [str(c) for c in ids]
+    cid = str(bot.get("chat_id") or "").strip()
+    return [cid] if cid else []
+
+
+def chat_allowed(bot: dict[str, Any], chat_id: str | int) -> bool:
+    return str(chat_id) in chats(bot)
+
+
+def add_chat(bot_id: str, chat_id: str | int) -> bool:
+    """İkinci cihaz/grup chat_id'sini whitelist'e ekler."""
+    cid = str(chat_id).strip()
+    if not cid:
+        return False
+    for b in _load():
+        if b["id"] == bot_id:
+            ids = chats(b)
+            if cid not in ids:
+                ids.append(cid)
+            b["chat_ids"] = ids
+            b["chat_id"] = ids[0]          # birincil = ilk kayıtlı
+            _save()
+            return True
+    return False
+
+
+def remove_chat(bot_id: str, chat_id: str | int) -> bool:
+    """chat_id'yi whitelist'ten çıkarır; liste boşalırsa False."""
+    cid = str(chat_id)
+    for b in _load():
+        if b["id"] == bot_id:
+            ids = [c for c in chats(b) if c != cid]
+            if len(ids) == len(chats(b)) or not ids:
+                return False
+            b["chat_ids"] = ids
+            b["chat_id"] = ids[0]
+            convs = b.get("conversations") or {}
+            convs.pop(cid, None)
+            b["conversations"] = convs
+            _save()
+            return True
+    return False
 
 
 def remove(bot_id: str) -> bool:
@@ -75,12 +125,44 @@ def set_enabled(bot_id: str, enabled: bool) -> bool:
     return False
 
 
-def set_conversation(bot_id: str, conv_id: str | None) -> None:
+def set_conversation(bot_id: str, conv_id: str | None,
+                     chat_id: str | int | None = None) -> None:
+    """Sohbet başına konuşma bağlamı — chat_id verilirse o sohbetin
+    konuşması güncellenir; yoksa birincil (eski davranış)."""
     for b in _load():
         if b["id"] == bot_id:
-            b["conversation_id"] = conv_id
+            convs = b.get("conversations")
+            if not isinstance(convs, dict):
+                convs = {}
+                old = b.get("conversation_id")
+                if old:
+                    convs[str(b.get("chat_id") or "")] = old
+            key = str(chat_id if chat_id is not None
+                      else b.get("chat_id") or "")
+            if conv_id:
+                convs[key] = conv_id
+            else:
+                convs.pop(key, None)
+            b["conversations"] = convs
+            # geriye dönük: birincil sohbetin konuşması eski alanda da
+            if key == str(b.get("chat_id") or ""):
+                b["conversation_id"] = conv_id
             _save()
             return
+
+
+def conversation_for(bot: dict[str, Any],
+                     chat_id: str | int) -> str | None:
+    """Belirli bir chat_id'nin aktif konuşması."""
+    convs = bot.get("conversations")
+    if isinstance(convs, dict):
+        cid = str(chat_id)
+        if cid in convs:
+            return convs[cid]
+        if str(chat_id) == str(bot.get("chat_id") or "") \
+                and bot.get("conversation_id"):
+            return bot["conversation_id"]
+    return None
 
 
 def set_poll_offset(bot_id: str, offset: int) -> None:

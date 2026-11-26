@@ -76,3 +76,56 @@ def test_parse_update_voice():
     # sesli not metinden önce kontrol edilir — ikisi de yoksa None
     assert bb.parse_update({"message": {
         "chat": {"id": 1}}}) is None
+
+
+class TestMultiChat:
+    def test_add_and_allow_multiple(self):
+        r = bb.add("b", "7:t", "111")
+        bid = r["bot"]["id"]
+        bot = bb.by_token("7:t")
+        assert bb.chat_allowed(bot, "111") is True
+        assert bb.chat_allowed(bot, "222") is False
+        assert bb.add_chat(bid, "222") is True
+        bot = bb.by_token("7:t")
+        assert bb.chats(bot) == ["111", "222"]
+        assert bb.chat_allowed(bot, 222) is True   # int de kabul
+        assert bb.add_chat(bid, "222") is True     # mükerrer eklenmez
+        assert bb.chats(bb.by_token("7:t")) == ["111", "222"]
+
+    def test_remove_chat_keeps_last(self):
+        r = bb.add("b", "8:t", "1")
+        bid = r["bot"]["id"]
+        bb.add_chat(bid, "2")
+        assert bb.remove_chat(bid, "2") is True
+        assert bb.chats(bb.by_token("8:t")) == ["1"]
+        assert bb.remove_chat(bid, "1") is False   # son chat silinemez
+        assert bb.remove_chat(bid, "yok") is False
+
+    def test_per_chat_conversation(self):
+        r = bb.add("b", "9:t", "100")
+        bid = r["bot"]["id"]
+        bb.add_chat(bid, "200")
+        bb.set_conversation(bid, "conv-A", "100")
+        bb.set_conversation(bid, "conv-B", "200")
+        bot = bb.by_token("9:t")
+        assert bb.conversation_for(bot, "100") == "conv-A"
+        assert bb.conversation_for(bot, "200") == "conv-B"
+        # /yeni: yalnızca o chat'in konuşması silinir
+        bb.set_conversation(bid, None, "100")
+        bot = bb.by_token("9:t")
+        assert bb.conversation_for(bot, "100") is None
+        assert bb.conversation_for(bot, "200") == "conv-B"
+
+    def test_legacy_record_without_chat_ids(self):
+        """Eski kayıtlar (chat_ids alanı yok) tek chat_id ile çalışır."""
+        r = bb.add("b", "10:t", "42")
+        bot = bb.by_token("10:t")
+        del bot["chat_ids"]
+        del bot["conversations"]
+        bb._save()
+        bot = bb.by_token("10:t")
+        assert bb.chats(bot) == ["42"]
+        assert bb.chat_allowed(bot, "42") is True
+        assert bb.chat_allowed(bot, "43") is False
+        bb.set_conversation(bot["id"], "c1")
+        assert bb.conversation_for(bb.by_token("10:t"), "42") == "c1"

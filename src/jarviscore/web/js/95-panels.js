@@ -373,17 +373,22 @@ async function renderBotlar() {
       api("/api/snapshots"), api("/api/backups")]);
     if (!panelAlive(g)) return;
     const esc = escapeHtml;
-    const botRows = (bd.bots || []).map(b => `
-      <div class="mem-row" style="display:flex;gap:6px;align-items:center">
-        <span style="flex:1">${b.enabled === false ? "⏸" : "🤖"} ${esc(b.name)}
-          <br><small style="color:var(--text-dim)">chat_id: ${esc(b.chat_id || "—")}</small></span>
+    const botRows = (bd.bots || []).map(b => {
+      const chats = b.chat_ids && b.chat_ids.length ? b.chat_ids : [b.chat_id];
+      return `
+      <div class="mem-row" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <span style="flex:1;min-width:180px">${b.enabled === false ? "⏸" : "🤖"} ${esc(b.name)}
+          <br><small style="color:var(--text-dim)">chat'ler: ${chats.map(c => esc(c)).join(", ")}</small></span>
+        <button class="bt-chat" data-id="${b.id}" title="chat_id ekle"
+          style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">＋chat</button>
         <button class="bt-test" data-id="${b.id}" title="Test mesajı gönder"
           style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">📨</button>
         <button class="bt-toggle" data-id="${b.id}" data-en="${b.enabled === false ? 1 : 0}"
           style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">${b.enabled === false ? "▶" : "⏸"}</button>
         <button class="bt-del" data-id="${b.id}"
           style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button>
-      </div>`).join("");
+      </div>`;
+    }).join("");
     const snapRows = (sd.snapshots || []).map(s => `
       <div class="mem-row" style="display:flex;gap:6px;align-items:center">
         <span style="flex:1">📸 ${esc(s.name)}
@@ -459,6 +464,15 @@ async function renderBotlar() {
       await api(`/api/bots/${b.dataset.id}/toggle?enabled=${b.dataset.en}`,
                 {method: "POST"});
       renderBotlar();
+    });
+    p.querySelectorAll(".bt-chat").forEach(b => b.onclick = async () => {
+      const cid = prompt("Eklenecek chat_id (ikinci cihaz/grup):");
+      if (!cid || !cid.trim()) return;
+      const r = await api(`/api/bots/${b.dataset.id}/chats`, {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({chat_id: cid.trim()})});
+      if (r.ok !== false) { toast("chat_id eklendi"); renderBotlar(); }
+      else toast("Eklenemedi: " + JSON.stringify(r.detail || r));
     });
     p.querySelectorAll(".bt-test").forEach(b => b.onclick = async () => {
       b.disabled = true;

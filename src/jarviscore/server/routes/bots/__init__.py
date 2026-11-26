@@ -110,14 +110,39 @@ def bots_toggle(bot_id: str, enabled: bool = True):
     return {"ok": True}
 
 
+class BotChatIn(BaseModel):
+    chat_id: str
+
+
+@router.post("/api/bots/{bot_id}/chats")
+def bots_add_chat(bot_id: str, body: BotChatIn):
+    """İkinci cihaz/grup chat_id'sini whitelist'e ekler."""
+    if not _bots.add_chat(bot_id, body.chat_id):
+        raise HTTPException(400, "chat_id eklenemedi")
+    _srv.journal.append("system",
+                        f"Bot chat_id eklendi: {body.chat_id}",
+                        data={"bot_id": bot_id})
+    return {"ok": True, "chat_ids": _bots.chats(
+        next(b for b in _bots._load() if b["id"] == bot_id))}
+
+
+@router.delete("/api/bots/{bot_id}/chats/{chat_id}")
+def bots_remove_chat(bot_id: str, chat_id: str):
+    if not _bots.remove_chat(bot_id, chat_id):
+        raise HTTPException(400, "chat_id çıkarılamadı (yok veya son kayıt)")
+    return {"ok": True}
+
+
 @router.post("/api/bots/{bot_id}/test")
 def bots_test(bot_id: str):
-    """Kayıtlı chat_id'ye test mesajı gönderir."""
+    """Tüm kayıtlı chat_id'lere test mesajı gönderir."""
     for b in _bots._load():
         if b["id"] == bot_id:
-            ok = _tg_send(b["token"], b["chat_id"],
-                          "✅ Jarvis bot köprüsü çalışıyor.")
-            return {"ok": ok}
+            ids = _bots.chats(b)
+            ok = all(_tg_send(b["token"], cid,
+                              "✅ Jarvis bot köprüsü çalışıyor.")
+                     for cid in ids)
+            return {"ok": ok, "chats": len(ids)}
     raise HTTPException(404, "Bot kaydı yok")
 
 
@@ -162,7 +187,7 @@ def _handle_command(bot: dict, upd: dict, text: str) -> bool:
             _tg_send(token, chat_id, "Onay kuyruğu okunamadı.")
         return True
     if cmd == "yeni":
-        _bots.set_conversation(bot["id"], None)
+        _bots.set_conversation(bot["id"], None, upd["chat_id"])
         _tg_send(token, chat_id, "🆕 Yeni sohbet başlatıldı.")
         return True
     if cmd == "durum":
@@ -174,9 +199,32 @@ def _handle_command(bot: dict, upd: dict, text: str) -> bool:
     return False
 
 
+# Yabancı chat bilgilendirmesi — aynı chat'e 6 saatte bir, chat_id'yi
+# kullanıcıya geri bildirir (ekleme yine uygulamadan onaylı).
+_UNKNOWN_CHAT_LAST: dict[str, float] = {}
+_UNKNOWN_CHAT_GAP_S = 6 * 3600
+
+
+def _unknown_chat_notice(bot: dict, chat_id: str) -> None:
+    import time as _t
+    key = f"{bot.get('id')}:{chat_id}"
+    now = _t.time()
+    if now - _UNKNOWN_CHAT_LAST.get(key, 0) < _UNKNOWN_CHAT_GAP_S:
+        return
+    _UNKNOWN_CHAT_LAST[key] = now
+    try:
+        _tg_send(bot["token"], chat_id,
+                 "🔒 Bu bot yalnızca kayıtlı sohbetlere yanıt verir.\n"
+                 f"Bu sohbeti eklemek için: JarvisCore → Botlar → "
+                 f"{bot.get('name')} → chat_id olarak "
+                 f"`{chat_id}` ekleyin.")
+    except Exception:
+        pass
+
+
 def _handle_text(bot: dict, upd: dict) -> None:
     """Gelen bot mesajını (metin/sesli) sohbet hattından geçirip cevabı
-    geri gönderir. Hem webhook hem polling işçisi bunu kullanır."""
+    geri gönderir. Her chat_id'nin kendi konuşma bağlamı vardır."""
     token = bot["token"]
     _tg_typing(token, upd["chat_id"])
     try:
@@ -191,12 +239,13 @@ def _handle_text(bot: dict, upd: dict) -> None:
                          "veya yazıyla gönderin.")
                 return
             _tg_typing(token, upd["chat_id"])
-        body_in = _srv.ChatIn(message=text,
-                              conversation_id=bot.get("conversation_id"))
+        body_in = _srv.ChatIn(
+            message=text,
+            conversation_id=_bots.conversation_for(bot, upd["chat_id"]))
         res = _srv._persist_chat(body_in, _srv._chat_impl(body_in))
         cid = res.get("conversation_id")
         if cid:
-            _bots.set_conversation(bot["id"], cid)
+            _bots.set_conversation(bot["id"], cid, upd["chat_id"])
         reply = res.get("reply") or "(yanıt yok)"
         _tg_send(token, upd["chat_id"], reply)
         _srv.journal.append("bot",
@@ -225,8 +274,9 @@ def bot_update(token: str, body: dict):
     upd = _bots.parse_update(body)
     if not bot or not bot.get("enabled") or not upd:
         return {"ok": True}
-    if upd["chat_id"] != bot.get("chat_id"):
-        return {"ok": True}   # yabancı chat — sessizce yut
+    if not _bots.chat_allowed(bot, upd["chat_id"]):
+        _unknown_chat_notice(bot, upd["chat_id"])
+        return {"ok": True}
 
     threading.Thread(target=_handle_text, args=(bot, upd),
                      daemon=True).start()
@@ -275,8 +325,10 @@ def _poll_loop() -> None:
                 if uid:
                     _bots.set_poll_offset(bot["id"], uid + 1)
                 upd = _bots.parse_update(raw)
-                if not upd or upd["chat_id"] != str(
-                        bot.get("chat_id")):
+                if not upd:
+                    continue
+                if not _bots.chat_allowed(bot, upd["chat_id"]):
+                    _unknown_chat_notice(bot, upd["chat_id"])
                     continue
                 _handle_text(bot, upd)
         _POLL_STOP.wait(4)
