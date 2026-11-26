@@ -390,7 +390,10 @@ async function renderBriefCard(force) {
       return;
     }
     host.innerHTML = `<div class="brief-card"><h4 style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" id="brief-toggle">` +
-      `☀️ Günlük brifing <span id="brief-chev" style="color:var(--text-dim);font-size:11px">${collapsed ? "▸" : "▾"}</span></h4>` +
+      `☀️ Günlük brifing <span style="display:flex;gap:8px;align-items:center">` +
+      `<button id="brief-refresh" title="Brifingi yenile" ` +
+      `style="background:none;border:none;color:var(--text-dim);font-size:13px;cursor:pointer;padding:0 2px">↻</button>` +
+      `<span id="brief-chev" style="color:var(--text-dim);font-size:11px">${collapsed ? "▸" : "▾"}</span></span></h4>` +
       `<div class="brief-grid" id="brief-grid" style="${collapsed ? "display:none" : ""}">${html}</div></div>`;
     $("#brief-toggle").onclick = () => {
       const g = $("#brief-grid");
@@ -398,6 +401,12 @@ async function renderBriefCard(force) {
       g.style.display = nowCollapsed ? "" : "none";
       $("#brief-chev").textContent = nowCollapsed ? "▾" : "▸";
       localStorage.setItem("jc_brief_collapsed", nowCollapsed ? "0" : "1");
+    };
+    $("#brief-refresh").onclick = e => {
+      e.stopPropagation();
+      const b = e.currentTarget;
+      b.textContent = "…";
+      renderBriefCard(true).finally(() => { b.textContent = "↻"; });
     };
     localStorage.setItem("jc_brief_ts", String(Date.now()));
     localStorage.setItem("jc_brief_day", new Date().toDateString());

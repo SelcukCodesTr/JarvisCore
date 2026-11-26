@@ -71,6 +71,21 @@ async function renderAyarlar() {
             (sp.min != null ? `min="${sp.min}" ` : "") +
             (sp.max != null ? `max="${sp.max}" ` : "") +
             (sp.type === "float" ? 'step="0.1"' : 'step="1"') + `>`;
+          // Vurgu rengi: renk seçici + hazır swatch'lar — hex yazma
+          // zahmetini kaldırır, anında önizlenir.
+          if (grp === "ui" && sp.key === "accent_color") {
+            const presets = ["#7aa2f7", "#bb9af7", "#9ece6a", "#e0af68",
+                             "#f7768e", "#7dcfff", "#ff9e64", "#c0caf5"];
+            const cur = /^#[0-9a-fA-F]{6}$/.test(String(v || "")) ? v : "#7aa2f7";
+            ctrl = `<span style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">` +
+              `<input type="color" class="accent-pick" value="${cur}" ` +
+              `title="Renk seç" style="width:34px;height:26px;padding:0;border:1px solid var(--border);border-radius:5px;background:none;cursor:pointer">` +
+              presets.map(c =>
+                `<button class="accent-sw" data-c="${c}" title="${c}" ` +
+                `style="width:18px;height:18px;border-radius:5px;border:1px solid var(--border);` +
+                `background:${c};cursor:pointer;${String(v).toLowerCase() === c ? "outline:2px solid var(--text);outline-offset:1px" : ""}"></button>`).join("") +
+              `</span>` + ctrl;
+          }
         }
         html += `<div class="set-row${sp.type === "list" ? " list-row" : ""}">
           <div class="sl"><b>${sp.label}</b>${restart}
@@ -102,17 +117,23 @@ async function renderAyarlar() {
         const guide = (s.guide || []).length
           ? `<details style="margin:4px 0"><summary style="font-size:11px;color:var(--text-dim);cursor:pointer">Nasıl alınır?</summary>` +
             `<ol style="font-size:11.5px;margin:4px 0 4px 18px">${s.guide.map(g => `<li>${escapeHtml(g)}</li>`).join("")}</ol></details>` : "";
-        html += `<div style="border:1px solid var(--border);border-radius:8px;padding:8px;margin:6px 0">
-          <div style="display:flex;align-items:center;gap:6px">
-            <b style="font-size:12.5px">${s.icon} ${escapeHtml(s.name)}</b>
-            ${s.configured ? '<span style="color:#4caf50;font-size:11px">● bağlı</span>'
-                          : '<span style="color:#e0a050;font-size:11px">○ tanımlı değil</span>'}
-            <span style="flex:1"></span>
-            <button class="conn-verify" data-s="${s.id}" style="font-size:10.5px">Test</button>
-            <button class="conn-save btn-primary" data-s="${s.id}" style="font-size:10.5px">Kaydet</button>
-            ${s.configured ? `<button class="conn-del" data-s="${s.id}" style="font-size:10.5px">Kaldır</button>` : ""}
+        const badge = s.configured
+          ? `<span class="conn-badge ok">● Bağlı</span>`
+          : `<span class="conn-badge dim">○ Tanımlı değil</span>`;
+        html += `<div class="conn-card" data-svc="${s.id}">
+          <div class="conn-head">
+            <span class="conn-ico">${s.icon || "🔗"}</span>
+            <div style="flex:1;min-width:0">
+              <b style="font-size:12.5px">${escapeHtml(s.name)}</b>
+              ${badge}<span class="conn-verify-res" style="font-size:10.5px;color:var(--text-dim);margin-left:6px"></span>
+              <div style="font-size:11px;color:var(--text-dim)">${escapeHtml(s.desc || "")}</div>
+            </div>
+            <span style="display:flex;gap:5px;flex-shrink:0">
+              <button class="conn-verify" data-s="${s.id}" style="font-size:10.5px">Test</button>
+              <button class="conn-save btn-primary" data-s="${s.id}" style="font-size:10.5px">Kaydet</button>
+              ${s.configured ? `<button class="conn-del" data-s="${s.id}" style="font-size:10.5px">Kaldır</button>` : ""}
+            </span>
           </div>
-          <div style="font-size:11px;color:var(--text-dim);margin:2px 0">${escapeHtml(s.desc || "")}</div>
           ${guide}${fhtml}</div>`;
       }
       html += `</div>`;
@@ -320,6 +341,19 @@ async function renderAyarlar() {
         }
       };
     });
+    // vurgu rengi seçici + swatch'lar — hex input'u güncelleyip
+    // mevcut kaydet akışını tetikler; anında canlı önizleme de olur.
+    const accentHex = p.querySelector(
+      'input[data-g="ui"][data-k="accent_color"]');
+    const accentApply = hex => {
+      if (accentHex) accentHex.value = hex;
+      document.documentElement.style.setProperty("--accent", hex);
+      if (accentHex) accentHex.dispatchEvent(new Event("change"));
+    };
+    p.querySelector(".accent-pick")?.addEventListener("input", e =>
+      accentApply(e.target.value));
+    p.querySelectorAll(".accent-sw").forEach(b =>
+      b.onclick = () => accentApply(b.dataset.c));
     // hesap bağlantıları — kaydet / test / kaldır
     p.querySelectorAll(".conn-save").forEach(b => b.onclick = async () => {
       const sid = b.dataset.s;
@@ -337,8 +371,15 @@ async function renderAyarlar() {
     });
     p.querySelectorAll(".conn-verify").forEach(b => b.onclick = async () => {
       b.disabled = true; b.textContent = "…";
+      const card = b.closest(".conn-card");
+      const resEl = card?.querySelector(".conn-verify-res");
       const r = await api(`/api/connections/${b.dataset.s}/verify`, {method: "POST"});
-      toast(r.ok ? `✅ ${r.detail}` : `❌ ${r.detail}`);
+      const msg = (r.ok ? "✅ " : "❌ ") + (r.detail || "");
+      toast(msg);
+      if (resEl) {
+        resEl.textContent = msg;
+        resEl.style.color = r.ok ? "var(--ok)" : "var(--danger)";
+      }
       b.disabled = false; b.textContent = "Test";
     });
     p.querySelectorAll(".conn-del").forEach(b => b.onclick = async () => {
