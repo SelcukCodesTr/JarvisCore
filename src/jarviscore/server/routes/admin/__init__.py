@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import queue
+import secrets
 import shutil
 import time
 import zipfile
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -372,6 +373,123 @@ def restore_apply(name: str, body: RestoreApplyIn):
             data={"dir": d.name, "copied": copied[:50],
                   "skipped": skipped[:20]})
     return {"ok": True, "copied": copied, "skipped": skipped}
+
+
+# ---------- webhook tetikleyiciler ----------
+# Dış servisler (GitHub, CI, dosya izleyici vb.) gizli URL'e POST
+# atar → kayıtlı prompt ajan görevine dönüşür. Token URL'nin
+# parçasıdır; data/hooks.json'da saklanır.
+
+def _hooks_path() -> Path:
+    return _srv.DATA / "hooks.json"
+
+
+def _hooks_load() -> dict:
+    try:
+        return json.loads(_hooks_path().read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _hooks_save(hooks: dict) -> None:
+    try:
+        _hooks_path().write_text(
+            json.dumps(hooks, ensure_ascii=False, indent=1),
+            encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+class HookIn(BaseModel):
+    name: str = ""
+    prompt: str = ""
+
+
+@router.get("/api/hooks")
+def hooks_list():
+    hooks = _hooks_load()
+    return {"hooks": [
+        {"name": h.get("name") or "(adsız)",
+         "token": tok[:6] + "…",
+         "created": h.get("created"),
+         "last_fired": h.get("last_fired"),
+         "fires": h.get("fires", 0)}
+        for tok, h in hooks.items()]}
+
+
+@router.post("/api/hooks")
+def hooks_create(body: HookIn):
+    prompt = " ".join(str(body.prompt or "").split())[:2000]
+    if not prompt:
+        raise HTTPException(400, "Prompt gerekli — '{payload}' "
+                                 "yer tutucusu isteğe bağlı")
+    token = secrets.token_urlsafe(24)
+    hooks = _hooks_load()
+    hooks[token] = {"name": " ".join(str(body.name or "").split())[:60],
+                    "prompt": prompt, "created": time.time(),
+                    "last_fired": None, "fires": 0}
+    _hooks_save(hooks)
+    _srv.journal.append("system", f"Webhook eklendi: {body.name or token[:8]}")
+    return {"ok": True, "token": token,
+            "url": f"/api/hooks/{token}/fire",
+            "note": "'{payload}' yer tutucusu istek gövdesiyle "
+                    "değiştirilir; yoksa sona eklenir."}
+
+
+@router.delete("/api/hooks/{token}")
+def hooks_delete(token: str):
+    hooks = _hooks_load()
+    if token not in hooks:
+        raise HTTPException(404, "Webhook yok")
+    del hooks[token]
+    _hooks_save(hooks)
+    return {"ok": True}
+
+
+@router.post("/api/hooks/{token}/fire")
+def hooks_fire(token: str, payload: object = Body(default=None)):
+    """Dışarıdan çağrılan uç — token gizli URL parçası.
+    Payload prompt'a gömülüp arka planda ajan görevi başlatılır."""
+    hooks = _hooks_load()
+    h = hooks.get(token)
+    if not h:
+        raise HTTPException(404, "Webhook yok")
+    body_txt = json.dumps(payload or {}, ensure_ascii=False)[:2000]
+    prompt = h["prompt"]
+    if "{payload}" in prompt:
+        prompt = prompt.replace("{payload}", body_txt)
+    else:
+        prompt = f"{prompt}\n\nİstek verisi: {body_txt}"
+    label = h.get("name") or token[:8]
+
+    def _go():
+        try:
+            from jarviscore.core import jobs  # noqa: PLC0415
+            from jarviscore.server import app as _app  # noqa: PLC0415
+            body = _app.ChatIn(
+                message=f"[Webhook: {label}] {prompt[:1500]}")
+            res = _app._persist_chat(body, _app._chat_impl(body))
+            reply = (res.get("reply") or "(boş yanıt)")[:800]
+            _app.reminders.notify(
+                f"🪝 Webhook: {label}", reply, kind="agent")
+            _app.journal.append(
+                "system", f"Webhook ateşlendi: {label}",
+                data={"token": token[:8], "ok": True})
+        except Exception as e:  # noqa: BLE001
+            try:
+                from jarviscore.server import app as _app  # noqa: PLC0415
+                _app.journal.append(
+                    "system", f"Webhook hatası: {label} — {e}",
+                    data={"token": token[:8], "ok": False})
+            except Exception:  # noqa: BLE001
+                pass
+
+    from jarviscore.core import jobs  # noqa: PLC0415
+    jobs.start("webhook", f"Webhook: {label[:50]}", _go)
+    h["last_fired"] = time.time()
+    h["fires"] = int(h.get("fires") or 0) + 1
+    _hooks_save(hooks)
+    return {"ok": True, "job": "started", "name": label}
 
 
 # ---------- SSE olay akışı ----------
