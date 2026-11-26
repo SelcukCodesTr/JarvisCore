@@ -300,6 +300,13 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       "rol atanır. Bir profil seçilirse /bol ve /ekip "
                       "tüm alt görevleri o rolle çalıştırır.",
             options=["auto"] + sorted(_subagents.SUBAGENT_PROFILES)),
+        "plan_approval": SettingSpec(
+            "plan_approval", type_="bool", default=False,
+            label="Plan onayı",
+            help_text="Açıkken /bol görevini planlayıcı böldükten sonra "
+                      "alt görevler çalışmadan önce planı gösterir; "
+                      "/onay ile devam, /reddet ile iptal edilir. "
+                      "Plan ~30 dk sonra geçersiz olur."),
     },
     "ui": {
         "theme": SettingSpec(

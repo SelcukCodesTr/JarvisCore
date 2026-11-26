@@ -230,10 +230,20 @@ def _tool_reply(msg: str, project_id: str | None = None):
     if low in ("/yardim", "/help", "yardim", "help", "?"):
         return {"reply": _HELP_TEXT, "backend": "arac"}
 
-    if low in ("/onay", "/approve", "/onay-tum", "/onay-tumu",
-               "/onayla", "/approve-all", "onay"):
+    # Swarm plan onayı — bekleyen plan varsa /onay veya /reddet
+    # planı çözer (tek-seferlik /onay-tum araç onaylarına gider).
+    if low in ("/onay", "/approve", "/onayla", "onay"):
+        pend = _swarm_pending_take()
+        if pend is not None:
+            return _swarm_execute(pend["task"], pend["subs"],
+                                  pend["conv_id"], pend["project_id"])
+        return {"reply": _approve_pending(), "backend": "arac"}
+    if low in ("/onay-tum", "/onay-tumu", "/approve-all"):
         return {"reply": _approve_pending(), "backend": "arac"}
     if low in ("/reddet", "/deny", "reddet"):
+        if _swarm_pending_drop():
+            return {"reply": "🧩 Plan iptal edildi — alt görevler "
+                             "çalıştırılmadı.", "backend": "arac"}
         return {"reply": _reject_pending(), "backend": "arac"}
 
     parts = msg.strip().split(None, 1)
@@ -2090,7 +2100,68 @@ def _run_swarm(task: str, project_id: str | None = None,
                 "note": "Görev planlayıcı tarafından bölünemedi; "
                         "tek ajanla çalıştırıldı."}
 
-    # 2) Alt ajanlar: izole bağlam, sıralı icra, birikimli özet
+    # Plan onayı açıksa alt görevleri çalıştırmadan önce bekle —
+    # /onay devam ettirir, /reddet iptal eder (~30 dk TTL).
+    if settings.get("swarm", "plan_approval", False):
+        global _PENDING_SWARM
+        _PENDING_SWARM = {"task": task, "subs": subs,
+                          "conv_id": conv_id, "project_id": project_id,
+                          "ts": time.time()}
+        return {"ok": True, "conversation_id": conv_id,
+                "reply": _swarm_plan_card(subs),
+                "used": "swarm:plan", "plan": subs}
+    return _swarm_execute(task, subs, conv_id, project_id, on_event)
+
+
+_PENDING_SWARM: dict | None = None
+_SWARM_PLAN_TTL = 1800  # 30 dk
+
+
+def _swarm_plan_card(subs: list[str]) -> str:
+    lines = ["⏸ **Plan onayı bekleniyor** — alt görevler henüz "
+             "çalışmadı:", ""]
+    for i, s in enumerate(subs, 1):
+        lines.append(f"{i}. {s}")
+    lines += ["", "Devam için `/onay`, iptal için `/reddet` yaz "
+              "(plan ~30 dk geçerli)."]
+    return "\n".join(lines)
+
+
+def _swarm_pending_take() -> dict | None:
+    """Bekleyen planı al (tek seferlik). Süresi dolmuşsa None."""
+    global _PENDING_SWARM
+    p = _PENDING_SWARM
+    _PENDING_SWARM = None
+    if not p or time.time() - float(p.get("ts") or 0) > _SWARM_PLAN_TTL:
+        return None
+    return p
+
+
+def _swarm_pending_drop() -> bool:
+    """Bekleyen plan varsa iptal et; True dönerse plan vardı."""
+    global _PENDING_SWARM
+    had = _PENDING_SWARM is not None
+    _PENDING_SWARM = None
+    return had
+
+
+def _swarm_execute(task: str, subs: list[str], conv_id: str,
+                   project_id: str | None = None,
+                   on_event=None) -> dict:
+    """Onaylı planı icra eder — izole alt-ajanlar + sentez.
+    _run_swarm'ın icra bölümü; on_event SSE için."""
+
+    def _emit(ev):
+        if on_event:
+            on_event(ev)
+
+    def _run(msg: str, role: str = ""):
+        if role:
+            _emit({"type": "pass", "role": role})
+        sub = ChatIn(message=msg, project_id=project_id,
+                     conversation_id=conv_id)
+        return _srv._chat_impl(sub)
+
     # Alt görev metnine göre rol profili seçilir (subagents.py) —
     # swarm.forced_profile ayarı doluysa tüm görevlere o rol zorlanır.
     forced = str(settings.get("swarm", "forced_profile", "auto")
@@ -2124,7 +2195,7 @@ def _run_swarm(task: str, project_id: str | None = None,
                "tools": tools_used})
         ctx += f"\n### {role}: {sub_task}\n{out[:1200]}\n"
 
-    # 3) Sentez: tüm alt görev çıktılarını tek final yanıtta birleştir
+    # Sentez: tüm alt görev çıktılarını tek final yanıtta birleştir
     _emit({"type": "pass", "role": "Sentezci"})
     syn_res = _run(
         "[SENTEZ — FİNAL YANIT]\n"
