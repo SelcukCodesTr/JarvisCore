@@ -114,3 +114,26 @@ class TestProtocol:
         conn.close()                        # süreç öldü
         res = manager.call("fake", "echo", {})
         assert res["ok"] is True             # yeniden spawn + çağrı
+
+
+class TestProbe:
+    def test_probe_ok(self, manager):
+        res = manager.probe("fake", timeout=10)
+        assert res["ok"] is True
+        assert res["tools"] == 2
+        assert "echo" in res["tool_names"]
+        # status() probe sonucunu taşır
+        st = manager.status()[0]
+        assert st["probe"]["ok"] is True
+
+    def test_probe_dead_command(self, tmp_path):
+        m = MCPManager(tmp_path / "m.json")
+        rec = m.add_server(name="bozuk", command="boyle-bir-komut-yok-xyz")
+        res = m.probe(rec["id"], timeout=5)
+        assert res["ok"] is False
+        assert res["error"]
+        assert m.status()[0]["probe"]["ok"] is False
+
+    def test_probe_missing(self, manager):
+        res = manager.probe("yok-boyle-id")
+        assert res["ok"] is False and res["missing"] is True

@@ -52,6 +52,7 @@ def mcp_install(body: MCPInstallIn):
         f"MCP kataloğundan kuruldu: {res['server']['name']}",
         data={"id": body.id, "args": res["server"].get("args"),
               "pip_installed": res.get("pip_installed")})
+    res["probe"] = _mcp.probe(res["server"]["id"])
     _srv._register_mcp_tools(refresh=True)
     return res
 
@@ -71,7 +72,21 @@ def mcp_add_server(body: MCPServerIn):
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     _srv.journal.append("system", f"MCP sunucusu eklendi: {rec['name']}")
-    return {"ok": True, "server": rec}
+    probe = _mcp.probe(rec["id"])
+    if not probe.get("ok"):
+        _srv.journal.append(
+            "system", f"MCP sağlık kontrolü başarısız: {rec['name']}",
+            data={"id": rec["id"], "error": probe.get("error")})
+    return {"ok": True, "server": rec, "probe": probe}
+
+
+@router.post("/api/mcp/servers/{sid}/probe")
+def mcp_probe_server(sid: str):
+    """Tek sunucunun sağlık kontrolü — kayıtlı ama ölü sunucuları yakalar."""
+    res = _mcp.probe(sid)
+    if res.get("missing"):
+        raise HTTPException(404, "Sunucu bulunamadı")
+    return res
 
 
 @router.delete("/api/mcp/servers/{sid}")

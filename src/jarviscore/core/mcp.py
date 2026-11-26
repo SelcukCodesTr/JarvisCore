@@ -174,6 +174,7 @@ class MCPManager:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._conns: dict[str, MCPConnection] = {}
+        self._probes: dict[str, dict] = {}
 
     # ---------- kayıt defteri ----------
 
@@ -334,6 +335,40 @@ class MCPManager:
             lines.append(f"- … +{len(tools) - limit} araç daha")
         return "\n".join(lines)
 
+    def probe(self, sid: str, timeout: float = 15.0) -> dict:
+        """Sunucuyu gerçekten başlatıp initialize + tools/list dener.
+
+        Kayıt ≠ bağlantı: bozuk komut 'eklendi' gibi görünmesin diye
+        sağlık kontrolü ayrı süreçte yapılır; sonuç _probes'ta tutulur
+        ve status() üzerinden UI'a yansır."""
+        cfg = next((s for s in self._load() if s.get("id") == sid), None)
+        if cfg is None:
+            return {"ok": False, "missing": True,
+                    "error": "sunucu bulunamadı"}
+        if not cfg.get("enabled", True):
+            res = {"ok": False, "error": "sunucu kapalı"}
+        else:
+            conn = MCPConnection(cfg)
+            try:
+                conn._request("initialize", {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "jarviscore-probe",
+                                   "version": "0.1.0"},
+                }, timeout=timeout)
+                conn._notify("notifications/initialized")
+                out = conn._request("tools/list", timeout=timeout)
+                tools = out.get("tools") or []
+                res = {"ok": True, "tools": len(tools),
+                       "tool_names": [t.get("name", "") for t in tools][:25]}
+            except Exception as e:
+                res = {"ok": False, "error": str(e)[:300]}
+            finally:
+                conn.close()
+        res["ts"] = time.time()
+        self._probes[sid] = res
+        return res
+
     def status(self) -> list[dict]:
         out = []
         for cfg in self._load():
@@ -343,7 +378,8 @@ class MCPManager:
                         "args": cfg.get("args") or [],
                         "enabled": cfg.get("enabled", True),
                         "connected": bool(conn and conn.alive()),
-                        "tools": len(conn.tools) if conn else 0})
+                        "tools": len(conn.tools) if conn else 0,
+                        "probe": self._probes.get(cfg["id"])})
         return out
 
     def shutdown(self) -> None:

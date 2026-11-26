@@ -201,23 +201,42 @@ async function renderYetenekler() {
       window._mcpMap = {}; (d.servers || []).forEach(s => { window._mcpMap[s.id] = s; });
       const all = d.servers || [];
       const lim = window._mcpAll ? all.length : LIST_LIM;
-      el.innerHTML = all.slice(0, lim).map(s => `
+      el.innerHTML = all.slice(0, lim).map(s => {
+        // 🟢 canlı bağlantı · 🟡 açık ama bağlanamadı/kontrol edilmedi · ⚪ kapalı
+        const icon = !s.enabled ? "⚪" : (s.connected || (s.probe && s.probe.ok)) ? "🟢" : "🟡";
+        const probeNote = s.probe && !s.probe.ok ?
+          ` · ⚠ ${escapeHtml((s.probe.error || "bağlanamadı").slice(0, 60))}` : "";
+        return `
         <div data-mcp="${s.id}" style="padding:6px 0;border-bottom:1px solid var(--border)">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-            <span>${s.enabled ? "🟢" : "⚪"} <b>${escapeHtml(s.name || s.id)}</b>
-              <small style="color:var(--text-dim)"> · ${s.tools} araç${s.connected ? " · bağlı" : ""}</small></span>
+            <span>${icon} <b>${escapeHtml(s.name || s.id)}</b>
+              <small style="color:var(--text-dim)"> · ${s.tools} araç${s.connected ? " · bağlı" : ""}${probeNote}</small></span>
             <span style="display:flex;gap:6px;flex-shrink:0">
+              <button class="mcp-probe" data-id="${s.id}" style="font-size:10.5px" title="Sağlık kontrolü">test</button>
               <button class="mcp-tgl" data-id="${s.id}" data-en="${s.enabled ? 0 : 1}" style="font-size:10.5px">${s.enabled ? "kapat" : "aç"}</button>
               <button class="mcp-del" data-id="${s.id}" style="font-size:10.5px">sil</button>
             </span>
           </div>
           <code style="display:block;margin-top:3px;font-size:11px;color:var(--text-dim);
             white-space:normal;word-break:break-all">${escapeHtml(s.command)} ${escapeHtml((s.args||[]).join(" "))}</code>
-        </div>`).join("") ||
+        </div>`;
+      }).join("") ||
         '<small style="color:var(--text-dim)">Kayıtlı MCP sunucusu yok</small>';
       const mb = moreBtn(all.length - lim, "MCP sunucuları",
                          () => { window._mcpAll = true; mcpRender(); });
       if (mb) el.appendChild(mb);
+      el.querySelectorAll(".mcp-probe").forEach(b => b.onclick = async () => {
+        b.disabled = true; b.textContent = "…";
+        try {
+          const r = await api(`/api/mcp/servers/${b.dataset.id}/probe`, {method: "POST"});
+          const err = apiErr(r);
+          if (err) toast("Test başarısız: " + err);
+          else if (r.ok) toast(`✅ Bağlantı OK — ${r.tools} araç`);
+          else toast("❌ Bağlanamadı: " + (r.error || "bilinmeyen hata"));
+        } catch (e) { toast("Test hatası: " + e); }
+        b.disabled = false; b.textContent = "test";
+        mcpRender();
+      });
       el.querySelectorAll(".mcp-tgl").forEach(b => b.onclick = async () => {
         const r = await api(`/api/mcp/servers/${b.dataset.id}/enable`, {method: "POST",
           headers: {"Content-Type": "application/json"},
@@ -312,8 +331,11 @@ async function renderYetenekler() {
         }
         const err = apiErr(r);
         if (err) { toast("Kurulum başarısız: " + err); b.disabled = false; b.textContent = "kur"; return; }
+        const p = r.probe;
         toast(`MCP kuruldu: ${(r.server || {}).name || b.dataset.id}` +
-              (r.pip_installed === false ? " (pip paketi kurulamadı — elle kurman gerekebilir)" : ""));
+              (r.pip_installed === false ? " (pip paketi kurulamadı — elle kurman gerekebilir)" : "") +
+              (p && !p.ok ? ` — ⚠ bağlantı testi başarısız: ${(p.error || "").slice(0, 80)}` :
+               p && p.ok ? ` — ✅ ${p.tools} araç bulundu` : ""));
         mcpRender(); mcpAnalyze();
       });
     } catch (e) { box.innerHTML = "Analiz alınamadı: " + e; }
@@ -333,8 +355,9 @@ async function renderYetenekler() {
         body: JSON.stringify({name, command, args})});
       const err = apiErr(r);
       if (err) { toast("MCP eklenemedi: " + err); return; }
-      await api("/api/mcp/refresh", {method: "POST"});
-      toast("MCP sunucusu eklendi");
+      const p = r.probe;
+      toast(p && p.ok ? `✅ MCP eklendi — ${p.tools} araç bulundu`
+            : `MCP kaydedildi ama bağlantı testi başarısız: ${(p && p.error || "").slice(0, 80)}`);
       renderYetenekler();
     } catch (e) { toast("MCP eklenemedi: " + e); }
   };
