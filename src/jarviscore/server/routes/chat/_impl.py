@@ -170,6 +170,9 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
 • `/plan <istek>` — çok adımlı işi alt adımlara bölüp sırayla çalıştır.
 • `/bol <görev>` — görevi planlayıcıya böldürür; her alt görevi izole
   bağlamlı ayrı bir alt-ajan yapar, sonra sentezler (swarm-lite).
+• `/ajan <rol> <görev>` — tek subagent profiliyle ajan turu.
+  Roller: arastirmaci, kodcu, testci, incelemeci, guvenlik, veri,
+  cevirmen, planlayici. Ör: `/ajan kodcu src\\x.py dosyasına retry ekle`
   Tipler: `gunluk`, `haftalik` (ek: gun listesi "0-4" veya "pzt,car"),
   `yillik` (ek: "AA-GG"), `birkez` (ek: "YYYY-MM-DD"),
   `ozel:<gun-adi>` (örn. `ozel:ramazan_bayrami`), `brifing` (günlük özet),
@@ -200,7 +203,7 @@ SLASH_COMMANDS = [
     "/konus", "/dinle", "/video", "/resim", "/yazim",
     "/site", "/web", "/link", "/pano",
     "/arastir", "/arastirma", "/araştır", "/araştırma", "/research",
-    "/bol", "/parcala", "/parçala", "/swarm",
+    "/bol", "/parcala", "/parçala", "/swarm", "/ajan",
     "/isler", "/jobs", "/gorevler", "/mcp", "/mcp-durum",
     "/surum", "/version", "/v",
 ]
@@ -627,6 +630,36 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                        data={"message": dm.group(1)[:120]})
         body = body.model_copy(update={
             "message": dm.group(1).strip(), "model": deep.id})
+
+    # /ajan <rol> <görev> — tek subagent profiliyle ajan turu.
+    # Mesajı rol talimatıyla sarar; normal model/araç akışı devam eder
+    # (swarm'ın tek-ajan karşılığı).
+    _aj = body.message.strip()
+    if _aj.lower().startswith("/ajan"):
+        _ap = _aj.split(None, 2)
+        _role_names = ", ".join(
+            f"`{k}` ({subagents.name_for(k)})"
+            for k in subagents.SUBAGENT_PROFILES)
+        if len(_ap) < 3:
+            return {"reply": "Kullanım: `/ajan <rol> <görev>`\n"
+                    f"Roller: {_role_names}",
+                    "backend": "arac", "llm": False,
+                    "mode": engine.mode.value}
+        _rq = _ap[1].lower()
+        _prof = next((k for k in subagents.SUBAGENT_PROFILES
+                      if k == _rq or
+                      subagents.SUBAGENT_PROFILES[k]["name"].lower()
+                      == _rq), None)
+        if _prof is None:
+            return {"reply": f"Bilinmeyen rol: `{_ap[1]}`\n"
+                    f"Roller: {_role_names}",
+                    "backend": "arac", "llm": False,
+                    "mode": engine.mode.value}
+        body = body.model_copy(update={"message":
+            f"[AJAN — {subagents.name_for(_prof)}]\n"
+            f"{subagents.prompt_for(_prof)}\n\n"
+            f"Görev:\n{_ap[2]}\n\nBu rolü üstlen; görevi tamamla ve "
+            "kısa net sonuç ver."})
 
     # Slash-komutları araç katmanına gider (model çağrılmaz)
     tool_out = _tool_reply(body.message, body.project_id)
@@ -1723,6 +1756,23 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
             pass
         conversations.append(conv_id, "assistant", reply,
                               meta=_meta or None)
+        # Çapraz sohbet hatırlaması — kullanıcı+asistan mesaj çiftini
+        # vektör indeksine al; "geçen sefer ne konuşmuştuk" soruları
+        # artık sohbetler arası da cevaplanabilir. Arka plan — embed
+        # maliyeti yanıtı bloklamaz.
+        try:
+            from jarviscore.core import vectormem as _vm2  # noqa: PLC0415
+            import hashlib as _hl
+            _ref = "chat:" + conv_id + ":" + _hl.md5(
+                (body.message + "|" + reply).encode(
+                    "utf-8", "ignore")).hexdigest()[:12]
+            _vm2.index_async(
+                "chat",
+                f"Kullanıcı: {body.message[:400]}\n"
+                f"Jarvis: {reply[:800]}",
+                project_id=body.project_id or "", ref=_ref)
+        except Exception:  # noqa: BLE001 — indeksleme opsiyonel
+            pass
         if body.project_id:
             memory.remember(
                 body.project_id, "note",

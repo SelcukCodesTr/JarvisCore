@@ -279,6 +279,13 @@ def index(kind: str, text: str, *, project_id: str = "",
         return None
 
 
+def index_async(kind: str, text: str, **kw: Any) -> None:
+    """index()'in arka plan sürümü — embed maliyeti (~yüz ms) çağıran
+    akışı bloklamasın diye daemon thread'e devreder."""
+    threading.Thread(target=lambda: index(kind, text, **kw),
+                     daemon=True, name="vectormem-index").start()
+
+
 def search(query: str, *, k: int = 5, kind: str | None = None,
            project_id: str | None = None) -> list[dict]:
     """Benzer kayıtları döner: [{id, score, kind, text, ...}]."""
