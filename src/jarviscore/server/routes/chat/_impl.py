@@ -931,7 +931,23 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                                 x.get("job_id") or x.get("path"))
                                for x in agent_artifacts}:
                     agent_artifacts.append(a)
-            return res["reply"]
+            out = res["reply"]
+            # Araç çıktısını vektör indeksine al — "geçen sefer pytest'te
+            # ne hata vardı" gibi sorgular araç sonuçlarını da bulur.
+            # Anlamsız kısa çıktılar atlanır; arka plan, akışı bloklamaz.
+            try:
+                if len(str(out)) > 60:
+                    from jarviscore.core import vectormem as _vm3  # noqa: PLC0415
+                    import hashlib as _hl3  # noqa: PLC0415
+                    _vm3.index_async(
+                        "tool", f"{t}: {str(out)[:600]}",
+                        project_id=body.project_id or "",
+                        ref="tool:" + _hl3.md5(
+                            (t + "|" + str(out)[:200]).encode(
+                                "utf-8", "ignore")).hexdigest()[:12])
+            except Exception:  # noqa: BLE001
+                pass
+            return out
         finally:
             _activity_done("tool")
 
