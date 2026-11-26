@@ -909,6 +909,9 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
                     "etmemi istiyorsun?", "backend": "orchestrator"}
         rep = _tr.analyze(text)
         fixed = _tr.correct(text)
+        journal.append("tool", f"Yazım denetimi: {text[:60]}",
+                       data={"is_turkish": rep.get("is_turkish"),
+                             "errors": len(rep.get("errors") or [])})
         if rep["is_turkish"] is False and rep["ok"]:
             return {"reply": "ℹ️ Metin Türkçe görünmüyor — yazım "
                     "denetimi Türkçe sözlüğe göre çalışır, öneri "

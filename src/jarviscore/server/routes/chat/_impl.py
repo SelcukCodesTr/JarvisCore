@@ -824,6 +824,7 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
 
     # Vektör hafızası — kullanıcı mesajına anlamsal benzeyen anıları
     # bağlama ekle (recall'ın üstüne tamamlayıcı; hata sessizce geçer).
+    _mem_used: list[dict] = []
     try:
         from jarviscore.core import vectormem as _vm  # noqa: PLC0415
         _vm.sync_memories(memory)   # bir kez: eski anıları geriye dönük indeksle
@@ -836,6 +837,9 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                     if h.get("ref") not in _seen
                     and h.get("score", 0) > 0.1]
             if _rel:
+                _mem_used = [{"score": round(h.get("score", 0), 3),
+                              "text": (h.get("text") or "")[:200]}
+                             for h in _rel[:4]]
                 _vctx = "\n".join(
                     f"- [hafıza {h['score']:.2f}] {h['text'][:200]}"
                     for h in _rel)
@@ -1607,6 +1611,7 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             "elapsed_ms": elapsed_ms,
             "ctx_used": ctx_used, "ctx_limit": ctx_limit,
             "sources": collected_sources[:12],
+            "memories": _mem_used[:4],
             "artifacts": agent_artifacts[:8],
             "thinking": thinking[:4000] if thinking else "",
             "load_ms": t_load_ms,
@@ -1635,7 +1640,8 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
         if res.get("artifacts"):
             _meta["artifacts"] = res["artifacts"][:8]
         # N2/O1/O2/O4 — provenance, adım zaman çizelgesi ve sonuç raporu
-        for _k in ("run_id", "steps", "timeline", "report", "stopped"):
+        for _k in ("run_id", "steps", "timeline", "report", "stopped",
+                   "memories"):
             if res.get(_k):
                 _meta[_k] = res[_k]
         # R2 — bozuk tool bloğu sayısı arşivde de kalsın (sonraki turlarda

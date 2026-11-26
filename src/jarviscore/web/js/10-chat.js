@@ -268,6 +268,7 @@ function renderMsgEl(m) {
     applyRich(el);
     if (m.meta?.artifacts?.length) addArtifacts(el, m.meta.artifacts);
     if (m.meta?.sources?.length) attachSources(el, m.meta.sources);
+    attachMemories(el, m.meta?.memories);
     attachToolsBadges(el, m.meta?.tools, m.meta?.sources);
     attachParseBadge(el, m.meta?.unparsed_tool_blocks);
     const _mh = {tools: m.meta?.tools, sources: m.meta?.sources,
@@ -275,6 +276,22 @@ function renderMsgEl(m) {
     attachSteps(el, _mh); attachTimeline(el, _mh); attachResultReport(el, _mh);
   }
   return el;
+}
+
+// vektör hafızadan kullanılan anılar — katlanabilir küçük liste
+function attachMemories(el, mems) {
+  if (!el || !Array.isArray(mems) || !mems.length) return;
+  if (el.querySelector(".mem-box")) return;
+  const d = document.createElement("details");
+  d.className = "mem-box";
+  d.style.cssText = "margin-top:4px;font-size:11px;color:var(--text-dim)";
+  d.innerHTML = `<summary style="cursor:pointer;opacity:.85">` +
+    `🧠 ${mems.length} anı kullanıldı</summary>` +
+    mems.map(mm => `<div style="margin:2px 0 2px 14px">· ` +
+      `${escapeHtml((mm.text || "").slice(0, 160))}` +
+      ` <span style="opacity:.55">${(mm.score || 0).toFixed(2)}</span></div>`
+    ).join("");
+  (el.querySelector(".meta") || el).appendChild(d);
 }
 
 // ---------- kaynak gösterimi ----------
@@ -1601,6 +1618,7 @@ function botExtras(bot, r, replyText) {
   }
   bot.appendChild(meta);
   attachToolsBadges(bot, r.tools, r.sources);
+  attachMemories(bot, r.memories);
   attachParseBadge(bot, r.unparsed_tool_blocks);
   attachSteps(bot, r);
   attachTimeline(bot, r);
