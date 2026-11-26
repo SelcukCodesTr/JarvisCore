@@ -250,7 +250,7 @@ async function initVersionBadge() {
         `<pre style="white-space:pre-wrap;max-height:260px;overflow:auto">` +
         escapeHtml(md.slice(0, 4000)) + `</pre>`;
       host.appendChild(card);
-      host.scrollTop = host.scrollHeight;
+      if (stickBottom) host.scrollTop = host.scrollHeight;
       try { await api("/api/releases/seen", {method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({version: v.version})}); } catch (e) { /* yoksay */ }

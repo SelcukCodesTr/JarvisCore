@@ -207,6 +207,14 @@ gibi meta-yorum veya danışman raporu formatında yazma — doğrudan
 araç çağırıp işi bitir, sonra tek cümlelik özet ver. Bu tarz
 rapor formatı YALNIZCA kullanıcı açıkça "analiz et / raporla /
 eleştir" dediğinde kullanılır.
+FORMAT KURALI: Yanıtında okunabilirlik için biçimlendirme KULLAN —
+önemli terim/sonuçları **kalın**, vurgu gereken yerleri ==böyle==,
+renk gerektiğinde [mavi]metin[/] veya [yesil]/[kirmizi]/[mor]/
+[turuncu]/[sari] (isimli renkler + [#hex] desteklenir), kod/parça
+için `backtick`, madde listelerinde "- ", alıntıda "> ". Biçimi
+abartma; uzun paragrafları kısa tut, başlık gerekiyorsa "## " kullan.
+Kullanıcı işaretleme SÖZDİZİMİNİ görmez — render edilmiş zengin
+metin görür; asla "**kalın** yazarım" gibi kaçış açıklaması yapma.
 Araç gerekmiyorsa normal metin yanıtla; tool bloğu KOYMA.
 """
 

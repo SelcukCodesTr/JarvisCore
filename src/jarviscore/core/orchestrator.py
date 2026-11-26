@@ -283,8 +283,18 @@ def _reminder_rule(msg: str, low: str) -> dict | None:
                 # "ayın 15'inde" → yearly month-day değil; yaklaşık weekly
                 # yerine kullanıcıya bırak: model halleder
                 return None
-            else:
+            elif day_date:
+                # "yarın/bugün ... hatırlat" → tek seferlik
+                intent.update(type="once", text=_reminder_text(msg, low))
+                intent["date"] = day_date
+            elif re.search(r"(her\b|sabah|aksam|akşam|ogle|öğle|"
+                           r"oglen|öğlen|gunluk|günlük)", low):
+                # Yinelenen rutine işaret yoksa ("günün şarkısı",
+                # "resim çiz") sahte günlük hatırlatma üretme —
+                # istek modele kalsın.
                 intent.update(type="daily", text=_reminder_text(msg, low))
+            else:
+                return None
 
     # "bugün/yarın" tarihli istekler tek seferliğe çevrilir — aksi halde
     # 'daily' kalıp her gün tekrar ateşlenirdi.
