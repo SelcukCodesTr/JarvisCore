@@ -111,6 +111,7 @@ class ProjectPatchIn(BaseModel):
     color: str | None = None
     name: str | None = None
     description: str | None = None
+    root_path: str | None = None
 
 
 @router.patch("/api/projects/{pid}")

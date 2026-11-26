@@ -61,9 +61,10 @@ class WorkspaceRegistry:
         p = data["projects"].get(project_id)
         if not p:
             return None
-        for k in ("archived", "color", "name", "description"):
+        for k in ("archived", "color", "name", "description", "root_path"):
             if k in fields:
-                p[k] = fields[k]
+                p[k] = (str(Path(fields[k])) if k == "root_path"
+                        else fields[k])
         self._save(data)
         return p
 
