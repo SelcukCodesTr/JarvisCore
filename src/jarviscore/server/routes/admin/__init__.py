@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import queue
+import shutil
 import time
 import zipfile
 from pathlib import Path
@@ -282,6 +283,95 @@ def backup_restore(name: str):
     return {"ok": True, "restored_to": str(dest), "files": n,
             "note": "Mevcut data/ üzerine yazılmadı — dosyaları elle "
                     "karşılaştırıp taşıyın."}
+
+
+def _safe_restore_dir(name: str) -> Path:
+    """data/_restore_<ts>/ klasörünü güvenli şekilde çöz."""
+    safe = Path(name).name
+    d = (_srv.DATA / safe).resolve()
+    if not safe.startswith("_restore_") or not d.is_dir() \
+            or _srv.DATA.resolve() not in d.parents:
+        raise HTTPException(404, "Geri yükleme klasörü yok")
+    return d
+
+
+@router.get("/api/restores")
+def restores_list():
+    """Daha önce açılmış _restore_* klasörleri."""
+    items = []
+    if _srv.DATA.is_dir():
+        for d in sorted(_srv.DATA.glob("_restore_*"),
+                        key=lambda p: p.stat().st_mtime, reverse=True):
+            if not d.is_dir():
+                continue
+            n = sum(1 for f in d.rglob("*") if f.is_file())
+            items.append({"name": d.name, "files": n,
+                          "created": d.stat().st_mtime})
+    return {"restores": items}
+
+
+@router.get("/api/restores/{name}/diff")
+def restore_diff(name: str):
+    """Çıkarılan klasörü mevcut data/ ile karşılaştır — sihirbazın
+    1. adımı: hangi dosyalar yeni/farklı/aynı."""
+    d = _safe_restore_dir(name)
+    rows = []
+    for f in sorted(d.rglob("*")):
+        if not f.is_file():
+            continue
+        rel = f.relative_to(d)
+        cur = _srv.DATA / rel
+        row = {"path": rel.as_posix(), "size": f.stat().st_size}
+        if not cur.exists():
+            row["status"] = "yeni"
+        elif cur.stat().st_size != f.stat().st_size:
+            row.update(status="farklı", cur_size=cur.stat().st_size)
+        else:
+            row["status"] = "aynı"
+        rows.append(row)
+    return {"dir": d.name, "files": rows}
+
+
+class RestoreApplyIn(BaseModel):
+    paths: list[str]
+
+
+@router.post("/api/restores/{name}/apply")
+def restore_apply(name: str, body: RestoreApplyIn):
+    """Sihirbazın 2. adımı — seçili dosyaları data/ üzerine kopyalar.
+    Önce otomatik yedek alınır (geri dönüş kapısı)."""
+    d = _safe_restore_dir(name)
+    base = _srv.DATA.resolve()
+    copied: list[str] = []
+    skipped: list[str] = []
+    for rel in body.paths:
+        src = (d / rel)
+        dst = (_srv.DATA / rel)
+        # traversal koruması — iki taraf da kendi kökünde kalmalı
+        try:
+            src_r = src.resolve()
+            dst_r = dst.resolve()
+        except OSError:
+            skipped.append(rel)
+            continue
+        if base not in src_r.parents or base not in dst_r.parents \
+                or not src_r.is_file():
+            skipped.append(rel)
+            continue
+        dst_r.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_r, dst_r)
+        copied.append(rel)
+    if copied:
+        try:  # geri dönüş kapısı — sessizce yedekle
+            _backup_zip(_backup_dir() /
+                        f"jarviscore-pre-restore-{int(time.time())}.zip")
+        except Exception:  # noqa: BLE001
+            pass
+        _srv.journal.append(
+            "system", f"Geri yükleme uygulandı: {len(copied)} dosya",
+            data={"dir": d.name, "copied": copied[:50],
+                  "skipped": skipped[:20]})
+    return {"ok": True, "copied": copied, "skipped": skipped}
 
 
 # ---------- SSE olay akışı ----------

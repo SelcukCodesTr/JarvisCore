@@ -390,8 +390,8 @@ async function renderBotlar() {
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const [bd, sd, bkp] = await Promise.all([api("/api/bots"),
-      api("/api/snapshots"), api("/api/backups")]);
+    const [bd, sd, bkp, rds] = await Promise.all([api("/api/bots"),
+      api("/api/snapshots"), api("/api/backups"), api("/api/restores")]);
     if (!panelAlive(g)) return;
     const esc = escapeHtml;
     const botRows = (bd.bots || []).map(b => {
@@ -458,6 +458,18 @@ async function renderBotlar() {
             <button class="bk-res" data-name="${esc(b.name)}"
               style="background:none;border:1px solid var(--accent);color:var(--accent);border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px">Geri Yükle</button>
           </div>`).join("") || '<small style="color:var(--text-dim)">Yedek yok.</small>'}
+      </div>
+      <div class="panel-section"><h3>♻️ Geri Yükleme Klasörleri</h3>
+        <div class="readonly-note">"Geri Yükle" ile açılan klasörleri
+          mevcut <code>data/</code> ile karşılaştırır; seçtiklerinizi
+          uygulayabilirsiniz (önce otomatik yedek alınır).</div>
+        ${(rds.restores || []).map(r => `
+          <div class="mem-row" style="display:flex;gap:6px;align-items:center">
+            <span style="flex:1">📂 ${esc(r.name)}
+              <br><small style="color:var(--text-dim)">${r.files} dosya · ${new Date(r.created * 1000).toLocaleString("tr-TR")}</small></span>
+            <button class="rs-diff" data-name="${esc(r.name)}"
+              style="background:none;border:1px solid var(--accent);color:var(--accent);border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px">Karşılaştır</button>
+          </div>`).join("") || '<small style="color:var(--text-dim)">Açılmış geri yükleme klasörü yok.</small>'}
       </div>`;
     $("#bt-add").onclick = async () => {
       const name = $("#bt-name").value.trim() || "bot";
@@ -537,7 +549,59 @@ async function renderBotlar() {
       const r = await api(`/api/backups/${encodeURIComponent(b.dataset.name)}/restore`, {method: "POST"});
       toast(r.ok ? `💾 ${r.files} dosya → ${r.restored_to}` : "Hata");
     });
+    p.querySelectorAll(".rs-diff").forEach(b => b.onclick = () =>
+      restoreCompare(b.dataset.name));
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Botlar/snapshot alınamadı: " + e; }
+}
+
+// geri yükleme sihirbazı — diff modalı + seçili dosyaları uygula
+async function restoreCompare(name) {
+  const d = await api(`/api/restores/${encodeURIComponent(name)}/diff`);
+  const files = d.files || [];
+  if (!files.length) { toast("Klasörde dosya yok"); return; }
+  const badge = {yeni: "🆕 yeni", farklı: "✏️ farklı", aynı: "· aynı"};
+  const rows = files.map((f, i) => `
+    <label style="display:flex;gap:6px;align-items:center;padding:2px 0;font-size:12px;cursor:pointer">
+      <input type="checkbox" class="rs-chk" data-i="${i}" ${f.status === "aynı" ? "" : "checked"}>
+      <span style="flex:1;word-break:break-all">${escapeHtml(f.path)}
+        <small style="color:var(--text-dim)">${Math.round((f.size || 0) / 1024)} KB${f.cur_size ? " · mevcut " + Math.round(f.cur_size / 1024) + " KB" : ""}</small></span>
+      <span style="color:var(--text-dim);font-size:11px">${badge[f.status] || f.status}</span>
+    </label>`).join("");
+  const ov = document.createElement("div");
+  ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);" +
+    "display:flex;align-items:center;justify-content:center;z-index:500";
+  ov.innerHTML = `<div style="background:var(--bg-panel);border:1px solid var(--border);border-radius:12px;padding:16px;width:min(640px,94vw);max-height:82vh;display:flex;flex-direction:column">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <b style="font-size:14px">♻️ ${escapeHtml(name)} — karşılaştırma</b>
+      <button class="rs-x" style="background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:16px">✕</button></div>
+    <div class="rs-list" style="overflow:auto;flex:1;margin-bottom:10px">${rows}</div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <button class="rs-all" style="background:none;border:1px solid var(--border);border-radius:4px;padding:3px 10px;cursor:pointer;font-size:12px">Tümünü seç</button>
+      <button class="rs-none" style="background:none;border:1px solid var(--border);border-radius:4px;padding:3px 10px;cursor:pointer;font-size:12px">Hiçbirini</button>
+      <span style="flex:1"></span>
+      <button class="rs-go" class="btn-primary" style="background:var(--accent);color:#fff;border:none;border-radius:6px;padding:5px 14px;cursor:pointer;font-size:12px">Seçilenleri Uygula</button>
+    </div>
+    <div class="readonly-note" style="margin-top:8px">Uygulama öncesi otomatik yedek alınır; seçilmeyen dosyalara dokunulmaz.</div>
+  </div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  ov.querySelector(".rs-x").onclick = close;
+  ov.onclick = e => { if (e.target === ov) close(); };
+  ov.querySelector(".rs-all").onclick = () =>
+    ov.querySelectorAll(".rs-chk").forEach(c => c.checked = true);
+  ov.querySelector(".rs-none").onclick = () =>
+    ov.querySelectorAll(".rs-chk").forEach(c => c.checked = false);
+  ov.querySelector(".rs-go").onclick = async () => {
+    const paths = [...ov.querySelectorAll(".rs-chk:checked")]
+      .map(c => files[+c.dataset.i].path);
+    if (!paths.length) { toast("Dosya seçilmedi"); return; }
+    if (!await uiConfirm(`${paths.length} dosya data/ üzerine kopyalanacak. Devam?`, {danger: true})) return;
+    const r = await api(`/api/restores/${encodeURIComponent(name)}/apply`,
+      {method: "POST", headers: {"Content-Type": "application/json"},
+       body: JSON.stringify({paths})});
+    toast(r.ok ? `♻️ ${r.copied.length} dosya uygulandı${r.skipped.length ? ` (${r.skipped.length} atlandı)` : ""}` : "Hata");
+    close();
+  };
 }
 
 // ---------- sosyal medya hesapları + paylaşım ----------
