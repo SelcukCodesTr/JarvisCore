@@ -827,7 +827,7 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
     _mem_used: list[dict] = []
     try:
         from jarviscore.core import vectormem as _vm  # noqa: PLC0415
-        _vm.sync_memories(memory)   # bir kez: eski anıları geriye dönük indeksle
+        _vm.sync_memories_async(memory)  # arka plan — sohbeti bloklamaz
         _vm_hits = _vm.search(body.message, k=4,
                               project_id=body.project_id or None)
         if _vm_hits:

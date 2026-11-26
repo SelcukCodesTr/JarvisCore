@@ -19,6 +19,7 @@ import hashlib
 import math
 import re
 import sys
+import threading
 import time
 import types
 import uuid
@@ -204,7 +205,7 @@ def _http_embed(text: str) -> list[float] | None:
         req = urllib.request.Request(
             "http://127.0.0.1:8086/v1/embeddings", data=body,
             headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=10) as r:
             data = _json.loads(r.read().decode())
         vec = data["data"][0]["embedding"]
         if not vec:
@@ -331,6 +332,29 @@ def forget_memory(entry_id: str) -> bool:
 
 
 _backfilled_dims: set[int] = set()
+_sync_started = False
+
+
+def sync_memories_async(store, *, limit: int = 1000) -> None:
+    """Sohbet yolunu bloklamadan arka planda senkronlar.
+
+    Embed sunucusu ısınırken 53 kayıt × timeout kadar bekleyebilir;
+    bu yüzden ilk çağrı daemon thread'e devredilir, sonraki
+    çağrılar no-op'tur (idempotent zaten).
+    """
+    global _sync_started
+    if _sync_started:
+        return
+    _sync_started = True
+
+    def _work() -> None:
+        try:
+            sync_memories(store, limit=limit)
+        except Exception:  # noqa: BLE001
+            pass
+
+    threading.Thread(target=_work, daemon=True,
+                     name="vectormem-sync").start()
 
 
 def sync_memories(store, *, limit: int = 1000) -> int:
