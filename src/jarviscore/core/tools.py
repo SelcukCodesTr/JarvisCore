@@ -139,20 +139,22 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin):
         return early
 
 
-    def read_file(self, path: str, *, approved: bool = False) -> ToolResult:
+    def read_file(self, path: str, *, approved: bool = False,
+                  max_bytes: int | None = None) -> ToolResult:
         p = self._resolve(path)
         action = Action(type=ActionType.READ_LOCAL, path=str(p), approved=approved)
         d, early = self._gate(action)
         if early:
             return early
+        limit = MAX_READ_BYTES if max_bytes is None else max_bytes
         try:
             if not p.is_file():
                 return ToolResult(False, "read_file", d.to_dict(),
                                   {"error": f"Dosya değil veya yok: {p}"})
             size = p.stat().st_size
-            if size > MAX_READ_BYTES:
+            if size > limit:
                 return ToolResult(False, "read_file", d.to_dict(), {
-                    "error": f"Dosya çok büyük ({size} bayt > {MAX_READ_BYTES})."})
+                    "error": f"Dosya çok büyük ({size} bayt > {limit})."})
             text = p.read_text(encoding="utf-8", errors="replace")
             self.journal.append("tool", f"Dosya okundu: {p}",
                                 data={"path": str(p), "size": size})

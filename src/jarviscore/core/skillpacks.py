@@ -26,7 +26,7 @@ from typing import Any
 
 DATA = Path(__file__).resolve().parents[3] / "data"
 PACKS_DIR = DATA / "skillpacks"
-MAX_PACK_BYTES = 60_000
+MAX_PACK_BYTES = 300_000
 
 _CACHE: dict[str, Any] = {"ts": 0.0, "packs": []}
 _TTL = 60.0
@@ -203,7 +203,7 @@ def install(src: Path, name: str | None = None) -> dict[str, Any]:
     if skill_md is None or not skill_md.is_file():
         raise ValueError("SKILL.md bulunamadı")
     if skill_md.stat().st_size > MAX_PACK_BYTES:
-        raise ValueError("SKILL.md çok büyük (60KB sınırı)")
+        raise ValueError(f"SKILL.md çok büyük ({MAX_PACK_BYTES // 1024}KB sınırı)")
     text = skill_md.read_text(encoding="utf-8-sig", errors="replace")
     pack = _read_pack(src if src.is_dir() else skill_md.parent)
     if pack is None:
@@ -302,7 +302,7 @@ def install_from_github(ref: str) -> dict[str, Any]:
     if not text:
         raise ValueError("SKILL.md indirilemedi")
     if len(text.encode("utf-8")) > MAX_PACK_BYTES:
-        raise ValueError("SKILL.md çok büyük (60KB sınırı)")
+        raise ValueError(f"SKILL.md çok büyük ({MAX_PACK_BYTES // 1024}KB sınırı)")
     # paket adını frontmatter'dan veya repo adından türet
     meta: dict[str, Any] = {}
     fm = _FRONT_RE.match(text)

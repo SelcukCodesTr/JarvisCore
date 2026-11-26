@@ -30,9 +30,12 @@ def fs_list(path: str = "."):
     return _srv.tools.list_dir(path).to_dict()
 
 
+FS_READ_MAX_BYTES = 25 * 1024 * 1024
+
+
 @router.get("/api/fs/read")
 def fs_read(path: str):
-    return _srv.tools.read_file(path).to_dict()
+    return _srv.tools.read_file(path, max_bytes=FS_READ_MAX_BYTES).to_dict()
 
 
 # B4: kısayol/betik dosyalarını explorer ile açmak keyfi kod çalıştırabilir.
