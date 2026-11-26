@@ -95,12 +95,20 @@ def _single_instance() -> bool:
 
 
 def _try_raise_existing() -> bool:
-    """Çalışan örnek varsa ona 'pencereyi göster' sinyali gönder."""
+    """Çalışan örnek varsa ona 'pencereyi göster' sinyali gönder.
+
+    Eski örnek 'shown' ile onaylarsa True döner — pencerenin gerçekten
+    geri geldiği doğrulanmış olur. Onay yoksa False: örnek zombi olabilir,
+    çağıran yine de pencere açmayı denemelidir."""
     try:
         with socket.create_connection(("127.0.0.1", _RAISE_PORT),
                                       timeout=1.0) as s:
             s.sendall(b"raise")
-        return True
+            s.settimeout(1.5)
+            try:
+                return s.recv(16) == b"shown"
+            except OSError:
+                return False
     except OSError:
         return False
 
@@ -109,11 +117,20 @@ def _raise_listener(window) -> None:
     """İkinci başlatmalarda gelen 'raise' bağlantılarını dinler."""
     srv = socket.socket()
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        srv.bind(("127.0.0.1", _RAISE_PORT))
-        srv.listen(4)
-    except OSError:
+    # Bind'i birkaç kez dene — önceki örnek yeni ölürken port kısa süre
+    # meşgul kalabilir; tek denemede vazgeçmek raise yolunu kalıcı öldürür.
+    for _ in range(20):
+        try:
+            srv.bind(("127.0.0.1", _RAISE_PORT))
+            break
+        except OSError:
+            time.sleep(0.5)
+    else:
+        _boot_log("raise portu bind edilemedi — ikinci açılışlar "
+                  "pencere gösteremez")
+        srv.close()
         return
+    srv.listen(4)
     srv.settimeout(1.0)
     while True:
         try:
@@ -126,13 +143,14 @@ def _raise_listener(window) -> None:
             conn.recv(64)
         except OSError:
             pass
-        finally:
-            conn.close()
         try:
             window.show()
             window.restore()
+            conn.sendall(b"shown")
         except Exception:
             pass
+        finally:
+            conn.close()
 
 
 def _fix_pythonw_streams() -> None:
@@ -167,10 +185,14 @@ def main() -> None:
     # geri açar; tarayıcı başlatmalarında (baslat.bat/uvicorn) pencere
     # açılmaz — yalnızca sunucu yeniden başlar.
     os.environ["JARVIS_SURFACE"] = "desktop"
-    # Önce çalışan örneğe 'yükselt' dene; o da olmazsa mutex'e bak.
-    # Tepsiye küçülmüş örnekte bile ikinci tıklama pencereyi geri getirir.
-    if _try_raise_existing() or _single_instance():
+    # Önce çalışan örneğe 'yükselt' dene ve onayını bekle. Onay gelmezse
+    # (zombi süreç / ölü dinleyici) yine de pencere aç — backend zaten
+    # çalışıyorsa aynı sunucuya bağlanılır, çift sunucu başlamaz.
+    # Mutex varlığı artık açılışı engellemez; tek kopya garantisi raise
+    # onayı + port kontrolüyle sağlanır.
+    if _try_raise_existing():
         return
+    _single_instance()  # handle'ı canlı tut; varlığı engel değil
     started_here = False
     if not _port_open(HOST, PORT):
         _boot_t = time.perf_counter()
