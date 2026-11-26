@@ -822,6 +822,28 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                                 f"Bağlam özeti ({tier}): {old_sum[:400]}",
                                 source="auto-compress")
 
+    # Vektör hafızası — kullanıcı mesajına anlamsal benzeyen anıları
+    # bağlama ekle (recall'ın üstüne tamamlayıcı; hata sessizce geçer).
+    try:
+        from jarviscore.core import vectormem as _vm  # noqa: PLC0415
+        _vm.sync_memories(memory)   # bir kez: eski anıları geriye dönük indeksle
+        _vm_hits = _vm.search(body.message, k=4,
+                              project_id=body.project_id or None)
+        if _vm_hits:
+            _seen = {e.get("id") for e in memory.recall(
+                body.project_id, limit=500)}
+            _rel = [h for h in _vm_hits
+                    if h.get("ref") not in _seen
+                    and h.get("score", 0) > 0.1]
+            if _rel:
+                _vctx = "\n".join(
+                    f"- [hafıza {h['score']:.2f}] {h['text'][:200]}"
+                    for h in _rel)
+                mem_ctx = (mem_ctx + "\n" + _vctx).strip() \
+                    if mem_ctx else _vctx
+    except Exception:  # noqa: BLE001 — vektör katmanı opsiyonel
+        pass
+
     collected_sources: list[dict] = []
     used_tools: list[str] = []
     # Ajan araçlarının ürettiği artefaktlar (image_job, video_job,

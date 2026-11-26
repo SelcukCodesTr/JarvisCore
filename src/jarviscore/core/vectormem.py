@@ -193,7 +193,10 @@ def index(kind: str, text: str, *, project_id: str = "",
         return None
     try:
         from qdrant_client.models import PointStruct  # noqa: PLC0415
-        rid = str(uuid.uuid4())
+        # ref verilmişse deterministik id — aynı kaydı tekrar
+        # indekslemek aynı point'i günceller (kopya birikmez)
+        rid = (str(uuid.uuid5(uuid.NAMESPACE_URL, f"jc:{kind}:{ref}"))
+               if ref else str(uuid.uuid4()))
         payload = {"kind": kind, "text": text[:2000], "ref": ref,
                    "project_id": project_id}
         if extra:
@@ -252,6 +255,30 @@ def forget_memory(entry_id: str) -> bool:
         return True
     except Exception:  # noqa: BLE001
         return False
+
+
+_backfill_done = False
+
+
+def sync_memories(store, *, limit: int = 1000) -> int:
+    """MemoryStore'daki tüm kayıtları indekse taşır (idempotent).
+
+    Deterministik point id sayesinde tekrar çalıştırmak güvenli;
+    yalnızca ilk çağrıda tüm kayıtlar taranır."""
+    global _backfill_done
+    if _backfill_done:
+        return 0
+    _backfill_done = True
+    n = 0
+    try:
+        for e in store.recall(limit=limit):
+            if index(e.get("kind", "note"), e.get("content", ""),
+                     project_id=e.get("project_id") or "",
+                     ref=e.get("id", "")):
+                n += 1
+    except Exception:  # noqa: BLE001
+        pass
+    return n
 
 
 def count() -> int:
