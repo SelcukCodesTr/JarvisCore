@@ -112,3 +112,48 @@ def extllm_complete(body: ExtCompleteIn) -> dict:
         return {"text": text, "ok": True}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error": str(e)[:300]}
+
+
+_FIELD_TYPES = {
+    "string": str, "str": str,
+    "integer": int, "int": int,
+    "number": float,
+    "boolean": bool, "bool": bool,
+}
+
+
+class ExtStructuredIn(BaseModel):
+    model: str
+    messages: list[dict[str, Any]]
+    fields: dict[str, str]
+    api_base: str | None = None
+    api_key: str | None = None
+    max_retries: int = 2
+
+
+@router.post("/api/extllm/structured")
+def extllm_structured(body: ExtStructuredIn) -> dict:
+    """Instructor ile şemalı yapılandırılmış çıktı.
+
+    ``fields`` alan adı → tip eşlemesi
+    ("string"|"integer"|"number"|"boolean"). Model çıktısı bu şemaya
+    doğrulanarak döner; doğrulama başarısızsa instructor yeniden dener.
+    """
+    try:
+        from pydantic import create_model  # noqa: PLC0415
+        annotations: dict[str, Any] = {}
+        for name, typ in body.fields.items():
+            py = _FIELD_TYPES.get(str(typ).lower())
+            if py is None:
+                return {"ok": False,
+                        "error": f"bilinmeyen tip: {name}={typ}"}
+            annotations[name] = py
+        schema = create_model("ExtOut", **{
+            k: (v, ...) for k, v in annotations.items()})
+        obj = extllm.structured(
+            body.model, body.messages, schema,
+            api_base=body.api_base, api_key=body.api_key,
+            max_retries=body.max_retries)
+        return {"ok": True, "data": obj.model_dump()}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": str(e)[:300]}

@@ -231,6 +231,12 @@ def correct(text: str) -> str:
 def analyze(text: str) -> dict[str, Any]:
     """Bilinmeyen kelimeleri + onerileri raporlar (degistirmez)."""
     idx = _load()
+    lang = None
+    try:
+        from jarviscore.core import turkish_nlp  # noqa: PLC0415
+        lang = turkish_nlp.is_turkish(text)
+    except Exception:  # noqa: BLE001
+        pass
     errs = []
     for m in _WORD_RE.finditer(text):
         orig = m.group(0)
@@ -243,4 +249,4 @@ def analyze(text: str) -> dict[str, Any]:
         if sug:
             errs.append({"word": orig, "suggestions": sug})
     return {"errors": errs, "ok": not errs,
-            "dict_size": len(idx)}
+            "dict_size": len(idx), "is_turkish": lang}
