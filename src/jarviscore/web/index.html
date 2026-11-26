@@ -405,6 +405,20 @@
     #statusbar { gap: 10px; font-size: 11px; }
     #composer { padding: 10px 12px; }
   }
+  @media (max-width: 640px) {
+    /* telefon: ray incelir, input 16px (iOS otomatik zoom'u önler),
+       statusbar sarar, composer daha sıkı */
+    #rail { width: 44px; }
+    .rail-btn { font-size: 17px; padding: 8px 4px; }
+    #composer { padding: 8px 10px; gap: 6px; }
+    #input { font-size: 16px; }
+    #composer select { max-width: 130px; font-size: 12px; }
+    #statusbar { flex-wrap: wrap; gap: 4px 10px; padding: 4px 10px; }
+    #statusbar span { white-space: normal; }
+    #palette { margin: 0 8px; }
+    .msg { max-width: 92%; }
+    .thumb, .msg img.thumb { max-width: 100%; }
+  }
   /* ===== görsel zenginleştirme ===== */
   :root {
     --glow: 0 0 0 1px rgba(110,168,254,.35), 0 4px 18px rgba(110,168,254,.12);
@@ -1263,6 +1277,7 @@
     <button class="rail-btn" data-sec="bildirimler" title="Bildirimler">🔔<span id="notif-badge" style="display:none;position:absolute;top:2px;right:2px;background:color-mix(in srgb, var(--danger) 80%, #000);border-radius:8px;font-size:9px;font-weight:700;padding:0 4px;color:#fff"></span></button>
     <button class="rail-btn" data-sec="botlar" title="Botlar & Snapshot'lar">🤖</button>
     <button class="rail-btn" data-sec="sosyal" title="Sosyal Medya">📣</button>
+    <button class="rail-btn" data-sec="isler" title="Ajan Çalışmaları">🧭</button>
     <div class="rail-spacer"></div>
     <button class="rail-btn" id="theme-toggle" title="Tema değiştir">🌙</button>
     <button class="rail-btn" id="rail-collapse" title="Paneli gizle">◀</button>

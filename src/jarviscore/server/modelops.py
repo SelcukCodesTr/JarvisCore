@@ -454,8 +454,14 @@ def _unfinished_checkpoints(limit: int = 4) -> list[str]:
             for m in reversed((c.get("messages") or [])[-30:]):
                 ck = (m.get("meta") or {}).get("checkpoint")
                 if ck:
-                    t = str(ck)[:80]
-                    if t not in seen:
+                    if isinstance(ck, dict):
+                        t = str(ck.get("task") or "")[:80]
+                        pj = ck.get("project")
+                        if pj:
+                            t = f"{t} [{pj}]"
+                    else:
+                        t = str(ck)[:80]
+                    if t and t not in seen:
                         seen.add(t)
                         tasks.append(t)
                     break

@@ -17,6 +17,7 @@ bind([
     "_format_tool_result", "_PENDING_LOCK", "_pending_tools",
     "_pending_save", "_test_stats", "persona", "DATA",
     "settings", "llm", "_active_model", "_proactive_context",
+    "_unfinished_checkpoints",
 ], globals())
 
 
@@ -67,6 +68,51 @@ def _checkpoint_reply(arg: str, project_id: str | None = None):
             "backend": "arac", "tool": result.to_dict()}
 
 
+def _weekly_digest() -> list[str]:
+    """Pazartesi brifingine eklenen kompakt haftalık özet —
+    profil (konular + rutinler + tercihler), 7 günlük aktivite
+    ve yarım kalan işler. Tüm kaynaklar bağımsız try/except."""
+    lines: list[str] = ["", "### 🗓 Haftalık özet", ""]
+    try:
+        from jarviscore.core import userprofile  # noqa: PLC0415
+        kw = userprofile.top_keywords(6)
+        if kw:
+            lines.append("- **Yoğun konular:** " + ", ".join(
+                f"{w}({c})" for w, c in kw))
+        ruts = userprofile.routines()
+        if ruts:
+            lines.append("- **Rutinler:** " + " · ".join(ruts[:3]))
+        st = userprofile.status()
+        if st.get("facts"):
+            lines.append(f"- **Kayıtlı tercihler:** {st['facts']} adet")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        week_ago = time.time() - 7 * 86400
+        entries = [e for e in journal.tail(8000)
+                   if e.get("ts", 0) > week_ago]
+        chats = sum(1 for e in entries if e.get("kind") == "chat")
+        files = sum(1 for e in entries
+                    if e.get("kind") == "file_change")
+        appr = sum(1 for e in entries if e.get("kind") == "approval")
+        errs = sum(1 for e in entries
+                   if "hata" in str(e.get("summary", "")).lower()
+                   or "başarısız" in str(e.get("summary", "")).lower())
+        lines.append(f"- **Bu hafta:** {chats} sohbet · "
+                     f"{files} dosya değişikliği · {appr} onay · "
+                     f"{errs} hata kaydı")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        tasks = _unfinished_checkpoints(3)
+        if tasks:
+            lines.append("- **⏸ Yarım işler:** "
+                         + " · ".join(t[:60] for t in tasks))
+    except Exception:  # noqa: BLE001
+        pass
+    return lines
+
+
 def _brief_reply() -> dict:
     """Son 24 saatin özeti — günlük brifing (proaktif bağlam +
     sohbet sayısı, dosya değişiklikleri, politika kararları,
@@ -107,6 +153,12 @@ def _brief_reply() -> dict:
         for e in errors[-5:]:
             when = time.strftime("%H:%M", time.localtime(e["ts"]))
             lines.append(f"- `{when}` {e.get('summary', '')[:100]}")
+    # Pazartesi → haftalık kişisel rapor bölümü
+    if time.localtime().tm_wday == 0:
+        try:
+            lines += _weekly_digest()
+        except Exception:  # noqa: BLE001
+            pass
     # Opt-in model yorumu: deterministik olguları modele yorumlatır.
     # Model yeni bilgi ÜRETEMEZ — sadece verilen metni 2-3 cümleyle
     # özetler; her türlü hatada sessizce deterministik brifing döner.

@@ -153,6 +153,13 @@ _DAYS_TR = ["Pazartesi", "Salı", "Çarşamba", "Perşembe",
             "Cuma", "Cumartesi", "Pazar"]
 
 
+def top_keywords(n: int = 8) -> list[tuple[str, int]]:
+    """En sık anahtar kelimeler — haftalık özet gibi raporlar için."""
+    p = _load()
+    return sorted((p.get("keywords") or {}).items(),
+                  key=lambda kv: -kv[1])[:n]
+
+
 def routines(min_count: int = 3, top: int = 3) -> list[str]:
     """Günlük tekrar eden konular — 'rutin' listesi.
 

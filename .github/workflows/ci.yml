@@ -28,6 +28,11 @@ jobs:
         # Tüm Python kaynakları sözdizimi + import için derle.
         run: python -m compileall -q src tests
 
+      - name: Secret scan
+        # Yüksek güvenilirlikli sır kalıpları (token/PEM/JWT/url-şifre)
+        # commit'lenen dosyalarda arar; bulgu varsa build kırılır.
+        run: python tools/secret_scan.py
+
       - name: Pytest gate
         # Coverage raporu yan ürün; threshold koymuyoruz (baseline alma amaçlı).
         run: python -m pytest -q --cov --cov-report=term-missing

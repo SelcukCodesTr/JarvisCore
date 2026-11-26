@@ -978,6 +978,29 @@ async function palOpen() {
         }});
     }
   } catch (e) {}
+  // projeler — hızlı geçiş (Ctrl+1..9'un palet karşılığı)
+  try {
+    const pr = await api("/api/projects");
+    for (const p of (pr.projects || []).filter(x => !x.archived).slice(0, 12))
+      palItems.push({label: `📁 ${p.name}`, hint: "proje",
+        run: () => {
+          const sel = $("#project-select");
+          if (sel) {
+            sel.value = p.id;
+            sel.dispatchEvent(new Event("change"));
+          }
+          if (typeof updateProjChip === "function") updateProjChip();
+          toast("📁 Proje: " + p.name);
+        }});
+  } catch (e) {}
+  // son ajan çalışmaları — runs paneline atlama
+  try {
+    const ar = await api("/api/agentruns?limit=8");
+    for (const r of (ar.runs || []))
+      palItems.push({label: `🧭 ${(r.message || "").slice(0, 50)}`,
+        hint: "run:" + (r.status || ""),
+        run: () => openSection("isler")});
+  } catch (e) {}
   // kısayol referansı
   for (const [k, d] of [["Ctrl+K", "Komut paleti"], ["Alt+1..9", "Panel geçişi"],
                        ["Ctrl+1..9", "Proje geçişi"], ["Enter", "Mesaj gönder"],
@@ -1115,4 +1138,86 @@ async function loadProactive() {
     strip.style.display = "flex";
     tx.textContent = lines.join("   ·   ");
   } catch (_) {}
+}
+
+// ---------- ajan çalışmaları (zaman çizelgesi) ----------
+const RUN_ICON = {running: "🔄", done: "✅", failed: "❌",
+                  interrupted: "⏸", resumed: "↻"};
+
+async function renderIsler() {
+  const p = $("#panel");
+  const g = panelStart();
+  p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
+  try {
+    const d = await api("/api/agentruns?limit=40");
+    if (!panelAlive(g)) return;
+    const esc = escapeHtml;
+    const fmtDur = ms => ms == null ? "" :
+      ms >= 60000 ? `${(ms / 60000).toFixed(1)} dk` : `${(ms / 1000).toFixed(0)} sn`;
+    const rows = (d.runs || []).map(r => {
+      const dur = (r.ended_at && r.created_at)
+        ? fmtDur((r.ended_at - r.created_at) * 1000) : "";
+      const when = r.created_at
+        ? new Date(r.created_at * 1000).toLocaleString("tr-TR",
+            {day: "2-digit", month: "2-digit", hour: "2-digit",
+             minute: "2-digit"}) : "";
+      return `
+      <div class="mem-row ir-row" data-rid="${esc(r.id)}" style="cursor:pointer">
+        <span style="flex:1">${RUN_ICON[r.status] || "•"} ${esc((r.message || "").slice(0, 90))}
+          <br><small style="color:var(--text-dim)">${esc(r.model || "")}
+          ${dur ? " · " + dur : ""} · ${when}
+          ${(r.progress || []).length ? " · " + r.progress.length + " adım" : ""}</small></span>
+      </div>`;
+    }).join("");
+    p.innerHTML = `
+      <div class="panel-section"><h3>🧭 Ajan Çalışmaları</h3>
+        <div class="readonly-note">Her ajan turunun adım zaman
+          çizelgesi — hangi araç ne kadar sürdü. Satıra tıkla.</div>
+        ${rows || '<small style="color:var(--text-dim)">Kayıt yok.</small>'}
+      </div>`;
+    p.querySelectorAll(".ir-row").forEach(el =>
+      el.onclick = () => islerDetail(el.dataset.rid));
+  } catch (e) {
+    if (panelAlive(g)) p.innerHTML = "Çalışmalar alınamadı: " + e;
+  }
+}
+
+async function islerDetail(rid) {
+  const d = await api(`/api/agentruns/${encodeURIComponent(rid)}`);
+  const tl = d.timeline || {};
+  const steps = tl.steps || [];
+  const maxMs = Math.max(1, ...steps.map(s => s.duration_ms || 0));
+  const esc = escapeHtml;
+  const statusTxt = {done: "✅ bitti", failed: "❌ hata",
+                     running: "🔄 sürüyor", interrupted: "⏸ kesildi",
+                     resumed: "↻ sürdürüldü"}[d.status] || d.status;
+  const rows = steps.map(s => {
+    const w = Math.max(2, Math.round((s.duration_ms || 0) / maxMs * 100));
+    const stColor = {done: "var(--accent)", failed: "var(--danger)",
+                     skipped: "var(--text-dim)",
+                     cancelled: "var(--text-dim)"}[s.status]
+                   || "var(--accent)";
+    return `<div style="margin:5px 0">
+      <div style="display:flex;gap:6px;font-size:12px">
+        <span style="flex:1">${esc(s.label || s.tool || "adım")}
+          <small style="color:var(--text-dim)">${esc(s.tool || "")}</small></span>
+        <span style="color:var(--text-dim)">${fmtMs(s.duration_ms)}</span>
+      </div>
+      <div style="background:var(--bg-input,#1a1a1a);border-radius:3px;height:6px;margin-top:2px">
+        <div style="width:${w}%;background:${stColor};height:100%;border-radius:3px"></div>
+      </div>
+      ${s.detail ? `<div style="font-size:11px;color:var(--text-dim);margin-top:1px">${esc(String(s.detail).slice(0, 160))}</div>` : ""}
+    </div>`;
+  }).join("");
+  detailModal(`🧭 ${esc((d.message || "").slice(0, 60))}`,
+    `<div style="margin-bottom:8px;color:var(--text-dim);font-size:12px">
+      ${statusTxt} · ${steps.length} adım · toplam ${fmtMs(tl.elapsed_ms)}
+      ${d.error ? `<br>⚠ ${esc(d.error)}` : ""}</div>
+     <div style="max-height:55vh;overflow:auto">${rows || "Adım kaydı yok."}</div>`);
+}
+
+function fmtMs(ms) {
+  if (ms == null) return "—";
+  return ms >= 60000 ? `${(ms / 60000).toFixed(1)} dk`
+                    : `${(ms / 1000).toFixed(1)} sn`;
 }

@@ -96,6 +96,7 @@ const SECTIONS = {
   karantina: () => renderKarantina(), yetenekler: () => renderYetenekler(),
   profil: () => renderProfil(), bildirimler: () => renderBildirimler(),
   botlar: () => renderBotlar(), sosyal: () => renderSosyal(),
+  isler: () => renderIsler(),
 };
 let activeSec = null;
 // Panel çizim nesli: async render'lar geç tamamlanınca başka bölümün

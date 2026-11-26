@@ -553,6 +553,11 @@ document.addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && e.key === ".") {
     e.preventDefault(); $("#stream-stop")?.click(); return;
   }
+  // Ctrl+Space → mikrofonu aç/kapat (bas-konuş değil, toggle)
+  if ((e.ctrlKey || e.metaKey) && e.key === " ") {
+    if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) return;
+    e.preventDefault(); $("#mic")?.click(); return;
+  }
   // "?" → kısayol overlay'i (Q6)
   if (e.key === "?" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) {
     e.preventDefault();

@@ -144,6 +144,71 @@ def main() -> None:
         except Exception as e:  # noqa: BLE001
             return _err(e)
 
+    @mcp.tool()
+    def jarvis_agent_run(task: str, project_id: str = "") -> str:
+        """Çok adımlı görevi swarm orkestrasyonuyla çalıştırır —
+        planlayıcı böler, alt ajanlar sırayla icra eder, sentezlenir.
+        Uzun sürebilir (dakikalar); tek seferlik sohbet için
+        jarvis_chat kullan."""
+        try:
+            body: dict[str, Any] = {"task": task}
+            if project_id:
+                body["project_id"] = project_id
+            res = _req("POST", "/api/swarm", body, timeout=1800)
+            reply = res.get("reply") or "(boş yanıt)"
+            passes = res.get("passes") or []
+            head = (f"[{res.get('used', 'swarm')}] "
+                    f"{len(passes)} alt görev")
+            return f"{head}\n\n{reply}"
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+
+    @mcp.tool()
+    def jarvis_jobs() -> str:
+        """Arka plan işlerini listeler (indirme/üretim/kuyruk)."""
+        try:
+            res = _req("GET", "/api/jobs")
+            jobs = res.get("jobs") or []
+            if not jobs:
+                return "Arka plan işi yok."
+            return "\n".join(
+                f"- [{j.get('status', '?')}] {j.get('kind') or j.get('type') or ''}: "
+                f"{(j.get('title') or '')[:80]}"
+                for j in jobs[:30])
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+
+    @mcp.tool()
+    def jarvis_projects() -> str:
+        """Kayıtlı projeleri listeler (id + ad + klasör)."""
+        try:
+            res = _req("GET", "/api/projects")
+            items = res.get("projects") or res.get("items") or []
+            if not items:
+                return "Proje yok."
+            return "\n".join(
+                f"- {p.get('name', '?')} | id={p.get('id')} | "
+                f"{p.get('root_path', '')}"
+                for p in items[:30])
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+
+    @mcp.tool()
+    def jarvis_pending() -> str:
+        """Onay bekleyen tehlikeli işlemleri listeler."""
+        try:
+            res = _req("GET", "/api/pending")
+            items = res.get("pending") or []
+            if not items:
+                return "Onay bekleyen işlem yok."
+            return "\n".join(
+                f"- [{i}] {str(x)[:120]}" for i, x in
+                enumerate(items[:20])) + \
+                "\n\nOnay için Jarvis'e '/onay' yazdır veya " \
+                "UI'dan onaylayın."
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+
     mcp.run(transport="stdio")
 
 

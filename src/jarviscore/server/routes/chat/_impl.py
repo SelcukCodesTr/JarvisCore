@@ -173,6 +173,8 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
 • `/ajan <rol> <görev>` — tek subagent profiliyle ajan turu.
   Roller: arastirmaci, kodcu, testci, incelemeci, guvenlik, veri,
   cevirmen, planlayici. Ör: `/ajan kodcu src\\x.py dosyasına retry ekle`
+• `/plan-duzelt <ne değişsin>` — plan onayı bekleyen swarm planını
+  revize ettirir (Ayarlar→Swarm→Plan onayı açıkken).
   Tipler: `gunluk`, `haftalik` (ek: gun listesi "0-4" veya "pzt,car"),
   `yillik` (ek: "AA-GG"), `birkez` (ek: "YYYY-MM-DD"),
   `ozel:<gun-adi>` (örn. `ozel:ramazan_bayrami`), `brifing` (günlük özet),
@@ -204,6 +206,7 @@ SLASH_COMMANDS = [
     "/site", "/web", "/link", "/pano",
     "/arastir", "/arastirma", "/araştır", "/araştırma", "/research",
     "/bol", "/parcala", "/parçala", "/swarm", "/ajan",
+    "/plan-duzelt", "/plan-düzelt", "/planduzelt",
     "/isler", "/jobs", "/gorevler", "/mcp", "/mcp-durum",
     "/surum", "/version", "/v",
 ]
@@ -452,6 +455,13 @@ def _tool_reply(msg: str, project_id: str | None = None):
     if cmd in ("/arastir", "/arastirma", "/research",
                "/araştır", "/araştırma"):
         return None  # araştırma modu normal akışta yakalanır (Faz 18)
+    if cmd in ("/plan-duzelt", "/plan-düzelt", "/planduzelt"):
+        if not arg:
+            return usage("`/plan-duzelt <ne değişsin>` — bekleyen "
+                         "swarm planını revize eder (örn: "
+                         "`/plan-duzelt 2. adımı testle değiştir`). "
+                         "Önce `/bol` çalıştırılmış olmalı.")
+        return _swarm_revise(arg)
     if cmd in ("/bol", "/parcala", "/parçala", "/swarm"):
         if not arg:
             return usage("`/bol <görev>` — görevi planlayıcı alt "
@@ -880,14 +890,49 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                     if h.get("ref") not in _seen
                     and h.get("score", 0) > 0.1]
             if _rel:
+                _pnames: dict[str, str] = {}
+
+                def _pname(pid: str) -> str:
+                    if pid not in _pnames:
+                        try:
+                            _pnames[pid] = (workspaces.get(pid) or {}
+                                            ).get("name") or pid[:8]
+                        except Exception:  # noqa: BLE001
+                            _pnames[pid] = pid[:8]
+                    return _pnames[pid]
+
                 _mem_used = [{"score": round(h.get("score", 0), 3),
                               "text": (h.get("text") or "")[:200]}
                              for h in _rel[:4]]
                 _vctx = "\n".join(
                     f"- [hafıza {h['score']:.2f}] {h['text'][:200]}"
+                    + (f" · {_pname(h['project_id'])}"
+                       if h.get("project_id") else "")
                     for h in _rel)
                 mem_ctx = (mem_ctx + "\n" + _vctx).strip() \
                     if mem_ctx else _vctx
+                # Çapraz proje öğrenme — aynı konu başka projede de
+                # geçiyorsa modeli haberdar et ("X projesinde de..."
+                # önerisinin hammaddesi).
+                if body.project_id:
+                    try:
+                        _xhits = _vm.search(body.message, k=3,
+                                            project_id=None)
+                        _xother = [h for h in _xhits
+                                   if h.get("project_id")
+                                   and h["project_id"] != body.project_id
+                                   and h.get("score", 0) > 0.25][:2]
+                        if _xother:
+                            _xctx = ("Çapraz proje benzerliği — bu "
+                                     "konu başka projelerde de geçiyor "
+                                     "(istenirse belirt):\n" + "\n".join(
+                                f"- [{_pname(h['project_id'])}] "
+                                f"{h['text'][:160]}"
+                                for h in _xother))
+                            mem_ctx = (mem_ctx + "\n" + _xctx).strip() \
+                                if mem_ctx else _xctx
+                    except Exception:  # noqa: BLE001
+                        pass
     except Exception:  # noqa: BLE001 — vektör katmanı opsiyonel
         pass
 
@@ -1752,7 +1797,7 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
             _meta["artifacts"] = res["artifacts"][:8]
         # N2/O1/O2/O4 — provenance, adım zaman çizelgesi ve sonuç raporu
         for _k in ("run_id", "steps", "timeline", "report", "stopped",
-                   "memories"):
+                   "memories", "ctx_used", "ctx_limit"):
             if res.get(_k):
                 _meta[_k] = res[_k]
         # R2 — bozuk tool bloğu sayısı arşivde de kalsın (sonraki turlarda
@@ -1760,7 +1805,14 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
         if res.get("unparsed_tool_blocks"):
             _meta["unparsed_tool_blocks"] = res["unparsed_tool_blocks"]
         if res.get("checkpoint_task"):
-            _meta["checkpoint"] = res["checkpoint_task"]
+            _ck = {"task": res["checkpoint_task"]}
+            if body.project_id:
+                try:
+                    _pr = workspaces.get(body.project_id) or {}
+                    _ck["project"] = _pr.get("name") or body.project_id
+                except Exception:  # noqa: BLE001
+                    _ck["project"] = body.project_id
+            _meta["checkpoint"] = _ck
         # 2.3.5 — modelin uydurduğu slash komutlarını temizle
         if "/" in (res.get("reply") or ""):
             res["reply"] = _sanitize_slash(res["reply"])
@@ -2143,6 +2195,48 @@ def _swarm_pending_drop() -> bool:
     had = _PENDING_SWARM is not None
     _PENDING_SWARM = None
     return had
+
+
+def _swarm_revise(feedback: str) -> dict:
+    """`/plan-duzelt` — bekleyen planı kullanıcının düzeltme
+    notuyla revize ettirir; yeni plan yine onay bekler."""
+    global _PENDING_SWARM
+    p = _PENDING_SWARM
+    if not p or time.time() - float(p.get("ts") or 0) > _SWARM_PLAN_TTL:
+        _PENDING_SWARM = None
+        return {"reply": "Bekleyen swarm planı yok (veya süresi "
+                         "doldu). Önce `/bol <görev>` çalıştır.",
+                "backend": "arac"}
+    old = p["subs"]
+
+    def _run(msg: str):
+        sub = ChatIn(message=msg, project_id=p.get("project_id"),
+                     conversation_id=p.get("conv_id"))
+        return _srv._chat_impl(sub)
+
+    plan_res = _run(
+        "[PLAN REVİZYONU — PLANLAYICI]\n"
+        "Aşağıdaki görev için üretilmiş alt görev planı var. "
+        "Kullanıcının düzeltme isteğini uygula ve GÖREVİN TAMAMINI "
+        "kapsayan yeni planı 2-4 bağımsız alt göreve böl. Her satıra "
+        "'1) ...', '2) ...' formatında yaz; numaralı liste dışında "
+        "hiçbir şey yazma. Araç KULLANMA.\n\n"
+        f"Orijinal görev:\n{p['task']}\n\n"
+        "Mevcut plan:\n" + "\n".join(
+            f"{i}) {s}" for i, s in enumerate(old, 1)) +
+        "\n\nKullanıcının düzeltmesi:\n" + feedback)
+    subs = _parse_subtasks(plan_res.get("reply") or "")
+    if len(subs) < 2:
+        return {"reply": "Plan revize edilemedi — planlayıcı "
+                         "yeterli alt görev üretemedi. Eski plan "
+                         "hâlâ geçerli; `/onay` veya `/reddet`.",
+                "backend": "arac"}
+    _PENDING_SWARM = {**p, "subs": subs, "ts": time.time()}
+    return {"ok": True, "conversation_id": p.get("conv_id"),
+            "reply": "✏️ Plan revize edildi — yeni hâli:\n\n"
+                     + _swarm_plan_card(subs)
+                     + "\n\n_(eski plan: " + "; ".join(old)[:200] + ")_",
+            "used": "swarm:revize", "plan": subs}
 
 
 def _swarm_execute(task: str, subs: list[str], conv_id: str,
