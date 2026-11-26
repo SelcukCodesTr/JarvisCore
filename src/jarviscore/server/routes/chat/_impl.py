@@ -2044,8 +2044,19 @@ def _run_team(body: TeamIn, on_event=None) -> dict:
                  else (custom or TEAM_ROLES))
     if body.roles:
         allowed = {n.lower(): (n, d) for n, d in roles}
-        picked = [allowed[x.strip().lower()] for x in body.roles
-                  if x.strip().lower() in allowed]
+        # Subagent profilleri de rol olarak kabul edilir — anahtar veya
+        # görünen ad ile eşleşirse profil prompt'u yönerge olur.
+        prof_by = {}
+        for k, p in subagents.SUBAGENT_PROFILES.items():
+            prof_by[k.lower()] = (p["name"], p["prompt"])
+            prof_by[p["name"].lower()] = (p["name"], p["prompt"])
+        picked = []
+        for x in body.roles:
+            key = x.strip().lower()
+            if key in allowed:
+                picked.append(allowed[key])
+            elif key in prof_by:
+                picked.append(prof_by[key])
         if picked:
             roles = picked[:4]
     conv_id = body.conversation_id or _resolve_conv_id(

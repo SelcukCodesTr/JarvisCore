@@ -34,7 +34,14 @@ async function renderAyarlar() {
       '<div id="int-search" style="margin-top:8px;display:none">' +
       '<div style="display:flex;gap:6px"><input id="int-q" placeholder="Vektör hafızada ara…" style="flex:1;font-size:12px">' +
       '<button id="int-go" style="font-size:11px">Ara</button></div>' +
-      '<div id="int-res" style="font-size:11.5px;margin-top:6px"></div></div></div>';
+      '<div id="int-res" style="font-size:11.5px;margin-top:6px"></div></div>' +
+      '<div id="int-ext" style="margin-top:10px;display:none">' +
+      '<div style="font-size:11px;color:var(--text-dim);margin-bottom:4px">Harici modelle tamamlama (litellm)</div>' +
+      '<div style="display:flex;gap:6px"><input id="int-ext-model" placeholder="openai/gpt-4o-mini" style="flex:1;font-size:12px">' +
+      '<input id="int-ext-prompt" placeholder="mesaj…" style="flex:2;font-size:12px"></div>' +
+      '<div style="display:flex;gap:6px;margin-top:4px"><input id="int-ext-base" placeholder="api_base (opsiyonel, örn. http://localhost:8080/v1)" style="flex:1;font-size:11px">' +
+      '<button id="int-ext-go" style="font-size:11px">Gönder</button></div>' +
+      '<div id="int-ext-res" style="font-size:11.5px;margin-top:6px;white-space:pre-wrap"></div></div></div>';
     // grup bazlı varsayılanlar — "tümünü sıfırla" için
     const grpDefaults = {};
     for (const [g, specs] of Object.entries(s.schema))
@@ -230,6 +237,35 @@ async function renderAyarlar() {
         if (V.qdrant) {
           const sb = p.querySelector("#int-search");
           if (sb) sb.style.display = "";
+        }
+        if (L.litellm) {
+          const xb = p.querySelector("#int-ext");
+          if (xb) xb.style.display = "";
+          const xgo = p.querySelector("#int-ext-go");
+          if (xgo && !xgo.dataset.bound) {
+            xgo.dataset.bound = "1";
+            xgo.onclick = async () => {
+              const model = (p.querySelector("#int-ext-model") || {}).value || "";
+              const prompt = (p.querySelector("#int-ext-prompt") || {}).value || "";
+              const base = (p.querySelector("#int-ext-base") || {}).value || "";
+              const res = p.querySelector("#int-ext-res");
+              if (!model.trim() || !prompt.trim() || !res) return;
+              res.textContent = "…";
+              try {
+                const r = await api("/api/extllm/complete", {
+                  method: "POST",
+                  headers: {"Content-Type": "application/json"},
+                  body: JSON.stringify({
+                    model: model.trim(),
+                    api_base: base.trim() || null,
+                    messages: [{role: "user", content: prompt}]})});
+                res.textContent = r.ok ? (r.text || "(boş)")
+                                       : ("hata: " + (r.error || "?"));
+              } catch (e) { res.textContent = "hata: " + e; }
+            };
+          }
+        }
+        if (V.qdrant) {
           const go = p.querySelector("#int-go");
           if (go && !go.dataset.bound) {
             go.dataset.bound = "1";
