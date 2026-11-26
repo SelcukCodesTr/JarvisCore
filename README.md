@@ -1,4 +1,4 @@
-# JarvisCore — Yerel Yapay Zekâ Çalışma Ortamı (v2.2.24)
+# JarvisCore — Yerel Yapay Zekâ Çalışma Ortamı (v2.3.0)
 
 JarvisCore, yerel modelleri kullanarak yazılım projelerini sohbet üzerinden planlayan, geliştiren, test eden ve takip eden kişisel yapay zekâ çalışma ortamıdır.
 

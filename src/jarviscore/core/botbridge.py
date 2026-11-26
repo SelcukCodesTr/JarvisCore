@@ -193,11 +193,23 @@ def by_token(token: str) -> dict[str, Any] | None:
 
 
 def parse_update(body: dict[str, Any]) -> dict[str, Any] | None:
-    """Telegram Update JSON → {chat_id, text} | {chat_id, voice} | None.
+    """Telegram Update JSON → {chat_id, text} | {chat_id, voice}
+    | {chat_id, callback} | None.
 
-    Metin mesajları `text`, sesli notlar `voice` (file_id) taşır;
-    diğer türler (fotoğraf, sticker vb.) elenir.
+    Metin mesajları `text`, sesli notlar `voice` (file_id), inline
+    buton dokunuşları `callback` (id+data+message_id) taşır; diğer
+    türler (fotoğraf, sticker vb.) elenir.
     """
+    cb = (body or {}).get("callback_query") or {}
+    if cb:
+        msg = cb.get("message") or {}
+        chat_id = (msg.get("chat") or {}).get("id")
+        if chat_id is None:
+            return None
+        return {"chat_id": str(chat_id),
+                "callback": {"id": cb.get("id"),
+                             "data": str(cb.get("data") or "")[:64],
+                             "message_id": msg.get("message_id")}}
     msg = (body or {}).get("message") or {}
     chat = msg.get("chat") or {}
     chat_id = chat.get("id")

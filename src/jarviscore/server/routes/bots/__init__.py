@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import urllib.request
 from pathlib import Path
@@ -35,15 +36,25 @@ def _tg_api(token: str, method: str, **params) -> dict | None:
         return None
 
 
-def _tg_send(token: str, chat_id: str, text: str) -> bool:
+def _tg_send(token: str, chat_id: str, text: str,
+             reply_markup: dict | None = None) -> bool:
     """sendMessage — 4000 karakter üstü cevaplar parçalara bölünür."""
     ok = True
     for i in range(0, len(text), 4000) or [""]:
         chunk = text[i:i + 4000]
-        res = _tg_api(token, "sendMessage", chat_id=chat_id, text=chunk,
-                      disable_web_page_preview=True)
+        params = {"chat_id": chat_id, "text": chunk,
+                  "disable_web_page_preview": True}
+        if reply_markup and i == 0:
+            params["reply_markup"] = reply_markup
+        res = _tg_api(token, "sendMessage", **params)
         ok = ok and bool(res and res.get("ok"))
     return ok
+
+
+def _tg_answer_cb(token: str, cb_id: str, text: str = "") -> None:
+    """answerCallbackQuery — butonun yükleniyor animasyonunu kapatır."""
+    _tg_api(token, "answerCallbackQuery", callback_query_id=cb_id,
+            text=(text or "")[:190])
 
 
 def _tg_typing(token: str, chat_id: str) -> None:
@@ -158,6 +169,8 @@ _BOT_COMMANDS = {
                "/durum — model + onay + sistem özeti\n"
                "/iptal — bekleyen onayları reddet\n"
                "/yeni — yeni sohbet\n"
+               "Onay bekleyen işlemler için butonlu kart gelir — "
+               "✅/❌ ile tek tek veya tümünü onaylayabilirsin.\n"
                "Bunların dışında her metin sohbete gider; sesli not "
                " Whisper ile yazıya çevrilir."),
 }
@@ -222,6 +235,116 @@ def _unknown_chat_notice(bot: dict, chat_id: str) -> None:
         pass
 
 
+# ---------- inline onay butonları (2.3.0) ---------------------------------
+#
+# Onay bekleyen işlem çıkınca sohbete butonlu kart gönderilir.
+# callback_data: "ay:{idx}:{h4}" onayla, "an:{idx}:{h4}" reddet,
+# "ay:all"/"an:all" tümü. {h4} = özet parmak izi — kuyruk değiştiyse
+# bayat buton yanlış işleme basmasın diye doğrulanır.
+
+_PCARD_LAST: dict[tuple, float] = {}
+_PCARD_GAP_S = 120
+
+
+def _fp_pending(item: dict) -> str:
+    import hashlib
+    keys = ("kind", "tool", "platform", "desc", "reason", "risk")
+    raw = "|".join(str(item.get(k) or "") for k in keys)
+    return hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()[:4]
+
+
+def _maybe_send_pending_card(bot: dict, chat_id: str) -> None:
+    """Bekleyen onay varsa (2 dk'da bir hatırlatarak) butonlu kart."""
+    try:
+        summ = _srv._pending_summary()
+    except Exception:
+        return
+    if not summ:
+        return
+    key = (bot.get("id"), str(chat_id))
+    import time as _t
+    now = _t.time()
+    if now - _PCARD_LAST.get(key, 0.0) < _PCARD_GAP_S:
+        return
+    _PCARD_LAST[key] = now
+    lines = ["⏳ Onay bekleyen işlemler:"]
+    kb = []
+    for i, it in enumerate(summ[:5]):
+        desc = str(it.get("desc") or "?")[:120]
+        lines.append(f"{i + 1}. {desc}")
+        reason = str(it.get("reason") or "")[:120]
+        if reason:
+            lines.append(f"   ↳ {reason}")
+        h = _fp_pending(it)
+        kb.append([{"text": f"✅ {i + 1}", "callback_data": f"ay:{i}:{h}"},
+                   {"text": f"❌ {i + 1}", "callback_data": f"an:{i}:{h}"}])
+    if len(summ) > 5:
+        lines.append(f"… +{len(summ) - 5} işlem daha")
+    kb.append([{"text": "✅ Tümünü Onayla", "callback_data": "ay:all"},
+               {"text": "❌ Tümünü Reddet", "callback_data": "an:all"}])
+    try:
+        _tg_send(bot["token"], chat_id, "\n".join(lines)[:3900],
+                 reply_markup={"inline_keyboard": kb})
+    except Exception:
+        pass
+
+
+def _handle_callback(bot: dict, upd: dict) -> None:
+    """Inline buton dokunuşu — onay/redi kuyruğa uygular."""
+    import re as _re
+    cb = upd.get("callback") or {}
+    token, chat_id = bot["token"], upd["chat_id"]
+    cb_id, data = cb.get("id"), cb.get("data") or ""
+
+    def _ans(t: str = "") -> None:
+        _tg_answer_cb(token, cb_id, t)
+
+    try:
+        if data in ("ay:all", "an:all"):
+            approve = data == "ay:all"
+            out = (_srv._approve_pending() if approve
+                   else _srv._reject_pending())
+            _ans("Onaylandı" if approve else "Reddedildi")
+            _tg_send(token, chat_id, str(out)[:3900])
+            _srv.journal.append("bot",
+                                f"Telegram {'onay' if approve else 'red'}: "
+                                f"tümü", data={"bot": bot.get("name")})
+            return
+        m = _re.fullmatch(r"a([yn]):(\d+):([0-9a-f]{4})", data)
+        if not m:
+            _ans("Bilinmeyen komut")
+            return
+        yn, idx, h = m.group(1), int(m.group(2)), m.group(3)
+        summ = _srv._pending_summary()
+        if not (0 <= idx < len(summ)) or _fp_pending(summ[idx]) != h:
+            _ans("İşlem listesi değişti — /durum ile güncel duruma bak")
+            return
+        kw = _srv._pending_pop(idx)
+        if kw is None:
+            _ans("İşlem artık yok")
+            return
+        if yn == "y":
+            try:
+                line = _srv._exec_pending_kw(kw)
+            except Exception as e:  # noqa: BLE001
+                line = f"⚠ İşlem hatası: {e}"
+        else:
+            line = "İşlem reddedildi."
+        _ans("Tamam")
+        _tg_send(token, chat_id,
+                 f"{line}\n(Kalan onay: {len(_srv._pending_tools)})")
+        _srv.journal.append("bot",
+                            f"Telegram {'onay' if yn == 'y' else 'red'}: "
+                            f"#{idx}", data={"bot": bot.get("name")})
+    except Exception as e:  # noqa: BLE001
+        _srv.journal.append("bot", f"Callback hatası: {e}",
+                            data={"bot": bot.get("name")})
+        try:
+            _ans("Hata oluştu")
+        except Exception:
+            pass
+
+
 def _handle_text(bot: dict, upd: dict) -> None:
     """Gelen bot mesajını (metin/sesli) sohbet hattından geçirip cevabı
     geri gönderir. Her chat_id'nin kendi konuşma bağlamı vardır."""
@@ -248,6 +371,7 @@ def _handle_text(bot: dict, upd: dict) -> None:
             _bots.set_conversation(bot["id"], cid, upd["chat_id"])
         reply = res.get("reply") or "(yanıt yok)"
         _tg_send(token, upd["chat_id"], reply)
+        _maybe_send_pending_card(bot, upd["chat_id"])
         _srv.journal.append("bot",
                             f"Bot mesajı: {text[:80]}",
                             data={"bot": bot["name"]})
@@ -278,6 +402,10 @@ def bot_update(token: str, body: dict):
         _unknown_chat_notice(bot, upd["chat_id"])
         return {"ok": True}
 
+    if upd.get("callback"):
+        threading.Thread(target=_handle_callback, args=(bot, upd),
+                         daemon=True).start()
+        return {"ok": True}
     threading.Thread(target=_handle_text, args=(bot, upd),
                      daemon=True).start()
     return {"ok": True}
@@ -330,12 +458,19 @@ def _poll_loop() -> None:
                 if not _bots.chat_allowed(bot, upd["chat_id"]):
                     _unknown_chat_notice(bot, upd["chat_id"])
                     continue
-                _handle_text(bot, upd)
+                if upd.get("callback"):
+                    _handle_callback(bot, upd)
+                else:
+                    _handle_text(bot, upd)
         _POLL_STOP.wait(4)
 
 
 def _ensure_poller() -> None:
     global _POLL_THREAD
+    # pytest altında poller çalışmasın — getUpdates offset'i ilerletip
+    # kullanıcının Telegram mesajlarını test sürecinde tüketirdi.
+    if "pytest" in sys.modules:
+        return
     if _POLL_THREAD is not None and _POLL_THREAD.is_alive():
         return
     _POLL_STOP.clear()

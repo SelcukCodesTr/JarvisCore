@@ -67,6 +67,30 @@ def test_set_conversation():
     assert bb.by_token("3:t")["conversation_id"] == "conv-1"
 
 
+def test_parse_update_callback():
+    """2.3.0 — inline buton callback_query'si parse edilir."""
+    upd = bb.parse_update({"callback_query": {
+        "id": "cbq1", "data": "ay:0:ab12",
+        "message": {"message_id": 7, "chat": {"id": 123}}}})
+    assert upd == {"chat_id": "123",
+                   "callback": {"id": "cbq1", "data": "ay:0:ab12",
+                                "message_id": 7}}
+    # chat'siz callback (inline mesaj) elenir
+    assert bb.parse_update({"callback_query": {
+        "id": "x", "data": "ay:all"}}) is None
+
+
+def test_pending_fingerprint():
+    """2.3.0 — callback parmak izi kararlı ve duyarlı olmalı."""
+    import jarviscore.server.app  # noqa: F401 — routes.bots döngüsü için önce app
+    from jarviscore.server.routes import bots as br
+    item = {"kind": "tool", "tool": "run_command", "desc": "x",
+            "reason": "r", "idx": 0}
+    assert br._fp_pending(item) == br._fp_pending(dict(item))
+    assert br._fp_pending(item) != br._fp_pending({**item, "reason": "y"})
+    assert len(br._fp_pending(item)) == 4
+
+
 def test_parse_update_voice():
     upd = bb.parse_update({"message": {
         "voice": {"file_id": "AwAc", "mime_type": "audio/ogg"},
