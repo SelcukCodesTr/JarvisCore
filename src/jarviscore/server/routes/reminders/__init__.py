@@ -137,6 +137,13 @@ def read_notifications():
     return {"ok": True, "marked": _srv.reminders.mark_all_read()}
 
 
+@router.post("/api/notifications/{nid}/read")
+def read_notification(nid: str, read: bool = True):
+    if not _srv.reminders.set_notification_read(nid, read):
+        raise HTTPException(404, "Bildirim yok")
+    return {"ok": True}
+
+
 @router.delete("/api/notifications/{nid}")
 def delete_notification(nid: str):
     if not _srv.reminders.delete_notification(nid):

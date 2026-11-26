@@ -60,6 +60,98 @@ def _voice_save() -> None:
         pass
 
 
+# Ses istekleri diske yazılır — backend restart'ı synth thread'ini
+# öldürse bile açılışta bir kez tekrarlanır (data/voice_queue.json).
+_VOICE_QUEUE_MAX_AGE_S = 900.0
+
+
+def _voice_queue_path() -> Path:
+    return Path(journal.path).parent / "voice_queue.json"
+
+
+def _vq_load() -> list[dict]:
+    try:
+        import json as _json
+        items = _json.loads(_voice_queue_path().read_text(
+            encoding="utf-8"))
+        return items if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
+def _vq_save(items: list[dict]) -> None:
+    try:
+        import json as _json
+        _voice_queue_path().write_text(
+            _json.dumps(items, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _vq_add(sig: str, text: str, tag: str) -> None:
+    items = [i for i in _vq_load() if i.get("sig") != sig]
+    items.append({"sig": sig, "text": text, "tag": tag,
+                  "ts": time.time()})
+    _vq_save(items[-20:])
+
+
+def _vq_remove(sig: str) -> None:
+    items = [i for i in _vq_load() if i.get("sig") != sig]
+    _vq_save(items)
+
+
+def _voice_play(short: str, tag: str) -> bool:
+    """Sentez + oynatma; dedup/kuyruk yok — voice_say ve replay paylaşır."""
+    out = str(Path(r"E:\JarvisCoreModels\out")
+              / f"{tag}_{int(time.time())}.wav")
+    try:
+        res = _synth_with_timeout(short, out)
+    except Exception as exc:
+        journal.append("media", f"Sesli {tag} sentez başarısız",
+                       data={"tag": tag, "err": str(exc)[:200]})
+        return False
+    if res.get("ok") and Path(out).exists():
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-Command",
+             f"(New-Object Media.SoundPlayer '{out}').PlaySync()"],
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        journal.append("media", f"Sesli {tag} oynatıldı",
+                       data={"path": out})
+        return True
+    journal.append("media", f"Sesli {tag} sentez boş döndü",
+                   data={"tag": tag,
+                         "err": str(res.get("error") or "")[:200]})
+    return False
+
+
+def voice_replay_pending() -> int:
+    """Restart'ta yarım kalan ses isteklerini bir kez oynatır.
+
+    Kuyruktan ancak 15 dk'dan genç kayıtlar alınır — eski istekler
+    (örn. dünün hatırlatması) açılışta ansızın çalmasın."""
+    items = _vq_load()
+    if not items:
+        return 0
+    now = time.time()
+    keep, played = [], 0
+    for it in items:
+        try:
+            age = now - float(it.get("ts") or 0)
+        except (TypeError, ValueError):
+            age = _VOICE_QUEUE_MAX_AGE_S + 1
+        if age > _VOICE_QUEUE_MAX_AGE_S:
+            continue                      # bayat — sessizce düşür
+        tag, text = str(it.get("tag") or "say"), str(it.get("text") or "")
+        if not text:
+            continue
+        journal.append("media", f"Sesli {tag} kuyruktan yeniden",
+                       data={"tag": tag, "text": text[:80]})
+        if _voice_play(text, tag):
+            played += 1
+    _vq_save(keep)
+    return played
+
+
 def _synth_with_timeout(text: str, out: str) -> dict:
     """media.synthesize 900sn timeout'lu — ses yolunda 60sn ile sınırla."""
     import concurrent.futures
@@ -101,25 +193,11 @@ def voice_say(text: str, tag: str = "say") -> None:
         journal.append("media", f"Sesli {tag} istendi",
                        data={"tag": tag, "text": short[:120],
                              "pid": os.getpid(), "caller": caller_name})
-        out = str(Path(r"E:\JarvisCoreModels\out")
-                  / f"{tag}_{int(time.time())}.wav")
+        _vq_add(sig, short, tag)
         try:
-            res = _synth_with_timeout(short, out)
-        except Exception as exc:
-            journal.append("media", f"Sesli {tag} sentez başarısız",
-                           data={"tag": tag, "err": str(exc)[:200]})
-            return
-        if res.get("ok") and Path(out).exists():
-            subprocess.Popen(
-                ["powershell", "-NoProfile", "-Command",
-                 f"(New-Object Media.SoundPlayer '{out}').PlaySync()"],
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            journal.append("media", f"Sesli {tag} oynatıldı",
-                           data={"path": out})
-        else:
-            journal.append("media", f"Sesli {tag} sentez boş döndü",
-                           data={"tag": tag,
-                                 "err": str(res.get("error") or "")[:200]})
+            _voice_play(short, tag)
+        finally:
+            _vq_remove(sig)
     except Exception:
         pass
 

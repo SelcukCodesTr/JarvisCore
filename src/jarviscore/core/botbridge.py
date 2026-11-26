@@ -111,14 +111,22 @@ def by_token(token: str) -> dict[str, Any] | None:
 
 
 def parse_update(body: dict[str, Any]) -> dict[str, Any] | None:
-    """Telegram Update JSON → {bot_token, chat_id, text} veya None.
+    """Telegram Update JSON → {chat_id, text} | {chat_id, voice} | None.
 
-    Yalnızca metin mesajları; /start, fotoğraf vb. elenir.
+    Metin mesajları `text`, sesli notlar `voice` (file_id) taşır;
+    diğer türler (fotoğraf, sticker vb.) elenir.
     """
     msg = (body or {}).get("message") or {}
-    text = (msg.get("text") or "").strip()
     chat = msg.get("chat") or {}
     chat_id = chat.get("id")
-    if not text or chat_id is None:
+    if chat_id is None:
         return None
-    return {"chat_id": str(chat_id), "text": text[:4000]}
+    text = (msg.get("text") or "").strip()
+    if text:
+        return {"chat_id": str(chat_id), "text": text[:4000]}
+    voice = msg.get("voice") or msg.get("audio") or {}
+    fid = voice.get("file_id")
+    if fid:
+        return {"chat_id": str(chat_id), "voice": fid,
+                "mime": voice.get("mime_type") or ""}
+    return None

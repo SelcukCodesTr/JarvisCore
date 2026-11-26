@@ -687,6 +687,17 @@ class ReminderStore:
                 self._save(data)
         return n
 
+    def set_notification_read(self, nid: str, read: bool = True) -> bool:
+        """Tek bildirimi okundu/okunmadı işaretler."""
+        with self._lock:
+            data = self._load()
+            for n in data.get("notifications", []):
+                if n.get("id") == nid:
+                    n["read"] = bool(read)
+                    self._save(data)
+                    return True
+        return False
+
     def delete_notification(self, nid: str) -> bool:
         """Tek bildirimi akıştan siler."""
         with self._lock:

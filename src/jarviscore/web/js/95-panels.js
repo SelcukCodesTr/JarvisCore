@@ -123,7 +123,9 @@ async function renderBildirimler() {
           style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button>
       </div>`).join("");
     const notLimit = (window._notifLimit = window._notifLimit || 5);
-    const notRows = (notif.notifications || []).slice(0, notLimit).map(n => `
+    const notRows = (notif.notifications || []).slice(0, notLimit).map(n => {
+      if (n.id) (window._notifMap = window._notifMap || {})[n.id] = n;
+      return `
       <div class="mem-row nt-row" data-nid="${n.id || ""}" data-kind="${esc(n.kind || "")}" style="cursor:pointer;${n.read ? "opacity:.55" : ""}">
         <b style="flex:1">${n.read ? "" : "🔵 "}${esc(n.title || "Bildirim")}</b>
         ${n.id ? `<button class="nt-del" data-nid="${n.id}" title="Bildirimi sil"
@@ -133,7 +135,8 @@ async function renderBildirimler() {
           <br><small style="color:var(--text-dim)">${new Date(n.ts*1000).toLocaleString("tr-TR")}</small>
           ${n.kind === "reminder" ? `<br><button class="nt-goto" style="margin-top:4px;font-size:11px">💬 İlgili sohbete git</button>` : ""}
         </div>
-      </div>`).join("");
+      </div>`;
+    }).join("");
     const notTotal = (notif.notifications || []).length;
     const upcoming = (rem.special_days || []).filter(e => {
       const d = new Date(e.date); const t = new Date(); t.setHours(0,0,0,0);
@@ -270,6 +273,48 @@ async function renderBildirimler() {
       e.stopPropagation();
       openSection("chat");
     });
+    // bildirim sağ tık menüsü: kopyala / okundu / yol aç / onaylar / sil
+    p.querySelectorAll(".nt-row").forEach(row =>
+      row.addEventListener("contextmenu", e => {
+        e.preventDefault();
+        const nid = row.dataset.nid;
+        const n = nid && (window._notifMap || {})[nid];
+        if (!n) return;
+        const items = [];
+        const full = `${n.title || ""}\n${n.body || ""}`;
+        items.push({icon: "📋", label: "Bildirimi kopyala",
+          fn: () => navigator.clipboard?.writeText(full).catch(() => {})});
+        items.push({icon: n.read ? "↩" : "✓",
+          label: n.read ? "Okunmadı işaretle" : "Okundu işaretle",
+          fn: async () => {
+            await api(`/api/notifications/${nid}/read?read=${n.read ? 0 : 1}`,
+                      {method: "POST"});
+            updateNotifBadge(); renderBildirimler();
+          }});
+        // gövdedeki Windows yollarını bul → Gezgini'nde aç
+        const paths = [...new Set(
+          (full.match(/(?:[A-Za-z]:\\|\\\\)[^\s"'`<>|*?]+/g) || [])
+            .map(s => s.replace(/[.,;:)\]]+$/, "")))].slice(0, 3);
+        paths.forEach(pth => items.push({
+          icon: "📁",
+          label: `Yolu aç: …${pth.slice(-38)}`,
+          fn: async () => {
+            const r = await api("/api/fs/open", {method: "POST",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({path: pth})});
+            if (r.detail) toast("Açılamadı: " + r.detail);
+          }}));
+        if (paths.length) items.push({sep: true});
+        if (n.kind === "approval") {
+          items.push({icon: "🔐", label: "Onayları göster (Sohbet)",
+            fn: () => openSection("chat")});
+        }
+        items.push({sep: true},
+          {icon: "🗑", label: "Bildirimi sil", danger: true, fn: async () => {
+            await api(`/api/notifications/${nid}`, {method: "DELETE"});
+            updateNotifBadge(); renderBildirimler();
+          }});
+      }));
     const nm = $("#nt-more");
     if (nm) nm.onclick = () => {
       window._notifLimit = notTotal;

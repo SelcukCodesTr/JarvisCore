@@ -139,3 +139,13 @@ def test_update_reminder(tmp_path):
     assert out["text"] == "yeni metin"
     assert out["schedule"]["time"] == "09:30"
     assert store.update("yok", text="x") is None
+
+
+def test_notification_set_read(tmp_path):
+    store = ReminderStore(tmp_path / "r.json")
+    n = store.notify("T", "i", kind="test", os_toast=False)
+    assert store.set_notification_read(n["id"], True) is True
+    assert store.notifications(unread_only=True) == []
+    assert store.set_notification_read(n["id"], False) is True
+    assert store.notifications(unread_only=True)[0]["id"] == n["id"]
+    assert store.set_notification_read("yok", True) is False

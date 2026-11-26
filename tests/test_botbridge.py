@@ -65,3 +65,14 @@ def test_set_conversation():
     r = bb.add("b", "3:t", "9")
     bb.set_conversation(r["bot"]["id"], "conv-1")
     assert bb.by_token("3:t")["conversation_id"] == "conv-1"
+
+
+def test_parse_update_voice():
+    upd = bb.parse_update({"message": {
+        "voice": {"file_id": "AwAc", "mime_type": "audio/ogg"},
+        "chat": {"id": 55}}})
+    assert upd == {"chat_id": "55", "voice": "AwAc",
+                   "mime": "audio/ogg"}
+    # sesli not metinden önce kontrol edilir — ikisi de yoksa None
+    assert bb.parse_update({"message": {
+        "chat": {"id": 1}}}) is None

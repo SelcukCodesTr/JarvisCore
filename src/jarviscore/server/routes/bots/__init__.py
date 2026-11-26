@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import urllib.request
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -21,18 +22,63 @@ class BotIn(BaseModel):
     chat_id: str
 
 
-def _tg_send(token: str, chat_id: str, text: str) -> bool:
-    """Telegram Bot API sendMessage — token path'te, secret loglanmaz."""
+def _tg_api(token: str, method: str, **params) -> dict | None:
+    """Telegram Bot API çağrısı — token path'te, secret loglanmaz."""
     try:
-        body = json.dumps({"chat_id": chat_id, "text": text[:4000],
-                           "disable_web_page_preview": True}).encode()
+        body = json.dumps(params, ensure_ascii=False).encode()
         req = urllib.request.Request(
-            f"https://api.telegram.org/bot{token}/sendMessage",
+            f"https://api.telegram.org/bot{token}/{method}",
             data=body, headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=20) as r:
-            return r.status == 200
+            return json.loads(r.read().decode())
     except Exception:
-        return False
+        return None
+
+
+def _tg_send(token: str, chat_id: str, text: str) -> bool:
+    """sendMessage — 4000 karakter üstü cevaplar parçalara bölünür."""
+    ok = True
+    for i in range(0, len(text), 4000) or [""]:
+        chunk = text[i:i + 4000]
+        res = _tg_api(token, "sendMessage", chat_id=chat_id, text=chunk,
+                      disable_web_page_preview=True)
+        ok = ok and bool(res and res.get("ok"))
+    return ok
+
+
+def _tg_typing(token: str, chat_id: str) -> None:
+    _tg_api(token, "sendChatAction", chat_id=chat_id, action="typing")
+
+
+def _tg_voice_to_text(bot: dict, file_id: str) -> str | None:
+    """Telegram sesli notunu indirip Whisper ile metne çevirir."""
+    token = bot["token"]
+    info = _tg_api(token, "getFile", file_id=file_id)
+    fpath = ((info or {}).get("result") or {}).get("file_path")
+    if not fpath:
+        return None
+    try:
+        url = f"https://api.telegram.org/file/bot{token}/{fpath}"
+        import tempfile
+        with urllib.request.urlopen(url, timeout=30) as r:
+            data = r.read()
+        suffix = ".ogg" if fpath.endswith(".ogg") else ".oga"
+        with tempfile.NamedTemporaryFile(
+                suffix=suffix, delete=False) as f:
+            f.write(data)
+            tmp = f.name
+        try:
+            res = _srv.media.transcribe(tmp)
+            text = str((res or {}).get("text")
+                       or (res or {}).get("transcript") or "").strip()
+            return text or None
+        finally:
+            try:
+                Path(tmp).unlink(missing_ok=True)
+            except OSError:
+                pass
+    except Exception:
+        return None
 
 
 @router.get("/api/bots")
@@ -75,12 +121,77 @@ def bots_test(bot_id: str):
     raise HTTPException(404, "Bot kaydı yok")
 
 
-def _handle_text(bot: dict, upd: dict) -> None:
-    """Gelen bot mesajını sohbet hattından geçirip cevabı geri gönderir.
-    Hem webhook hem polling işçisi bunu kullanır."""
-    token = bot["token"]
+_BOT_COMMANDS = {
+    "start": ("👋 JarvisCore botu hazır. Metin yaz, sesli not gönder "
+              "veya komut kullan:\n\n"
+              "/yardim — komut listesi\n"
+              "/durum — sistem özeti\n"
+              "/iptal — bekleyen onayları reddet\n"
+              "/yeni — yeni sohbet başlat"),
+    "yardim": ("Komutlar:\n"
+               "/start — karşılama\n"
+               "/durum — model + onay + sistem özeti\n"
+               "/iptal — bekleyen onayları reddet\n"
+               "/yeni — yeni sohbet\n"
+               "Bunların dışında her metin sohbete gider; sesli not "
+               " Whisper ile yazıya çevrilir."),
+}
+
+
+def _bot_status(bot: dict) -> str:
+    model = "yüklü değil"
     try:
-        body_in = _srv.ChatIn(message=upd["text"],
+        rec = _srv._active_model(prefer_chat=True)
+        model = rec.name if rec else "seçili model yok"
+    except Exception:
+        pass
+    pend = len(getattr(_srv, "_pending_tools", []) or [])
+    return (f"📊 Durum\nModel: {model}\nOnay bekleyen: {pend}\n"
+            f"Bot: {bot.get('name')}")
+
+
+def _handle_command(bot: dict, upd: dict, text: str) -> bool:
+    """Bot komutlarını sohbete düşürmeden yakalar; True = işlendi."""
+    cmd = text.split()[0].lstrip("/").split("@")[0].lower()
+    token, chat_id = bot["token"], upd["chat_id"]
+    if cmd == "iptal":
+        try:
+            _srv._reject_pending()
+            _tg_send(token, chat_id, "🗑 Bekleyen onaylar reddedildi.")
+        except Exception:
+            _tg_send(token, chat_id, "Onay kuyruğu okunamadı.")
+        return True
+    if cmd == "yeni":
+        _bots.set_conversation(bot["id"], None)
+        _tg_send(token, chat_id, "🆕 Yeni sohbet başlatıldı.")
+        return True
+    if cmd == "durum":
+        _tg_send(token, chat_id, _bot_status(bot))
+        return True
+    if cmd in _BOT_COMMANDS:
+        _tg_send(token, chat_id, _BOT_COMMANDS[cmd])
+        return True
+    return False
+
+
+def _handle_text(bot: dict, upd: dict) -> None:
+    """Gelen bot mesajını (metin/sesli) sohbet hattından geçirip cevabı
+    geri gönderir. Hem webhook hem polling işçisi bunu kullanır."""
+    token = bot["token"]
+    _tg_typing(token, upd["chat_id"])
+    try:
+        text = upd.get("text") or ""
+        if text.startswith("/") and _handle_command(bot, upd, text):
+            return
+        if upd.get("voice"):
+            text = _tg_voice_to_text(bot, upd["voice"]) or ""
+            if not text:
+                _tg_send(token, upd["chat_id"],
+                         "🎙 Ses anlaşılamadı — tekrar deneyin "
+                         "veya yazıyla gönderin.")
+                return
+            _tg_typing(token, upd["chat_id"])
+        body_in = _srv.ChatIn(message=text,
                               conversation_id=bot.get("conversation_id"))
         res = _srv._persist_chat(body_in, _srv._chat_impl(body_in))
         cid = res.get("conversation_id")
@@ -88,11 +199,17 @@ def _handle_text(bot: dict, upd: dict) -> None:
             _bots.set_conversation(bot["id"], cid)
         reply = res.get("reply") or "(yanıt yok)"
         _tg_send(token, upd["chat_id"], reply)
-        _srv.journal.append("bot", f"Bot mesajı: {upd['text'][:80]}",
+        _srv.journal.append("bot",
+                            f"Bot mesajı: {text[:80]}",
                             data={"bot": bot["name"]})
     except Exception as e:  # noqa: BLE001
         _srv.journal.append("bot", f"Bot işçisi hatası: {e}",
                             data={"bot": bot.get("name")})
+        try:
+            _tg_send(token, upd["chat_id"],
+                     f"⚠️ Bot hatası: {str(e)[:300]}")
+        except Exception:
+            pass
 
 
 @router.post("/api/bot/{token}/update")

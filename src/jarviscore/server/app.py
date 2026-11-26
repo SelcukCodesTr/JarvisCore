@@ -548,6 +548,7 @@ app.include_router(_ui_routes.router)
 from jarviscore.server.voice import (  # noqa: E402
     reminder_sound as _reminder_sound,
     voice_brief as _voice_brief,
+    voice_replay_pending as _voice_replay_pending,
     voice_say as _voice_say,
 )
 from jarviscore.server.replies import (  # noqa: E402
@@ -589,6 +590,10 @@ _reminder_thread.start()
 journal.append("system", "Backend açıldı",
                data={"pid": os.getpid(), "version": APP_VERSION,
                      "surface": os.environ.get("JARVIS_SURFACE", "?")})
+# Yarım kalan ses istekleri (restart'ta ölen synth thread'leri) bir kez
+# tekrarlanır — voice_queue.json 15 dk'dan genç kayıtları tutar.
+threading.Thread(target=_voice_replay_pending, daemon=True,
+                 name="voice-replay").start()
 try:
     _clipboard.start()
 except Exception:
