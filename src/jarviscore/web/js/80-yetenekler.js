@@ -21,8 +21,9 @@ async function renderYetenekler() {
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const c = await api("/api/capabilities");
-    const ct = (await api("/api/custom-tools")).items || [];
+    const [c, ctr] = await Promise.all([
+      api("/api/capabilities"), api("/api/custom-tools")]);
+    const ct = ctr.items || [];
     if (!panelAlive(g)) return;
     window._ctMap = {}; ct.forEach(t => { window._ctMap[t.id] = t; });
     const m = c.media || {};
@@ -805,8 +806,9 @@ async function renderCandidates() {
 let capItems = [], capShown = 20;
 async function openCapModal() {
   try {
-    const c = await api("/api/capabilities");
-    const ct = (await api("/api/custom-tools")).items || [];
+    const [c, ctr] = await Promise.all([
+      api("/api/capabilities"), api("/api/custom-tools")]);
+    const ct = ctr.items || [];
     let cand = [];
     try { cand = (await api("/api/tools/candidates?status=pending")).items || []; }
     catch (e) {}

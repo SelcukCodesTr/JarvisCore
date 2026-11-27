@@ -232,6 +232,24 @@ class MediaService:
 
     # -- ses --------------------------------------------------------------
 
+    # Wan2.2 indirme-tamamlık kontrolü iki özyinelemeli glob yapar —
+    # model dizini on binlerce dosya içerebilir ve status() her
+    # /api/status + /api/capabilities çağrısında çalışır. Sonuç
+    # yalnızca indirme bitince değişir → 5 dk cache yeterli.
+    _WAN_READY_TTL = 300.0
+    _wan_ready_cache: dict[str, Any] = {"t": 0.0, "v": False}
+
+    @classmethod
+    def _wan_ready(cls, wan: Path) -> bool:
+        ent = cls._wan_ready_cache
+        if time.time() - ent["t"] < cls._WAN_READY_TTL:
+            return bool(ent["v"])
+        ok = ((wan / "model_index.json").exists()
+              and not any(wan.rglob("*.aria2"))
+              and not any(wan.rglob("*.incomplete")))
+        ent["t"], ent["v"] = time.time(), ok
+        return ok
+
     def status(self) -> dict[str, Any]:
         """Hafif durum — alt süreç başlatmadan dosya varlığını yoklar."""
         comfy = self.comfyui_status()  # salt yoklama, Popen yok
@@ -250,8 +268,7 @@ class MediaService:
             v.stem for v in piper_dir.glob("*.onnx")) \
             if piper_dir.exists() else []
         wan = media_root / "video" / "Wan2.2-TI2V-5B-Diffusers"
-        wan_ready = (wan / "model_index.json").exists() and not list(
-            wan.rglob("*.aria2")) and not list(wan.rglob("*.incomplete"))
+        wan_ready = self._wan_ready(wan)
         return {
             "available": self.available(),
             "python": self.python,
