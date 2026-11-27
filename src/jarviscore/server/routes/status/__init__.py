@@ -257,6 +257,24 @@ def approval_patterns_stats():
     return _ap.stats()
 
 
+@router.get("/api/autonomy-log")
+def autonomy_log(limit: int = 50, hours: float = 0):
+    """PLAN-3.0 3.6 — otonomi günlüğü: sistemin kendi kararları.
+
+    Otomatik onaylar, sağlık uyarıları, hata örüntüleri ve oturum/
+    proje güveni geçişleri journal'dan süzülür — 'neyi otomatik
+    yaptın' sorusunun cevabı."""
+    since = time.time() - hours * 3600 if hours > 0 else None
+    kinds = {"auto_approved", "health", "error_pattern", "autonomy"}
+    out = []
+    for e in reversed(_srv.journal.tail(20000, since=since)):
+        if e.get("kind") in kinds:
+            out.append(e)
+            if len(out) >= min(limit, 500):
+                break
+    return {"entries": list(reversed(out)), "count": len(out)}
+
+
 # --- Kod grafiği -----------------------------------------------------------------
 
 @router.get("/api/codegraph")

@@ -11,8 +11,18 @@ router = APIRouter()
 
 @router.get("/api/pending")
 def pending_actions():
-    return {"pending": _srv._pending_summary(),
-            "count": len(_srv._pending_tools)}
+    items = _srv._pending_summary()
+    # PLAN-3.0 3.4 — toplu onay ipucu: aynı türden >=3 bekleyen varsa
+    # UI "hepsini onayla" önerisi gösterebilir.
+    groups: dict[str, int] = {}
+    for it in items:
+        key = f"{it.get('kind')}:{it.get('tool') or it.get('platform') or ''}"
+        groups[key] = groups.get(key, 0) + 1
+    bulk = [k for k, n in groups.items() if n >= 3]
+    return {"pending": items,
+            "count": len(items),
+            "groups": groups,
+            "suggest_bulk": bool(bulk)}
 
 
 @router.post("/api/approve")

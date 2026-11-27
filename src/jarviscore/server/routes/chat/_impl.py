@@ -286,6 +286,11 @@ def _tool_reply(msg: str, project_id: str | None = None):
         arg_l = arg.strip().lower()
         if arg_l in ("ac", "aç", "on", "1", "acik", "açık"):
             _ap.set_session_trust(True)
+            try:
+                journal.append("autonomy", "Oturum güveni açıldı "
+                               "(/guven ac)", actor="user")
+            except Exception:
+                pass
             return {"reply": "🛡 Oturum güveni AÇIK — bu sohbet "
                              "oturumunda dosya yazma/düzenleme "
                              "(normal konum) onaysız geçecek. "
@@ -295,6 +300,11 @@ def _tool_reply(msg: str, project_id: str | None = None):
                     "backend": "arac"}
         if arg_l in ("kapat", "off", "0", "kapa"):
             _ap.set_session_trust(False)
+            try:
+                journal.append("autonomy", "Oturum güveni kapatıldı "
+                               "(/guven kapat)", actor="user")
+            except Exception:
+                pass
             return {"reply": "🛡 Oturum güveni KAPALI — onaylar "
                              "yeniden sorulacak.",
                     "backend": "arac"}
