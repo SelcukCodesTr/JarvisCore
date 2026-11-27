@@ -43,6 +43,7 @@ def _cfg(key: str, default: Any = None) -> Any:
 def config() -> dict[str, Any]:
     return {
         "enabled": bool(_cfg("enabled", False)),
+        "gateway": str(_cfg("gateway", "cloud") or "cloud"),
         "phone_number_id": str(_cfg("phone_number_id", "") or ""),
         "access_token": str(_cfg("access_token", "") or ""),
         "verify_token": str(_cfg("verify_token", "") or ""),
@@ -54,6 +55,10 @@ def config() -> dict[str, Any]:
 
 def configured() -> bool:
     c = config()
+    if c["gateway"] == "baileys":
+        # Kişisel numara — Meta alanları gerekmez, köprü durumu
+        # wa_bridge.status() ile ayrıca raporlanır.
+        return bool(c["enabled"])
     return bool(c["enabled"] and c["phone_number_id"]
                 and c["access_token"] and c["verify_token"])
 
@@ -61,11 +66,19 @@ def configured() -> bool:
 def status() -> dict[str, Any]:
     """Sırları ASLA döndürmez — sadece kurulum durumu."""
     c = config()
-    return {"enabled": c["enabled"], "configured": configured(),
-            "phone_number_id": c["phone_number_id"] or None,
-            "has_token": bool(c["access_token"]),
-            "has_app_secret": bool(c["app_secret"]),
-            "auto_reply": c["auto_reply"]}
+    out = {"enabled": c["enabled"], "configured": configured(),
+           "gateway": c["gateway"],
+           "phone_number_id": c["phone_number_id"] or None,
+           "has_token": bool(c["access_token"]),
+           "has_app_secret": bool(c["app_secret"]),
+           "auto_reply": c["auto_reply"]}
+    if c["gateway"] == "baileys":
+        try:
+            from marjio.core import wa_bridge  # noqa: PLC0415
+            out["bridge"] = wa_bridge.status()
+        except Exception:  # noqa: BLE001
+            pass
+    return out
 
 
 def verify_challenge(mode: str, token: str, challenge: str) -> str | None:
@@ -124,8 +137,14 @@ def _chat_for(sender: str) -> str:
 
 
 def send_text(to: str, text: str) -> dict[str, Any]:
-    """Graph API ile metin mesajı gönderir."""
+    """Aktif gateway üzerinden metin mesajı gönderir."""
     c = config()
+    if c["gateway"] == "baileys":
+        try:
+            from marjio.core import wa_bridge  # noqa: PLC0415
+            return wa_bridge.send(to, text)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)[:200]}
     if not c["phone_number_id"] or not c["access_token"]:
         return {"ok": False, "error": "WhatsApp yapılandırılmamış"}
     url = (f"https://graph.facebook.com/{c['api_version']}/"
@@ -169,6 +188,43 @@ def _reply_to(sender: str, text: str) -> None:
             pass
 
 
+def handle_text_message(sender: str, text: str, source: str = "cloud",
+                        mid: str = "") -> dict[str, Any]:
+    """Ortak gelen-mesaj yolu — cloud webhook ve baileys köprüsü.
+
+    mid verilirse Meta/baileys retry dedupe'i burada da uygulanır
+    (köprü tarafı ayrıca korur — çift güvence).
+    """
+    c = config()
+    if not c["enabled"]:
+        return {"ok": True, "note": "whatsapp kapalı"}
+    if mid and not _seen_add(mid):
+        return {"ok": True, "duplicate": True}
+    text = (text or "").strip()
+    if not text:
+        # medya/konum vs — kısa bilgilendirme gönder
+        if c["auto_reply"]:
+            send_text(sender,
+                      "Şu an yalnızca metin mesajları "
+                      "işleyebiliyorum.")
+        return {"ok": True, "nontext": True}
+    if c["auto_reply"]:
+        from marjio.core import jobs  # noqa: PLC0415
+        jobs.start("whatsapp", f"WhatsApp {sender}",
+                   _reply_to, sender, text[:2000])
+        return {"ok": True, "accepted": 1}
+    try:
+        from marjio.server import app as _app  # noqa: PLC0415
+        _app.journal.append(
+            "system",
+            f"WhatsApp mesajı (otomatik cevap kapalı): "
+            f"{sender}: {text[:120]}",
+            data={"from": sender, "source": source})
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "accepted": 0}
+
+
 def handle_incoming(payload: dict) -> dict[str, Any]:
     """Meta webhook gövdesini işler; metin mesajlarını kuyruğa atar.
 
@@ -187,33 +243,14 @@ def handle_incoming(payload: dict) -> dict[str, Any]:
                     "phone_number_id") != my_pid:
                 continue
             for m in val.get("messages") or []:
-                mid = str(m.get("id") or "")
                 sender = str(m.get("from") or "")
-                if not mid or not sender or not _seen_add(mid):
+                if not sender:
                     continue
                 text = ""
                 if m.get("type") == "text":
                     text = str((m.get("text") or {}).get("body") or "")
-                if not text.strip():
-                    # medya/konum vs — kısa bilgilendirme gönder
-                    if c["auto_reply"]:
-                        send_text(sender,
-                                  "Şu an yalnızca metin mesajları "
-                                  "işleyebiliyorum.")
-                    continue
-                if c["auto_reply"]:
-                    from marjio.core import jobs  # noqa: PLC0415
-                    jobs.start("whatsapp", f"WhatsApp {sender}",
-                               _reply_to, sender, text.strip()[:2000])
-                    accepted += 1
-                else:
-                    try:
-                        from marjio.server import app as _app  # noqa: PLC0415
-                        _app.journal.append(
-                            "system",
-                            f"WhatsApp mesajı (otomatik cevap kapalı): "
-                            f"{sender}: {text[:120]}",
-                            data={"from": sender})
-                    except Exception:  # noqa: BLE001
-                        pass
+                r = handle_text_message(
+                    sender, text, source="cloud",
+                    mid=str(m.get("id") or ""))
+                accepted += int(r.get("accepted") or 0)
     return {"ok": True, "accepted": accepted}

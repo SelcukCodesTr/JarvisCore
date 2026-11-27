@@ -124,6 +124,10 @@ async function renderAyarlar() {
       }
       html += `</div></div>`;
     }
+    // WhatsApp köprüsü kartı — durum + QR + köprü kontrolleri
+    // (şema-driven grubun üstüne değil, ayrı kart olarak)
+    html += `<div class="set-group" id="setgrp-whatsapp-card"><h4>WhatsApp Köprüsü</h4>` +
+      `<div id="wa-card" style="font-size:12px;color:var(--text-dim)">Yükleniyor…</div></div>`;
     // hesap bağlantıları — gmail/github/openai vb. dış servisler
     try {
       const cn = await api("/api/connections");
@@ -193,6 +197,59 @@ async function renderAyarlar() {
     if (!panelAlive(g)) return;
     p.innerHTML = html;
     applyThemeAndScale();
+    // WhatsApp köprüsü kartı — cloud/baileys durumu + QR + kontroller
+    (function waCard() {
+      const el = p.querySelector("#wa-card");
+      if (!el) return;
+      let poll = null;
+      async function draw() {
+        if (!panelAlive(g) || !el.isConnected) { clearInterval(poll); return; }
+        try {
+          const [st, qr] = await Promise.all([
+            api("/api/whatsapp/status").catch(() => null),
+            api("/api/whatsapp/bridge/qr").catch(() => null)]);
+          if (!st) { el.innerHTML = "WhatsApp durumu alınamadı"; return; }
+          const b = st.bridge || {};
+          const gw = st.gateway || "cloud";
+          let h = `<div class="kv"><span>Gateway</span><b>${gw === "baileys" ? "Kişisel numara (Baileys)" : "Meta Cloud API"}</b></div>` +
+            `<div class="kv"><span>Durum</span><b>${st.enabled ? (st.configured ? "● Hazır" : "○ Ayar eksik") : "○ Kapalı"}</b></div>`;
+          if (gw === "baileys") {
+            h += `<div class="kv"><span>Köprü</span><b>${b.connected ? "● Bağlı " + escapeHtml(b.phone || "") : b.running ? "◌ Bağlanıyor…" : "○ Kapalı"}</b></div>`;
+            if (b.last_error) h += `<div style="font-size:11px;color:var(--danger,#f7768e)">${escapeHtml(b.last_error)}</div>`;
+            if (!b.bridge_installed) h += `<div style="font-size:11px;color:var(--text-dim)">Node bağımlılıkları yok — tools/whatsapp-baileys'te <code>npm install</code></div>`;
+            if (!b.node_ok) h += `<div style="font-size:11px;color:var(--danger,#f7768e)">Node.js bulunamadı</div>`;
+            h += `<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">` +
+              `<button class="wa-bridge-btn" data-a="start" style="font-size:11px">▶ Başlat</button>` +
+              `<button class="wa-bridge-btn" data-a="stop" style="font-size:11px">■ Durdur</button>` +
+              `<button class="wa-bridge-btn" data-a="logout" style="font-size:11px" title="Oturumu sıfırla — yeniden QR gerekir">↺ QR sıfırla</button></div>`;
+            if (qr && qr.qr) {
+              h += `<div style="margin-top:8px"><img src="/api/whatsapp/bridge/qr.png?t=${Date.now()}" style="width:200px;border-radius:8px;background:#fff;padding:6px" alt="WhatsApp QR">` +
+                `<div style="font-size:10.5px;color:var(--text-dim);margin-top:4px">WhatsApp → Bağlı cihazlar → Cihaz bağla ile okut (QR ~20sn'de yenilenir)</div></div>`;
+            } else if (b.running && !b.connected) {
+              h += `<div style="font-size:11px;color:var(--text-dim);margin-top:6px">QR bekleniyor… (köprü başlatıldıysa birkaç saniye sürebilir)</div>`;
+            }
+          } else {
+            h += `<div style="font-size:11px;color:var(--text-dim);margin-top:4px">Resmi API: Ayarlar → WhatsApp alanlarını doldur + Meta dashboard'da webhook'u <code>/api/whatsapp/webhook</code> adresine bağla.</div>`;
+          }
+          el.innerHTML = h;
+          el.querySelectorAll(".wa-bridge-btn").forEach(btn => {
+            btn.onclick = async () => {
+              const a = btn.dataset.a;
+              if (a === "logout" && !confirm("WhatsApp oturumu sıfırlansın mı? Yeniden QR okutman gerekir.")) return;
+              btn.disabled = true;
+              try {
+                await api(`/api/whatsapp/bridge/${a}`, {method: "POST"});
+              } catch (e) { toast("Köprü: " + (e.message || e)); }
+              setTimeout(draw, 800);
+            };
+          });
+          // QR varken 4sn'de bir tazele (QR ~20sn'de yenilenir)
+          clearInterval(poll);
+          if (qr && qr.qr) poll = setInterval(draw, 4000);
+        } catch (e) { el.innerHTML = "WhatsApp kartı hatası"; }
+      }
+      draw();
+    })();
     // Eklenti özeti — MCP + özel araç + skill paketleri tek satırda
     try {
       const [mcp, ct, sp, sk] = await Promise.all([

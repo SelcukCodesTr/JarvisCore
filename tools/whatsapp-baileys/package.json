@@ -1,0 +1,14 @@
+{
+  "name": "marjio-whatsapp-baileys",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Marjio WhatsApp koprusu — Baileys (whatsapp-web.js muadili) Node koprusu",
+  "main": "bridge.js",
+  "scripts": {
+    "start": "node bridge.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.9",
+    "pino": "^9.5.0"
+  }
+}

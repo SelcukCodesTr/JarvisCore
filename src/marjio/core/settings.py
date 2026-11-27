@@ -447,9 +447,16 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
         "enabled": SettingSpec(
             "enabled", type_="bool", default=False,
             label="WhatsApp köprüsü",
-            help_text="Açıkken Meta webhook'u /api/whatsapp/webhook "
-                      "adresine bağlanır; müşteri numaradan yazınca "
-                      "Marjio cevaplar."),
+            help_text="Açıkken gelen WhatsApp mesajları Marjio'ya "
+                      "iletirilir. Gateway: cloud = resmi Meta API "
+                      "(ticari numara), baileys = kişisel numara "
+                      "(QR eşleştirme, ban riski var)."),
+        "gateway": SettingSpec(
+            "gateway", type_="str", default="cloud",
+            label="WhatsApp gateway",
+            help_text="cloud = Meta Cloud API; baileys = kişisel "
+                      "numara (Node köprüsü, QR ile eşleştirilir).",
+            options=["cloud", "baileys"]),
         "phone_number_id": SettingSpec(
             "phone_number_id", type_="str", default="",
             label="Phone Number ID",

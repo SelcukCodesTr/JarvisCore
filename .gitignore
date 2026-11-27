@@ -39,3 +39,7 @@ docs/ui_shots/
 tmp_*.py
 ue_remote.py
 tools/remove_ue*.ps1
+
+# WhatsApp baileys koprusu
+node_modules/
+tools/whatsapp-baileys/auth/

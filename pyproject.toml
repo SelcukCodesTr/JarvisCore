@@ -8,6 +8,7 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "pydantic>=2.7",
     "pywebview>=6.0",
+    "qrcode>=7.4",
 ]
 
 [project.optional-dependencies]
