@@ -208,7 +208,7 @@ SLASH_COMMANDS = [
     "/bol", "/parcala", "/parçala", "/swarm", "/ajan",
     "/plan-duzelt", "/plan-düzelt", "/planduzelt",
     "/isler", "/jobs", "/gorevler", "/mcp", "/mcp-durum",
-    "/surum", "/version", "/v",
+    "/surum", "/version", "/v", "/guven",
 ]
 
 # 2.3.5 — modelin uydurduğu slash komutlarını temizleyen bekçi.
@@ -278,6 +278,37 @@ def _tool_reply(msg: str, project_id: str | None = None):
         return {"reply": f"Kullanım hatası: {text}\n\n{_HELP_TEXT}",
                 "backend": "arac"}
 
+    if cmd == "/guven":
+        # PLAN-3.0 3.2 — oturum güveni: bu süreç boyu write_local +
+        # normal konum onaysız geçer. Restart'ta sıfırlanır.
+        from jarviscore.core import approval_patterns as _ap
+        cur = _ap.session_trust()
+        arg_l = arg.strip().lower()
+        if arg_l in ("ac", "aç", "on", "1", "acik", "açık"):
+            _ap.set_session_trust(True)
+            return {"reply": "🛡 Oturum güveni AÇIK — bu sohbet "
+                             "oturumunda dosya yazma/düzenleme "
+                             "(normal konum) onaysız geçecek. "
+                             "Silme, komut ve sistem işlemleri "
+                             "her zaman onay ister. Kapatmak için "
+                             "`/guven kapat` yaz.",
+                    "backend": "arac"}
+        if arg_l in ("kapat", "off", "0", "kapa"):
+            _ap.set_session_trust(False)
+            return {"reply": "🛡 Oturum güveni KAPALI — onaylar "
+                             "yeniden sorulacak.",
+                    "backend": "arac"}
+        if arg:
+            return usage("`/guven` — durum | `/guven ac` | "
+                         "`/guven kapat`")
+        if cur:
+            return {"reply": "🛡 Oturum güveni şu an AÇIK "
+                             "(bu oturumda write_local onaysız).",
+                    "backend": "arac"}
+        return {"reply": "🛡 Oturum güveni KAPALI. Açmak için "
+                         "`/guven ac` yaz — yalnızca bu oturumda "
+                         "geçerli, restart'ta sıfırlanır.",
+                "backend": "arac"}
     if cmd == "/model":
         return _switch_model(arg)
     if cmd == "/ozet":

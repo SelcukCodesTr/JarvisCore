@@ -115,11 +115,53 @@ def is_trusted(action_type: str, target: str,
             and int(e.get("r") or 0) <= MAX_REJECTS)
 
 
+# Oturum güveni (3.2) — süreç boyu bayrak; restart'ta sıfırlanır.
+# Kullanıcı "/guven" ile açar/kapatır; açıkken write_local +
+# normal konum onaysız geçer (silme/komut/sistem asla).
+_SESSION_TRUST = False
+
+
+def set_session_trust(on: bool) -> bool:
+    global _SESSION_TRUST
+    _SESSION_TRUST = bool(on)
+    return _SESSION_TRUST
+
+
+def session_trust() -> bool:
+    return _SESSION_TRUST
+
+
+def project_trust(path: str) -> str:
+    """Yolun ait olduğu projenin trust seviyesi (3.3).
+
+    'high' → write_local otomatik geçebilir. Proje kaydı yoksa
+    ya da alan yoksa 'low' sayılır (muhafazakâr)."""
+    lp = (path or "").lower().replace("/", "\\").rstrip("\\")
+    if not lp:
+        return "low"
+    try:
+        from .workspace import WorkspaceRegistry  # noqa: PLC0415
+        from . import agentruns as _ar  # noqa: PLC0415
+        reg = WorkspaceRegistry(_ar.DATA / "workspaces.json")
+        best, best_len = "low", -1
+        for p in reg.list_projects():
+            root = str(p.get("root_path") or "").lower() \
+                .replace("/", "\\").rstrip("\\")
+            if root and (lp.startswith(root + "\\") or lp == root):
+                if len(root) > best_len:
+                    best_len = len(root)
+                    best = str(p.get("trust") or "low")
+        return best
+    except Exception:
+        return "low"
+
+
 def stats() -> dict:
     d = _load()
     trusted = [k for k in d
                if int(d[k].get("a") or 0) >= MIN_APPROVALS
                and int(d[k].get("r") or 0) <= MAX_REJECTS]
     return {"patterns": len(d), "trusted": len(trusted),
+            "session_trust": _SESSION_TRUST,
             "items": sorted(d.items(),
                             key=lambda kv: -(kv[1].get("a") or 0))[:20]}

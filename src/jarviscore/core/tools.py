@@ -106,20 +106,29 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin):
                 from jarviscore.core import approval_patterns as _ap
                 _lc = (d.location_class.value
                        if d.location_class else "")
-                if (self.engine.mode == PermissionMode.SERBEST
-                        and _ap.is_trusted(
-                            action.type.value,
-                            action.path or action.command or "",
-                            _lc)):
+                _path = action.path or action.command or ""
+                _auto = (self.engine.mode == PermissionMode.SERBEST
+                         and _ap.is_trusted(
+                             action.type.value, _path, _lc))
+                _why = "pattern"
+                if not _auto and self.engine.mode == PermissionMode.SERBEST:
+                    # 3.2 Oturum güveni / 3.3 Proje güveni — yalnızca
+                    # write_local + normal konum; silme/komut/sistem
+                    # asla bu yollardan açılmaz.
+                    if (action.type.value == "write_local"
+                            and _lc == "normal"):
+                        if _ap.session_trust():
+                            _auto, _why = True, "session"
+                        elif _ap.project_trust(
+                                action.path or "") == "high":
+                            _auto, _why = True, "project"
+                if _auto:
                     self.journal.append(
                         "auto_approved",
-                        f"Örüntü güveniyle otomatik onay: "
-                        f"{action.describe()}",
+                        f"Otomatik onay ({_why}): {action.describe()}",
                         data={"action": action.type.value,
-                              "target": action.path or action.command,
-                              "pattern": _ap._key(
-                                  action.type.value,
-                                  action.path or action.command or "")})
+                              "target": _path,
+                              "via": _why})
                     return d, None
             except Exception:
                 pass

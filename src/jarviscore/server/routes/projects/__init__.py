@@ -112,14 +112,20 @@ class ProjectPatchIn(BaseModel):
     name: str | None = None
     description: str | None = None
     root_path: str | None = None
+    trust: str | None = None
+
+
+_TRUST_LEVELS = ("low", "medium", "high")
 
 
 @router.patch("/api/projects/{pid}")
 def project_patch(pid: str, body: ProjectPatchIn):
-    """Proje alanlarını günceller: arşivleme, renk, ad."""
+    """Proje alanlarını günceller: arşivleme, renk, ad, güven seviyesi."""
     if not _srv.workspaces.get(pid):
         raise HTTPException(404, "Proje bulunamadı")
     fields = {k: v for k, v in body.model_dump().items() if v is not None}
+    if "trust" in fields and fields["trust"] not in _TRUST_LEVELS:
+        raise HTTPException(400, "trust low|medium|high olmalı")
     p = _srv.workspaces.update_project(pid, **fields)
     _srv.journal.append("system", f"Proje güncellendi: {p['name']}",
                         data={"project_id": pid, "fields": list(fields)})
