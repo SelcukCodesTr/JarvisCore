@@ -320,6 +320,7 @@ async function refreshStatus() {
     $("#sb-vram").textContent = vf != null
       ? `VRAM boş: ${Math.round(vf / 1024 * 10) / 10} GB` : "";
     $("#sb-vram").style.color = vf != null && vf < 9216 ? "var(--accent-warm)" : "";
+    loadSuggestions?.();   // Öneri Motoru — 60sn backend cache'li
   } catch (e) {}
 }
 // 2.2.13 — durum çubuğu model alanı: tıkla → model işlemleri menüsü

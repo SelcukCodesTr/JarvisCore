@@ -435,6 +435,88 @@ def _proactive_items() -> list[dict]:
                       "action": "resume"})
     return items
 
+# ---------- Öneri Motoru (v1) -----------------------------------------------
+# Durum sinyallerinden tıklanabilir öneriler üretir — "seni önceleyen
+# asistan" vizyonunun ilk katmanı. Öğeler:
+#   {icon, text, prompt}  → prompt sohbete mesaj olarak gider
+#   {icon, text, action}  → action UI'da panel/aksiyon çalıştırır
+# Saf tahmin değil, hatırlatma+öneri: sadece elimizdeki gerçek
+# sinyaller (onay, yarım iş, rutin, gün/saat) kullanılır.
+
+_SUGGEST_TTL = 60.0
+_suggest_cache: dict[str, Any] = {"t": 0.0, "items": []}
+
+_DAYS_TR = ["Pazartesi", "Salı", "Çarşamba", "Perşembe",
+            "Cuma", "Cumartesi", "Pazar"]
+
+
+def _today_routine(top: int = 2, min_count: int = 3) -> list[str]:
+    """Bugünün hafta-günü rutin anahtar kelimeleri (varsa)."""
+    try:
+        from jarviscore.core import userprofile
+        slot = (userprofile._load().get("dow_kw") or {}).get(
+            str(date.today().weekday())) or {}
+        return [w for w, c in sorted(slot.items(),
+                                     key=lambda kv: -kv[1])
+                if int(c or 0) >= min_count][:top]
+    except Exception:
+        return []
+
+
+def _suggestions() -> list[dict]:
+    """Öneri listesi — en fazla 5 öğe, öncelik sırasıyla."""
+    now = time.time()
+    if now - _suggest_cache["t"] < _SUGGEST_TTL:
+        return _suggest_cache["items"]
+    items: list[dict] = []
+    today = date.today()
+
+    # 1) Bekleyen onaylar — tıklama onaylamaz, bildirimlere götürür
+    try:
+        n = len(_pending_tools)
+        if n:
+            items.append({"icon": "🛡",
+                          "text": f"{n} onay bekliyor",
+                          "action": "pending"})
+    except Exception:
+        pass
+
+    # 2) Yarım kalan iş — "devam edelim" doğal mesajı yeterli
+    try:
+        tasks = _unfinished_checkpoints(1)
+        if tasks:
+            items.append({"icon": "⏸",
+                          "text": f"Yarım: {tasks[0][:46]}",
+                          "prompt": "yarım kalan işe devam edelim"})
+    except Exception:
+        pass
+
+    # 3) Bugünün rutini — profil öğrenmişse
+    rpts = _today_routine()
+    if rpts:
+        items.append({"icon": "🔁",
+                      "text": f"{_DAYS_TR[today.weekday()]} rutinin: "
+                              + ", ".join(rpts),
+                      "prompt": f"{rpts[0]} ile ilgili bugün "
+                                "nerede kaldık?"})
+
+    # 4) Gün/saat bazlı
+    if today.weekday() == 0:
+        items.append({"icon": "📊", "text": "Haftalık rapor",
+                      "prompt": "/ozet"})
+    elif today.weekday() >= 5:
+        items.append({"icon": "🎉", "text": "Hafta sonu — "
+                                  "proje dışı bir şey yapalım mı?",
+                      "prompt": "bugün için eğlenceli bir önerin var mı?"})
+    if time.localtime().tm_hour >= 21:
+        items.append({"icon": "🌙", "text": "Gün kapanışı",
+                      "prompt": "bugün yarım kalan iş var mı?"})
+
+    items = items[:5]
+    _suggest_cache["t"], _suggest_cache["items"] = now, items
+    return items
+
+
 def _proactive_context() -> list[str]:
     """Faz 17 — tek taramada toplanan proaktif bağlam satırları.
 

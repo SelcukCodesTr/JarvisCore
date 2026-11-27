@@ -1753,6 +1753,26 @@ function draftClear(cid) {
 
 // ---------- sohbet gönder ----------
 let lastUserMsg = null;
+// Öneri Motoru — /api/suggestions çipleri; prompt sohbete gider,
+// action UI'da çözülür (pending → bildirimler paneli).
+async function loadSuggestions() {
+  const el = $("#suggestions");
+  if (!el) return;
+  try {
+    const r = await api("/api/suggestions");
+    const items = r.items || [];
+    el.innerHTML = items.map((s, i) =>
+      `<button class="suggest-chip" data-i="${i}">` +
+      `${escapeHtml(s.icon || "💡")} ${escapeHtml(s.text)}</button>`
+    ).join("");
+    el.querySelectorAll(".suggest-chip").forEach(b => b.onclick = () => {
+      const s = items[+b.dataset.i];
+      if (s.action === "pending") { openSection("bildirimler"); return; }
+      if (s.prompt) { $("#input").value = s.prompt; send(); }
+    });
+  } catch (_) { /* öneri alınamazsa sessiz geç */ }
+}
+
 async function send() {
   let text = $("#input").value.trim();
   const files = pendingFiles.splice(0);
@@ -2052,6 +2072,7 @@ async function send() {
     stopActivityWatch();
   }
   refreshStatus();
+  loadSuggestions?.();
 }
 
 function updateProjChip() {

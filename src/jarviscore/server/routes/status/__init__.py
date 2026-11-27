@@ -227,6 +227,15 @@ def proactive_context():
             "items": items, "count": len(items)}
 
 
+@router.get("/api/suggestions")
+def suggestions():
+    """Öneri Motoru — sohbette tıklanabilir öneri çipleri.
+
+    Öğeler {icon,text,prompt|action}: prompt sohbete mesaj gider,
+    action UI tarafında çözülür (pending → bildirimler)."""
+    return {"items": _srv._suggestions()}
+
+
 # --- Kod grafiği -----------------------------------------------------------------
 
 @router.get("/api/codegraph")
