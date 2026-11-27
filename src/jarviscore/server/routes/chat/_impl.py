@@ -1594,9 +1594,24 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
 
     # İkinci göz (review_pass): model yanıtını bir kez eleştirip
     # gerekirse düzeltilmiş halini üretir — swarm-lite, aynı model.
+    # PLAN-3.0 Faz 2.2: ayar kapalıyken bile sağlık sinyalleri
+    # kötüyse (parse hatası / çoğu araç çıktısı hata / boş yanıt)
+    # otomatik bir inceleme turu çalışır — tek seferlik.
+    _auto_review = False
+    try:
+        _ag_r = agent if "agent" in locals() and agent else {}
+        _bo, _to = errordetect._tool_error_rate(
+            _ag_r.get("tool_outputs"))
+        _auto_review = bool(
+            _ag_r.get("unparsed_tool_blocks")
+            or (_to >= 2 and _bo / _to >= 0.5)
+            or not str(reply or "").strip())
+    except Exception:
+        _auto_review = False
     try:
         if (_review_call is not None
-                and settings.get("chat", "review_pass", False)
+                and (settings.get("chat", "review_pass", False)
+                     or _auto_review)
                 and not str(reply).startswith(
                     ("Model hatası", "Model yüklenemedi"))
                 and len(str(reply).strip()) > 3):
@@ -1614,7 +1629,12 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             if rev and not rev.upper().startswith("OK"):
                 reply = rev
                 journal.append("system",
-                               "İkinci göz turu yanıtı düzeltti")
+                               "İkinci göz turu yanıtı düzeltti"
+                               + (" (otomatik — sağlık sinyali)"
+                                  if _auto_review
+                                  and not settings.get(
+                                      "chat", "review_pass", False)
+                                  else ""))
     except Exception:
         pass
 
@@ -1918,6 +1938,27 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
                                      "score": res["health"].get("score"),
                                      "reasons": res["health"].get("reasons"),
                                      "conversation_id": conv_id})
+                # PLAN-3.0 Faz 2.4 — üst üste sağlıksız turlar hata
+                # örüntüsü sayılır; journal'a ayrıca işaretlenir.
+                try:
+                    _assist = [m for m in
+                               (conversations.get(conv_id) or {})
+                               .get("messages") or []
+                               if m.get("role") == "assistant"]
+                    # listenin son elemanı bu tur — örüntü için bir
+                    # önceki sağlıksız turla karşılaştır
+                    _prev_h = ((_assist[-2].get("meta") or {})
+                               .get("health") or {}) \
+                        if len(_assist) >= 2 else {}
+                    if _prev_h.get("level") in ("warn", "bad"):
+                        journal.append(
+                            "error_pattern",
+                            "Üst üste sağlıksız turlar — hata örüntüsü",
+                            data={"conversation_id": conv_id,
+                                  "prev": _prev_h.get("level"),
+                                  "cur": _hl})
+                except Exception:
+                    pass
         except Exception:
             pass
         # Çapraz sohbet hatırlaması — kullanıcı+asistan mesaj çiftini

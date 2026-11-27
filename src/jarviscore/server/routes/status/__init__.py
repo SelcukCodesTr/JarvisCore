@@ -250,6 +250,13 @@ def intent_graph_stats():
             "edges": _srv.intent_graph.list_edges()}
 
 
+@router.get("/api/approval-patterns")
+def approval_patterns_stats():
+    """PLAN-3.0 Faz 3 — öğrenen otonomi: onay örüntüsü istatistikleri."""
+    from jarviscore.core import approval_patterns as _ap  # noqa: PLC0415
+    return _ap.stats()
+
+
 # --- Kod grafiği -----------------------------------------------------------------
 
 @router.get("/api/codegraph")

@@ -25,7 +25,8 @@ from typing import Any
 
 from jarviscore.core.journal import Journal
 from jarviscore.policy.engine import PolicyEngine
-from jarviscore.policy.model import Action, ActionType, Decision
+from jarviscore.policy.model import (Action, ActionType, Decision,
+                                     PermissionMode)
 
 from .tools_base import (  # noqa: F401 — geriye dönük uyumluluk
     MAX_READ_BYTES, MAX_WRITE_BYTES, MAX_OUTPUT,
@@ -98,6 +99,30 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin):
             "decision": d.to_dict(),
         })
         if d.requires_approval and not action.approved:
+            # PLAN-3.0 Faz 3.1 — öğrenen otonomi: aynı kalıp yeterince
+            # onaylandıysa ve konum normal ise SERBEST modda otomatik
+            # geç; her geçiş journal'a auto_approved olarak yazılır.
+            try:
+                from jarviscore.core import approval_patterns as _ap
+                _lc = (d.location_class.value
+                       if d.location_class else "")
+                if (self.engine.mode == PermissionMode.SERBEST
+                        and _ap.is_trusted(
+                            action.type.value,
+                            action.path or action.command or "",
+                            _lc)):
+                    self.journal.append(
+                        "auto_approved",
+                        f"Örüntü güveniyle otomatik onay: "
+                        f"{action.describe()}",
+                        data={"action": action.type.value,
+                              "target": action.path or action.command,
+                              "pattern": _ap._key(
+                                  action.type.value,
+                                  action.path or action.command or "")})
+                    return d, None
+            except Exception:
+                pass
             return d, ToolResult(False, action.type.value, d.to_dict(), {
                 "pending_approval": True,
                 "reason": d.reason,

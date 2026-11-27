@@ -136,6 +136,16 @@ def _exec_pending_kw(kw: dict) -> str:
     if body.tool not in _TOOL_MAP:
         return f"⚠ Bilinmeyen araç ({body.tool}) — kayıt atlandı"
     result = _TOOL_MAP[body.tool](tools, body)
+    # PLAN-3.0 Faz 3.1 — onay örüntüsü öğrenimi: onaylanan kalıp
+    # sayılır; yeterince tekrarlanırsa SERBEST modda otomatik geçer.
+    try:
+        from jarviscore.core import approval_patterns as _ap  # noqa: PLC0415
+        _ap.record_tool(body.tool,
+                        getattr(body, "path", None)
+                        or getattr(body, "command", None) or "",
+                        approved=True)
+    except Exception:
+        pass
     return _format_tool_result(result)
 
 
@@ -165,8 +175,19 @@ def _reject_pending() -> str:
         if not _pending_tools:
             return "Reddedilecek bekleyen işlem yok."
         n = len(_pending_tools)
+        rejected = list(_pending_tools)
         _pending_tools.clear()
         _pending_save()
+    # PLAN-3.0 Faz 3.1 — red de örüntüye işlenir (güveni sıfırlar)
+    try:
+        from jarviscore.core import approval_patterns as _ap  # noqa: PLC0415
+        for kw in rejected:
+            if not kw.get("kind"):
+                _ap.record_tool(kw.get("tool") or "",
+                                kw.get("path") or kw.get("command") or "",
+                                approved=False)
+    except Exception:
+        pass
     return (f"{n} bekleyen işlem reddedildi." if n > 1
             else "İşlem reddedildi.")
 

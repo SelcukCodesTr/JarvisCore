@@ -45,4 +45,13 @@ def pending_reject_one(idx: int):
     kw = _srv._pending_pop(idx)
     if kw is None:
         raise HTTPException(404, "Bekleyen işlem yok veya süresi doldu")
+    # PLAN-3.0 Faz 3.1 — tekil red de örüntüye işlenir
+    try:
+        if not kw.get("kind"):
+            from jarviscore.core import approval_patterns as _ap  # noqa: PLC0415
+            _ap.record_tool(kw.get("tool") or "",
+                            kw.get("path") or kw.get("command") or "",
+                            approved=False)
+    except Exception:
+        pass
     return {"reply": "İşlem reddedildi.", "count": len(_srv._pending_tools)}
