@@ -271,6 +271,7 @@ function renderMsgEl(m) {
     attachMemories(el, m.meta?.memories);
     attachToolsBadges(el, m.meta?.tools, m.meta?.sources);
     attachParseBadge(el, m.meta?.unparsed_tool_blocks);
+    attachHealthBadge(el, m.meta?.health);
     const _mh = {tools: m.meta?.tools, sources: m.meta?.sources,
                  report: m.meta?.report, timeline: m.meta?.timeline};
     attachSteps(el, _mh); attachTimeline(el, _mh); attachResultReport(el, _mh);
@@ -427,6 +428,25 @@ function attachParseBadge(el, n) {
   body.textContent = "Model tanınmayan bir araç formatı üretti; ham blok "
     + "sohbete eklenmedi. Yanıtı yeniden deneyebilir veya farklı bir model "
     + "seçebilirsin. Ayrıntı günlükte 'Parse edilemeyen tool bloğu' kaydında.";
+  d.appendChild(body);
+  (el.querySelector(".meta") || el).appendChild(d);
+}
+
+// PLAN-3.0 Faz 1 — tur sağlık rozeti: yalnızca warn/bad görünür
+// (ok sessiz kalır — sağlıklı turda gürültü olmaz).
+function attachHealthBadge(el, h) {
+  if (!el || !h || el.querySelector(".health-badge")) return;
+  const lvl = h.level;
+  if (lvl !== "warn" && lvl !== "bad") return;
+  const icon = lvl === "bad" ? "🔴" : "🟡";
+  const d = document.createElement("details");
+  d.className = "health-badge";
+  const sum = document.createElement("summary");
+  sum.textContent = `${icon} tur sağlığı %${h.score || 0}`;
+  d.appendChild(sum);
+  const body = document.createElement("div");
+  body.textContent = (h.reasons || []).join("; ") ||
+    "Turda hata sinyali var — ayrıntı günlükte 'Sağlıksız tur' kaydında.";
   d.appendChild(body);
   (el.querySelector(".meta") || el).appendChild(d);
 }
@@ -1620,6 +1640,7 @@ function botExtras(bot, r, replyText) {
   attachToolsBadges(bot, r.tools, r.sources);
   attachMemories(bot, r.memories);
   attachParseBadge(bot, r.unparsed_tool_blocks);
+  attachHealthBadge(bot, r.health);
   attachSteps(bot, r);
   attachTimeline(bot, r);
   attachResultReport(bot, r);

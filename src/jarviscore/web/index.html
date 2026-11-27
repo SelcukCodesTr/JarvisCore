@@ -845,6 +845,13 @@
     overflow: hidden; text-overflow: ellipsis; }
   .parse-warn div { padding: 4px 6px; line-height: 1.45; color: var(--text-dim);
     border-left: 2px solid var(--accent-warm); }
+  /* PLAN-3.0 — tur sağlık rozeti (yalnız warn/bad görünür) */
+  .health-badge { margin-top: 5px; font-size: 10.5px;
+    color: var(--accent-warm); max-width: 100%; }
+  .health-badge summary { cursor: pointer; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; }
+  .health-badge div { padding: 4px 6px; line-height: 1.45;
+    color: var(--text-dim); border-left: 2px solid var(--danger); }
   /* O1 — adım checklist + O4 — sonuç raporu */
   .steps-bar { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; }
   .step-item { font-size: 11px; color: var(--text-dim); }

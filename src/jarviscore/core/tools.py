@@ -266,6 +266,18 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin):
             diff = self._make_diff(str(p), old, content)
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content, encoding="utf-8")
+            # PLAN-3.0 Faz 2.1 — post-condition: yazılan içerik geri
+            # okunup doğrulanır; uymazsa model "doğrulama başarısız"
+            # görüp bir sonraki turda düzeltir.
+            try:
+                if p.read_text(encoding="utf-8",
+                               errors="replace") != content:
+                    return ToolResult(False, "write_file", d.to_dict(), {
+                        "error": "DOĞRULAMA BAŞARISIZ: yazılan içerik "
+                                 "diskte beklenenle uyuşmuyor — dosyayı "
+                                 "yeniden yazmayı dene."})
+            except OSError:
+                pass
             self._emit_code_delta(self._nlines(content),
                                   self._nlines(old))
             self.journal.append("file_change", f"Dosya yazıldı: {p}",
@@ -318,6 +330,18 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin):
                 return ToolResult(False, "edit_file", d.to_dict(), {
                     "error": f"Sonuç çok büyük ({len(data)} bayt)."})
             p.write_text(updated, encoding="utf-8")
+            # PLAN-3.0 Faz 2.1 — post-condition: yeni içerik geri
+            # okunur; `new` metni bulunmalı, replace_all'da `old`
+            # kalmamalı.
+            try:
+                _rb = p.read_text(encoding="utf-8", errors="replace")
+                if _rb != updated or (replace_all and old in _rb):
+                    return ToolResult(False, "edit_file", d.to_dict(), {
+                        "error": "DOĞRULAMA BAŞARISIZ: düzenleme diskte "
+                                 "beklenen sonucu üretmedi — dosyayı "
+                                 "yeniden okuyup düzeltmeyi tekrarla."})
+            except OSError:
+                pass
             reps = count if replace_all else 1
             self._emit_code_delta(self._nlines(new) * reps,
                                   self._nlines(old) * reps)

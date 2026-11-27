@@ -28,7 +28,7 @@ from jarviscore.server import app as _srv
 router = APIRouter()
 
 # app.py bu modülü import etmeden önce tüm bu isimleri tanımlar.
-for _n in ('Action', 'ActionType', 'ChatIn', 'MAX_TOOL_ROUNDS', 'ToolCallIn', '_PENDING_LOCK', '_TOOL_MAP', '_active_model', '_activity', '_activity_done', '_approve_pending', '_brief_reply', '_checkpoint_reply', '_clipboard', '_create_project', '_extract_video_frames', '_get_active_id', '_gpu_busy_reply', '_list_models_reply', '_load_args', '_load_session_history', '_mcp', '_mode_enum', '_model_fit_warning', '_model_status_reply', '_ollama_model_name', '_pending_save', '_pending_tools', '_proactive_context', '_reject_pending', '_report_reply', '_research_query', '_stt_lang', '_switch_model', '_temporal_recall', '_tools_mod', '_tts_voice', '_video_intent_path', '_vision_args', '_watchfolders', 'agentruns', 'app', 'compress_agent_messages', 'conversations', 'counterpredict', 'customtools', 'devam_note', 'engine', 'intent_graph', 'journal', 'llm', 'media', 'memory', 'model_messages', 'models', 'norm_special', 'normalize_path', 'ollama', 'persona', 'planner', 'procedures', 'reminders', 'rule_intent', 'run_agent', 'settings', 'skillpacks', 'special_label', 'special_names', 'tools', 'verify_claims', 'workspaces'):
+for _n in ('Action', 'ActionType', 'ChatIn', 'MAX_TOOL_ROUNDS', 'ToolCallIn', '_PENDING_LOCK', '_TOOL_MAP', '_active_model', '_activity', '_activity_done', '_approve_pending', '_brief_reply', '_checkpoint_reply', '_clipboard', '_create_project', '_extract_video_frames', '_get_active_id', '_gpu_busy_reply', '_list_models_reply', '_load_args', '_load_session_history', '_mcp', '_mode_enum', '_model_fit_warning', '_model_status_reply', '_ollama_model_name', '_pending_save', '_pending_tools', '_proactive_context', '_reject_pending', '_report_reply', '_research_query', '_stt_lang', '_switch_model', '_temporal_recall', '_tools_mod', '_tts_voice', '_video_intent_path', '_vision_args', '_watchfolders', 'agentruns', 'app', 'compress_agent_messages', 'conversations', 'counterpredict', 'customtools', 'devam_note', 'engine', 'errordetect', 'intent_graph', 'journal', 'llm', 'media', 'memory', 'model_messages', 'models', 'norm_special', 'normalize_path', 'ollama', 'persona', 'planner', 'procedures', 'reminders', 'rule_intent', 'run_agent', 'settings', 'skillpacks', 'special_label', 'special_names', 'tools', 'verify_claims', 'workspaces'):
     try:
         globals()[_n] = getattr(_srv, _n)
     except AttributeError:
@@ -1656,6 +1656,7 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
     # İddia doğrulama (Faz 16): yanıtın işlem iddialarını bu turda
     # gerçekten çalışan araçlarla çapraz kontrol et; şüphede şeffaf
     # uyarı notu düş ve journal'a kaydet.
+    _vwarns: list = []
     try:
         _vtools = (agent.get("tools") if "agent" in locals() else None) \
             or used_tools
@@ -1830,6 +1831,14 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             "steps": _steps, "timeline": _timeline, "report": _report,
             "unparsed_tool_blocks": _unp_n,
             "unparsed_tool_hint": _unp_hint,
+            # PLAN-3.0 Faz 1 — Error Radar: tur sağlık skoru
+            "health": errordetect.health_score(
+                reply=reply, tools=_tools,
+                tool_outputs=_agent.get("tool_outputs"),
+                unparsed_tool_blocks=_unp_n,
+                verify_warnings=_vwarns,
+                model_retries=int(_agent.get("retries") or 0),
+                overflow_retry=bool(_agent.get("context_overflow"))),
             "stopped": bool(_agent.get("stopped")),
             "checkpoint": _ckpt,
             "checkpoint_task": body.message[:160] if _ckpt else None,
@@ -1863,7 +1872,7 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
             _meta["artifacts"] = res["artifacts"][:8]
         # N2/O1/O2/O4 — provenance, adım zaman çizelgesi ve sonuç raporu
         for _k in ("run_id", "steps", "timeline", "report", "stopped",
-                   "memories", "ctx_used", "ctx_limit"):
+                   "memories", "ctx_used", "ctx_limit", "health"):
             if res.get(_k):
                 _meta[_k] = res[_k]
         # R2 — bozuk tool bloğu sayısı arşivde de kalsın (sonraki turlarda
@@ -1900,6 +1909,17 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
             pass
         conversations.append(conv_id, "assistant", reply,
                               meta=_meta or None)
+        # PLAN-3.0 Faz 1 — sağlıksız turlar journal'a işaretlenir
+        try:
+            _hl = (res.get("health") or {}).get("level")
+            if _hl in ("warn", "bad"):
+                journal.append("health", "Sağlıksız tur",
+                               data={"level": _hl,
+                                     "score": res["health"].get("score"),
+                                     "reasons": res["health"].get("reasons"),
+                                     "conversation_id": conv_id})
+        except Exception:
+            pass
         # Çapraz sohbet hatırlaması — kullanıcı+asistan mesaj çiftini
         # vektör indeksine al; "geçen sefer ne konuşmuştuk" soruları
         # artık sohbetler arası da cevaplanabilir. Arka plan — embed
