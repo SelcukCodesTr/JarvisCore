@@ -64,6 +64,7 @@ _API_RULES: tuple[tuple[str, str], ...] = (
     ("/api/tools/candidates", "business"),
     ("/api/tools/discover", "business"),
     ("/api/connections", "business"),
+    ("/api/whatsapp", "business"),
     # --- core: geri kalanı (chat, settings, files, projects, models,
     #     reminders, approvals, tasks, ui, status, agentruns, archive,
     #     tools/call, policy, version, onboarding, releases, suggestions)

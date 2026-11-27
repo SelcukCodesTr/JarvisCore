@@ -787,6 +787,10 @@ app.include_router(_research_routes.router)
 from marjio.server.routes import integrations as _int_routes  # noqa: E402
 app.include_router(_int_routes.router)
 
+# ---------- WhatsApp koprusu routes/whatsapp'da ----------
+from marjio.server.routes import whatsapp as _wa_routes  # noqa: E402
+app.include_router(_wa_routes.router)
+
 # ---------- sohbet routes/chat'de ----------
 from marjio.server.routes import chat as _chat_routes  # noqa: F401
 app.include_router(_chat_routes.router)

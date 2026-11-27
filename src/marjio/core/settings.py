@@ -443,6 +443,39 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             "media_root", type_="str", default=r"E:\JarvisCoreModels",
             label="Medya kökü", restart=True),
     },
+    "whatsapp": {
+        "enabled": SettingSpec(
+            "enabled", type_="bool", default=False,
+            label="WhatsApp köprüsü",
+            help_text="Açıkken Meta webhook'u /api/whatsapp/webhook "
+                      "adresine bağlanır; müşteri numaradan yazınca "
+                      "Marjio cevaplar."),
+        "phone_number_id": SettingSpec(
+            "phone_number_id", type_="str", default="",
+            label="Phone Number ID",
+            help_text="Meta App Dashboard → WhatsApp → API Setup."),
+        "access_token": SettingSpec(
+            "access_token", type_="str", default="",
+            label="Erişim token'ı",
+            help_text="Kalıcı (system user) token önerilir."),
+        "verify_token": SettingSpec(
+            "verify_token", type_="str", default="",
+            label="Verify token",
+            help_text="Webhook doğrulamasında Meta'ya verdiğin gizli "
+                      "metin — sen uydurursun."),
+        "app_secret": SettingSpec(
+            "app_secret", type_="str", default="",
+            label="App secret (opsiyonel)",
+            help_text="Tanımlanırsa gelen isteklerin X-Hub-Signature-256 "
+                      "imzası doğrulanır."),
+        "api_version": SettingSpec(
+            "api_version", type_="str", default="v21.0",
+            label="Graph API sürümü"),
+        "auto_reply": SettingSpec(
+            "auto_reply", type_="bool", default=True,
+            label="Otomatik cevap",
+            help_text="Kapalıysa mesajlar günlüğe düşer, cevap gitmez."),
+    },
 }
 
 # paths.model_roots varsayılanı None → uygulama MODEL_ROOTS'u kullanır.

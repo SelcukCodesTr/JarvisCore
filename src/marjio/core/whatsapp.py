@@ -1,0 +1,219 @@
+"""WhatsApp Business Cloud API köprüsü (ürünleşme backlog'u).
+
+Müşteri Marjio'e WhatsApp'tan yazabilir: Meta webhook'u
+`/api/whatsapp/webhook`'a düşer, mesaj arka plan işine çevrilir,
+`_chat_impl` cevabı Graph API ile geri gönderilir.
+
+Yapılandırma Ayarlar → whatsapp grubu (settings.json):
+  enabled, phone_number_id, access_token, verify_token,
+  app_secret (opsiyonel imza doğrulama), api_version,
+  auto_reply (kapalıysa mesajlar günlüğe düşer, cevap gitmez).
+
+Not: resmi Cloud API kullanır — müşterinin Meta Business hesabı ve
+ticari numarası gerekir. Kişisel numara için Baileys/whatsapp-web.js
+tarzı bir gateway ayrı adaptör olur (ileride).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import threading
+import time
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+DATA = Path(__file__).resolve().parents[3] / "data"
+SEEN_FILE = DATA / "whatsapp_seen.json"
+CHATS_FILE = DATA / "whatsapp_chats.json"
+_MAX_SEEN = 2000
+_lock = threading.Lock()
+
+
+def _cfg(key: str, default: Any = None) -> Any:
+    try:
+        from marjio.core import settings as _st  # noqa: PLC0415
+        return _st.get("whatsapp", key, default)
+    except Exception:
+        return default
+
+
+def config() -> dict[str, Any]:
+    return {
+        "enabled": bool(_cfg("enabled", False)),
+        "phone_number_id": str(_cfg("phone_number_id", "") or ""),
+        "access_token": str(_cfg("access_token", "") or ""),
+        "verify_token": str(_cfg("verify_token", "") or ""),
+        "app_secret": str(_cfg("app_secret", "") or ""),
+        "api_version": str(_cfg("api_version", "v21.0") or "v21.0"),
+        "auto_reply": bool(_cfg("auto_reply", True)),
+    }
+
+
+def configured() -> bool:
+    c = config()
+    return bool(c["enabled"] and c["phone_number_id"]
+                and c["access_token"] and c["verify_token"])
+
+
+def status() -> dict[str, Any]:
+    """Sırları ASLA döndürmez — sadece kurulum durumu."""
+    c = config()
+    return {"enabled": c["enabled"], "configured": configured(),
+            "phone_number_id": c["phone_number_id"] or None,
+            "has_token": bool(c["access_token"]),
+            "has_app_secret": bool(c["app_secret"]),
+            "auto_reply": c["auto_reply"]}
+
+
+def verify_challenge(mode: str, token: str, challenge: str) -> str | None:
+    """GET webhook doğrulaması — Meta'nın hub.challenge'ını yankılar."""
+    c = config()
+    if (mode == "subscribe" and c["verify_token"]
+            and hmac.compare_digest(token or "", c["verify_token"])):
+        return challenge
+    return None
+
+
+def verify_signature(raw: bytes, signature: str) -> bool:
+    """X-Hub-Signature-256 doğrulaması — app_secret tanımlıysa zorunlu."""
+    c = config()
+    secret = c["app_secret"]
+    if not secret:
+        return True  # secret yoksa atla (verify_token yine de korur)
+    if not signature or not signature.startswith("sha256="):
+        return False
+    mac = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+    return hmac.compare_digest("sha256=" + mac, signature)
+
+
+def _seen_add(mid: str) -> bool:
+    """Mesaj id daha önce görüldüyse False — Meta retry'larını eler."""
+    with _lock:
+        try:
+            d = json.loads(SEEN_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            d = []
+        if mid in d:
+            return False
+        d.append(mid)
+        SEEN_FILE.write_text(json.dumps(d[-_MAX_SEEN:],
+                                        ensure_ascii=False),
+                             encoding="utf-8")
+        return True
+
+
+def _chat_for(sender: str) -> str:
+    """Her WhatsApp numarası kendi konuşma oturumunu alır."""
+    with _lock:
+        try:
+            d = json.loads(CHATS_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            d = {}
+        cid = d.get(sender)
+        if cid:
+            return cid
+        from marjio.core import conversations as _conv  # noqa: PLC0415
+        c = _conv.create(title=f"WhatsApp {sender}")
+        d[sender] = c["id"]
+        CHATS_FILE.write_text(json.dumps(d, ensure_ascii=False),
+                              encoding="utf-8")
+        return c["id"]
+
+
+def send_text(to: str, text: str) -> dict[str, Any]:
+    """Graph API ile metin mesajı gönderir."""
+    c = config()
+    if not c["phone_number_id"] or not c["access_token"]:
+        return {"ok": False, "error": "WhatsApp yapılandırılmamış"}
+    url = (f"https://graph.facebook.com/{c['api_version']}/"
+           f"{c['phone_number_id']}/messages")
+    body = json.dumps({
+        "messaging_product": "whatsapp",
+        "to": to, "type": "text",
+        "text": {"body": text[:4000]}}).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=body, method="POST",
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {c['access_token']}"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return {"ok": True, "status": r.status}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": str(e)[:300]}
+
+
+def _reply_to(sender: str, text: str) -> None:
+    """Arka plan işi: sohbet turu → cevabı WhatsApp'a geri gönder."""
+    try:
+        from marjio.server import app as _app  # noqa: PLC0415
+        cid = _chat_for(sender)
+        body = _app.ChatIn(
+            message=f"[WhatsApp {sender}] {text}",
+            conversation_id=cid)
+        res = _app._persist_chat(body, _app._chat_impl(body))
+        reply = (res.get("reply") or "(boş yanıt)")[:4000]
+        out = send_text(sender, reply)
+        _app.journal.append(
+            "system", f"WhatsApp → {sender}: {'iletildi' if out.get('ok') else 'HATA ' + str(out.get('error'))[:120]}",
+            data={"to": sender, "ok": bool(out.get("ok"))})
+    except Exception as e:  # noqa: BLE001
+        try:
+            from marjio.server import app as _app  # noqa: PLC0415
+            _app.journal.append("system",
+                                f"WhatsApp iş hatası: {e}",
+                                data={"to": sender})
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def handle_incoming(payload: dict) -> dict[str, Any]:
+    """Meta webhook gövdesini işler; metin mesajlarını kuyruğa atar.
+
+    statuses (iletim raporları), medya ve grup mesajları atlanır.
+    Hızlı 200 döndürmek için işleme arka plan thread'inde.
+    """
+    c = config()
+    if not c["enabled"]:
+        return {"ok": True, "note": "whatsapp kapalı"}
+    my_pid = c["phone_number_id"]
+    accepted = 0
+    for entry in (payload or {}).get("entry") or []:
+        for ch in (entry.get("changes") or []):
+            val = ch.get("value") or {}
+            if my_pid and val.get("metadata", {}).get(
+                    "phone_number_id") != my_pid:
+                continue
+            for m in val.get("messages") or []:
+                mid = str(m.get("id") or "")
+                sender = str(m.get("from") or "")
+                if not mid or not sender or not _seen_add(mid):
+                    continue
+                text = ""
+                if m.get("type") == "text":
+                    text = str((m.get("text") or {}).get("body") or "")
+                if not text.strip():
+                    # medya/konum vs — kısa bilgilendirme gönder
+                    if c["auto_reply"]:
+                        send_text(sender,
+                                  "Şu an yalnızca metin mesajları "
+                                  "işleyebiliyorum.")
+                    continue
+                if c["auto_reply"]:
+                    from marjio.core import jobs  # noqa: PLC0415
+                    jobs.start("whatsapp", f"WhatsApp {sender}",
+                               _reply_to, sender, text.strip()[:2000])
+                    accepted += 1
+                else:
+                    try:
+                        from marjio.server import app as _app  # noqa: PLC0415
+                        _app.journal.append(
+                            "system",
+                            f"WhatsApp mesajı (otomatik cevap kapalı): "
+                            f"{sender}: {text[:120]}",
+                            data={"from": sender})
+                    except Exception:  # noqa: BLE001
+                        pass
+    return {"ok": True, "accepted": accepted}
