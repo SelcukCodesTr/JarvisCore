@@ -236,6 +236,13 @@ def suggestions():
     return {"items": _srv._suggestions()}
 
 
+@router.get("/api/procedures")
+def procedures_list(project_id: str | None = None, limit: int = 50):
+    """Prosedürel bellek — başarılı ajan çalışması şablonları."""
+    return {"items": _srv.procedures.list(project_id=project_id,
+                                         limit=min(limit, 200))}
+
+
 # --- Kod grafiği -----------------------------------------------------------------
 
 @router.get("/api/codegraph")

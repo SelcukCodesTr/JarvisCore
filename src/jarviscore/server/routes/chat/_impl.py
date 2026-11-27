@@ -28,7 +28,7 @@ from jarviscore.server import app as _srv
 router = APIRouter()
 
 # app.py bu modülü import etmeden önce tüm bu isimleri tanımlar.
-for _n in ('Action', 'ActionType', 'ChatIn', 'MAX_TOOL_ROUNDS', 'ToolCallIn', '_PENDING_LOCK', '_TOOL_MAP', '_active_model', '_activity', '_activity_done', '_approve_pending', '_brief_reply', '_checkpoint_reply', '_clipboard', '_create_project', '_extract_video_frames', '_get_active_id', '_gpu_busy_reply', '_list_models_reply', '_load_args', '_load_session_history', '_mcp', '_mode_enum', '_model_fit_warning', '_model_status_reply', '_ollama_model_name', '_pending_save', '_pending_tools', '_proactive_context', '_reject_pending', '_report_reply', '_research_query', '_stt_lang', '_switch_model', '_temporal_recall', '_tools_mod', '_tts_voice', '_video_intent_path', '_vision_args', '_watchfolders', 'agentruns', 'app', 'compress_agent_messages', 'conversations', 'customtools', 'devam_note', 'engine', 'journal', 'llm', 'media', 'memory', 'model_messages', 'models', 'norm_special', 'normalize_path', 'ollama', 'persona', 'planner', 'reminders', 'rule_intent', 'run_agent', 'settings', 'skillpacks', 'special_label', 'special_names', 'tools', 'verify_claims', 'workspaces'):
+for _n in ('Action', 'ActionType', 'ChatIn', 'MAX_TOOL_ROUNDS', 'ToolCallIn', '_PENDING_LOCK', '_TOOL_MAP', '_active_model', '_activity', '_activity_done', '_approve_pending', '_brief_reply', '_checkpoint_reply', '_clipboard', '_create_project', '_extract_video_frames', '_get_active_id', '_gpu_busy_reply', '_list_models_reply', '_load_args', '_load_session_history', '_mcp', '_mode_enum', '_model_fit_warning', '_model_status_reply', '_ollama_model_name', '_pending_save', '_pending_tools', '_proactive_context', '_reject_pending', '_report_reply', '_research_query', '_stt_lang', '_switch_model', '_temporal_recall', '_tools_mod', '_tts_voice', '_video_intent_path', '_vision_args', '_watchfolders', 'agentruns', 'app', 'compress_agent_messages', 'conversations', 'customtools', 'devam_note', 'engine', 'journal', 'llm', 'media', 'memory', 'model_messages', 'models', 'norm_special', 'normalize_path', 'ollama', 'persona', 'planner', 'procedures', 'reminders', 'rule_intent', 'run_agent', 'settings', 'skillpacks', 'special_label', 'special_names', 'tools', 'verify_claims', 'workspaces'):
     try:
         globals()[_n] = getattr(_srv, _n)
     except AttributeError:
@@ -1134,6 +1134,15 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                             + "\n  ".join(_pro)[:400])
     except Exception:
         pass
+    # Prosedürel bellek — benzer başarılı iş varsa model "geçen sefer"
+    # diye değinebilir; gerçek zamanlı talimat değil, hafıza notu.
+    try:
+        _pnote = procedures.recall_note(body.message,
+                                        getattr(body, "project_id", None))
+        if _pnote:
+            rt_lines.append("- " + _pnote)
+    except Exception:
+        pass
     runtime_ctx = "\n".join(rt_lines)
 
     try:
@@ -1256,6 +1265,10 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
     def _ar_finish(ok: bool = True) -> None:
         try:
             agentruns.runs.finish(_ar["id"], ok=ok)
+            if ok:
+                # Prosedürel bellek — başarılı çalışma şablon olarak
+                # saklanır; benzer isteklerde recall_note ile hatırlanır.
+                procedures.maybe_from_run(agentruns.runs.get(_ar["id"]))
         except Exception:
             pass
 
