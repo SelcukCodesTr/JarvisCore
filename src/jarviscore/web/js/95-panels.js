@@ -1148,6 +1148,44 @@ async function renderIsler() {
   const p = $("#panel");
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
+  // Otonomi özeti — onay kalıpları + otonomi günlüğü + son testler.
+  // Üç istek bağımsız; biri patlarsa bölüm kısmi çizilir.
+  const [autonomyD, patternsD, testsD] = await Promise.allSettled([
+    api("/api/autonomy-log?limit=12"),
+    api("/api/approval-patterns"),
+    api("/api/testwatch?limit=5"),
+  ]);
+  if (!panelAlive(g)) return;
+  const esc = escapeHtml;
+  const autonomy = autonomyD.status === "fulfilled" ? autonomyD.value : null;
+  const patterns = patternsD.status === "fulfilled" ? patternsD.value : null;
+  const tests = testsD.status === "fulfilled" ? testsD.value : null;
+  let autHtml = "";
+  if (autonomy || patterns || tests) {
+    const patLines = [];
+    if (patterns) {
+      patLines.push(`<div><b>${patterns.patterns || 0}</b> onay kalıbı · ` +
+        `<b>${patterns.trusted || 0}</b> güvenilir ` +
+        `(otomatik-geçiş adayı) · oturum güveni: ` +
+        `${patterns.session_trust ? "🟢 açık" : "⚪ kapalı"}</div>`);
+      for (const [key, v] of (patterns.items || []).slice(0, 4))
+        patLines.push(`<div style="color:var(--text-dim)">· ${esc(key)} — ` +
+          `${v.a ?? 0} onay / ${v.r ?? 0} red</div>`);
+    }
+    const autLines = ((autonomy?.entries) || []).slice(-6).map(e =>
+      `<div style="color:var(--text-dim)">· ${esc((e.summary || e.kind || "").slice(0, 90))}</div>`).join("");
+    const testLines = ((tests?.runs) || []).map(r => {
+      const when = r.ts ? new Date(r.ts * 1000).toLocaleString("tr-TR",
+        {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) : "";
+      return `<div>· ${r.ok ? "✅" : "❌"} ${esc((r.summary || "?").slice(0, 90))} <small style="color:var(--text-dim)">${when} · ${esc(r.root || "")}</small></div>`;
+    }).join("");
+    autHtml = `<div class="panel-section"><h3>🤖 Otonomi</h3>
+      <div class="readonly-note">Sistemin kendi kararları — otomatik
+        onaylar, sağlık uyarıları, arka plan testleri.</div>
+      ${patLines.join("")}${autLines}${testLines ||
+        '<div style="color:var(--text-dim)">Henüz otomatik test kaydı yok.</div>'}
+    </div>`;
+  }
   try {
     const d = await api("/api/agentruns?limit=200");
     if (!panelAlive(g)) return;
@@ -1175,7 +1213,7 @@ async function renderIsler() {
     const runsMoreHtml = allRuns.length > shown.length
       ? `<button id="ir-more" style="margin-top:8px;width:100%;font-size:12px">
            Daha fazla göster (${allRuns.length - shown.length} kayıt)</button>` : "";
-    p.innerHTML = `
+    p.innerHTML = autHtml + `
       <div class="panel-section"><h3>🧭 Ajan Çalışmaları</h3>
         <div class="readonly-note">Her ajan turunun adım zaman
           çizelgesi — hangi araç ne kadar sürdü. Satıra tıkla.</div>

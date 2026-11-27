@@ -34,6 +34,8 @@ _TIMEOUT = 240                # pytest tavanı (saniye)
 
 _PYTEST_MARKERS = ("pytest.ini", "tox.ini", "setup.cfg",
                    "pyproject.toml", "conftest.py")
+_FAILED_RE = re.compile(r"^FAILED\s+(\S+)", re.M)
+_ERR_RE = re.compile(r"No module named ['\"]pytest['\"]")
 _TEST_RES = (
     ("passed", re.compile(r"(\d+)\s+passed")),
     ("failed", re.compile(r"(\d+)\s+failed")),
@@ -97,11 +99,32 @@ def detect_command(root: Path) -> list[str] | None:
     return [sys.executable, "-m", "pytest", "-q", "--tb=short"]
 
 
+def _unittest_fallback(root: Path) -> list[str]:
+    """pytest kurulu değilse unittest discover dene (tests/ varsa)."""
+    tdir = root / "tests"
+    start = "tests" if tdir.is_dir() else "."
+    return [sys.executable, "-m", "unittest", "discover",
+            "-s", start, "-p", "test_*.py", "-q"]
+
+
+def _run_cmd(cmd: list[str], cwd: Path) -> tuple[int, str]:
+    p = subprocess.run(cmd, cwd=str(cwd), capture_output=True,
+                       text=True, timeout=_TIMEOUT, errors="replace")
+    return p.returncode, (p.stdout or "") + "\n" + (p.stderr or "")
+
+
 def _summarize(rc: int, out: str) -> tuple[bool, str]:
-    """pytest çıktısından (ok, kısa özet) üretir."""
+    """pytest/unittest çıktısından (ok, kısa özet) üretir.
+
+    Başarısızlıkta ilk FAILED satırını özete ekler — model bir
+    sonraki turda "neyi düzeltmeliyim"i bağlamdan okuyabilir."""
     tail = "\n".join(out.strip().splitlines()[-3:])[:300]
     counts = {k: (int(m.group(1)) if (m := rx.search(out)) else 0)
               for k, rx in _TEST_RES}
+    fail = ""
+    fm = _FAILED_RE.search(out)
+    if fm:
+        fail = f" — ilk hata: {fm.group(1)[:120]}"
     if counts["passed"] or counts["failed"] or counts["error"]:
         parts = [f"{counts['passed']} geçti"] if counts["passed"] else []
         if counts["failed"]:
@@ -110,7 +133,13 @@ def _summarize(rc: int, out: str) -> tuple[bool, str]:
             parts.append(f"{counts['error']} hata")
         if counts["skipped"]:
             parts.append(f"{counts['skipped']} atlandı")
-        return rc == 0, ", ".join(parts) or tail
+        return rc == 0, (", ".join(parts) or tail) + fail
+    # unittest çıktısı: "FAILED (failures=2)" / "OK"
+    if "FAILED" in out or "ERROR" in out:
+        um = re.search(r"FAILED \(([^)]*)\)", out)
+        return False, (um.group(0)[:120] if um else tail) + fail
+    if re.search(r"^OK\b", out, re.M):
+        return True, "unittest OK" + fail
     return rc == 0, tail or f"çıkış kodu {rc}"
 
 
@@ -139,13 +168,14 @@ def maybe_schedule(root: str | Path, *, project_id: str | None = None,
         _save(d)
 
     def _run() -> str:
+        used_cmd = cmd
         try:
-            p = subprocess.run(cmd, cwd=str(r), capture_output=True,
-                               text=True, timeout=_TIMEOUT,
-                               errors="replace")
-            ok, summary = _summarize(p.returncode,
-                                     (p.stdout or "") + "\n"
-                                     + (p.stderr or ""))
+            rc, out = _run_cmd(cmd, r)
+            # pytest kurulu değilse unittest discover'a düş
+            if rc != 0 and _ERR_RE.search(out):
+                used_cmd = _unittest_fallback(r)
+                rc, out = _run_cmd(used_cmd, r)
+            ok, summary = _summarize(rc, out)
         except subprocess.TimeoutExpired:
             ok, summary = False, f"zaman aşımı ({_TIMEOUT}sn)"
         except Exception as e:  # noqa: BLE001 — işçi sınırı
@@ -154,7 +184,7 @@ def maybe_schedule(root: str | Path, *, project_id: str | None = None,
             d = _load()
             d[k] = {"ts": time.time(), "ts_start": ts0,
                     "ok": ok, "summary": summary,
-                    "cmd": " ".join(cmd[-3:]),
+                    "cmd": " ".join(used_cmd[-3:]),
                     "project_id": project_id}
             # kök başına tek kayıt — en eskileri buda
             if len(d) > _MAX_ROOTS:
@@ -170,6 +200,14 @@ def maybe_schedule(root: str | Path, *, project_id: str | None = None,
 
 def latest(root: str | Path) -> dict[str, Any] | None:
     return _load().get(_key(Path(root)))
+
+
+def last_all(limit: int = 20) -> list[dict[str, Any]]:
+    """Tüm köklerin en son test koşuları (yeniden eskiye)."""
+    d = _load()
+    items = [dict(v, root=k) for k, v in d.items() if v.get("ts")]
+    items.sort(key=lambda x: x.get("ts", 0), reverse=True)
+    return items[:limit]
 
 
 def context_note(root: str | Path | None) -> str:

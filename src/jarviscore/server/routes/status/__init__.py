@@ -257,6 +257,13 @@ def approval_patterns_stats():
     return _ap.stats()
 
 
+@router.get("/api/testwatch")
+def testwatch_last(limit: int = 20):
+    """PLAN-3.0 Faz 2.3 — otomatik test koşularının son durumları."""
+    from jarviscore.core import testwatch as _tw  # noqa: PLC0415
+    return {"runs": _tw.last_all(limit)}
+
+
 @router.get("/api/autonomy-log")
 def autonomy_log(limit: int = 50, hours: float = 0):
     """PLAN-3.0 3.6 — otonomi günlüğü: sistemin kendi kararları.

@@ -111,6 +111,40 @@ class TestTestwatch:
         (root / "tests" / "test_x.py").write_text("x=1")
         assert testwatch.maybe_schedule(root) is None
 
+    def test_unittest_fallback_cmd(self, tmp_path):
+        from jarviscore.core import testwatch
+        root = tmp_path / "proj"
+        (root / "tests").mkdir(parents=True)
+        cmd = testwatch._unittest_fallback(root)
+        assert "unittest" in cmd and "discover" in cmd and "tests" in cmd
+
+    def test_summarize_first_failure(self):
+        from jarviscore.core import testwatch
+        out = ("===== 5 passed, 1 failed in 1.0s =====\n"
+               "FAILED tests/test_a.py::test_b - assert 1 == 2\n")
+        ok, s = testwatch._summarize(1, out)
+        assert not ok and "1 kaldı" in s
+        assert "test_a.py::test_b" in s
+
+    def test_summarize_unittest(self):
+        from jarviscore.core import testwatch
+        ok, s = testwatch._summarize(0, "...\nOK\n")
+        assert ok and "OK" in s
+        ok, s = testwatch._summarize(1, "...\nFAILED (failures=2)\n")
+        assert not ok and "failures=2" in s
+
+    def test_last_all_sorted(self, tmp_path, monkeypatch):
+        from jarviscore.core import testwatch
+        store = tmp_path / "last_tests.json"
+        monkeypatch.setattr(testwatch, "STORE", store)
+        now = time.time()
+        store.write_text(json.dumps({
+            "c:\\a": {"ts": now - 100, "ok": True, "summary": "1 geçti"},
+            "c:\\b": {"ts": now - 50, "ok": False, "summary": "2 kaldı"},
+        }), encoding="utf-8")
+        runs = testwatch.last_all()
+        assert len(runs) == 2 and runs[0]["summary"] == "2 kaldı"
+
 
 class TestNedenCommand:
     def test_neden_no_conv(self, impl):
