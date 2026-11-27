@@ -944,6 +944,12 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
         if _upctx:
             mem_ctx = (mem_ctx + "\n" + _upctx).strip() \
                 if mem_ctx else _upctx
+        # Üslup İkizliği — cevap üslubunu kullanıcı tarzına hafifçe
+        # uyarlar (yalnızca istatistiksel kanıt varsa).
+        _style = _up.style_directive()
+        if _style:
+            mem_ctx = (mem_ctx + "\n" + _style).strip() \
+                if mem_ctx else _style
     except Exception:  # noqa: BLE001
         pass
 

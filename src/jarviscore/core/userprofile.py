@@ -63,6 +63,9 @@ def _save() -> None:
 
 
 _WORD_RE = re.compile(r"[A-Za-zÇĞÖŞİÜçğıöşüâîûÂÎÛ]{4,}")
+# Emoji aralığı — üslup istatistiği için basit eşleşme
+_EMOJI_RE = re.compile(
+    "[\U0001F300-\U0001FAFF☀-➿\U0001F1E6-\U0001F1FF]")
 _STOP = {
     "bana", "benim", "senin", "için", "gibi", "daha", "çok", "biraz",
     "şey", "olsun", "yani", "ama", "fakat", "çünkü", "nasıl", "neden",
@@ -95,14 +98,15 @@ _STYLE_RES = {
 }
 
 
-def observe(text: str) -> None:
+def observe(text: str, ts: float | None = None) -> None:
     """Kullanıcı mesajını profil istatistiklerine işler (ucuz, senkron)."""
     t = (text or "").strip()
     if len(t) < 8:
         return
     p = _load()
     p["messages"] = int(p.get("messages") or 0) + 1
-    p["updated_at"] = int(time.time())
+    _ts = float(ts) if ts else time.time()
+    p["updated_at"] = int(_ts)
 
     # Konu anahtarları — Türkçe küçük harfe indirgenmiş kelime frekansı
     low = t.lower()
@@ -134,9 +138,16 @@ def observe(text: str) -> None:
         if rx.search(t):
             style[k] = int(style.get(k, 0)) + 1
 
+    # Üslup İkizliği v1 — mesaj başına ortalama uzunluk/emoji/soru
+    # sayaçları; style_directive() bunlardan üslup komutu üretir.
+    style["_len_sum"] = int(style.get("_len_sum") or 0) + len(t)
+    style["_emoji_sum"] = int(style.get("_emoji_sum") or 0) + \
+        len(_EMOJI_RE.findall(t))
+    style["_q_sum"] = int(style.get("_q_sum") or 0) + t.count("?")
+
     # Günlük tekrarlar — aynı hafta gününde tekrar eden konular
     # "rutin" olarak öğrenilir ("her pazartesi docker konuşuyoruz")
-    dow = str(time.localtime().tm_wday)
+    dow = str(time.localtime(_ts).tm_wday)
     slot = p["dow_kw"].setdefault(dow, {})
     for w in set(_WORD_RE.findall(low)):
         if w in _STOP or w.isdigit():
@@ -214,6 +225,41 @@ def profile_context(limit_facts: int = 8) -> str:
         return ""
     return ("[Kullanıcı profili — önceki sohbetlerden öğrenilen]\n"
             + "\n".join(parts))
+
+
+def style_directive() -> str:
+    """Üslup İkizliği — profil istatistiklerinden modele gidecek
+    kısa üslup komutu. Yeterli veri yoksa boş döner; abartıdan
+    kaçınmak için en fazla 2 ipucu verir."""
+    p = _load()
+    msgs = int(p.get("messages") or 0)
+    if msgs < 10:
+        return ""
+    style = p.get("style") or {}
+    n = max(msgs, 1)
+    avg_len = int(style.get("_len_sum") or 0) / n
+    emoji_per = int(style.get("_emoji_sum") or 0) / n
+    q_per = int(style.get("_q_sum") or 0) / n
+    hints: list[str] = []
+    # Açık tercihler baskınsa onlar kazanır
+    votes = {k: int(style.get(k) or 0) for k in ("kisa", "uzun",
+                                               "teknik", "sade")}
+    top_vote = max(votes.items(), key=lambda kv: kv[1])
+    if top_vote[1] >= 5 and top_vote[1] >= sum(votes.values()) * 0.4:
+        hints.append({"kisa": "kısa ve özlü",
+                      "uzun": "detaylı anlatımlı",
+                      "teknik": "teknik derinlikli",
+                      "sade": "sade dilli"}[top_vote[0]])
+    elif avg_len < 60:
+        hints.append("kısa ve özlü")
+    elif avg_len > 280:
+        hints.append("detaylı")
+    if emoji_per > 0.25:
+        hints.append("emoji dostu")
+    if not hints:
+        return ""
+    return ("[Üslup ipucu — kullanıcının yazım tarzına hafifçe uy: "
+            + ", ".join(hints[:2]) + "]")
 
 
 def status() -> dict:
