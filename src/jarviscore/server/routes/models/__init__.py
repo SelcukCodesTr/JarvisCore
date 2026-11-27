@@ -45,13 +45,19 @@ def list_models(refresh: bool = False, extra: str = ""):
                _srv.models.scan_roots(_srv.MODEL_ROOTS, refresh=refresh)]
     if extra:
         scanned += [r.to_dict() for r in
-                    _srv.models.scan_directory(extra)]
+                    _srv.models.scan_directory(extra, refresh=refresh)]
+    # llm/ollama status() ağ problarına gider (~2sn) — paralel sor.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        f_llm = ex.submit(_cached_status, "llm")
+        f_ol = ex.submit(_cached_status, "ollama")
+        llm_st, ol_st = f_llm.result(), f_ol.result()
     return {
         "inventory": [r.to_dict() for r in _srv.models.all()],
         "model_roots": _srv.MODEL_ROOTS,
         "scanned": scanned,
-        "llm": _cached_status("llm"),
-        "ollama": _cached_status("ollama"),
+        "llm": llm_st,
+        "ollama": ol_st,
         "active_model": (_srv._active_model(prefer_chat=True).name
                          if _srv._active_model(prefer_chat=True)
                          else None),
@@ -60,12 +66,15 @@ def list_models(refresh: bool = False, extra: str = ""):
 
 
 @router.get("/api/models/scan")
-def scan_models_path(path: str = ""):
-    """Özel klasörde GGUF taraması — salt-okunur öneri listesi."""
+def scan_models_path(path: str = "", refresh: bool = False):
+    """Özel klasörde GGUF taraması — salt-okunur öneri listesi.
+
+    Sonuçlar 120sn önbelleklenir; refresh=true önbelleği atlar."""
     if not path.strip():
         raise HTTPException(400, "path gerekli")
     return {"scanned": [r.to_dict() for r in
-                        _srv.models.scan_directory(path)]}
+                        _srv.models.scan_directory(path,
+                                                   refresh=refresh)]}
 
 
 @router.post("/api/models/ollama/start")

@@ -57,6 +57,7 @@ class ModelInventory:
         if not self.path.exists():
             self._save([])
         self._scan_cache: dict[tuple, tuple[float, list]] = {}
+        self._scan_dir_cache: dict[tuple, tuple[float, list]] = {}
 
     def _load(self) -> list[dict[str, Any]]:
         try:
@@ -126,35 +127,64 @@ class ModelInventory:
         self._save(new)
         return True
 
+    # Üst/dizin başına tarama önbelleği — /api/models/scan ve
+    # 'extra' parametresi scan_roots dışında kalır, büyük klasörlerde
+    # her tıklama tam ağacı yeniden geziyordu.
+    _SCAN_DIR_TTL = 120.0
+    # keyfi klasör taramasında patolojik ağaca karşı üst sınır
+    # (dosya ziyareti). GGUF kökleri bunun çok altında kalır.
+    _SCAN_MAX_VISITS = 200_000
+
     def scan_directory(self, directory: Path | str, *,
-                       license: str = "unknown") -> list[ModelRecord]:
+                       license: str = "unknown",
+                       refresh: bool = False) -> list[ModelRecord]:
         """GGUF dosyalarını tarar; kayıt EKLEMEZ, sadece öneri listesi döner.
 
         docs/06: tarama rapor üretir; ekleme kullanıcı onayı gerektirir.
+        Sonuçlar _SCAN_DIR_TTL süresince önbelleklenir; refresh=True atlar.
         """
         root = Path(directory)
         if not root.is_dir():
             return []
+        key = (str(root), license)
+        ent = self._scan_dir_cache.get(key)
+        if not refresh and ent and time.time() - ent[0] < self._SCAN_DIR_TTL:
+            return ent[1]
+        import os
         import re
         shard_re = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
-        found = []
-        for p in sorted(root.rglob("*.gguf")):
-            if p.name.lower().startswith(("mmproj", "mmproj-")):
-                continue          # vision projector — model değil
-            m = shard_re.search(p.name)
-            if m and m.group(1) != "00001":
-                continue          # shard'lar tek kayıt: 00001 temsil eder
-            size = p.stat().st_size
-            if m:
-                # Toplam boyut = aynı öneke sahip tüm shard'lar
-                prefix = p.name[:m.start()]
-                total = sum(f.stat().st_size for f in p.parent.glob(prefix + "*.gguf"))
-                size = total or size
-            found.append(ModelRecord(
-                id=p.stem.lower().replace(" ", "-")[:40],
-                name=p.stem, path=str(p), size_bytes=size,
-                format="gguf", license=license, source="scanned",
-            ))
+        found: list[ModelRecord] = []
+        visits = 0
+        truncated = False
+        for dirpath, _dirs, files in os.walk(root):
+            for fn in files:
+                visits += 1
+                if visits > self._SCAN_MAX_VISITS:
+                    truncated = True
+                    break
+                if not fn.lower().endswith(".gguf"):
+                    continue
+                if fn.lower().startswith(("mmproj", "mmproj-")):
+                    continue          # vision projector — model değil
+                p = Path(dirpath) / fn
+                m = shard_re.search(fn)
+                if m and m.group(1) != "00001":
+                    continue          # shard'lar tek kayıt: 00001 temsil eder
+                size = p.stat().st_size
+                if m:
+                    # Toplam boyut = aynı öneke sahip tüm shard'lar
+                    prefix = fn[:m.start()]
+                    total = sum(f.stat().st_size
+                                for f in p.parent.glob(prefix + "*.gguf"))
+                    size = total or size
+                found.append(ModelRecord(
+                    id=p.stem.lower().replace(" ", "-")[:40],
+                    name=p.stem, path=str(p), size_bytes=size,
+                    format="gguf", license=license, source="scanned",
+                ))
+            if truncated:
+                break
+        self._scan_dir_cache[key] = (time.time(), found)
         return found
 
     def scan_roots(self, roots: list[str], *,
@@ -170,6 +200,7 @@ class ModelInventory:
             return ent[1]
         out: list[ModelRecord] = []
         for r in roots:
-            out.extend(self.scan_directory(r, license=license))
+            out.extend(self.scan_directory(r, license=license,
+                                           refresh=refresh))
         self._scan_cache[key] = (time.time(), out)
         return out

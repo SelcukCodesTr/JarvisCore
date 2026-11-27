@@ -248,11 +248,31 @@ class MCPManager:
         self._save(new)
         return True
 
+    def _set_fail_ts(self, sid: str, ts: float | None,
+                     count: int = 0) -> None:
+        """Sunucu kaydına fail_ts/fail_count yaz (ts=None → temizle)."""
+        items = self._load()
+        changed = False
+        for s in items:
+            if s.get("id") == sid:
+                if ts is None:
+                    changed = (s.pop("fail_ts", None) is not None
+                               or s.pop("fail_count", None) is not None)
+                else:
+                    changed = (s.get("fail_ts") != ts
+                               or s.get("fail_count") != count)
+                    s["fail_ts"], s["fail_count"] = ts, count
+        if changed:
+            self._save(items)
+
     def set_enabled(self, sid: str, enabled: bool) -> bool:
         items = self._load()
         for s in items:
             if s.get("id") == sid:
                 s["enabled"] = bool(enabled)
+                if enabled:
+                    s.pop("fail_ts", None)
+                    s.pop("fail_count", None)
                 self._save(items)
                 if not enabled:
                     conn = self._conns.pop(sid, None)
@@ -274,24 +294,54 @@ class MCPManager:
             self._conns[sid] = conn
         return conn
 
+    # Ardışık başarısız bağlanma denemeleri için üstel geri-çekilme —
+    # ölü bir sunucu her /api/capabilities çağrısında ~30sn
+    # initialize timeout'u ödetiyordu (2026-11-27: Memory sunucusu).
+    # 120sn'den başlar, her başarısızlıkta ikiye katlanır, 30dk'da durur.
+    _FAIL_COOLDOWN = 120.0
+    _FAIL_COOLDOWN_MAX = 1800.0
+
     def all_tools(self, *, refresh: bool = False) -> list[dict]:
         """[{server, name, description, inputSchema}] tüm sunucular."""
         out = []
+        now = time.time()
         for cfg in self._load():
             if not cfg.get("enabled"):
                 continue
             conn = self._server(cfg["id"])
             if conn is None:
                 continue
-            try:
-                if refresh or time.time() - conn.tools_ts > 300:
-                    tools = conn.refresh_tools()
+            fail_ts = getattr(conn, "fail_ts", 0.0) \
+                or float(cfg.get("fail_ts") or 0)
+            fail_n = int(getattr(conn, "fail_count", 0)
+                         or cfg.get("fail_count") or 0)
+            cooldown = min(self._FAIL_COOLDOWN * (2 ** max(0, fail_n - 1)),
+                           self._FAIL_COOLDOWN_MAX)
+            if (not refresh and fail_ts
+                    and now - fail_ts < cooldown):
+                tools = conn.tools or []
+            else:
+                try:
+                    if refresh or now - conn.tools_ts > 300:
+                        tools = conn.refresh_tools()
+                    else:
+                        tools = conn.tools or conn.refresh_tools()
+                except Exception:
+                    # Bağlantıyı atma — fail_ts koyup bekle;
+                    # soğuma bitince bir kez daha denenir.
+                    # Kayıt defterine de yazılır: backend
+                    # restart'ı soğumayı sıfırlamasın.
+                    conn.fail_ts = now
+                    conn.fail_count = fail_n + 1
+                    self._set_fail_ts(cfg["id"], now,
+                                      conn.fail_count)
+                    conn.close()
+                    tools = []
                 else:
-                    tools = conn.tools or conn.refresh_tools()
-            except Exception:
-                conn.close()
-                self._conns.pop(cfg["id"], None)
-                continue
+                    if cfg.get("fail_ts"):
+                        self._set_fail_ts(cfg["id"], None, 0)
+                        conn.fail_ts = 0.0
+                        conn.fail_count = 0
             for t in tools:
                 out.append({"server": cfg["id"],
                             "server_name": cfg.get("name", cfg["id"]),
