@@ -85,6 +85,13 @@ def _weekly_digest() -> list[str]:
         st = userprofile.status()
         if st.get("facts"):
             lines.append(f"- **Kayıtlı tercihler:** {st['facts']} adet")
+        # Zaman serisi trendi — bu hafta geçen haftaya göre artan
+        # konular (haftalık kw kovalarından)
+        trend = userprofile.weekly_trend(3)
+        if trend:
+            lines.append("- **📈 Trend:** bu hafta " + ", ".join(
+                f"**{w}**({c}×)" for w, c, _pc in trend)
+                + " konuşuldu")
     except Exception:  # noqa: BLE001
         pass
     try:

@@ -110,15 +110,29 @@ def observe(text: str, ts: float | None = None) -> None:
 
     # Konu anahtarları — Türkçe küçük harfe indirgenmiş kelime frekansı
     low = t.lower()
+    words = [w for w in _WORD_RE.findall(low)
+             if w not in _STOP and not w.isdigit()]
     kws = p["keywords"]
-    for w in _WORD_RE.findall(low):
-        if w in _STOP or w.isdigit():
-            continue
+    for w in words:
         kws[w] = int(kws.get(w, 0)) + 1
     # Sözlük şişmesin — en sık 400 kelimeyi tut
     if len(kws) > 600:
         keep = sorted(kws.items(), key=lambda kv: -kv[1])[:400]
         p["keywords"] = dict(keep)
+
+    # Zaman serisi — ISO hafta kovaları (son 8 hafta); haftalık
+    # rapordaki "bu hafta X'e daha çok zaman ayırdın" trendi için.
+    wk = p.setdefault("wk_kw", {})
+    wkey = time.strftime("%G-W%V", time.localtime(_ts))
+    bucket = wk.setdefault(wkey, {})
+    for w in set(words):
+        bucket[w] = int(bucket.get(w, 0)) + 1
+    if len(bucket) > 300:
+        keep = sorted(bucket.items(), key=lambda kv: -kv[1])[:200]
+        wk[wkey] = dict(keep)
+    if len(wk) > 8:   # en eski haftaları at
+        for old in sorted(wk)[:-8]:
+            wk.pop(old, None)
 
     # Açık tercihler → kalıcı fact (tekrarları önle, 60 ile sınırla)
     facts = p["facts"]
@@ -126,7 +140,7 @@ def observe(text: str, ts: float | None = None) -> None:
         m = rx.search(t)
         if m:
             fact = {"kind": kind, "text": m.group(1).strip()[:200],
-                    "ts": int(time.time())}
+                    "ts": int(_ts)}
             if fact["text"] not in {f.get("text") for f in facts}:
                 facts.append(fact)
     if len(facts) > 60:
@@ -260,6 +274,28 @@ def style_directive() -> str:
         return ""
     return ("[Üslup ipucu — kullanıcının yazım tarzına hafifçe uy: "
             + ", ".join(hints[:2]) + "]")
+
+
+def weekly_trend(top: int = 3) -> list[tuple[str, int, int]]:
+    """Bu hafta vs geçen hafta en çok artan konular.
+
+    Döner: [(kelime, bu_hafta_sayısı, geçen_hafta_sayısı), ...]
+    yalnızca bu haftada belirgin olanlar (geçen hafta ~0 dahil)."""
+    p = _load()
+    wk = p.get("wk_kw") or {}
+    if len(wk) < 2:
+        return []
+    keys = sorted(wk)
+    this_w, prev_w = keys[-1], keys[-2]
+    cur, prev = wk[this_w] or {}, wk[prev_w] or {}
+    out = []
+    for w, c in sorted(cur.items(), key=lambda kv: -kv[1]):
+        pc = int(prev.get(w) or 0)
+        if c >= 3 and c > pc * 1.5:
+            out.append((w, int(c), pc))
+        if len(out) >= top:
+            break
+    return out
 
 
 def status() -> dict:
