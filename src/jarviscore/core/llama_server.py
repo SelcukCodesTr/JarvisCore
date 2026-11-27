@@ -689,6 +689,25 @@ class LlamaCppServer:
         self._model_path = None
         return {"ok": True, "stopped": False}
 
+    def hold(self):
+        """Ajan döngüsü bağlamında idle-unload'u engelle.
+
+        `_busy` yalnızca chat HTTP isteği süresince artar; araç
+        çalıştırma boşluklarında (pytest, dosya işleri, swarm alt
+        görevleri) sayaç düşer ve 10dk — hatta RAM baskısı altında
+        2dk — sonra model yarıda kapatılabiliyordu. run_agent
+        etrafında `with llm.hold():` kullanılır."""
+        from contextlib import contextmanager
+
+        @contextmanager
+        def _h():
+            self._busy += 1
+            try:
+                yield
+            finally:
+                self._busy -= 1
+        return _h()
+
     def chat(self, messages: list[dict[str, str]], *,
              temperature: float = 0.7, max_tokens: int = 4096) -> dict[str, Any]:
         self._last_used = time.time()

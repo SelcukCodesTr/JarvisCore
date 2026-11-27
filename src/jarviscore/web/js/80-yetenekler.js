@@ -26,9 +26,18 @@ async function renderYetenekler() {
     const ct = ctr.items || [];
     if (!panelAlive(g)) return;
     window._ctMap = {}; ct.forEach(t => { window._ctMap[t.id] = t; });
+    window._capTools = c.tools || [];
     const m = c.media || {};
-    const toolChips = (c.tools || []).map(t =>
-      `<span class="chip">${t}</span>`).join(" ");
+    const _tools = c.tools || [];
+    const _chip = t => `<span class="chip">${t}</span>`;
+    const toolChips = _tools.length > 5
+      ? _tools.slice(0, 5).map(_chip).join(" ")
+      : _tools.map(_chip).join(" ");
+    const toolChipsMore = _tools.length > 5
+      ? `<button id="tools-more" style="font-size:11.5px;margin-top:6px">
+          +${_tools.length - 5} araç daha göster</button>
+        <div id="tools-rest" style="display:none;margin-top:4px">${_tools.slice(5).map(_chip).join(" ")}</div>`
+      : "";
     p.innerHTML = `
       <div class="yt-tabbar">
         <button class="yt-tab active" data-yt="genel">Genel</button>
@@ -61,7 +70,7 @@ async function renderYetenekler() {
           <small style="color:var(--text-dim)">${(c.tools||[]).length} builtin + ${(c.custom_tools||[]).length} özel + adaylar</small>
           <button id="cap-all" style="font-size:11.5px">Tümünü görüntüle ⤢</button>
         </div>
-        <div>${toolChips}</div></div>
+        <div>${toolChips}${toolChipsMore}</div></div>
       </div>
       <div class="yt-pane" data-yt-pane="genel">
       <div class="panel-section"><h3>Medya</h3>
@@ -173,6 +182,16 @@ async function renderYetenekler() {
   const qm = $("#q-manage");
   if (qm) qm.onclick = () => openSection("karantina");
   // özel araçlar: ilk 5 görünür, gerisi genişletilebilir
+  // yerleşik araçlar: ilk 5 görünür, gerisi genişletilebilir
+  const toolsMore = $("#tools-more");
+  if (toolsMore) toolsMore.onclick = () => {
+    const r = $("#tools-rest");
+    const open = r.style.display === "none";
+    r.style.display = open ? "" : "none";
+    toolsMore.textContent = open
+      ? "− gizle"
+      : `+${(_capTools || []).length - 5} araç daha göster`;
+  };
   const ctMore = $("#ct-more");
   if (ctMore) ctMore.onclick = () => {
     const r = $("#ct-rest");

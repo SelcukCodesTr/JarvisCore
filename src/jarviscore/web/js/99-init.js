@@ -79,10 +79,17 @@ pollTelemetry(); setInterval(pollTelemetry, 5000);
 // "yeni mesajlara dön" — yukarı kaydırınca belirir.
 // stickBottom: kullanıcı dipteyken akışta otomatik kaydır; yukarı
 // okurken gelen delta'lar scroll'u zorlamasın.
+let _lastMsgScroll = messages.scrollTop;
 messages.addEventListener("scroll", () => {
-  const away = messages.scrollHeight - messages.scrollTop
-            - messages.clientHeight;
-  stickBottom = away < 120;
+  const st = messages.scrollTop;
+  const away = messages.scrollHeight - st - messages.clientHeight;
+  // Elle yukarı kaydırma (programatik snap'ler scrollTop'u BÜYÜTÜR,
+  // küçülmez) → takip kapansın. Eski kural sadece >120px mesafeye
+  // bakıyordu; küçük yukarı kaydırmalar stickBottom=true kalıp
+  // her delta'da dibe çekiyordu.
+  if (st < _lastMsgScroll - 4) stickBottom = false;
+  else if (away < 120) stickBottom = true;
+  _lastMsgScroll = st;
   $("#jump-newest")?.classList.toggle("show", away > 300);
 });
 $("#jump-newest")?.addEventListener("click", () => {

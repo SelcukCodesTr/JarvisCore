@@ -1445,9 +1445,11 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             journal.append("model",
                            f"Model yüklendi (on-demand): {model_rec.name}",
                            data={"model_id": model_rec.id, "ensure": ens})
-            ag = run_agent(messages, _llm_call, _dispatch_text,
-                           max_rounds=_rounds, on_event=_agent_event,
-                           final_tools={"ask_user"}, should_stop=_should_stop)
+            with llm.hold():   # ajan döngüsü boyunca idle-unload kapalı
+                ag = run_agent(messages, _llm_call, _dispatch_text,
+                               max_rounds=_rounds, on_event=_agent_event,
+                               final_tools={"ask_user"},
+                               should_stop=_should_stop)
             ag["load_ms"] = load_ms
             return ag
 
@@ -1531,13 +1533,15 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                         "finish_reason": r.get("finish_reason")}
             return {"error": str(r.get("error") or "bilinmeyen hata"),
                     "text": f"Model hatası: {r.get('error')}"}
-        agent = _overflow_retry(
-            run_agent(messages, _llm_call, _dispatch_text,
-                      max_rounds=_rounds, on_event=_agent_event,
-                      final_tools={"ask_user"}, should_stop=_should_stop),
-            lambda: run_agent(messages, _llm_call, _dispatch_text,
-                              max_rounds=_rounds, on_event=_agent_event,
-                              final_tools={"ask_user"}, should_stop=_should_stop))
+        with llm.hold():   # ajan döngüsü boyunca idle-unload kapalı
+            agent = _overflow_retry(
+                run_agent(messages, _llm_call, _dispatch_text,
+                          max_rounds=_rounds, on_event=_agent_event,
+                          final_tools={"ask_user"}, should_stop=_should_stop),
+                lambda: run_agent(messages, _llm_call, _dispatch_text,
+                                  max_rounds=_rounds, on_event=_agent_event,
+                                  final_tools={"ask_user"},
+                                  should_stop=_should_stop))
         reply, used = agent["reply"], "llama.cpp"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
@@ -1618,9 +1622,25 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             or used_tools
         _vouts = (agent.get("tool_outputs")
                   if "agent" in locals() else None)
+        # Bu turda araç yoksa iddia, bir önceki turun değiştirici
+        # araç çalışmasına atıf yapıyor olabilir — yanlış pozitif
+        # uyarıyı bastırmak için önceki assistant metasına bak.
+        try:
+            from jarviscore.core import orc_claims as _oc  # noqa: PLC0415
+            _cm = (conversations.get(_resolve_conv_id(body)) or {}) \
+                .get("messages") or []
+            _last_a = next((m for m in reversed(_cm)
+                            if m.get("role") == "assistant"), {})
+            _prev_tools = ((_last_a.get("meta") or {}).get("tools")) \
+                or []
+            _recent_effect = _oc._effected(
+                [str(t).lower() for t in _prev_tools])
+        except Exception:  # noqa: BLE001
+            _recent_effect = False
         _vwarns = verify_claims(reply, _vtools, base_dir=proj_root,
                                 tool_outputs=_vouts,
-                                pending_tools=list(_pending_tools))
+                                pending_tools=list(_pending_tools),
+                                recent_effect=_recent_effect)
         if _vwarns:
             reply += ("\n\n_⚠ Doğrulama notu: " + "; ".join(_vwarns)
                       + " — bu iddialar araç kaydıyla desteklenmiyor._")

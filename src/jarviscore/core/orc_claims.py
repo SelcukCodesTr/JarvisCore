@@ -143,7 +143,8 @@ def _numeric_claim_warnings(reply: str,
 def verify_claims(reply: str, tools: list[str] | None,
                   base_dir: str | None = None,
                   tool_outputs: list[dict] | None = None,
-                  pending_tools: list[dict] | None = None) -> list[str]:
+                  pending_tools: list[dict] | None = None,
+                  recent_effect: bool = False) -> list[str]:
     """Yanıttaki işlem iddialarını gerçek araç çağrılarıyla karşılaştırır.
 
     Dönen uyarılar kullanıcıya gösterilebilir kısa Türkçe notlardır.
@@ -156,7 +157,10 @@ def verify_claims(reply: str, tools: list[str] | None,
     tools_l = [str(t).lower() for t in (tools or [])]
     warns: list[str] = []
     folded = _fold(reply)
-    if _CLAIM_RE.search(folded) and not _effected(tools_l):
+    # Son turda (bu konuşmada) değiştirici araç çalıştıysa iddia büyük
+    # ihtimalle o işe atıf yapar — yanlış pozitif uyarıyı atla.
+    if (_CLAIM_RE.search(folded) and not _effected(tools_l)
+            and not recent_effect):
         warns.append("tamamlanmış işlem iddiası var ancak bu turda "
                      "hiçbir değiştirici araç çalışmadı")
     if pending_tools:

@@ -1773,7 +1773,26 @@ async function loadSuggestions() {
   } catch (_) { /* öneri alınamazsa sessiz geç */ }
 }
 
+// Yanıt akarken ikinci gönderim denemesi — metin kutuda kalır,
+// tek seferde tek istek (backend'de çift user+assistant yazımı
+// ve akışların birbirine karışması önlenir).
+let _sendBusy = false, _sendBusyToastAt = 0;
 async function send() {
+  if (_sendBusy) {
+    const now = Date.now();
+    if (now - _sendBusyToastAt > 3000) {
+      _sendBusyToastAt = now;
+      toast("⏳ Önceki yanıt hâlâ yazılıyor — bitince tekrar gönder");
+    }
+    return;
+  }
+  _sendBusy = true;
+  try { await _sendNow(); }
+  finally { _sendBusy = false; }
+}
+
+async function _sendNow() {
+  const convAtSend = activeConvId;   // görünüm referansı — yarış koruması
   let text = $("#input").value.trim();
   const files = pendingFiles.splice(0);
   if (files.length) {
@@ -1819,6 +1838,7 @@ async function send() {
         const reader = resp.body.getReader(), dec = new TextDecoder();
         let buf = "";
         const render = () => {
+          if (!node.isConnected) return;   // sohbet değişti — DOM'a yazma
           node.textContent = disp + cur;
           if (stickBottom) messages.scrollTop = messages.scrollHeight;
         };
@@ -1865,14 +1885,18 @@ async function send() {
       }
     }
     const txt = (final && final.reply) || (disp + cur).trim() || "(boş yanıt)";
-    bot.dataset.full = txt;
-    node.textContent = txt;
-    stampMsgNow(bot);
-    if (final?.conversation_id && !activeConvId) {
+    const viewOk = activeConvId === convAtSend;
+    if (!viewOk) renderSohbetler?.();
+    if (viewOk && bot.isConnected) {
+      bot.dataset.full = txt;
+      node.textContent = txt;
+      stampMsgNow(bot);
+      if (stickBottom) messages.scrollTop = messages.scrollHeight;
+    }
+    if (final?.conversation_id && !convAtSend) {
       activeConvId = final.conversation_id;
       renderSohbetler?.();
     }
-    if (stickBottom) messages.scrollTop = messages.scrollHeight;
     refreshStatus();
     return;
   }
@@ -1948,16 +1972,20 @@ async function send() {
       }
     }
     const txt = (final && final.reply) || "(boş yanıt)";
-    bot.dataset.full = txt;
-    node.textContent = txt;
-    statusEl.remove();
-    stampMsgNow(bot);
-    if (final) botExtras(bot, final, txt);
-    if (final?.conversation_id && !activeConvId) {
+    const viewOk = activeConvId === convAtSend;
+    if (!viewOk) renderSohbetler?.();
+    if (viewOk && bot.isConnected) {
+      bot.dataset.full = txt;
+      node.textContent = txt;
+      statusEl.remove();
+      stampMsgNow(bot);
+      if (final) botExtras(bot, final, txt);
+      if (stickBottom) messages.scrollTop = messages.scrollHeight;
+    }
+    if (final?.conversation_id && !convAtSend) {
       activeConvId = final.conversation_id;
       renderSohbetler?.();
     }
-    if (stickBottom) messages.scrollTop = messages.scrollHeight;
     refreshStatus();
     return;
   }
@@ -2008,10 +2036,15 @@ async function send() {
             }
             if (d.delta) {
               acc += d.delta;
-              node.textContent = stripToolBlocks(acc);
-              if (errInfo) node.appendChild(Object.assign(document.createElement("div"),
-                {className: "error-card", textContent: errInfo.action || ""}));
-              if (stickBottom) messages.scrollTop = messages.scrollHeight;
+              // Kullanıcı bu arada başka sohbete geçtiyse node
+              // DOM'dan düşmüştür — güncelleme boşa gider, metin
+              // sunucuda doğru sohbete yazılmış olur.
+              if (node.isConnected) {
+                node.textContent = stripToolBlocks(acc);
+                if (errInfo) node.appendChild(Object.assign(document.createElement("div"),
+                  {className: "error-card", textContent: errInfo.action || ""}));
+                if (stickBottom) messages.scrollTop = messages.scrollHeight;
+              }
             }
             if (d.done) final = d.payload;
           }
@@ -2019,17 +2052,19 @@ async function send() {
       }
       const replyText = stripToolBlocks(
         (final && final.reply) || acc || "(boş yanıt)");
-      bot.dataset.full = replyText;
-      node.textContent = replyText;
-      if (errInfo) {
-        const card = document.createElement("div");
-        card.className = "error-card";
-        card.innerHTML = `<b>⚠️ Ne oldu?</b><div>${escapeHtml(errInfo.reason || "")}</div>` +
-          `<div><b>Ne yapmalısın:</b> ${escapeHtml(errInfo.action || "")}</div>`;
-        node.appendChild(card);
+      if (bot.isConnected) {
+        bot.dataset.full = replyText;
+        node.textContent = replyText;
+        if (errInfo) {
+          const card = document.createElement("div");
+          card.className = "error-card";
+          card.innerHTML = `<b>⚠️ Ne oldu?</b><div>${escapeHtml(errInfo.reason || "")}</div>` +
+            `<div><b>Ne yapmalısın:</b> ${escapeHtml(errInfo.action || "")}</div>`;
+          node.appendChild(card);
+        }
+        if (stickBottom) messages.scrollTop = messages.scrollHeight;
+        if (final) { botExtras(bot, final, replyText); stampMsgNow(bot); }
       }
-      if (stickBottom) messages.scrollTop = messages.scrollHeight;
-      if (final) { botExtras(bot, final, replyText); stampMsgNow(bot); }
     }
   } catch (e) {
     // Akış başlamışsa kopma kullanıcıya haber verilir; istek tekrar
@@ -2057,17 +2092,32 @@ async function send() {
         method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify(payload)});
       const replyText = r.reply || "(boş yanıt)";
-      const bot = addMsg("", "bot");
-      bot.dataset.full = replyText;
-      // Backend id'siz sohbette konuşma id'si döner — benimsiyoruz
-      if (r.conversation_id && !activeConvId) {
-        activeConvId = r.conversation_id;
-        renderSohbetler?.();
+      // Yanıt geldiğinde başka sohbete geçtiyse DOM'a yazma —
+      // sunucu yanıtı payload'daki conv'a doğru kaydetti; listeyi
+      // tazele ki yeni konuşma görünsün.
+      const viewOk = activeConvId === convAtSend;
+      if (!viewOk) renderSohbetler?.();
+      if (viewOk) {
+        const bot = addMsg("", "bot");
+        bot.dataset.full = replyText;
+        // Backend id'siz sohbette konuşma id'si döner — benimsiyoruz
+        if (r.conversation_id && !convAtSend) {
+          activeConvId = r.conversation_id;
+          renderSohbetler?.();
+        }
+        typewrite(bot, replyText, () => botExtras(bot, r, replyText));
       }
-      typewrite(bot, replyText, () => botExtras(bot, r, replyText));
     }
   } catch (e) {
-    addMsg("Sunucuya ulaşılamadı: " + e, "bot");
+    if (activeConvId === convAtSend)
+      addMsg("Sunucuya ulaşılamadı: " + e, "bot");
+    // İstek hiç tamamlanamadıysa metni geri koy — kullanıcı
+    // yeniden yazmak zorunda kalmasın. Sohbet değiştiyse kutuya
+    // dokunma (o sohbetin taslağı ezilmesin).
+    if (!streamStarted && text && activeConvId === convAtSend) {
+      $("#input").value = text;
+      draftSave?.();
+    }
   } finally {
     stopActivityWatch();
   }

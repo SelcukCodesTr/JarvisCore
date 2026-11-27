@@ -7,16 +7,31 @@ mesajından kural tabanlı türetilir (modele gerek yok).
 
 from __future__ import annotations
 
+import functools
 import json
+import os
+import threading
 import time
 import uuid
 from pathlib import Path
 from typing import Any
 
 
+def _locked(fn):
+    """Metodları store kilidi altında çalıştır — eşzamanlı isteklerde
+    (hızlı mesaj + ajan run + swarm) okuma/yazma yarışı mesaj kaybını
+    önler."""
+    @functools.wraps(fn)
+    def w(self, *a, **k):
+        with self._lock:
+            return fn(self, *a, **k)
+    return w
+
+
 class ConversationStore:
     def __init__(self, path: Path):
         self.path = path
+        self._lock = threading.RLock()
         self._items: list[dict[str, Any]] = []
         self._load()
 
@@ -28,10 +43,15 @@ class ConversationStore:
             self._items = []
 
     def _save(self) -> None:
+        """Atomik yazım — tmp + os.replace. Yazım ortasında çökme
+        conversations.json'u yarıda bırakıp TÜM sohbetleri kaybettirirdi
+        (_load hatayı yutup boş liste döner)."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_text(
             json.dumps(self._items, ensure_ascii=False, indent=1),
             encoding="utf-8")
+        os.replace(tmp, self.path)
 
     @staticmethod
     def _auto_title(text: str) -> str:
@@ -49,6 +69,7 @@ class ConversationStore:
         title = (first or s).strip(" .,!?:;-")
         return (title[:72] + "…") if len(title) > 72 else (title or "Yeni sohbet")
 
+    @_locked
     def list(self) -> list[dict[str, Any]]:
         """Özet liste (mesajlar hariç, güncel önce)."""
         out = []
@@ -77,12 +98,14 @@ class ConversationStore:
         out.sort(key=lambda c: c.get("updated_at", 0), reverse=True)
         return out
 
+    @_locked
     def get(self, cid: str) -> dict[str, Any] | None:
         for c in self._items:
             if c["id"] == cid:
                 return c
         return None
 
+    @_locked
     def create(self, title: str = "", project_id: str | None = None) -> dict:
         c = {"id": uuid.uuid4().hex[:12], "title": title or "Yeni sohbet",
              "project_id": project_id,
@@ -92,6 +115,7 @@ class ConversationStore:
         self._save()
         return c
 
+    @_locked
     def append(self, cid: str, role: str, content: str,
                meta: dict | None = None) -> dict | None:
         c = self.get(cid)
@@ -116,6 +140,7 @@ class ConversationStore:
         self._save()
         return c
 
+    @_locked
     def ensure_for_message(self, text: str,
                            project_id: str | None = None) -> dict:
         """conversation_id yoksa yeni konuşma aç ve ilk mesajı yaz."""
@@ -123,6 +148,7 @@ class ConversationStore:
         self.append(c["id"], "user", text)
         return c
 
+    @_locked
     def add_excluded_indexes(self, cid: str, indexes) -> list[int]:
         """Kullanıcı için dışarı atılan mesaj indeksleri (N1 drop)."""
         c = self.get(cid)
@@ -137,6 +163,7 @@ class ConversationStore:
         self._save()
         return c["excluded_indexes"]
 
+    @_locked
     def remove_excluded_indexes(self, cid: str, indexes) -> list[int]:
         """N1 — düşürülen mesajları bağlama geri ekler."""
         c = self.get(cid)
@@ -149,6 +176,7 @@ class ConversationStore:
         self._save()
         return c["excluded_indexes"]
 
+    @_locked
     def update_message(self, cid: str, index: int,
                        content: str) -> bool:
         """Mesaj içeriğini yerinde günceller (kullanıcı düzeltmesi)."""
@@ -160,6 +188,7 @@ class ConversationStore:
         self._save()
         return True
 
+    @_locked
     def branch(self, cid: str, upto: int) -> dict | None:
         """`upto` indeksindeki mesajı da içeren yeni bir dallanmış
         sohbet oluşturur (multiverse: aynı geçmişten farklı yol)."""
@@ -188,10 +217,12 @@ class ConversationStore:
         self._save()
         return c
 
+    @_locked
     def all_raw(self) -> list[dict[str, Any]]:
         """Dışa aktarma için tam kopya (mesajlar dahil)."""
         return json.loads(json.dumps(self._items, ensure_ascii=False))
 
+    @_locked
     def import_items(self, items: list[dict[str, Any]]) -> int:
         """Dışa aktarılmış sohbetleri yeni id'lerle içe aktarır."""
         n = 0
@@ -207,6 +238,7 @@ class ConversationStore:
             n += 1
         return n
 
+    @_locked
     def rename(self, cid: str, title: str) -> bool:
         c = self.get(cid)
         if not c:
@@ -215,6 +247,7 @@ class ConversationStore:
         self._save()
         return True
 
+    @_locked
     def delete(self, cid: str) -> bool:
         n = len(self._items)
         self._items = [c for c in self._items if c["id"] != cid]
@@ -223,6 +256,7 @@ class ConversationStore:
             return True
         return False
 
+    @_locked
     def set_summary(self, cid: str, summary: str) -> None:
         """Bağlam sıkıştırma özetini konuşmaya kalıcı yazar."""
         c = self.get(cid)
@@ -230,10 +264,12 @@ class ConversationStore:
             c["summary"] = summary
             self._save()
 
+    @_locked
     def get_summary(self, cid: str) -> str:
         c = self.get(cid)
         return str((c or {}).get("summary") or "")
 
+    @_locked
     def history(self, cid: str, limit: int = 10) -> list[dict[str, str]]:
         """Son turları model_messages biçimine çevir.
 

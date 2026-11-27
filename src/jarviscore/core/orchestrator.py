@@ -1057,6 +1057,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
     fake_retry = False
     continuations = 0
     empty_retried = False
+    unparsed_retried = False
     tool_names: list[str] = []
     tool_outputs: list[dict[str, str]] = []
     tool_durations: list[int] = []
@@ -1135,6 +1136,22 @@ def run_agent(messages: list[dict[str, str]], model_call,
             # R2: parse edilemeyen ```tool blokları kullanıcıya ham
             # gösterilmez — temizle; sadece blok varsa nazik uyarı ver.
             reply_text, dropped = strip_tool_blocks(raw)
+            # Parse edilemeyen ```tool bloğu — kullanıcı "tekrar dene"
+            # demeden önce modele bir kez düzeltme şansı ver.
+            if dropped and not unparsed_retried:
+                unparsed_retried = True
+                messages.append({"role": "assistant", "content": raw})
+                messages.append({"role": "user", "content":
+                    "[SİSTEM: ```tool bloğun parse edilemedi. Araç "
+                    "çağrısı için tam olarak ```tool "
+                    "{\"name\": \"<araç>\", \"arguments\": {...}}``` "
+                    "geçerli JSON biçimini kullan; blok dışındaki "
+                    "düz metni aynen koru.]"})
+                if on_event:
+                    on_event({"type": "retry",
+                              "attempt": "tool-format-retry",
+                              "delay": 0, "error": "parse edilemedi"})
+                continue
             unparsed = ""
             if dropped:
                 m = _TOOL_FENCE_RE.search(raw)
