@@ -133,6 +133,21 @@ class TestTestwatch:
         ok, s = testwatch._summarize(1, "...\nFAILED (failures=2)\n")
         assert not ok and "failures=2" in s
 
+    def test_detect_command_npm_fallback(self, tmp_path, monkeypatch):
+        from jarviscore.core import testwatch
+        (tmp_path / "package.json").write_text(json.dumps(
+            {"scripts": {"test": "jest"}}), encoding="utf-8")
+        monkeypatch.setattr(testwatch.shutil, "which",
+                            lambda n: r"C:\tools\npm.cmd" if "npm" in n else None)
+        cmd = testwatch.detect_command(tmp_path)
+        assert cmd and cmd[0].endswith("npm.cmd") and cmd[1] == "test"
+
+    def test_detect_command_npm_no_test_script(self, tmp_path):
+        from jarviscore.core import testwatch
+        (tmp_path / "package.json").write_text(
+            json.dumps({"scripts": {"build": "tsc"}}), encoding="utf-8")
+        assert testwatch.detect_command(tmp_path) is None
+
     def test_last_all_sorted(self, tmp_path, monkeypatch):
         from jarviscore.core import testwatch
         store = tmp_path / "last_tests.json"

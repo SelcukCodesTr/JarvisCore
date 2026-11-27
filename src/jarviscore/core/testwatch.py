@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -92,9 +93,30 @@ def has_tests(root: Path) -> bool:
     return False
 
 
+def _has_npm_test(root: Path) -> str | None:
+    """package.json'da test scripti varsa npm binary yolunu döner."""
+    try:
+        pkg = root / "package.json"
+        if not pkg.is_file():
+            return None
+        scripts = (json.loads(pkg.read_text(encoding="utf-8"))
+                   .get("scripts") or {})
+        if "test" not in scripts:
+            return None
+        return shutil.which("npm") or shutil.which("npm.cmd")
+    except Exception:
+        return None
+
+
 def detect_command(root: Path) -> list[str] | None:
-    """Uygun test komutunu döner; test altyapısı yoksa None."""
+    """Uygun test komutunu döner; test altyapısı yoksa None.
+
+    Öncelik: Python/pytest (unittest fallback koşuda devreye girer),
+    sonra Node `npm test`."""
     if not has_tests(root):
+        npm = _has_npm_test(root)
+        if npm:
+            return [npm, "test"]
         return None
     return [sys.executable, "-m", "pytest", "-q", "--tb=short"]
 

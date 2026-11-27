@@ -264,6 +264,53 @@ def testwatch_last(limit: int = 20):
     return {"runs": _tw.last_all(limit)}
 
 
+@router.get("/api/trace-stats")
+def trace_stats(limit_conv: int = 60):
+    """PLAN-3.0 Faz 4 — karar izi istatistikleri.
+
+    Son N konuşmadaki asistan mesajlarının meta.trace/health
+    alanlarından rota/niyet/araç/sağlık dağılımı üretir. Amaç:
+    hangi rotanın sağlıksız tur oranı yüksek görünsün — "zayıf rota"
+    sinyali brifing/öneri katmanına beslenebilir.
+    """
+    convs = sorted(_srv.conversations.all_raw(),
+                   key=lambda c: c.get("updated_at", 0),
+                   reverse=True)[:max(1, min(limit_conv, 300))]
+    routes: dict[str, int] = {}
+    intents: dict[str, int] = {}
+    tools: dict[str, int] = {}
+    health = {"ok": 0, "warn": 0, "bad": 0}
+    turns = 0
+    with_trace = 0
+    for c in convs:
+        for m in c.get("messages") or []:
+            if m.get("role") != "assistant":
+                continue
+            meta = m.get("meta") or {}
+            tr = meta.get("trace") or {}
+            if not tr and not meta.get("health"):
+                continue
+            turns += 1
+            if tr:
+                with_trace += 1
+                r = str(tr.get("route") or "?")
+                routes[r] = routes.get(r, 0) + 1
+                it = tr.get("intent")
+                if it:
+                    intents[str(it)] = intents.get(str(it), 0) + 1
+                for t in (tr.get("tools") or [])[:12]:
+                    tools[str(t)] = tools.get(str(t), 0) + 1
+            h = meta.get("health") or {}
+            lvl = h.get("level")
+            if lvl in health:
+                health[lvl] += 1
+    def _top(d: dict, n: int = 8):
+        return sorted(d.items(), key=lambda kv: -kv[1])[:n]
+    return {"turns": turns, "with_trace": with_trace,
+            "routes": _top(routes), "intents": _top(intents, 6),
+            "tools": _top(tools, 10), "health": health}
+
+
 @router.get("/api/autonomy-log")
 def autonomy_log(limit: int = 50, hours: float = 0):
     """PLAN-3.0 3.6 — otonomi günlüğü: sistemin kendi kararları.

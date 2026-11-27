@@ -32,15 +32,15 @@ async function renderAyarlar() {
       '<div class="set-group" id="setgrp-integrations"><h4>Entegrasyonlar</h4>' +
       '<div id="int-sum" style="font-size:12px;color:var(--text-dim)">Yükleniyor…</div>' +
       '<div id="int-search" style="margin-top:8px;display:none">' +
-      '<div style="display:flex;gap:6px"><input id="int-q" placeholder="Vektör hafızada ara…" style="flex:1;font-size:12px">' +
-      '<button id="int-go" style="font-size:11px">Ara</button></div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap"><input id="int-q" placeholder="Vektör hafızada ara…" style="flex:1;min-width:0;font-size:12px">' +
+      '<button id="int-go" style="font-size:11px;flex:none">Ara</button></div>' +
       '<div id="int-res" style="font-size:11.5px;margin-top:6px"></div></div>' +
       '<div id="int-ext" style="margin-top:10px;display:none">' +
       '<div style="font-size:11px;color:var(--text-dim);margin-bottom:4px">Harici modelle tamamlama (litellm)</div>' +
-      '<div style="display:flex;gap:6px"><input id="int-ext-model" placeholder="openai/gpt-4o-mini" style="flex:1;font-size:12px">' +
-      '<input id="int-ext-prompt" placeholder="mesaj…" style="flex:2;font-size:12px"></div>' +
-      '<div style="display:flex;gap:6px;margin-top:4px"><input id="int-ext-base" placeholder="api_base (opsiyonel, örn. http://localhost:8080/v1)" style="flex:1;font-size:11px">' +
-      '<button id="int-ext-go" style="font-size:11px">Gönder</button></div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap"><input id="int-ext-model" placeholder="openai/gpt-4o-mini" style="flex:1;min-width:0;font-size:12px">' +
+      '<input id="int-ext-prompt" placeholder="mesaj…" style="flex:2;min-width:0;font-size:12px"></div>' +
+      '<div style="display:flex;gap:6px;margin-top:4px;flex-wrap:wrap"><input id="int-ext-base" placeholder="api_base (opsiyonel, örn. http://localhost:8080/v1)" style="flex:1;min-width:0;font-size:11px">' +
+      '<button id="int-ext-go" style="font-size:11px;flex:none">Gönder</button></div>' +
       '<div id="int-ext-res" style="font-size:11.5px;margin-top:6px;white-space:pre-wrap"></div></div></div>';
     // grup bazlı varsayılanlar — "tümünü sıfırla" için
     const grpDefaults = {};

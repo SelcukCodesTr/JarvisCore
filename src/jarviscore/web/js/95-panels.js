@@ -1150,18 +1150,20 @@ async function renderIsler() {
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   // Otonomi özeti — onay kalıpları + otonomi günlüğü + son testler.
   // Üç istek bağımsız; biri patlarsa bölüm kısmi çizilir.
-  const [autonomyD, patternsD, testsD] = await Promise.allSettled([
+  const [autonomyD, patternsD, testsD, traceD] = await Promise.allSettled([
     api("/api/autonomy-log?limit=12"),
     api("/api/approval-patterns"),
     api("/api/testwatch?limit=5"),
+    api("/api/trace-stats"),
   ]);
   if (!panelAlive(g)) return;
   const esc = escapeHtml;
   const autonomy = autonomyD.status === "fulfilled" ? autonomyD.value : null;
   const patterns = patternsD.status === "fulfilled" ? patternsD.value : null;
   const tests = testsD.status === "fulfilled" ? testsD.value : null;
+  const trace = traceD.status === "fulfilled" ? traceD.value : null;
   let autHtml = "";
-  if (autonomy || patterns || tests) {
+  if (autonomy || patterns || tests || trace) {
     const patLines = [];
     if (patterns) {
       patLines.push(`<div><b>${patterns.patterns || 0}</b> onay kalıbı · ` +
@@ -1179,11 +1181,16 @@ async function renderIsler() {
         {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) : "";
       return `<div>· ${r.ok ? "✅" : "❌"} ${esc((r.summary || "?").slice(0, 90))} <small style="color:var(--text-dim)">${when} · ${esc(r.root || "")}</small></div>`;
     }).join("");
+    const traceLine = trace && trace.turns ?
+      `<div style="margin-top:4px"><b>Karar izi</b> — son ${trace.turns} tur: ` +
+      (trace.routes || []).map(([k, v]) => `${k}×${v}`).join(" · ") +
+      ` — sağlık 🟢${trace.health?.ok || 0} 🟡${trace.health?.warn || 0} 🔴${trace.health?.bad || 0}</div>` : "";
     autHtml = `<div class="panel-section"><h3>🤖 Otonomi</h3>
       <div class="readonly-note">Sistemin kendi kararları — otomatik
         onaylar, sağlık uyarıları, arka plan testleri.</div>
       ${patLines.join("")}${autLines}${testLines ||
         '<div style="color:var(--text-dim)">Henüz otomatik test kaydı yok.</div>'}
+      ${traceLine}
     </div>`;
   }
   try {
