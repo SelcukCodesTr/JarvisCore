@@ -21,7 +21,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from jarviscore.core import subagents
+from jarviscore.core import subagents, testwatch
 from jarviscore.core.hardware_probe import HardwareProbe
 from jarviscore.server import app as _srv
 
@@ -188,6 +188,8 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
 • `/isler` — arka plan işlerini listele (indirme/üretim kuyruğu).
 • `/mcp` — MCP sunucularının bağlantı/araç durumunu göster.
 • `/surum` — uygulama sürümünü göster.
+• `/neden` — son turun karar izini göster (rota, bağlam, araçlar,
+  sağlık skoru). `/why` aynı işi yapar.
 
 Yetki: her komut önce politika motorundan geçer. Riskli eylemler
 (sistem klasörü, korumalı proje, silme, kurulum vb.) önce onay ister;
@@ -208,7 +210,7 @@ SLASH_COMMANDS = [
     "/bol", "/parcala", "/parçala", "/swarm", "/ajan",
     "/plan-duzelt", "/plan-düzelt", "/planduzelt",
     "/isler", "/jobs", "/gorevler", "/mcp", "/mcp-durum",
-    "/surum", "/version", "/v", "/guven",
+    "/surum", "/version", "/v", "/guven", "/neden", "/why",
 ]
 
 # 2.3.5 — modelin uydurduğu slash komutlarını temizleyen bekçi.
@@ -225,7 +227,8 @@ def _sanitize_slash(text: str) -> str:
         return m.group(0) if tok in _SLASH_KNOWN else tok
     return _SLASH_RE.sub(_rep, text)
 
-def _tool_reply(msg: str, project_id: str | None = None):
+def _tool_reply(msg: str, project_id: str | None = None,
+                conv_resolver=None):
     """'/komut' önekli mesajları araç katmanına yönlendirir."""
     global _pending_tools
     low = msg.strip().lower()
@@ -550,9 +553,100 @@ def _tool_reply(msg: str, project_id: str | None = None):
     if cmd in ("/surum", "/version", "/v"):
         from jarviscore import __version__ as _ver
         return {"reply": f"JarvisCore **v{_ver}**", "backend": "arac"}
+    if cmd in ("/neden", "/why"):
+        # PLAN-3.0 Faz 4.2 — son turun karar izi (tembel conv çözümü:
+        # yalnızca bu komutta konuşma oluşturulur/okunur).
+        cid = conv_resolver() if conv_resolver else None
+        return _why_reply(cid, arg)
     if cmd.startswith("/"):
         return {"reply": f"Bilinmeyen komut: {cmd}. `/yardim` yazın.", "backend": "arac"}
     return None
+
+def _why_reply(conv_id: str | None, arg: str = "") -> dict:
+    """PLAN-3.0 Faz 4.2 — son turun karar izini Türkçe açıklar.
+
+    Kaynak: konuşmaya yazılan asistan mesajının `meta.trace`/`health`/
+    `tools`/`report` alanları (Faz 4.1). Eski turlarda trace yoksa
+    mevcut meta alanlarından yeniden kurulur; hiç meta yoksa dürüst
+    "kayıt yok" cevabı döner.
+    """
+    if not conv_id:
+        return {"reply": "Bu istek bir konuşmaya bağlı değil — "
+                         "sohbet içinde `/neden` yaz.",
+                "backend": "arac"}
+    conv = conversations.get(conv_id) or {}
+    msgs = conv.get("messages") or []
+    last_a = next((m for m in reversed(msgs)
+                   if m.get("role") == "assistant"), None)
+    if last_a is None:
+        return {"reply": "Bu sohbette henüz asistan yanıtı yok — "
+                         "önce bir soru sor, sonra `/neden` yaz.",
+                "backend": "arac"}
+    meta = last_a.get("meta") or {}
+    tr = meta.get("trace") or {}
+    h = meta.get("health") or {}
+    tools_used = meta.get("tools") or tr.get("tools") or []
+    steps = meta.get("steps") or []
+    report = meta.get("report") or {}
+    sources = meta.get("sources") or []
+
+    lines = ["🧭 **Son turun karar izi**"]
+    # Kullanıcının sorusu — bağlam için ilk 90 karakter
+    last_u = next((m.get("content", "") for m in reversed(msgs)
+                   if m.get("role") == "user"), "")
+    if last_u:
+        lines.append(f"• Soru: _{last_u[:90].strip()}_")
+    # Rota / niyet
+    route = tr.get("route") or meta.get("backend") or "?"
+    intent = tr.get("intent")
+    rline = f"• Rota: `{route}`"
+    if intent:
+        rline += f" (kural niyeti: `{intent}`)"
+    if tr.get("model"):
+        rline += f" · model: {tr['model']}"
+    if tr.get("mode"):
+        rline += f" · mod: {tr['mode']}"
+    lines.append(rline)
+    # Bağlam
+    ctx_bits = []
+    if tr.get("memories") or meta.get("memories"):
+        ctx_bits.append(f"{tr.get('memories') or len(meta.get('memories') or [])} anı")
+    if sources:
+        ctx_bits.append(f"{len(sources)} kaynak")
+    if tr.get("ctx_used") and tr.get("ctx_limit"):
+        ctx_bits.append(f"ctx %{round(100 * tr['ctx_used'] / max(1, tr['ctx_limit']))}")
+    if ctx_bits:
+        lines.append("• Bağlam: " + ", ".join(ctx_bits))
+    # Araçlar / adımlar
+    if tools_used:
+        uniq = list(dict.fromkeys(tools_used))[:8]
+        lines.append(f"• Araçlar: {', '.join(f'`{t}`' for t in uniq)}"
+                     + (f" · {len(steps)} adım" if steps else ""))
+    if report and report.get("text"):
+        lines.append(f"• Sonuç: {report['text']}")
+    # Sağlık
+    lvl = h.get("level")
+    if lvl and lvl != "ok":
+        icon = {"warn": "🟡", "bad": "🔴"}.get(lvl, "🟡")
+        why = "; ".join(h.get("reasons") or [])
+        lines.append(f"• Sağlık: {icon} %{h.get('score', 0)}"
+                     + (f" — {why}" if why else ""))
+    elif h.get("score") is not None:
+        lines.append(f"• Sağlık: 🟢 %{h.get('score', 100)}")
+    if meta.get("run_id"):
+        lines.append(f"• Çalışma kaydı: `{meta['run_id']}` "
+                     "(Ajan Çalışmaları bölümünde zaman çizelgesi var)")
+    if tr.get("unparsed_tool_blocks"):
+        lines.append(f"• ⚠ {tr['unparsed_tool_blocks']} parse edilemeyen "
+                     "araç bloğu vardı (journal'da ham hali durur)")
+    if len(lines) == 1:
+        lines.append("• Kayıtlı ayrıntı yok — bu tur deterministik "
+                     "bir komutla cevaplanmış olabilir.")
+    if arg.strip():
+        lines.append(f"\n_/{arg.strip()} notu:_ detay istendi ama "
+                     "`/neden` şu an karar izini gösterir; serbest "
+                     "soru için normal sohbete yaz._")
+    return {"reply": "\n".join(lines), "backend": "arac"}
 
 def _ruh_command(arg: str):
     """`/ruh [mod]` — kişilik/mizah modunu göster veya değiştir.
@@ -723,7 +817,9 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             "kısa net sonuç ver."})
 
     # Slash-komutları araç katmanına gider (model çağrılmaz)
-    tool_out = _tool_reply(body.message, body.project_id)
+    tool_out = _tool_reply(
+        body.message, body.project_id,
+        conv_resolver=lambda: _resolve_conv_id(body))
     if tool_out is not None:
         journal.append("chat", body.message[:200],
                        data={"project_id": body.project_id, "backend": "arac"})
@@ -1205,6 +1301,13 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             body.message, getattr(body, "project_id", None))
         if _rnote:
             rt_lines.append("- " + _rnote)
+    except Exception:
+        pass
+    # PLAN-3.0 Faz 2.3 — son otomatik test koşusu sonucu (30 dk taze)
+    try:
+        _tnote = testwatch.context_note(proj_root)
+        if _tnote:
+            rt_lines.append("- " + _tnote)
     except Exception:
         pass
     runtime_ctx = "\n".join(rt_lines)
@@ -1875,6 +1978,43 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                        "text": f"✅ {len(_steps)} adım · "
                                f"{len(collected_sources)} kaynak",
                        "undo_available": False}
+    # PLAN-3.0 Faz 2.3 — kod düzenleme araçları çalıştıysa ve proje
+    # kökünde test altyapısı varsa arka planda pytest koşusu atılır;
+    # sonuç data/last_tests.json'a yazılır ve sonraki turun
+    # runtime_ctx'ine "son test" notu olarak girer (bloklamaz).
+    try:
+        if proj_root and set(_tools or []) & {
+                "write_file", "edit_file", "multi_edit",
+                "apply_patch"}:
+            testwatch.maybe_schedule(proj_root,
+                                     project_id=body.project_id)
+    except Exception:
+        pass
+    _health = errordetect.health_score(
+        reply=reply, tools=_tools,
+        tool_outputs=_agent.get("tool_outputs"),
+        unparsed_tool_blocks=_unp_n,
+        verify_warnings=_vwarns,
+        model_retries=int(_agent.get("retries") or 0),
+        overflow_retry=bool(_agent.get("context_overflow")))
+    # PLAN-3.0 Faz 4.1 — tur karar izi: rota/niyet/bağlam/araçlar/sağlık
+    # konuşma meta'sına yazılır; `/neden` ve UI detay kutusu buradan okur.
+    _trace = {
+        "route": ("kural" if intent else
+                  ("ajan" if _tools else "model")),
+        "intent": (intent or {}).get("tool"),
+        "backend": used,
+        "model": active.name if active else None,
+        "mode": eff_mode,
+        "ctx_used": ctx_used, "ctx_limit": ctx_limit,
+        "memories": len(_mem_used or []),
+        "sources": len(collected_sources or []),
+        "tools": list(_tools or []),
+        "steps": len(_steps or []),
+        "unparsed_tool_blocks": _unp_n or 0,
+        "health_level": _health.get("level"),
+        "health_score": _health.get("score"),
+    }
     return {"reply": reply, "llm": llm.status()["reachable"]
             or used.startswith(("llama.cpp", "ollama")),
             "mode": eff_mode, "backend": used,
@@ -1893,13 +2033,8 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             "unparsed_tool_blocks": _unp_n,
             "unparsed_tool_hint": _unp_hint,
             # PLAN-3.0 Faz 1 — Error Radar: tur sağlık skoru
-            "health": errordetect.health_score(
-                reply=reply, tools=_tools,
-                tool_outputs=_agent.get("tool_outputs"),
-                unparsed_tool_blocks=_unp_n,
-                verify_warnings=_vwarns,
-                model_retries=int(_agent.get("retries") or 0),
-                overflow_retry=bool(_agent.get("context_overflow"))),
+            "health": _health,
+            "trace": _trace,
             "stopped": bool(_agent.get("stopped")),
             "checkpoint": _ckpt,
             "checkpoint_task": body.message[:160] if _ckpt else None,
@@ -1936,6 +2071,15 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
                    "memories", "ctx_used", "ctx_limit", "health"):
             if res.get(_k):
                 _meta[_k] = res[_k]
+        # PLAN-3.0 Faz 4.1 — karar izi: ajan turu tam trace taşır;
+        # deterministik/arac turlarında backend'den minimal iz kurulur
+        # ki `/neden` her turda bir şey gösterebilsin.
+        _tr = res.get("trace")
+        if not _tr and res.get("backend"):
+            _tr = {"route": str(res.get("backend")),
+                   "tools": res.get("tools") or []}
+        if _tr:
+            _meta["trace"] = _tr
         # R2 — bozuk tool bloğu sayısı arşivde de kalsın (sonraki turlarda
         # bir kezlik ipucu tekrar verilmesin diye kullanılır).
         if res.get("unparsed_tool_blocks"):

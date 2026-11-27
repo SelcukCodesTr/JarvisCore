@@ -1,0 +1,197 @@
+"""PLAN-3.0 Faz 2.3 + Faz 4 regresyon testleri.
+
+Kapsam: testwatch (test altyapısı tespiti, özetleme, context notu,
+pytest içinden çağrı koruması), /neden karar izi komutu ve
+persist_chat'in meta.trace yazması.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+import jarviscore.server.app  # noqa: F401 — bootstrap (diğer testler gibi)
+
+
+class _FakeConv:
+    """ConversationStore'un minimal sahtesi — diske yazmaz."""
+
+    def __init__(self):
+        self.msgs = []
+
+    def get(self, cid):
+        return {"id": cid, "messages": list(self.msgs)} if cid else None
+
+    def append(self, cid, role, content, meta=None):
+        m = {"role": role, "content": content, "ts": time.time()}
+        if meta:
+            m["meta"] = meta
+        self.msgs.append(m)
+        return m
+
+    def create(self, **kw):
+        return {"id": "c-new"}
+
+
+class _Noop:
+    def observe(self, *a, **k):
+        return None
+
+    def index_async(self, *a, **k):
+        return None
+
+
+@pytest.fixture
+def impl():
+    from jarviscore.server.routes.chat import _impl
+    return _impl
+
+
+class TestTestwatch:
+    def test_has_tests_markers(self, tmp_path):
+        from jarviscore.core import testwatch
+        assert not testwatch.has_tests(tmp_path)
+        (tmp_path / "tests").mkdir()
+        (tmp_path / "tests" / "test_x.py").write_text("x=1")
+        assert testwatch.has_tests(tmp_path)
+
+    def test_has_tests_pytest_ini(self, tmp_path):
+        from jarviscore.core import testwatch
+        (tmp_path / "pytest.ini").write_text("[pytest]")
+        assert testwatch.has_tests(tmp_path)
+
+    def test_detect_command_none_without_tests(self, tmp_path):
+        from jarviscore.core import testwatch
+        assert testwatch.detect_command(tmp_path) is None
+
+    def test_detect_command_with_tests(self, tmp_path):
+        from jarviscore.core import testwatch
+        (tmp_path / "test_a.py").write_text("def test_a(): pass")
+        cmd = testwatch.detect_command(tmp_path)
+        assert cmd and "-m" in cmd and "pytest" in cmd
+
+    def test_summarize_counts(self):
+        from jarviscore.core import testwatch
+        ok, s = testwatch._summarize(
+            0, "...\n===== 10 passed, 2 skipped in 1.2s =====")
+        assert ok and "10 geçti" in s and "2 atlandı" in s
+        ok, s = testwatch._summarize(
+            1, "===== 8 passed, 3 failed in 2.0s =====")
+        assert not ok and "3 kaldı" in s
+
+    def test_context_note_fresh_and_stale(self, tmp_path, monkeypatch):
+        from jarviscore.core import testwatch
+        store = tmp_path / "last_tests.json"
+        monkeypatch.setattr(testwatch, "STORE", store)
+        root = tmp_path / "proj"
+        root.mkdir()
+        k = testwatch._key(root)
+        store.write_text(json.dumps({k: {
+            "ts": time.time() - 60, "ok": True,
+            "summary": "5 geçti", "cmd": "pytest -q"}}),
+            encoding="utf-8")
+        note = testwatch.context_note(root)
+        assert "5 geçti" in note and "test" in note
+        # bayat kayıt → not yok
+        store.write_text(json.dumps({k: {
+            "ts": time.time() - 7200, "ok": True,
+            "summary": "5 geçti", "cmd": "pytest -q"}}),
+            encoding="utf-8")
+        assert testwatch.context_note(root) == ""
+        assert testwatch.context_note(None) == ""
+
+    def test_maybe_schedule_blocked_under_pytest(self, tmp_path):
+        """Testlerin içinden özyineleme olmasın — pytest modülünde None."""
+        from jarviscore.core import testwatch
+        root = tmp_path / "proj"
+        (root / "tests").mkdir(parents=True)
+        (root / "tests" / "test_x.py").write_text("x=1")
+        assert testwatch.maybe_schedule(root) is None
+
+
+class TestNedenCommand:
+    def test_neden_no_conv(self, impl):
+        r = impl._tool_reply("/neden")
+        assert r is not None and "konuşmaya bağlı değil" in r["reply"]
+
+    def test_neden_empty_conv(self, impl, monkeypatch):
+        fake = _FakeConv()
+        monkeypatch.setattr(impl, "conversations", fake)
+        r = impl._tool_reply("/neden", conv_resolver=lambda: "c1")
+        assert "asistan yanıtı yok" in r["reply"]
+
+    def test_neden_shows_trace(self, impl, monkeypatch):
+        fake = _FakeConv()
+        fake.msgs = [
+            {"role": "user", "content": "dosyayı yaz", "ts": 1},
+            {"role": "assistant", "content": "yazdım",
+             "ts": 2, "meta": {
+                 "trace": {"route": "ajan", "intent": None,
+                           "model": "qwen", "mode": "serbest",
+                           "memories": 2, "sources": 1,
+                           "ctx_used": 4000, "ctx_limit": 8192,
+                           "tools": ["read_file", "write_file"],
+                           "steps": 2},
+                 "health": {"level": "warn", "score": 72,
+                            "reasons": ["1 doğrulama uyarısı"]},
+                 "tools": ["read_file", "write_file"],
+                 "run_id": "abc123"}},
+        ]
+        monkeypatch.setattr(impl, "conversations", fake)
+        r = impl._tool_reply("/neden", conv_resolver=lambda: "c1")
+        txt = r["reply"]
+        assert "karar izi" in txt
+        assert "ajan" in txt and "qwen" in txt
+        assert "write_file" in txt and "2 anı" in txt
+        assert "🟡" in txt and "72" in txt
+        assert "abc123" in txt
+
+    def test_neden_fallback_minimal_meta(self, impl, monkeypatch):
+        fake = _FakeConv()
+        fake.msgs = [{"role": "assistant", "content": "ok", "ts": 1,
+                      "meta": {"sources": [{"url": "x"}]}}]
+        monkeypatch.setattr(impl, "conversations", fake)
+        r = impl._tool_reply("/why", conv_resolver=lambda: "c1")
+        assert "karar izi" in r["reply"]
+
+
+class TestTracePersist:
+    def test_persist_writes_trace_meta(self, impl, monkeypatch):
+        from jarviscore.server.schemas import ChatIn
+        fake = _FakeConv()
+        monkeypatch.setattr(impl, "conversations", fake)
+        monkeypatch.setattr(impl, "intent_graph", _Noop())
+        monkeypatch.setattr(impl, "journal", _Noop())
+        import jarviscore.core.userprofile as _up
+        monkeypatch.setattr(_up, "observe", lambda *a, **k: None)
+        import jarviscore.core.vectormem as _vm
+        monkeypatch.setattr(_vm, "index_async", lambda *a, **k: None)
+        body = ChatIn(message="merhaba", conversation_id="c1")
+        res = {"reply": "selam", "backend": "llama.cpp",
+               "conversation_id": "c1",
+               "trace": {"route": "model", "tools": []}}
+        out = impl._persist_chat(body, res)
+        assert out["conversation_id"] == "c1"
+        a_msgs = [m for m in fake.msgs if m["role"] == "assistant"]
+        assert a_msgs and a_msgs[-1]["meta"]["trace"]["route"] == "model"
+
+    def test_persist_fallback_trace_for_arac(self, impl, monkeypatch):
+        from jarviscore.server.schemas import ChatIn
+        fake = _FakeConv()
+        monkeypatch.setattr(impl, "conversations", fake)
+        monkeypatch.setattr(impl, "intent_graph", _Noop())
+        monkeypatch.setattr(impl, "journal", _Noop())
+        import jarviscore.core.userprofile as _up
+        monkeypatch.setattr(_up, "observe", lambda *a, **k: None)
+        import jarviscore.core.vectormem as _vm
+        monkeypatch.setattr(_vm, "index_async", lambda *a, **k: None)
+        body = ChatIn(message="/surum", conversation_id="c1")
+        res = {"reply": "v2", "backend": "arac",
+               "conversation_id": "c1", "tools": ["x"]}
+        impl._persist_chat(body, res)
+        a_msgs = [m for m in fake.msgs if m["role"] == "assistant"]
+        tr = a_msgs[-1]["meta"]["trace"]
+        assert tr["route"] == "arac" and tr["tools"] == ["x"]

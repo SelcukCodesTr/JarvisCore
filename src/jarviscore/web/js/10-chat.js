@@ -272,6 +272,7 @@ function renderMsgEl(m) {
     attachToolsBadges(el, m.meta?.tools, m.meta?.sources);
     attachParseBadge(el, m.meta?.unparsed_tool_blocks);
     attachHealthBadge(el, m.meta?.health);
+    attachTrace(el, m.meta?.trace);
     const _mh = {tools: m.meta?.tools, sources: m.meta?.sources,
                  report: m.meta?.report, timeline: m.meta?.timeline};
     attachSteps(el, _mh); attachTimeline(el, _mh); attachResultReport(el, _mh);
@@ -447,6 +448,44 @@ function attachHealthBadge(el, h) {
   const body = document.createElement("div");
   body.textContent = (h.reasons || []).join("; ") ||
     "Turda hata sinyali var — ayrıntı günlükte 'Sağlıksız tur' kaydında.";
+  d.appendChild(body);
+  (el.querySelector(".meta") || el).appendChild(d);
+}
+
+// PLAN-3.0 Faz 4.1 — karar izi: turun nasıl yönlendirildiği,
+// hangi bağlam kaynaklarıyla ve hangi araçlarla cevaplandığı.
+// Katlanır detay; her mesajda görünür ama gürültü çıkarmaz.
+function attachTrace(el, tr) {
+  if (!el || !tr || el.querySelector(".trace-box")) return;
+  const lines = [];
+  const route = tr.route || tr.backend || "?";
+  lines.push(`Rota: ${route}` +
+    (tr.intent ? ` · niyet: ${tr.intent}` : "") +
+    (tr.model ? ` · model: ${tr.model}` : "") +
+    (tr.mode ? ` · mod: ${tr.mode}` : ""));
+  const ctx = [];
+  if (tr.memories) ctx.push(`${tr.memories} anı`);
+  if (tr.sources) ctx.push(`${tr.sources} kaynak`);
+  if (tr.ctx_used != null && tr.ctx_limit)
+    ctx.push(`ctx %${Math.round(100 * tr.ctx_used / tr.ctx_limit)}`);
+  if (ctx.length) lines.push("Bağlam: " + ctx.join(", "));
+  const tools = tr.tools || [];
+  if (tools.length)
+    lines.push(`Araçlar (${tr.steps || tools.length} adım): ` +
+               [...new Set(tools)].slice(0, 8).join(", "));
+  if (tr.health_score != null && tr.health_level !== "ok")
+    lines.push(`Sağlık: ${tr.health_level === "bad" ? "🔴" : "🟡"} ` +
+               `%${tr.health_score}`);
+  const d = document.createElement("details");
+  d.className = "trace-box mem-box";
+  d.style.cssText = "margin-top:4px;font-size:11px;color:var(--text-dim)";
+  const sum = document.createElement("summary");
+  sum.style.cssText = "cursor:pointer;opacity:.85";
+  sum.textContent = "🧭 karar izi";
+  d.appendChild(sum);
+  const body = document.createElement("div");
+  body.style.cssText = "margin:2px 0 2px 14px;white-space:pre-wrap";
+  body.textContent = lines.join("\n");
   d.appendChild(body);
   (el.querySelector(".meta") || el).appendChild(d);
 }
@@ -1641,6 +1680,7 @@ function botExtras(bot, r, replyText) {
   attachMemories(bot, r.memories);
   attachParseBadge(bot, r.unparsed_tool_blocks);
   attachHealthBadge(bot, r.health);
+  attachTrace(bot, r.trace);
   attachSteps(bot, r);
   attachTimeline(bot, r);
   attachResultReport(bot, r);
