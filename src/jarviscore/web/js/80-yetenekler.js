@@ -395,7 +395,7 @@ async function renderYetenekler() {
       const cands = all.filter(s => s.status === "candidate");
       const apps = all.filter(s => s.status === "approved");
       const watch = all.filter(s => s.status === "watching");
-      const lim = window._skAll ? 1e9 : LIST_LIM;
+      const lim = window._skAll ? 1e9 : 5;   // panel sade: 5 + "daha fazlası"
       let hidden = 0;
       const grp = (label, arr) => {
         if (!arr.length) return "";
@@ -462,7 +462,7 @@ async function renderYetenekler() {
       if (!el) return;
       window._packsMap = {}; (d.packs || []).forEach(pk => { window._packsMap[pk.name] = pk; });
       const all = d.packs || [];
-      const lim = window._pkAll ? all.length : LIST_LIM;
+      const lim = window._pkAll ? all.length : 5;   // 5 + "daha fazlası"
       el.innerHTML = all.slice(0, lim).map(pk => `
         <div class="kv" data-pk="${escapeHtml(pk.name)}" style="align-items:flex-start;${pk.enabled === false ? "opacity:.55" : ""}">
           <span>${pk.enabled === false ? "⏸" : "📦"} <b>${escapeHtml(pk.name)}</b>

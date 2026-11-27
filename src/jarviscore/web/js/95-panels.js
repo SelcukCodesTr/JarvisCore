@@ -411,13 +411,13 @@ async function renderBotlar() {
       </div>`;
     }).join("");
     const snapRows = (sd.snapshots || []).map(s => `
-      <div class="mem-row" style="display:flex;gap:6px;align-items:center">
-        <span style="flex:1">📸 ${esc(s.name)}
+      <div class="mem-row" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <span style="flex:1;min-width:160px">📸 ${esc(s.name)}
           <br><small style="color:var(--text-dim)">${new Date((s.created_at || 0) * 1000).toLocaleString("tr-TR")}</small></span>
         <button class="sn-res" data-id="${s.id}"
-          style="background:none;border:1px solid var(--accent);color:var(--accent);border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px">Geri Yükle</button>
+          style="background:none;border:1px solid var(--accent);color:var(--accent);border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px;white-space:nowrap;flex-shrink:0">Geri Yükle</button>
         <button class="sn-del" data-id="${s.id}"
-          style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button>
+          style="background:none;border:none;color:var(--text-dim);cursor:pointer;flex-shrink:0">✕</button>
       </div>`).join("");
     p.innerHTML = `
       <div class="panel-section"><h3>🤖 Bot Köprüsü (Telegram)</h3>
@@ -1149,12 +1149,15 @@ async function renderIsler() {
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const d = await api("/api/agentruns?limit=40");
+    const d = await api("/api/agentruns?limit=200");
     if (!panelAlive(g)) return;
     const esc = escapeHtml;
     const fmtDur = ms => ms == null ? "" :
       ms >= 60000 ? `${(ms / 60000).toFixed(1)} dk` : `${(ms / 1000).toFixed(0)} sn`;
-    const rows = (d.runs || []).map(r => {
+    const allRuns = d.runs || [];
+    const lim = window._runsAll ? allRuns.length : 25;
+    const shown = allRuns.slice(0, lim);
+    const rows = shown.map(r => {
       const dur = (r.ended_at && r.created_at)
         ? fmtDur((r.ended_at - r.created_at) * 1000) : "";
       const when = r.created_at
@@ -1169,12 +1172,18 @@ async function renderIsler() {
           ${(r.progress || []).length ? " · " + r.progress.length + " adım" : ""}</small></span>
       </div>`;
     }).join("");
+    const runsMoreHtml = allRuns.length > shown.length
+      ? `<button id="ir-more" style="margin-top:8px;width:100%;font-size:12px">
+           Daha fazla göster (${allRuns.length - shown.length} kayıt)</button>` : "";
     p.innerHTML = `
       <div class="panel-section"><h3>🧭 Ajan Çalışmaları</h3>
         <div class="readonly-note">Her ajan turunun adım zaman
           çizelgesi — hangi araç ne kadar sürdü. Satıra tıkla.</div>
         ${rows || '<small style="color:var(--text-dim)">Kayıt yok.</small>'}
+        ${runsMoreHtml}
       </div>`;
+    const irm = $("#ir-more");
+    if (irm) irm.onclick = () => { window._runsAll = true; renderIsler(); };
     p.querySelectorAll(".ir-row").forEach(el =>
       el.onclick = () => islerDetail(el.dataset.rid));
   } catch (e) {

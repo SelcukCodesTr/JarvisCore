@@ -3,7 +3,7 @@
 // arasinda global kapsamda paylasilir; yukleme sirasi onemli.
 
 let _journalEntries = [];
-let _journalLimit = 100;   // M6: ilk görünüm 100 kayıt
+let _journalLimit = 25;   // M6: ilk görünüm 25 kayıt (+100'er açılır)
 function _journalRow(e) {
   const diff = e.data?.diff;
   const body = diff
