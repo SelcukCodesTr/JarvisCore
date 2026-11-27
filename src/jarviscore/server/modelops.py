@@ -24,10 +24,10 @@ from jarviscore.policy.model import Action, ActionType
 from jarviscore.server._app_proxy import bind
 
 bind([
-    "app", "conversations", "embedder", "engine", "journal", "llm",
-    "media", "models", "ollama", "reminders", "settings", "_mode_enum",
-    "_pending_tools", "_weather_now", "ACTIVE_MODEL_FILE", "DATA",
-    "MODEL_ROOTS", "SCHEMA_GROUPS",
+    "app", "agentruns", "conversations", "embedder", "engine", "journal",
+    "llm", "media", "models", "ollama", "reminders", "settings",
+    "_mode_enum", "_pending_tools", "_weather_now", "ACTIVE_MODEL_FILE",
+    "DATA", "MODEL_ROOTS", "SCHEMA_GROUPS",
 ], globals())
 
 
@@ -463,6 +463,33 @@ def _today_routine(top: int = 2, min_count: int = 3) -> list[str]:
         return []
 
 
+def _tool_health(top: int = 1) -> list[tuple[str, int, int]]:
+    """Ajan Meta-Öğrenme v1 — son agent run'larındaki araç çıktılarında
+    hata-örüntüsü taraması. Döner: [(araç, hata_sayısı, toplam), ...]
+    Yalnızca hata oranı >=%50 ve >=3 hata olan araçlar."""
+    try:
+        runs = agentruns.runs.list(limit=30)
+    except Exception:
+        return []
+    stats: dict[str, list[int]] = {}
+    for r in runs:
+        for s in (r.get("progress") or []):
+            tool = str(s.get("tool") or "")
+            if not tool:
+                continue
+            out = str(s.get("out") or "").lower()
+            bad = any(k in out for k in (
+                "hata", "error", "başarısız", "failed", "exception",
+                "traceback", "reddedildi", "izin yok"))
+            st = stats.setdefault(tool, [0, 0])
+            st[1] += 1
+            if bad:
+                st[0] += 1
+    out = [(t, e, n) for t, (e, n) in stats.items()
+           if e >= 3 and n >= 4 and e / n >= 0.5]
+    return sorted(out, key=lambda x: -x[1])[:top]
+
+
 def _suggestions() -> list[dict]:
     """Öneri listesi — en fazla 5 öğe, öncelik sırasıyla."""
     now = time.time()
@@ -478,6 +505,18 @@ def _suggestions() -> list[dict]:
             items.append({"icon": "🛡",
                           "text": f"{n} onay bekliyor",
                           "action": "pending"})
+    except Exception:
+        pass
+
+    # 1b) Meta-öğrenme — sık hata veren araç varsa görünür uyarı
+    try:
+        bad = _tool_health(1)
+        if bad:
+            t, errs, total = bad[0]
+            items.append({"icon": "🩺",
+                          "text": f"{t} son {total} çağrıda {errs} hata",
+                          "prompt": f"{t} aracı neden sık hata veriyor? "
+                                    "son hataları incele"})
     except Exception:
         pass
 
