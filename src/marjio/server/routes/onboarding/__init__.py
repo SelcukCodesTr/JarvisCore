@@ -90,3 +90,23 @@ def backup_dismissed(body: BackupFlagIn | None = None):
     cur.update({"dismissed": True, "ts": time.time(),
                 "interval_days": (body.interval_days if body else 7)})
     return _write("backup_reminder", cur)
+
+
+# --- satış demosu ---------------------------------------------------------
+
+@router.get("/api/demo")
+def demo_status():
+    """Demo adımları + çalışma durumu (sır/secret içermez)."""
+    from marjio.core import demo  # noqa: PLC0415
+    return demo.status()
+
+
+@router.post("/api/demo/run")
+def demo_run():
+    """Demo konuşması açar; adımlar arka planda gerçek hatta işlenir."""
+    from marjio.core import demo  # noqa: PLC0415
+    res = demo.start()
+    _srv.journal.append("system", "Satış demosu başlatıldı",
+                        data={"conversation_id": res.get(
+                            "conversation_id")})
+    return res

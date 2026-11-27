@@ -115,8 +115,8 @@ def _chat_for(sender: str) -> str:
         cid = d.get(sender)
         if cid:
             return cid
-        from marjio.core import conversations as _conv  # noqa: PLC0415
-        c = _conv.create(title=f"WhatsApp {sender}")
+        from marjio.server import app as _app  # noqa: PLC0415
+        c = _app.conversations.create(title=f"WhatsApp {sender}")
         d[sender] = c["id"]
         CHATS_FILE.write_text(json.dumps(d, ensure_ascii=False),
                               encoding="utf-8")

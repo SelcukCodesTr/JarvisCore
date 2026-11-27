@@ -411,6 +411,17 @@ def brief():
                 "error": str(e)}
 
 
+@router.get("/api/weekly-report")
+def weekly_report():
+    """Satışa dönük haftalık özet — `/hafta` ile aynı üretici."""
+    try:
+        res = _srv._weekly_report()
+        return {"reply": res.get("reply", ""),
+                "markdown": res.get("reply", "")}
+    except Exception as e:
+        raise HTTPException(500, f"Haftalık özet üretilemedi: {e}")
+
+
 @router.get("/api/gpu/stats")
 def gpu_stats():
     """Canlı GPU istatistiği — nvidia-smi ile (varsa).

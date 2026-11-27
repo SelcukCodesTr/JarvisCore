@@ -285,6 +285,141 @@ def _report_reply(days: int = 7) -> dict:
             "backend": "orchestrator"}
 
 
+def _weekly_report() -> dict:
+    """`/hafta` — satışa dönük tek sayfalık haftalık özet.
+
+    Patrona/müşteriye gösterilebilir "bu hafta ne yaptım" çıktısı:
+    aktivite sayıları, öne çıkan dosya işleri, konular/trend, yarım
+    işler ve gelecek hafta önerileri. Her kaynak bağımsız
+    try/except — biri patlarsa rapor yine üretilir.
+    """
+    since = time.time() - 7 * 86400
+    entries = [e for e in journal.tail(60000)
+               if e.get("ts", 0) > since]
+    kinds: dict[str, int] = {}
+    for e in entries:
+        k = e.get("kind", "?")
+        kinds[k] = kinds.get(k, 0) + 1
+
+    lines = ["# 📋 Haftalık Özet — Marjio",
+             f"_({time.strftime('%d.%m.%Y', time.localtime(since))} → "
+             f"{time.strftime('%d.%m.%Y')})_", ""]
+
+    # Aktivite sayıları
+    lines.append("## Aktivite")
+    lines.append("")
+    label = {"chat": "Sohbet turu", "file_change": "Dosya değişikliği",
+             "tool": "Araç çağrısı", "approval": "Onay",
+             "policy_decision": "Politika kararı",
+             "media": "Medya işi", "reminder": "Hatırlatma",
+             "model": "Model olayı"}
+    for k, n in sorted(kinds.items(), key=lambda x: -x[1]):
+        if n and k in label:
+            lines.append(f"- **{label[k]}**: {n}")
+    lines.append(f"- **Toplam kayıt**: {len(entries)}")
+    lines.append("")
+
+    # Öne çıkan dosya işleri
+    changes = [e for e in entries if e.get("kind") == "file_change"]
+    if changes:
+        lines.append("## Öne çıkan işler")
+        lines.append("")
+        seen: set[str] = set()
+        for e in reversed(changes):
+            s = str(e.get("summary", ""))[:90]
+            key = s[:40]
+            if key in seen:
+                continue
+            seen.add(key)
+            when = time.strftime("%d.%m %H:%M",
+                                 time.localtime(e["ts"]))
+            lines.append(f"- `{when}` {s}")
+            if len(seen) >= 8:
+                break
+        lines.append("")
+
+    # Konular + trend (kullanıcı profili)
+    try:
+        from marjio.core import userprofile  # noqa: PLC0415
+        kw = userprofile.top_keywords(6)
+        trend = userprofile.weekly_trend(3)
+        if kw or trend:
+            lines.append("## Konular")
+            lines.append("")
+            if kw:
+                lines.append("- **Yoğun konular:** " + ", ".join(
+                    f"{w}({c})" for w, c in kw))
+            if trend:
+                lines.append("- **Trend:** bu hafta " + ", ".join(
+                    f"**{w}**({c}×)" for w, c, _pc in trend)
+                    + " konuşuldu")
+            lines.append("")
+    except Exception:  # noqa: BLE001
+        pass
+
+    # Test sağlığı
+    try:
+        ts = _test_stats()
+        if ts.get("runs"):
+            lines.append("## Kalite")
+            lines.append("")
+            lines.append(f"- **Testler**: {ts['passed']}/"
+                         f"{ts['total']} geçti "
+                         f"({ts['failed']} hata, {ts['runs']} koşu)")
+            lines.append("")
+    except Exception:  # noqa: BLE001
+        pass
+
+    # Yarım kalan işler
+    try:
+        tasks = _unfinished_checkpoints(5)
+        if tasks:
+            lines.append("## ⏸ Yarım kalan işler")
+            lines.append("")
+            for t in tasks:
+                lines.append(f"- {t[:80]}")
+            lines.append("")
+    except Exception:  # noqa: BLE001
+        pass
+
+    # Öneriler — gelecek hafta için aksiyon başlıkları
+    try:
+        errs = [e for e in entries
+                if "hata" in str(e.get("summary", "")).lower()
+                or "başarısız" in str(e.get("summary", "")).lower()]
+        suggestions: list[str] = []
+        if errs:
+            suggestions.append(
+                f"{len(errs)} hata kaydı var — tekrar edenleri "
+                "önceliklendir")
+        pending = len(_pending_tools or [])
+        if pending:
+            suggestions.append(
+                f"{pending} onay bekliyor — `/onay` ile temizle")
+        if not kinds.get("file_change"):
+            suggestions.append(
+                "Bu hafta dosya değişikliği yok — somut bir hedef "
+                "seç (örn. bir rapor/özellik)")
+        if suggestions:
+            lines.append("## 💡 Gelecek hafta")
+            lines.append("")
+            for s in suggestions[:5]:
+                lines.append(f"- {s}")
+            lines.append("")
+    except Exception:  # noqa: BLE001
+        pass
+
+    report = "\n".join(lines).rstrip() + "\n"
+    out_dir = DATA / "reports"
+    out_dir.mkdir(exist_ok=True)
+    out_path = out_dir / f"haftalik-{time.strftime('%Y-%m-%d')}.md"
+    out_path.write_text(report, encoding="utf-8")
+    journal.append("system", "Haftalık özet üretildi (/hafta)",
+                   data={"entries": len(entries)})
+    return {"reply": report + f"\n📄 Kaydedildi: `{out_path}`",
+            "backend": "orchestrator"}
+
+
 def _model_status_reply() -> dict:
     """llama-server + aktif model durumunu özetler."""
     st = llm.status()

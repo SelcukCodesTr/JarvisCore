@@ -659,6 +659,21 @@ function bootLanding(always, wizOnStart) {
     try { api("/api/first-run/done", {method: "POST"}); } catch (e) {}
   };
   $("#land-go").onclick = close;
+  // Satış demosu — arka planda adım adım örnek akış üretir,
+  // konuşma bitince sohbet bölümüne geçilir.
+  $("#land-demo")?.addEventListener("click", async () => {
+    close();
+    try {
+      const r = await api("/api/demo/run", {method: "POST"});
+      toast("▶ Demo başladı — örnek akış sohbeti dolduruluyor");
+      openSection("chat");
+      if (r.conversation_id && typeof openConversation === "function") {
+        setTimeout(() => openConversation(r.conversation_id), 400);
+      }
+    } catch (e) {
+      toast("Demo başlatılamadı: " + (e.message || e));
+    }
+  });
   land.addEventListener("click", e => { if (e.target === land) close(); });
   document.addEventListener("keydown", function esc(e) {
     if (land.classList.contains("show") &&
