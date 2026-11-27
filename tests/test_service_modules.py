@@ -9,12 +9,12 @@ import json
 
 import pytest
 
-from jarviscore.core import customtools, tooldiscovery
-from jarviscore.core.journal import Journal
-from jarviscore.core.memory import MemoryStore
-from jarviscore.core.planner import looks_like_plan, split_steps
-from jarviscore.core.quarantine import Quarantine
-from jarviscore.core.workspace import WorkspaceRegistry
+from marjio.core import customtools, tooldiscovery
+from marjio.core.journal import Journal
+from marjio.core.memory import MemoryStore
+from marjio.core.planner import looks_like_plan, split_steps
+from marjio.core.quarantine import Quarantine
+from marjio.core.workspace import WorkspaceRegistry
 
 
 @pytest.fixture()
@@ -137,13 +137,13 @@ class TestQuarantine:
     @pytest.fixture()
     def quar(self, tmp_path, journal):
         qdir = tmp_path / "quar"
-        import jarviscore.core.quarantine as qmod
+        import marjio.core.quarantine as qmod
         # QUAR_DIR/META_FILE modül sabiti — instance'a monkeypatch yerine
         # submit'in kullandığı yola tmp yönlendirmek için modül attr'ları
         return Quarantine(journal=journal)
 
     def test_submit_and_decide(self, tmp_path, journal, monkeypatch):
-        import jarviscore.core.quarantine as qmod
+        import marjio.core.quarantine as qmod
         monkeypatch.setattr(qmod, "QUAR_DIR", tmp_path / "quar")
         monkeypatch.setattr(qmod, "META_FILE",
                             tmp_path / "quar" / "_meta.json")
@@ -164,7 +164,7 @@ class TestQuarantine:
     def test_ast_scan_catches_dynamic_code(self, tmp_path, journal,
                                            monkeypatch):
         """B2: regex ile yakalanmayan AST desenleri bulgu üretmeli."""
-        import jarviscore.core.quarantine as qmod
+        import marjio.core.quarantine as qmod
         monkeypatch.setattr(qmod, "QUAR_DIR", tmp_path / "quar")
         monkeypatch.setattr(qmod, "META_FILE",
                             tmp_path / "quar" / "_meta.json")
@@ -177,7 +177,7 @@ class TestQuarantine:
 
     def test_ast_scan_catches_module_import(self, tmp_path, journal,
                                             monkeypatch):
-        import jarviscore.core.quarantine as qmod
+        import marjio.core.quarantine as qmod
         monkeypatch.setattr(qmod, "QUAR_DIR", tmp_path / "quar")
         monkeypatch.setattr(qmod, "META_FILE",
                             tmp_path / "quar" / "_meta.json")
@@ -190,7 +190,7 @@ class TestQuarantine:
 
     def test_binary_and_syntax_error_need_human_approval(
             self, tmp_path, journal, monkeypatch):
-        import jarviscore.core.quarantine as qmod
+        import marjio.core.quarantine as qmod
         monkeypatch.setattr(qmod, "QUAR_DIR", tmp_path / "quar")
         monkeypatch.setattr(qmod, "META_FILE",
                             tmp_path / "quar" / "_meta.json")
@@ -207,7 +207,7 @@ class TestQuarantine:
 
     def test_clean_python_still_auto_approved(self, tmp_path, journal,
                                               monkeypatch):
-        import jarviscore.core.quarantine as qmod
+        import marjio.core.quarantine as qmod
         monkeypatch.setattr(qmod, "QUAR_DIR", tmp_path / "quar")
         monkeypatch.setattr(qmod, "META_FILE",
                             tmp_path / "quar" / "_meta.json")
@@ -219,7 +219,7 @@ class TestQuarantine:
 
     def test_approve_keeps_file_marks_verdict(self, tmp_path, journal,
                                               monkeypatch):
-        import jarviscore.core.quarantine as qmod
+        import marjio.core.quarantine as qmod
         monkeypatch.setattr(qmod, "QUAR_DIR", tmp_path / "quar")
         monkeypatch.setattr(qmod, "META_FILE",
                             tmp_path / "quar" / "_meta.json")

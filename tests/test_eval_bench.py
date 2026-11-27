@@ -64,7 +64,7 @@ def test_bfcl_records_have_required_keys(eval_mod):
 
 
 def test_bfcl_ground_truth_scoring_offline(eval_mod):
-    from jarviscore.core.orchestrator import parse_model_tool_calls
+    from marjio.core.orchestrator import parse_model_tool_calls
 
     gt = "geometry_area_circle(radius=15)"
     name, args = eval_mod._parse_ground_truth(gt)

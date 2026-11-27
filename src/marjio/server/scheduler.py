@@ -1,0 +1,640 @@
+"""Arka plan scheduler'ı — app.py'den çıkarıldı (v2.1.10 bölünmesi).
+
+Hatırlatıcı eylem handlers (_fire_*), hava/araştırma yardımcıları,
+watch-folder kod taraması, koşul kuralları, otomatik yedek,
+günlük-bildirim hakları, checkpoint ve self-improve taraması,
+_reminder_loop ve _video_done_hook burada yaşar. app deyimlerine
+AppObjectProxy ile geç bağlanılır — import döngüsü yok.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from datetime import date
+from pathlib import Path
+
+from marjio.core import jobs
+from marjio.policy.model import Action, ActionType
+from marjio.server._app_proxy import bind
+from marjio.server.voice import reminder_sound as _reminder_sound,     voice_brief as _voice_brief
+
+bind([
+    "reminders", "journal", "settings", "engine", "media", "llm",
+    "workspaces", "conversations", "planner", "skillpacks",
+    "tools", "persona", "social", "memory", "models", "ollama",
+    "_mcp", "_clipboard", "_notify", "_loadwatch", "_watchfolders",
+    "_pending_tools", "_PENDING_LOCK", "task_queue", "connections",
+    "archive", "customtools", "quarantine", "DATA", "APP_VERSION",
+    "_TOOL_MAP", "_unfinished_checkpoints", "_proactive_context",
+    "_brief_reply", "_journal_decision", "_gpu_busy_reply",
+    "_persist_chat", "_chat_impl", "ChatIn", "_projects_health", "_go",
+    "_scan", "_snap", "content_pipeline", "_mode_enum",
+    "_temporal_recall", "_voice_say", "agentruns", "events",
+    "_DAILY_NOTIFY_FILE", "_DAILY_NOTIFY_MEM",
+], globals())
+
+
+def _fire_video_action(rem: dict, sched: dict) -> None:
+    """Zamanlanmış video üretimi — arka planda başlatır."""
+    prompt = sched.get("prompt") or rem["text"]
+    gate = _gpu_busy_reply()
+    if gate:
+        reminders.notify("🎬 Zamanlanmış video",
+                         gate["reply"], kind="media")
+        return
+    def _go():
+        try:
+            res = media.generate_video(prompt)
+            jid = res.get("job_id", "?")
+            ok = res.get("ok", False)
+            reminders.notify(
+                "🎬 Zamanlanmış video",
+                (f"Video işi başlatıldı: {jid}" if ok
+                 else f"Video başlatılamadı: {res.get('error', '?')}"),
+                kind="media")
+            _notify.toast("Marjio",
+                          f"Zamanlanmış video: {jid}" if ok
+                          else f"Video hatası: {res.get('error','?')}")
+            journal.append("media",
+                           f"Zamanlanmış video: {prompt[:80]}",
+                           data={"job_id": jid, "ok": ok})
+        except Exception as e:
+            reminders.notify("🎬 Zamanlanmış video",
+                             f"Hata: {e}", kind="media")
+    jobs.start("reminder-video", f"Zamanlanmış video: {prompt[:60]}", _go)
+
+
+def _chain_body() -> str:
+    """Zincir brifingi gövdesi — 7 günlük aktivite + proje sağlığı +
+    bekleyen hatırlatmalar + bugün özel gün mü."""
+    week_ago = time.time() - 7 * 86400
+    entries = [e for e in journal.tail(30000) if e.get("ts", 0) > week_ago]
+    kinds: dict[str, int] = {}
+    for e in entries:
+        k = e.get("kind", "?")
+        kinds[k] = kinds.get(k, 0) + 1
+
+    lines = ["## 📊 Haftalık zincir brifingi", ""]
+    lines.append("**Aktivite (7 gün):** " +
+                 " · ".join(f"{k}: {v}" for k, v in
+                           sorted(kinds.items(), key=lambda x: -x[1])[:8]))
+
+    # Proje sağlığı
+    try:
+        health = _projects_health()
+        names = {p["id"]: p["name"] for p in workspaces.list_projects()}
+        scored = sorted(health.items(),
+                        key=lambda kv: kv[1]["score"])
+        if scored:
+            lines += ["", "**Proje sağlığı:**"]
+            for pid, h in scored[:3]:   # en düşük 3
+                lines.append(f"- ⚠ {names.get(pid, pid)}: "
+                             f"{h['score']}/100 ({h['level']})")
+            best = scored[-1]
+            lines.append(f"- 🏆 En iyi: {names.get(best[0], best[0])} "
+                         f"{best[1]['score']}/100")
+    except Exception:
+        pass
+
+    # Bekleyen hatırlatmalar
+    try:
+        pending = [r for r in reminders.list()
+                   if r.get("enabled", True)]
+        if pending:
+            lines += ["", f"**Hatırlatmalar:** {len(pending)} aktif"]
+            for r in pending[:5]:
+                nf = reminders.next_fire(r)
+                when = (nf.strftime("%d.%m %H:%M") if nf else "—")
+                lines.append(f"- {r.get('text','')[:60]} → {when}")
+    except Exception:
+        pass
+
+    # Bugün özel gün mü
+    try:
+        today = date.today()
+        for d in special_days(today.year):
+            if d["date"] == today:
+                lines += ["", f"🌙 **{d['name']}** — hayırlı olsunlar."]
+                break
+    except Exception:
+        pass
+
+    journal.append("system", "Zincir brifingi ateşlendi")
+    return "\n".join(lines)
+
+
+def _fire_chain_action(rem: dict, sched: dict) -> None:
+    """Çok adımlı brifing — tek bildirimde birleşik rapor."""
+    try:
+        body = _chain_body()
+    except Exception:
+        body = rem["text"]
+    reminders.notify("📊 Haftalık zincir brifingi", body[:1500],
+                     kind="reminder")
+    _notify.toast("Marjio", "Haftalık brifing hazır")
+    journal.append("reminder",
+                   f"Zincir brifingi ateşlendi: {rem['text'][:80]}",
+                   data={"reminder_id": rem["id"]})
+
+
+def _fire_agent_action(rem: dict, sched: dict) -> None:
+    """Zamanlanmış ajan görevi — metin chat akışından geçirilir,
+    sonuç bildirim + toast olarak düşer. Model yüklü değilse kural
+    tabanlı yanıt gelir; hata yutulmaz, bildirime yazılır."""
+    prompt = sched.get("prompt") or rem["text"]
+
+    def _go():
+        try:
+            _body = ChatIn(message=f"[Zamanlanmış görev] {prompt}")
+            res = _persist_chat(_body, _chat_impl(_body))
+            reply = (res.get("reply") or "(boş yanıt)")[:800]
+            reminders.notify("🤖 Zamanlanmış ajan", reply, kind="agent")
+            _notify.toast("Marjio", "Zamanlanmış görev tamamlandı")
+            journal.append("reminder",
+                           f"Ajan görevi ateşlendi: {prompt[:80]}",
+                           data={"reminder_id": rem["id"], "ok": True})
+        except Exception as e:
+            reminders.notify("🤖 Zamanlanmış ajan", f"Hata: {e}",
+                             kind="agent")
+            journal.append("reminder",
+                           f"Ajan görevi hatası: {prompt[:80]} — {e}",
+                           data={"reminder_id": rem["id"], "ok": False})
+    jobs.start("agent-task", f"Zamanlanmış ajan: {prompt[:60]}", _go)
+
+
+def _fire_content_action(rem: dict, sched: dict) -> None:
+    """Zamanlanmış içerik üretimi — İçerik Hattı çalışır; politika
+    onay gerektiriyorsa taslaklar onay kuyruğuna düşer, gerektirmiyorsa
+    doğrudan paylaşılır."""
+    topic = str(sched.get("topic") or rem.get("text") or "")
+    plats = sched.get("platforms") or ["instagram"]
+    with_image = bool(sched.get("with_image"))
+    pipe = content_pipeline
+    if pipe is None:
+        reminders.notify("📰 Zamanlanmış içerik",
+                         "İçerik hattı kullanılamıyor.", kind="social")
+        return
+
+    def _go():
+        try:
+            pack = pipe.produce(topic, plats, with_image=with_image)
+            drafts = pack.get("drafts") or {}
+            if not drafts:
+                reminders.notify("📰 Zamanlanmış içerik",
+                                 f"Taslak üretilemedi: {topic[:80]}",
+                                 kind="social")
+                return
+            action = Action(type=ActionType.SOCIAL_POST,
+                            detail=f"zamanlanmış içerik: {topic[:100]}")
+            decision = engine.evaluate(action)
+            _journal_decision(action, decision)
+            if decision.allowed:
+                results = pipe.publish(drafts, approved=True,
+                                       draft_id=pack.get("draft_id"))
+                ok = sum(1 for r in results.values() if r.ok)
+                reminders.notify(
+                    "📰 Zamanlanmış içerik",
+                    f"{topic[:80]} — {ok}/{len(results)} platforma "
+                    "paylaşıldı.", kind="social")
+            elif decision.requires_approval:
+                with _PENDING_LOCK:
+                    _pending_tools.append({
+                        "kind": "content_post", "topic": topic,
+                        "drafts": drafts,
+                        "draft_id": pack.get("draft_id"),
+                        "image": pack.get("image"),
+                        "_ts": time.time(),
+                        "reason": "Zamanlanmış içerik paylaşımı "
+                                  "onay gerektirir.",
+                        "risk": "yüksek",
+                        "rule": str(decision.matched_rule or "")[:120]})
+                    _pending_save()
+                reminders.notify(
+                    "📰 Zamanlanmış içerik",
+                    f"Taslaklar hazır: {topic[:80]} — onay bekliyor.",
+                    kind="social")
+            else:
+                reminders.notify(
+                    "📰 Zamanlanmış içerik",
+                    f"Paylaşım engellendi: {decision.reason}",
+                    kind="social")
+            journal.append("social",
+                           f"Zamanlanmış içerik işlendi: {topic[:80]}",
+                           data={"topic": topic, "platforms": plats,
+                                 "reminder_id": rem.get("id")})
+        except Exception as e:  # noqa: BLE001
+            reminders.notify("📰 Zamanlanmış içerik",
+                             f"Hata: {e}", kind="social")
+            journal.append("social",
+                           f"Zamanlanmış içerik hatası: {e}",
+                           data={"reminder_id": rem.get("id")})
+    jobs.start("content-task",
+               f"Zamanlanmış içerik: {topic[:60]}", _go)
+
+
+_WMO_TR = {0: "açık", 1: "çoğunlukla açık", 2: "parçalı bulutlu",
+           3: "kapalı", 45: "sisli", 48: "kırağılı sis",
+           51: "hafif çisenti", 53: "çisenti", 55: "yoğun çisenti",
+           61: "hafif yağmurlu", 63: "yağmurlu", 65: "şiddetli yağmur",
+           71: "hafif karlı", 73: "karlı", 75: "yoğun karlı",
+           80: "hafif sağanak", 81: "sağanak", 82: "şiddetli sağanak",
+           95: "gök gürültülü", 96: "dolu sağanaklı",
+           99: "şiddetli dolu sağanaklı"}
+
+
+def _research_query(message: str) -> str | None:
+    """Faz 18 — 'araştır X' tarzı istekleri yakalar.
+
+    Dönen değer konu metni (rapor/etiket için); None → normal sohbet.
+    'incele' dosya bağlamında rule_intent tarafından zaten yakalanır,
+    buraya ancak niyet belirsizse düşer.
+    """
+    import unicodedata
+    low = "".join(c for c in unicodedata.normalize("NFKD", message.lower())
+                  if not unicodedata.combining(c)).strip()
+    low = low.replace("ı", "i")
+    if low.startswith(("/arastir ", "/arastirma ", "/research ",
+                       "/araştır ", "/araştırma ")):
+        return low.split(None, 1)[-1][:120]
+    # 'araştır' komut biçimi: "X'i araştır", "X hakkında araştır"
+    if re.search(r"(arastir\w*|arastirma|literatur|kaynak ara|"
+                 r"karsilastir|incele\b|hakkinda)", low):
+        # soru/olgu kısaltmaları hariç — 'incele' tek başına dosya
+        # niyeti olabilir ama o yol zaten rule_intent'te kesilir
+        return message.strip()[:120]
+    return None
+
+
+_WEATHER_CACHE: dict = {"ts": 0.0, "text": ""}
+_WEATHER_TTL = 1800  # 30 dk
+
+
+def _weather_now() -> str:
+    """Open-Meteo (anahtarsız) ile takvim.weather_city şehrinin
+    güncel havasını Türkçe özetler. Sonuç 30 dk önbelleklenir —
+    proaktif bağlam her sohbet turunda çağrılabilir."""
+    import urllib.parse
+    import urllib.request
+    city = str(settings.get("takvim", "weather_city", "") or "").strip()
+    if not city:
+        return "(hava durumu için Ayarlar → Takvim → Şehir girin)"
+    if time.time() - _WEATHER_CACHE["ts"] < _WEATHER_TTL \
+            and _WEATHER_CACHE.get("city") == city:
+        return _WEATHER_CACHE["text"]
+    geo = "https://geocoding-api.open-meteo.com/v1/search?" + \
+        urllib.parse.urlencode({"name": city, "count": 1,
+                                "language": "tr", "format": "json"})
+    with urllib.request.urlopen(geo, timeout=10) as r:
+        g = json.loads(r.read())
+    res = (g.get("results") or [])
+    if not res:
+        out = f"(şehir bulunamadı: {city})"
+        _WEATHER_CACHE.update(ts=time.time(), text=out, city=city)
+        return out
+    lat, lon = res[0]["latitude"], res[0]["longitude"]
+    fc = "https://api.open-meteo.com/v1/forecast?" + \
+        urllib.parse.urlencode({"latitude": lat, "longitude": lon,
+                                "current": "temperature_2m,"
+                                "apparent_temperature,weather_code,"
+                                "wind_speed_10m",
+                                "timezone": "auto"})
+    with urllib.request.urlopen(fc, timeout=10) as r:
+        cur = json.loads(r.read()).get("current", {})
+    desc = _WMO_TR.get(int(cur.get("weather_code", -1)), "bilinmiyor")
+    out = (f"🌡 {cur.get('temperature_2m')}°C (hissedilen "
+           f"{cur.get('apparent_temperature')}°C), {desc}, "
+           f"rüzgar {cur.get('wind_speed_10m')} km/sa — {city}")
+    _WEATHER_CACHE.update(ts=time.time(), text=out, city=city)
+    return out
+
+
+def _scan_watch_code_files(ev: dict) -> None:
+    """Watchfolder'da yeni görülen kod dosyalarını karantina taramasından
+    geçirir — bulgu varsa bildirim + journal (dosya OTOMATİK karantinaya
+    ALINMAZ, sadece uyarılır; sessizce dosya taşımak veri kaybı riski)."""
+    from marjio.core import quarantine as _quar_mod
+    flagged = []
+    for f in (ev.get("files") or [])[:10]:
+        p = Path(f.get("path", ""))
+        try:
+            findings = _quar_mod._scan(p)
+        except Exception:
+            continue
+        if findings:
+            flagged.append((p.name, len(findings)))
+    if not flagged:
+        return
+    names = ", ".join(f"{n} ({c} bulgu)" for n, c in flagged[:5])
+    reminders.notify(
+        "🛡 Watch: şüpheli kod deseni",
+        f"{ev.get('path')}: {names} — karantinayı gözden geçirin.",
+        kind="security")
+    journal.append("security",
+                   f"Watch taraması bulgu: {names} @ {ev.get('path')}",
+                   data={"watch_id": ev.get("watch_id"),
+                         "flagged": flagged})
+
+
+def _fire_reminder(rem: dict) -> None:
+    """Vadesi gelen hatırlatıcıyı ateşler: bildirim + toast + journal."""
+    sched = rem.get("schedule") or {}
+    if sched.get("action") == "agent":
+        _fire_agent_action(rem, sched)
+        reminders.mark_fired(rem["id"])
+        return
+    if sched.get("action") == "video":
+        _fire_video_action(rem, sched)
+        reminders.mark_fired(rem["id"])
+        return
+    if sched.get("action") == "chain":
+        _fire_chain_action(rem, sched)
+        reminders.mark_fired(rem["id"])
+        return
+    if sched.get("action") == "content":
+        _fire_content_action(rem, sched)
+        reminders.mark_fired(rem["id"])
+        return
+    if sched.get("weather"):
+        try:
+            w = _weather_now()
+            body = (rem["text"] + "\n\n" + w) if w else rem["text"]
+        except Exception:
+            body = rem["text"]
+        title = "🌦 " + (sched.get("label") or rem["text"][:60])
+    elif sched.get("briefing") or sched.get("type") == "briefing":
+        try:
+            body = _brief_reply().get("reply", rem["text"])[:800]
+            title = "☀️ Günlük Brifing"
+        except Exception:
+            body, title = rem["text"], "⏰ Hatırlatma"
+        # sesli brifing — arka planda TTS + oynatma
+        threading.Thread(target=_voice_brief, args=(body,),
+                         daemon=True).start()
+    else:
+        label = sched.get("label") or rem["text"][:60]
+        title = f"⏰ {label}"
+        body = rem["text"]
+    reminders.notify(title, body, kind="reminder")
+    journal.append("reminder", f"Hatırlatma ateşlendi: {rem['text'][:100]}",
+                   data={"reminder_id": rem["id"]})
+    reminders.mark_fired(rem["id"])
+    _reminder_sound(rem)
+
+
+def _video_done_hook(job: dict) -> None:
+    """Video işi bitince bildirim + toast (media.on_job_done)."""
+    jid = job.get("id", "?")
+    ok = job.get("status") == "done"
+    out = job.get("out") or (job.get("result") or {}).get("out", "")
+    if ok:
+        reminders.notify("🎬 Video hazır",
+                         f"İş {jid} tamamlandı. Çıktı: {out}",
+                         kind="media")
+    else:
+        err = (job.get("result") or {}).get("error", "bilinmeyen")
+        reminders.notify("🎬 Video başarısız",
+                         f"İş {jid}: {err}", kind="media")
+    journal.append("media", f"Video işi bitti ({job.get('status')}): {jid}",
+                   data={"job_id": jid, "ok": ok})
+
+
+media.on_job_done = _video_done_hook
+
+
+def _reminder_loop() -> None:
+    """30 sn'de bir vadesi gelen hatırlatıcıları + sıcak klasörleri tarar."""
+    while True:
+        try:
+            for rem in reminders.due():
+                _fire_reminder(rem)
+        except Exception:
+            pass
+        try:
+            for ev in _watchfolders.scan():
+                names = ", ".join(Path(f["path"]).name
+                                  for f in ev["files"][:5])
+                more = f" +{ev['count'] - 5} daha" \
+                    if ev["count"] > 5 else ""
+                reminders.notify(
+                    "📁 Sıcak klasör",
+                    f"{ev['path']} içinde {ev['count']} değişiklik: "
+                    f"{names}{more}", kind="watch")
+                journal.append("system",
+                               f"Watch folder: {ev['count']} dosya — "
+                               f"{ev['path']}",
+                               data={"watch_id": ev["watch_id"],
+                                     "count": ev["count"]})
+                _scan_watch_code_files(ev)
+        except Exception:
+            pass
+        try:
+            _loadwatch.update()
+        except Exception:
+            pass
+        try:
+            _eval_condition_rules()
+        except Exception:
+            pass
+        try:
+            _maybe_auto_backup()
+        except Exception:
+            pass
+        try:
+            _maybe_checkpoint_reminder()
+        except Exception:
+            pass
+        try:
+            _maybe_self_improve()
+        except Exception:
+            pass
+        time.sleep(30)
+
+
+_CONDITION_STATE: dict[str, bool] = {}
+
+
+def _rule_metric_value(metric: str, snap: dict) -> float | None:
+    """telemetry snapshot'tan kural metriğini çıkarır."""
+    g = snap.get("gpu") or {}
+    r = snap.get("ram") or {}
+    m = {
+        "gpu_util": g.get("gpu_util_pct"),
+        "gpu_temp": g.get("gpu_temp_c"),
+        "vram_used_gb": (g.get("vram_used_mb") or 0) / 1024
+                        if g.get("vram_used_mb") is not None else None,
+        "vram_used_pct": g.get("vram_used_pct"),
+        "ram_used_pct": r.get("used_pct"),
+        "ram_free_gb": r.get("free_gb"),
+    }
+    try:
+        return float(m.get(metric)) if m.get(metric) is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _eval_condition_rules() -> None:
+    """Ayarlardaki koşul kurallarını telemetriye karşı değerlendirir.
+
+    Her kural {metrik, op, deger, mesaj}; sadece false→true geçişinde
+    bildirim gönderir (spam önleme).
+    """
+    rules = settings.get("kosullar", "rules", []) or []
+    if not rules:
+        _CONDITION_STATE.clear()
+        return
+    from marjio.core.telemetry import snapshot as _snap
+    st = llm.status()
+    snap = _snap(llm.base_url if st.get("reachable") else None, st)
+    for i, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            continue
+        val = _rule_metric_value(str(rule.get("metrik") or ""), snap)
+        if val is None:
+            continue
+        try:
+            target = float(rule.get("deger"))
+        except (TypeError, ValueError):
+            continue
+        op = str(rule.get("op") or ">")
+        hit = {">": val > target, ">=": val >= target,
+               "<": val < target, "<=": val <= target,
+               "==": val == target}.get(op, val > target)
+        key = f"{i}:{rule.get('metrik')}:{op}:{target}"
+        was = _CONDITION_STATE.get(key, False)
+        if hit and not was:
+            msg = str(rule.get("mesaj") or
+                      f"{rule.get('metrik')} {op} {target} (şu an {val:g})")
+            reminders.notify("⚙️ Koşul", msg, kind="condition")
+            journal.append("system", f"Condition: {msg}",
+                           data={"rule": rule})
+        _CONDITION_STATE[key] = hit
+
+
+def _maybe_auto_backup() -> None:
+    """system.backup_interval_days > 0 ise periyodik data/ yedeği."""
+    days = int(settings.get("system", "backup_interval_days", 0) or 0)
+    if days <= 0:
+        return
+    _backup_dir().mkdir(parents=True, exist_ok=True)
+    zips = list(_backup_dir().glob("*.zip"))
+    newest = max((f.stat().st_mtime for f in zips), default=0)
+    if time.time() - newest < days * 86400:
+        return
+    res = _backup_zip(_backup_dir() /
+                      f"auto-{time.strftime('%Y%m%d-%H%M%S')}.zip")
+    journal.append("system", f"Otomatik yedek: {res['file']}",
+                   data={"files": res["files"]})
+    reminders.notify("💾 Yedek", f"Otomatik yedek alındı: "
+                     f"{res['file']} ({res['files']} dosya)",
+                     kind="backup")
+
+
+def _daily_claim(key: str) -> bool:
+    """Kalıcı 'günde bir kez' hakkı — app.py'deki proaktif bildirimler
+    için. Eskiden bellek içi tarih karşılaştırması kullanılıyordu:
+    her restart'ta sıfırlanıyor ve checkpoint bildiriminde görev
+    listesi geçici boşalınca tekrar tetikleniyordu (10-20 dk'da bir
+    toast spam'i). Bayrak artık data/daily_notify.json'da saklanır;
+    dosya yazılamazsa süreç içi önbellek yine de tekrarları önler."""
+    today = date.today().isoformat()
+    if _DAILY_NOTIFY_MEM.get(key) == today:
+        return False
+    try:
+        state = json.loads(_DAILY_NOTIFY_FILE.read_text(
+            encoding="utf-8"))
+        if not isinstance(state, dict):
+            state = {}
+    except Exception:
+        state = {}
+    if state.get(key) == today:
+        _DAILY_NOTIFY_MEM[key] = today
+        return False
+    state[key] = today
+    _DAILY_NOTIFY_MEM[key] = today
+    try:
+        _DAILY_NOTIFY_FILE.write_text(json.dumps(state),
+                                      encoding="utf-8")
+    except OSError:
+        pass
+    return True
+
+
+def _maybe_checkpoint_reminder() -> None:
+    """Günde bir kez yarım kalan checkpoint görevlerini hatırlatır."""
+    tasks = _unfinished_checkpoints(3)
+    if not tasks:
+        return
+    if not _daily_claim("checkpoint"):
+        return
+    body = ("Şu görevler yarım kalmış: " + " · ".join(tasks)
+            + " — sohbette 'devam et' yazınca sürdürülebilir.")
+    reminders.notify("⏸ Yarım kalan görev", body, kind="checkpoint")
+    _notify.toast("Marjio", body[:140])
+    journal.append("system", "Checkpoint hatırlatması gönderildi",
+                   data={"tasks": tasks})
+
+# Hata imzası → somut öneri eşlemesi (deterministik, model çağrısız)
+_SELFIMPROVE_HINTS = (
+    (("zaman aşımı", "timeout", "timed out"),
+     "uzun süren işlemler timeout'a takılıyor — komutu parçala veya "
+     "timeout ayarını gözden geçir"),
+    (("reddedildi", "politika", "onay gerekli"),
+     "sık politika reddi — mod/izin ayarlarını veya onay kurallarını "
+     "gözden geçir"),
+    (("bulunamadı", "not found", "no such file"),
+     "sık dosya-bulunamama — önce search_files/list_dir ile doğrula"),
+    (("bağlantı", "ulaşılamıyor", "connection"),
+     "ağ/servis erişim sorunları — ilgili servisin çalıştığını kontrol "
+     "et"),
+)
+
+
+def _self_improve_scan() -> list[str]:
+    """Son 24 saatin journal'ından tekrarlayan hata kalıplarını bulur
+    ve eşleşen somut önerileri döndürür."""
+    day_ago = time.time() - 86400
+    counts: dict[str, int] = {}
+    try:
+        for e in journal.tail(4000):
+            if e.get("ts", 0) < day_ago:
+                continue
+            if e.get("kind") not in ("tool", "approval", "system"):
+                continue
+            s = str(e.get("summary", "")).lower()
+            # genel hata imzası yoksa da hint kalıpları yakalar
+            if not any(k in s for k in
+                       ("hata", "başarısız", "error", "failed",
+                        "timeout", "aşım", "reddedil", "bulunamadı",
+                        "yok", "fail", "cannot", "can't")):
+                continue
+            for keys, hint in _SELFIMPROVE_HINTS:
+                if any(k in s for k in keys):
+                    counts[hint] = counts.get(hint, 0) + 1
+                    break
+    except Exception:
+        return []
+    return [f"• {hint} ({c}×)" for hint, c in
+            sorted(counts.items(), key=lambda x: -x[1]) if c >= 2][:3]
+
+
+def _maybe_self_improve() -> None:
+    """Günde bir kez tekrarlayan hataları analiz edip ÖNERİ bildirimi
+    gönderir. Kural: asla otomatik uygulama — sadece öneri.
+    Hak günde bir kez claim edilir: öneri bulunamasa bile journal
+    taraması günde bir kezle sınırlıdır (eskiden 30 sn'de bir
+    taranıyordu)."""
+    if not _daily_claim("self_improve"):
+        return
+    suggestions = _self_improve_scan()
+    if not suggestions:
+        return
+    body = ("Son 24 saatte tekrarlayan sorunlar tespit edildi:\n"
+            + "\n".join(suggestions)
+            + "\n\nBunlar öneridir — uygulanması için onayınız gerekir.")
+    reminders.notify("🔧 Self-improve önerisi", body, kind="system")
+    _notify.toast("Marjio", body[:140])
+    journal.append("system", "Self-improve önerisi üretildi",
+                   data={"suggestions": suggestions})

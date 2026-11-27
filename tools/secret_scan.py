@@ -34,7 +34,7 @@ PATTERNS: list[tuple[str, re.Pattern]] = [
 SKIP_DIRS = {".git", "node_modules", "data", "__pycache__",
              ".venv", "venv", "runtime", ".pytest_cache",
              "dist", "build"}
-SKIP_FILES = {"tools/secret_scan.py", "src/jarviscore/core/redact.py",
+SKIP_FILES = {"tools/secret_scan.py", "src/marjio/core/redact.py",
               "tests/test_redact.py"}
 BINARY_EXT = {".gguf", ".bin", ".exe", ".dll", ".zip", ".png",
               ".jpg", ".jpeg", ".mp4", ".wav", ".pt", ".onnx",

@@ -9,12 +9,12 @@ import time
 
 import pytest
 
-import jarviscore.server.app as srv
-from jarviscore.core.journal import Journal
-from jarviscore.core.memory import MemoryStore
-from jarviscore.core.models import ModelInventory
-from jarviscore.core.reminders import ReminderStore
-from jarviscore.core.workspace import WorkspaceRegistry
+import marjio.server.app as srv
+from marjio.core.journal import Journal
+from marjio.core.memory import MemoryStore
+from marjio.core.models import ModelInventory
+from marjio.core.reminders import ReminderStore
+from marjio.core.workspace import WorkspaceRegistry
 
 
 @pytest.fixture
@@ -203,7 +203,7 @@ class TestCustomToolDispatch:
 
     @pytest.fixture
     def ct(self, tmp_path, monkeypatch):
-        from jarviscore.core import customtools
+        from marjio.core import customtools
         monkeypatch.setattr(customtools, "STORE",
                             tmp_path / "custom_tools.json")
         return customtools
@@ -234,18 +234,18 @@ class TestCustomToolDispatch:
 
 class TestPlanner:
     def test_bullet_list_splits(self):
-        from jarviscore.core import planner
+        from marjio.core import planner
         steps = planner.split_steps("- oku a.txt\n- b.txt yaz\n- listele")
         assert steps == ["oku a.txt", "b.txt yaz", "listele"]
 
     def test_seq_connectors_split(self):
-        from jarviscore.core import planner
+        from marjio.core import planner
         steps = planner.split_steps("önce git status çalıştır sonra log göster")
         assert len(steps) == 2
         assert "git status" in steps[0]
 
     def test_single_step_not_plan(self):
-        from jarviscore.core import planner
+        from marjio.core import planner
         assert planner.split_steps("merhaba nasılsın") == ["merhaba nasılsın"]
 
     def test_run_plan_none_for_conversation(self, env):

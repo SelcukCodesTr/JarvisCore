@@ -1,4 +1,4 @@
-"""BFCL tool-calling eval — JarvisCore ```tool``` protokolüne uyum ölçer.
+"""BFCL tool-calling eval — Marjio ```tool``` protokolüne uyum ölçer.
 
 Kullanım:
     python tools/eval_toolcall.py --base http://127.0.0.1:8085 --items 30
@@ -183,7 +183,7 @@ def main() -> int:
     args = ap.parse_args()
 
     sys.path.insert(0, str(ROOT / "src"))
-    from jarviscore.core.orchestrator import parse_model_tool_calls
+    from marjio.core.orchestrator import parse_model_tool_calls
 
     items = _load_items(args.items)
     if not items:

@@ -1,5 +1,5 @@
 """Turkish doğrulayıcı unit testleri."""
-from jarviscore.core import turkish as t
+from marjio.core import turkish as t
 
 
 def test_known_words_pass_through():

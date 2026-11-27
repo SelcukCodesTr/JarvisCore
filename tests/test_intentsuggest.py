@@ -10,7 +10,7 @@ from urllib.parse import quote
 import pytest
 from fastapi.testclient import TestClient
 
-from jarviscore.core.intentsuggest import (
+from marjio.core.intentsuggest import (
     HITS_THRESHOLD,
     SNOOZE_SECONDS,
     IntentSuggestionStore,
@@ -28,11 +28,11 @@ def store(tmp_path):
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     """Gerçek app + izole veri deposu, journal ve customtools."""
-    import jarviscore.server.app as srv
-    from jarviscore.core import customtools
-    from jarviscore.core.intentsuggest import store as singleton
-    from jarviscore.core.journal import Journal
-    from jarviscore.server.routes.intentsuggest import router
+    import marjio.server.app as srv
+    from marjio.core import customtools
+    from marjio.core.intentsuggest import store as singleton
+    from marjio.core.journal import Journal
+    from marjio.server.routes.intentsuggest import router
 
     # Parent router'ı zaten bağlamış olabilir — tekrar ekleme.
     # Bu sürüm FastAPI include_router'ı _IncludedRouter olarak geciktirir.
@@ -204,7 +204,7 @@ def test_endpoint_observe_list_suggest(client):
 
 def test_endpoint_accept_registers_journals_and_undo(client):
     api, journal, tmp_path = client
-    from jarviscore.core import customtools
+    from marjio.core import customtools
 
     api.post("/api/intent-suggestions/observe", json={"intent": INTENT})
     api.post("/api/intent-suggestions/observe", json={"intent": INTENT})

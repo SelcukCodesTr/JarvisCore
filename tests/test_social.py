@@ -5,11 +5,11 @@ from __future__ import annotations
 
 import pytest
 
-from jarviscore.core.social.base import PostContent, PostResult
-from jarviscore.core.social.credentials import CredentialStore
-from jarviscore.core.social.service import SocialService
-from jarviscore.policy.engine import PolicyEngine
-from jarviscore.policy.model import (Action, ActionType, PermissionMode)
+from marjio.core.social.base import PostContent, PostResult
+from marjio.core.social.credentials import CredentialStore
+from marjio.core.social.service import SocialService
+from marjio.policy.engine import PolicyEngine
+from marjio.policy.model import (Action, ActionType, PermissionMode)
 
 
 # ---------- CredentialStore -------------------------------------------------
@@ -77,7 +77,7 @@ class TestSocialPolicy:
         e = self._engine(PermissionMode.SERBEST)
         d = e.evaluate(Action(type=ActionType.SOCIAL_POST,
                                detail="post"))
-        from jarviscore.policy.model import RiskLevel
+        from marjio.policy.model import RiskLevel
         assert d.risk == RiskLevel.HIGH
 
 
@@ -159,13 +159,13 @@ class TestService:
 
 class TestInstagramAdapter:
     def _adapter(self, tmp_path):
-        from jarviscore.core.social.instagram import InstagramAdapter
+        from marjio.core.social.instagram import InstagramAdapter
         cs = CredentialStore(tmp_path)
         cs.save("instagram", ig_user_id="42", access_token="tok")
         return InstagramAdapter(cs)
 
     def test_unconfigured(self, tmp_path):
-        from jarviscore.core.social.instagram import InstagramAdapter
+        from marjio.core.social.instagram import InstagramAdapter
         ad = InstagramAdapter(CredentialStore(tmp_path))
         r = ad.post(PostContent(text="x", media_urls=["https://x/1.jpg"]))
         assert not r.ok and "bağlı değil" in r.error
@@ -222,7 +222,7 @@ class TestInstagramAdapter:
 
 class TestTikTokRefresh:
     def _adapter(self, tmp_path):
-        from jarviscore.core.social.tiktok import TikTokAdapter
+        from marjio.core.social.tiktok import TikTokAdapter
         cs = CredentialStore(tmp_path)
         cs.save("tiktok", access_token="eski", open_id="oid",
                 client_key="ck", client_secret="cs",
@@ -270,7 +270,7 @@ class TestTikTokRefresh:
         assert resp["data"]["user"]["open_id"] == "oid"
 
     def test_refresh_without_creds_is_noop(self, tmp_path):
-        from jarviscore.core.social.tiktok import TikTokAdapter
+        from marjio.core.social.tiktok import TikTokAdapter
         cs = CredentialStore(tmp_path)
         cs.save("tiktok", access_token="t", open_id="o")
         ad = TikTokAdapter(cs)
@@ -312,8 +312,8 @@ class _FakeSocial:
 class TestSocialChatTool:
     @pytest.fixture
     def impl(self, monkeypatch):
-        from jarviscore.server import app as srv
-        from jarviscore.server.routes.chat import _impl
+        from marjio.server import app as srv
+        from marjio.server.routes.chat import _impl
         monkeypatch.setattr(_impl, "_pending_tools", [])
         monkeypatch.setattr(_impl, "_pending_save", lambda: None)
         monkeypatch.setattr(srv, "_journal_decision", lambda *a, **k: None)

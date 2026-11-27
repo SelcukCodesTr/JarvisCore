@@ -1,5 +1,5 @@
 """Routing enhancement unit testleri."""
-from jarviscore.core import routing as R
+from marjio.core import routing as R
 
 
 def test_model_cost():

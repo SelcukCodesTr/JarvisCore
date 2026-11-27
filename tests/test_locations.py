@@ -2,8 +2,8 @@
 
 import pytest
 
-from jarviscore.policy.locations import classify_location
-from jarviscore.policy.model import LocationClass
+from marjio.policy.locations import classify_location
+from marjio.policy.model import LocationClass
 
 
 class TestNormalProjects:

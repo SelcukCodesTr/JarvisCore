@@ -1,7 +1,7 @@
 [project]
-name = "jarviscore"
+name = "marjio"
 version = "2.3.8"
-description = "JarvisCore: PersonAI — yerel yapay zekâ çalışma ortamı"
+description = "Marjio: PersonAI — yerel yapay zekâ çalışma ortamı"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
@@ -20,7 +20,7 @@ testpaths = ["tests"]
 # Varsayılan koşuyu yavaşlatmamak için addopts'a --cov eklenmedi.
 
 [tool.coverage.run]
-source = ["jarviscore"]
+source = ["marjio"]
 branch = true
 omit = [
     "*/web/*",

@@ -4,10 +4,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import jarviscore.core.browser as browser
-from jarviscore.core.journal import Journal
-from jarviscore.core.tools import ToolLayer
-from jarviscore.policy.engine import PolicyEngine, PermissionMode
+import marjio.core.browser as browser
+from marjio.core.journal import Journal
+from marjio.core.tools import ToolLayer
+from marjio.policy.engine import PolicyEngine, PermissionMode
 
 
 def _tools(tmp_path):

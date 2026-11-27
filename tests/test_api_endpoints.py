@@ -7,21 +7,21 @@ tmp_path'e bağlar — gerçek data/ dosyalarına yazılmaz.
 import pytest
 from fastapi.testclient import TestClient
 
-from jarviscore.server.app import app
+from marjio.server.app import app
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setattr("jarviscore.server.app.DATA", tmp_path)
-    import jarviscore.server.app as srv
-    from jarviscore.core.journal import Journal
-    from jarviscore.core.memory import MemoryStore
-    from jarviscore.core.models import ModelInventory
-    from jarviscore.core.workspace import WorkspaceRegistry
-    from jarviscore.core.conversations import ConversationStore
-    from jarviscore.core.reminders import ReminderStore
-    from jarviscore.core.taskqueue import TaskQueue
-    from jarviscore.core.persona import PersonaStore
+    monkeypatch.setattr("marjio.server.app.DATA", tmp_path)
+    import marjio.server.app as srv
+    from marjio.core.journal import Journal
+    from marjio.core.memory import MemoryStore
+    from marjio.core.models import ModelInventory
+    from marjio.core.workspace import WorkspaceRegistry
+    from marjio.core.conversations import ConversationStore
+    from marjio.core.reminders import ReminderStore
+    from marjio.core.taskqueue import TaskQueue
+    from marjio.core.persona import PersonaStore
     # monkeypatch.setattr kullan — test sonrası srv.* eski haline döner
     # (doğrudan atama diğer test dosyalarını kirletir)
     j = Journal(tmp_path / "journal.jsonl")
@@ -48,22 +48,22 @@ def client(tmp_path, monkeypatch):
     # aktif model dosyası + routing + mcp registry izole
     monkeypatch.setattr(srv, "ACTIVE_MODEL_FILE",
                         tmp_path / "active_model.json")
-    from jarviscore.core.routing import routing as _routing
-    from jarviscore.core.mcp import mcp as _mcp
+    from marjio.core.routing import routing as _routing
+    from marjio.core.mcp import mcp as _mcp
     monkeypatch.setattr(_routing, "path", tmp_path / "routing.json")
     monkeypatch.setattr(_mcp, "path", tmp_path / "mcp_servers.json")
-    from jarviscore.core import watchfolders as _wf
-    from jarviscore.core import tooldiscovery as _td
-    from jarviscore.core import quarantine as _q
+    from marjio.core import watchfolders as _wf
+    from marjio.core import tooldiscovery as _td
+    from marjio.core import quarantine as _q
     monkeypatch.setattr(_wf, "STORE", tmp_path / "watch_folders.json")
     monkeypatch.setattr(_td, "STORE", tmp_path / "tool_candidates.json")
     monkeypatch.setattr(_q, "QUAR_DIR", tmp_path / "quarantine")
     monkeypatch.setattr(_q, "META_FILE",
                         tmp_path / "quarantine" / "_meta.json")
 
-    from jarviscore.core import customtools, skills, skillpacks
-    from jarviscore.core import botbridge as _bots
-    from jarviscore.core import snapshots as _snaps
+    from marjio.core import customtools, skills, skillpacks
+    from marjio.core import botbridge as _bots
+    from marjio.core import snapshots as _snaps
     monkeypatch.setattr(customtools, "STORE", tmp_path / "ct.json")
     monkeypatch.setattr(skills, "STORE", tmp_path / "skills.json")
     pk = tmp_path / "skillpacks"
@@ -313,7 +313,7 @@ class TestBotsAPI:
     def test_poll_offset_persists(self, client):
         """Polling işçisi offset'i bot kaydında saklanır — restart'ta
         işlenmiş mesajlar tekrar okunmaz."""
-        from jarviscore.core import botbridge as _bots
+        from marjio.core import botbridge as _bots
         r = client.post("/api/bots", json={
             "name": "pollbot", "token": "555:xyz", "chat_id": "7"})
         bid = r.json()["bot"]["id"]
@@ -335,7 +335,7 @@ class TestSnapshotsAPI:
 
     def test_snapshot_diff(self, client):
         """Geri yükleme öncesi diff — değişecek ayarları listeler."""
-        from jarviscore.core import snapshots as _snaps
+        from marjio.core import snapshots as _snaps
         s = _snaps.create("diff-test", {
             "settings": {"ui": {"theme": "__sentinel_deger__"}},
             "policy_mode": "__asla_olmayan_mod__",
@@ -362,11 +362,11 @@ class TestBackupsAPI:
         assert names
 
     def test_prune_keeps_latest(self, client, tmp_path):
-        from jarviscore.server.routes import admin as admin_routes
+        from marjio.server.routes import admin as admin_routes
         bdir = tmp_path / "backups"
         bdir.mkdir(exist_ok=True)
         for i in range(9):
-            f = bdir / f"jarviscore-2026010{i}-000000.zip"
+            f = bdir / f"marjio-2026010{i}-000000.zip"
             f.write_bytes(b"x")
             # eski→yeni sıralama için mtime'ı ayır
             import os
@@ -376,8 +376,8 @@ class TestBackupsAPI:
         assert len(left) == admin_routes._BACKUP_KEEP == 7
         # en yeni 7 kalmalı — en eskiler (i=0,1) silinmiş olmalı
         names = {f.name for f in left}
-        assert "jarviscore-20260100-000000.zip" not in names
-        assert "jarviscore-20260108-000000.zip" in names
+        assert "marjio-20260100-000000.zip" not in names
+        assert "marjio-20260108-000000.zip" in names
 
 
 class TestJobsAPI:
@@ -408,7 +408,7 @@ class TestConversationsAPI:
         assert client.delete(f"/api/conversations/{cid}").status_code == 200
 
     def test_export_import(self, client):
-        import jarviscore.server.app as srv
+        import marjio.server.app as srv
         c = self._mk(client)
         srv.conversations.append(c["id"], "user", "x")
         exp = client.get("/api/conversations-export").json()
@@ -661,7 +661,7 @@ class TestPendingAndPolicyAPI:
         assert client.post("/api/pending/0/reject").status_code == 404
 
     def test_policy_mode_roundtrip(self, client):
-        import jarviscore.server.app as srv
+        import marjio.server.app as srv
         old = srv.engine.mode.value
         try:
             assert client.get("/api/policy/mode").status_code == 200
@@ -745,7 +745,7 @@ class TestMiscAPI2:
         assert client.get("/api/media/outputs").status_code == 200
 
     def test_conv_message_edit(self, client):
-        import jarviscore.server.app as srv
+        import marjio.server.app as srv
         c = client.post("/api/conversations",
                         json={"title": "t"}).json()["conversation"]
         cid = c["id"]
@@ -796,7 +796,7 @@ class TestInfoAndMediaAPI:
 
     def test_fs_open_blocks_shortcut_files(self, client, tmp_path):
         """B4: .lnk/betik dosyasını explorer ile açmak kod çalıştırır."""
-        import jarviscore.server.app as srv
+        import marjio.server.app as srv
         lnk = tmp_path / "kisa.lnk"
         lnk.write_bytes(b"\x4c\x00\x00\x00")
         r = client.post("/api/fs/open", json={"path": str(lnk)})
@@ -806,7 +806,7 @@ class TestInfoAndMediaAPI:
 
     def test_fs_file_goes_through_policy_gate(self, client, tmp_path):
         """A2: ikili önizleme ToolLayer'ı bypass etmemeli."""
-        import jarviscore.server.app as srv
+        import marjio.server.app as srv
         png = tmp_path / "onizleme.png"
         png.write_bytes(b"\x89PNG\r\n\x1a\n")
         r = client.get("/api/fs/file", params={"path": str(png)})
@@ -822,8 +822,8 @@ class TestInfoAndMediaAPI:
 
     def test_web_tool_results_marked_untrusted(self, client):
         """B1: web/fetch/tarayıcı çıktısı model bağlamına işaretli girer."""
-        import jarviscore.server.app as srv
-        from jarviscore.core.tools import ToolResult
+        import marjio.server.app as srv
+        from marjio.core.tools import ToolResult
 
         cases = [
             ("web_search", {"query": "x", "results": [
@@ -838,8 +838,8 @@ class TestInfoAndMediaAPI:
 
     def test_web_search_empty_result_is_explicit(self, client):
         """K4 - bos web arama sonrunda model'e net '0 sonuc' mesaji verir."""
-        import jarviscore.server.app as srv
-        from jarviscore.core.tools import ToolResult
+        import marjio.server.app as srv
+        from marjio.core.tools import ToolResult
 
         text = srv._format_tool_result_raw(
             ToolResult(True, "web_search", {}, {"query": "xyzzy", "results": []}))
@@ -851,8 +851,8 @@ class TestInfoAndMediaAPI:
         assert srcs == []
 
     def test_fs_file_pending_approval(self, client, tmp_path, monkeypatch):
-        import jarviscore.server.app as srv
-        from jarviscore.core.tools import ToolResult
+        import marjio.server.app as srv
+        from marjio.core.tools import ToolResult
         png = tmp_path / "kilitli.png"
         png.write_bytes(b"\x89PNG\r\n\x1a\n")
         monkeypatch.setattr(srv.tools, "check_read", lambda *a, **k: ToolResult(
@@ -880,7 +880,7 @@ class TestInfoAndMediaAPI:
                            ).status_code == 500
 
     def test_conv_messages_pagination(self, client):
-        import jarviscore.server.app as srv
+        import marjio.server.app as srv
         c = client.post("/api/conversations",
                         json={"title": "t"}).json()["conversation"]
         cid = c["id"]
@@ -937,8 +937,8 @@ class TestMediaUploadAPI:
 
 class TestWatchCodeScan:
     def test_flagged_and_clean(self, client, tmp_path, monkeypatch):
-        import jarviscore.server.app as srv
-        import jarviscore.core.quarantine as qmod
+        import marjio.server.app as srv
+        import marjio.core.quarantine as qmod
         monkeypatch.setattr(qmod, "QUAR_DIR", tmp_path / "q")
         monkeypatch.setattr(qmod, "META_FILE",
                             tmp_path / "q" / "_meta.json")
@@ -957,8 +957,8 @@ class TestWatchCodeScan:
 
 class TestReplyRepeatGuard:
     def test_identical_reply_flagged(self, client):
-        import jarviscore.server.app as srv
-        from jarviscore.server.app import ChatIn
+        import marjio.server.app as srv
+        from marjio.server.app import ChatIn
         body = ChatIn(message="merhaba", conversation_id=None)
         res1 = {"reply": "Ayni yanit", "conversation_id": None}
         srv._persist_chat(body, res1)
@@ -971,8 +971,8 @@ class TestReplyRepeatGuard:
         assert last.get("meta", {}).get("repeated") is True
 
     def test_different_reply_not_flagged(self, client):
-        import jarviscore.server.app as srv
-        from jarviscore.server.app import ChatIn
+        import marjio.server.app as srv
+        from marjio.server.app import ChatIn
         body = ChatIn(message="merhaba", conversation_id=None)
         res1 = {"reply": "Birinci", "conversation_id": None}
         srv._persist_chat(body, res1)
@@ -986,7 +986,7 @@ class TestReplyRepeatGuard:
 
 class TestLogRotation:
     def test_rotate_if_big(self, tmp_path):
-        from jarviscore.core.rotate import rotate_if_big, rotated_paths
+        from marjio.core.rotate import rotate_if_big, rotated_paths
         f = tmp_path / "x.jsonl"
         f.write_text("a\n" * 100, encoding="utf-8")
         assert rotate_if_big(f, max_bytes=10, keep=3) is True
@@ -999,7 +999,7 @@ class TestLogRotation:
         assert paths and paths[0].name == "x.jsonl.1"
 
     def test_journal_rotates_and_iter_all_covers(self, tmp_path):
-        from jarviscore.core.journal import Journal
+        from marjio.core.journal import Journal
         j = Journal(tmp_path / "j.jsonl", max_bytes=2000, keep=3)
         for i in range(30):
             j.append("system", f"kayıt {i} " + "x" * 50)
@@ -1013,15 +1013,15 @@ class TestLogRotation:
 
     def test_prune_respects_backup_max_mb(self, client, tmp_path,
                                           monkeypatch):
-        import jarviscore.server.app as srv
-        from jarviscore.server.routes import admin as admin_routes
+        import marjio.server.app as srv
+        from marjio.server.routes import admin as admin_routes
         bdir = tmp_path / "backups"
         bdir.mkdir(exist_ok=True)
         monkeypatch.setattr(admin_routes, "_backup_dir",
                             lambda: bdir)
         # 3 zip × ~1MB, limit 2MB → en eski silinmeli
         for i in range(3):
-            f = bdir / f"jarviscore-2026010{i}-000000.zip"
+            f = bdir / f"marjio-2026010{i}-000000.zip"
             f.write_bytes(b"x" * 1024 * 1024)
             import os
             os.utime(f, (1000 + i, 1000 + i))
@@ -1031,7 +1031,7 @@ class TestLogRotation:
         admin_routes._prune_backups()
         left = sorted(bdir.glob("*.zip"))
         assert len(left) == 2
-        assert left[0].name == "jarviscore-20260101-000000.zip"
+        assert left[0].name == "marjio-20260101-000000.zip"
 
 
 class TestLinkCheck:
@@ -1056,7 +1056,7 @@ class TestLinkCheck:
         assert r.json()["ok"] is not True
 
     def test_cache_hit(self, client, monkeypatch):
-        import jarviscore.server.routes.chat._impl as ci
+        import marjio.server.routes.chat._impl as ci
         ci._LINKCHECK_CACHE.clear()
         calls = []
 
@@ -1094,8 +1094,8 @@ class TestModelSwitchAndSanitize:
         return Inv
 
     def test_find_model_digitless(self, client, monkeypatch):
-        import jarviscore.server.app as srv
-        import jarviscore.server.modelops as mo
+        import marjio.server.app as srv
+        import marjio.server.modelops as mo
         inv = self._fake_models(monkeypatch, srv)([
             type("R", (), {"id": "qwen3-coder-30b", "name": "Qwen3-Coder-30B",
                            "size_bytes": 20e9, "enabled": True,
@@ -1112,8 +1112,8 @@ class TestModelSwitchAndSanitize:
         assert mo._find_model("qwen coder 30b").id == "qwen3-coder-30b"
 
     def test_switch_next_picks_lightest(self, client, monkeypatch):
-        import jarviscore.server.app as srv
-        import jarviscore.server.modelops as mo
+        import marjio.server.app as srv
+        import marjio.server.modelops as mo
         recs = []
         for i, sz in (("big-48b", 48e9), ("mid-30b", 18e9), ("small-8b", 5e9)):
             r = type("R", (), {})()
@@ -1132,7 +1132,7 @@ class TestModelSwitchAndSanitize:
         assert "small-8b" in out["reply"]
 
     def test_sanitize_slash(self):
-        from jarviscore.server.routes.chat._impl import _sanitize_slash
+        from marjio.server.routes.chat._impl import _sanitize_slash
         assert "/model" in _sanitize_slash("`/model x` kullan")
         assert "/sistem_detalari" in _sanitize_slash("`/sistem_detalari` dene")
         assert "`/sistem_detalari`" not in _sanitize_slash("`/sistem_detalari`")

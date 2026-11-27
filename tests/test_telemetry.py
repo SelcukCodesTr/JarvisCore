@@ -1,6 +1,6 @@
 """Telemetri snapshot testleri — tüm kaynaklar mock'lu."""
 
-from jarviscore.core import telemetry
+from marjio.core import telemetry
 
 
 def test_snapshot_shape(monkeypatch):

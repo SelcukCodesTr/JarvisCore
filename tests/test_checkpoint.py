@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from jarviscore.server import app
+from marjio.server import app
 
 
 def test_checkpoint_non_repo(tmp_path):
@@ -16,7 +16,7 @@ def test_checkpoint_non_repo(tmp_path):
 
 def test_checkpoint_clean_repo(tmp_path):
     import subprocess
-    from jarviscore.core.tools import _git_exe
+    from marjio.core.tools import _git_exe
     g = _git_exe()
     if not g:
         return  # git yoksa atla

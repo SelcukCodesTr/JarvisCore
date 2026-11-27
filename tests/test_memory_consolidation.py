@@ -1,6 +1,6 @@
 """MemoryConsolidator unit testleri."""
-from jarviscore.core.memory import MemoryStore
-from jarviscore.core.memory_consolidation import MemoryConsolidator
+from marjio.core.memory import MemoryStore
+from marjio.core.memory_consolidation import MemoryConsolidator
 
 
 def _store(tmp_path):
@@ -91,7 +91,7 @@ def test_semantic_merge_flag_in_summary(tmp_path):
 
 
 def test_journal_file_written(tmp_path, monkeypatch):
-    from jarviscore.core import memory_consolidation as mc
+    from marjio.core import memory_consolidation as mc
     monkeypatch.setattr(mc, "EVENTS_FILE", tmp_path / "events.jsonl")
     monkeypatch.setattr(mc, "SUMMARY_FILE", tmp_path / "summary.json")
     s = _store(tmp_path)

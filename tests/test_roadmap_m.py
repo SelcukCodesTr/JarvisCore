@@ -9,9 +9,9 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from jarviscore.core.conversations import ConversationStore
-from jarviscore.server.app import app
-from jarviscore.server.routes import research
+from marjio.core.conversations import ConversationStore
+from marjio.server.app import app
+from marjio.server.routes import research
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 32
 

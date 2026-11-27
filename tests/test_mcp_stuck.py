@@ -5,8 +5,8 @@ import time
 
 import pytest
 
-from jarviscore.core import mcp as mcp_mod
-from jarviscore.core.mcp import (MCP_CATALOG, MCPManager, catalog,
+from marjio.core import mcp as mcp_mod
+from marjio.core.mcp import (MCP_CATALOG, MCPManager, catalog,
                                  install_catalog, stuck_analysis)
 
 

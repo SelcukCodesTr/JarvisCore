@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from jarviscore.core import jobs
+from marjio.core import jobs
 
 
 @pytest.fixture(autouse=True)
@@ -87,7 +87,7 @@ def test_persistence(tmp_path):
 class TestJobQueueV2:
     def test_recover_marks_stale_running_interrupted(self, tmp_path,
                                                      monkeypatch):
-        import jarviscore.core.jobs as jobs
+        import marjio.core.jobs as jobs
         jf = tmp_path / "jobs.json"
         jf.write_text(json.dumps([
             {"id": "a", "kind": "k", "label": "l", "status": "running",
@@ -103,7 +103,7 @@ class TestJobQueueV2:
         assert items["b"]["status"] == "done"
 
     def test_retry_then_success(self, tmp_path, monkeypatch):
-        import jarviscore.core.jobs as jobs
+        import marjio.core.jobs as jobs
         monkeypatch.setattr(jobs, "JOBS_FILE", tmp_path / "jobs.json")
         calls = []
 

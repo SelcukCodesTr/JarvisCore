@@ -5,8 +5,8 @@ import time
 
 import pytest
 
-from jarviscore.core.ratelimit import RateLimiter
-from jarviscore.core.mcp import MCPManager
+from marjio.core.ratelimit import RateLimiter
+from marjio.core.mcp import MCPManager
 
 
 class TestRateLimiter:
@@ -49,7 +49,7 @@ class TestTokenScopes:
     """_scope_allows mantığı — middleware'siz birim testi."""
 
     def _allows(self, scope, method, path):
-        from jarviscore.server import app as srv
+        from marjio.server import app as srv
         return srv._scope_allows(scope, method, path)
 
     def test_admin_everything(self):

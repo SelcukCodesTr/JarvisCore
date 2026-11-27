@@ -10,9 +10,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from jarviscore import __version__ as APP_VERSION
-from jarviscore.core import migrations as m
-from jarviscore.server.routes import releases
+from marjio import __version__ as APP_VERSION
+from marjio.core import migrations as m
+from marjio.server.routes import releases
 
 
 @pytest.fixture
@@ -20,7 +20,7 @@ def client(tmp_path: Path, monkeypatch) -> TestClient:
     docs = tmp_path / "docs-releases"
     docs.mkdir()
     (docs / "v2.0.md").write_text(
-        "# JarvisCore 2.0 — Sürüm Notları\n\n"
+        "# Marjio 2.0 — Sürüm Notları\n\n"
         "**Tarih:** 2026-11-24\n\n"
         "Bağlam kontrolü, provenance, migrasyon ve tema stüdyosu.\n",
         encoding="utf-8")
@@ -31,7 +31,7 @@ def client(tmp_path: Path, monkeypatch) -> TestClient:
     monkeypatch.setattr(releases, "_git_latest", lambda: None)
     # app.DATA yamansa da aynı dizini görsün
     try:
-        import jarviscore.server.app as srv
+        import marjio.server.app as srv
         monkeypatch.setattr(srv, "DATA", data)
     except Exception:
         pass
@@ -51,7 +51,7 @@ def test_release_list_and_markdown(client: TestClient):
     res = client.get("/api/releases/v2.0")
     assert res.status_code == 200
     assert res.headers["content-type"].startswith("text/markdown")
-    assert "# JarvisCore 2.0" in res.text
+    assert "# Marjio 2.0" in res.text
 
 
 def test_missing_release_and_traversal(client: TestClient):

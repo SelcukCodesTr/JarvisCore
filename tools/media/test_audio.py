@@ -18,7 +18,7 @@ PIPER_CFG = AUDIO_DIR / "piper" / "tr_TR-dfki-medium.onnx.json"
 WAV_OUT = AUDIO_DIR / "test_tts.wav"
 WHISPER_MODEL = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
 
-TEXT = "Merhaba, ben JarvisCore. Yerel yapay zekâ çalışma ortamınızın ses yeteneğiyim."
+TEXT = "Merhaba, ben Marjio. Yerel yapay zekâ çalışma ortamınızın ses yeteneğiyim."
 
 
 def tts() -> int:

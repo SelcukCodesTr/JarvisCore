@@ -6,7 +6,7 @@ import textwrap
 
 import pytest
 
-from jarviscore.core.mcp import MCPManager, MCPConnection
+from marjio.core.mcp import MCPManager, MCPConnection
 
 FAKE_SERVER = textwrap.dedent('''
     import json, sys

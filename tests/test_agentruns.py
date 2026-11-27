@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from jarviscore.core.agentruns import AgentRuns, MAX_RESUME_COUNT
+from marjio.core.agentruns import AgentRuns, MAX_RESUME_COUNT
 
 
 @pytest.fixture()

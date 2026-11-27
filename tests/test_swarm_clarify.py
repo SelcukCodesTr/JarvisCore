@@ -6,8 +6,8 @@ gelir. /bol (_run_swarm): planlayıcı görevi böler, her alt görev
 izole bağlamla ayrı ajan turu çalıştırır, sentezci birleştirir.
 """
 
-import jarviscore.server.app as srv
-from jarviscore.core.orchestrator import run_agent
+import marjio.server.app as srv
+from marjio.core.orchestrator import run_agent
 
 
 class TestAskUser:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from jarviscore.core.connections import ConnectionStore, SERVICES
+from marjio.core.connections import ConnectionStore, SERVICES
 
 
 class TestConnectionStore:
@@ -59,8 +59,8 @@ class TestConnectionsAPI:
     @pytest.fixture
     def client(self, tmp_path, monkeypatch):
         from fastapi.testclient import TestClient
-        from jarviscore.server import app as srv
-        from jarviscore.server.app import app
+        from marjio.server import app as srv
+        from marjio.server.app import app
         monkeypatch.setattr(srv, "connections",
                             ConnectionStore(tmp_path))
         monkeypatch.setattr(srv, "journal",
@@ -82,7 +82,7 @@ class TestConnectionsAPI:
         assert r.status_code == 200
         assert r.json()["configured"] is True
         # verify → gerçek GitHub çağrısı yapma; stub'la
-        from jarviscore.server import app as srv
+        from marjio.server import app as srv
         monkeypatch.setattr(srv.connections, "verify",
                             lambda s: (True, "@test"))
         r = client.post("/api/connections/github/verify")

@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import pytest
 
-from jarviscore.core.social.base import PostContent, PostResult
-from jarviscore.core.social.credentials import CredentialStore
-from jarviscore.core.social.pipeline import ContentPipeline
-from jarviscore.core.social.service import SocialService
+from marjio.core.social.base import PostContent, PostResult
+from marjio.core.social.credentials import CredentialStore
+from marjio.core.social.pipeline import ContentPipeline
+from marjio.core.social.service import SocialService
 
 
 class _FakeSearch:
@@ -154,8 +154,8 @@ class _FakeEngine:
 class TestContentPostIntent:
     @pytest.fixture
     def impl(self, monkeypatch):
-        from jarviscore.server import app as srv
-        from jarviscore.server.routes.chat import _impl
+        from marjio.server import app as srv
+        from marjio.server.routes.chat import _impl
         monkeypatch.setattr(_impl, "_pending_tools", [])
         monkeypatch.setattr(_impl, "_pending_save", lambda: None)
         monkeypatch.setattr(srv, "_journal_decision", lambda *a, **k: None)
@@ -206,7 +206,7 @@ class TestContentPostIntent:
 
 class TestDraftStore:
     def test_roundtrip_and_status(self, tmp_path):
-        from jarviscore.core.social.drafts import DraftStore
+        from marjio.core.social.drafts import DraftStore
         ds = DraftStore(tmp_path)
         pack = {"topic": "test", "drafts": {"instagram": {"text": "x"}},
                 "image": None, "research": []}
@@ -220,7 +220,7 @@ class TestDraftStore:
         assert len(ds.list()) == 1
 
     def test_edit_draft(self, tmp_path):
-        from jarviscore.core.social.drafts import DraftStore
+        from marjio.core.social.drafts import DraftStore
         ds = DraftStore(tmp_path)
         rec = ds.add({"topic": "t",
                       "drafts": {"instagram": {"text": "eski"}}})
@@ -230,7 +230,7 @@ class TestDraftStore:
         assert not ds.edit_draft(rec["id"], "youtube", {"text": "x"})
 
     def test_produce_saves_draft_id(self, tmp_path):
-        from jarviscore.core.social.drafts import DraftStore
+        from marjio.core.social.drafts import DraftStore
         ds = DraftStore(tmp_path)
         pipe = ContentPipeline(SocialService(tmp_path),
                                chat_fn=_chat_fn(), drafts=ds)
@@ -241,7 +241,7 @@ class TestDraftStore:
         assert "instagram" in rec["drafts"]
 
     def test_publish_marks_status(self, tmp_path):
-        from jarviscore.core.social.drafts import DraftStore
+        from marjio.core.social.drafts import DraftStore
         ds = DraftStore(tmp_path)
         fake = _FakeSocial()
         pipe = ContentPipeline(fake, chat_fn=_chat_fn(), drafts=ds)

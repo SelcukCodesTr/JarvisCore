@@ -6,8 +6,8 @@ bayrağı, tur limiti özet turu ve mesaj sıkıştırma testleri.
 
 import pytest
 
-from jarviscore.core import orchestrator
-from jarviscore.core.orchestrator import (
+from marjio.core import orchestrator
+from marjio.core.orchestrator import (
     _feed_text, compress_agent_messages, parse_model_tool_call,
     run_agent)
 

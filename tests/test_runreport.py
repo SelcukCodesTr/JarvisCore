@@ -1,6 +1,6 @@
 """Saf runreport yardımcılarının testleri — hiçbir disk yazımı yok."""
 
-from jarviscore.core.runreport import (
+from marjio.core.runreport import (
     ToolStep,
     build_result_report,
     build_timeline,

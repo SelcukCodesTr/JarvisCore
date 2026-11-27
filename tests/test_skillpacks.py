@@ -2,7 +2,7 @@
 
 import pytest
 
-from jarviscore.core import skillpacks
+from marjio.core import skillpacks
 
 
 @pytest.fixture

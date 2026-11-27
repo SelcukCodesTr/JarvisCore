@@ -3,17 +3,17 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from jarviscore.server.app import app
+from marjio.server.app import app
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    import jarviscore.server.app as srv
-    from jarviscore.core.journal import Journal
-    from jarviscore.core.memory import MemoryStore
-    from jarviscore.core.models import ModelInventory
-    from jarviscore.core.workspace import WorkspaceRegistry
-    from jarviscore.core.tools import ToolLayer
+    import marjio.server.app as srv
+    from marjio.core.journal import Journal
+    from marjio.core.memory import MemoryStore
+    from marjio.core.models import ModelInventory
+    from marjio.core.workspace import WorkspaceRegistry
+    from marjio.core.tools import ToolLayer
     monkeypatch.setattr(srv, "DATA", tmp_path)
     srv.journal = Journal(tmp_path / "journal.jsonl")
     srv.memory = MemoryStore(tmp_path / "memory.json")

@@ -15,12 +15,12 @@ from fastapi.testclient import TestClient
 
 # Diğer test dosyaları gibi önce bootstrap'ı yükle — aksi halde
 # routes/* doğrudan import edildiğinde app kısmi başlatılır.
-import jarviscore.server.app  # noqa: E402,F401
+import marjio.server.app  # noqa: E402,F401
 
 
 class TestS39CorruptSettings:
     def test_corrupt_file_quarantined_and_no_overwrite(self, tmp_path):
-        from jarviscore.core.settings import SettingsStore
+        from marjio.core.settings import SettingsStore
 
         path = tmp_path / "settings.json"
         path.write_text("{bozuk json", encoding="utf-8")
@@ -34,7 +34,7 @@ class TestS39CorruptSettings:
         assert path.read_text(encoding="utf-8") == "{bozuk json"
 
     def test_healthy_file_not_quarantined(self, tmp_path):
-        from jarviscore.core.settings import SettingsStore
+        from marjio.core.settings import SettingsStore
 
         path = tmp_path / "settings.json"
         path.write_text(json.dumps({"media": {"video_steps": 12}}),
@@ -47,13 +47,13 @@ class TestS39CorruptSettings:
 class TestS4SeenRelease:
     @pytest.fixture
     def client(self, tmp_path, monkeypatch):
-        from jarviscore.server.routes import releases
+        from marjio.server.routes import releases
 
         data = tmp_path / "data"
         data.mkdir()
         monkeypatch.setattr(releases, "DATA", data)
         try:
-            import jarviscore.server.app as srv
+            import marjio.server.app as srv
             monkeypatch.setattr(srv, "DATA", data)
         except Exception:
             pass
@@ -71,7 +71,7 @@ class TestS4SeenRelease:
 
 class TestS7McpInstalledDetection:
     def test_git_mcp_detected_from_short_name(self, monkeypatch):
-        import jarviscore.core.mcp as m
+        import marjio.core.mcp as m
 
         monkeypatch.setattr(m.mcp, "list_servers",
                             lambda: [{"name": "git"}])
@@ -79,7 +79,7 @@ class TestS7McpInstalledDetection:
         assert item["installed"] is True
 
     def test_uninstalled_stays_false(self, monkeypatch):
-        import jarviscore.core.mcp as m
+        import marjio.core.mcp as m
 
         monkeypatch.setattr(m.mcp, "list_servers",
                             lambda: [{"name": "sqlite"}])
@@ -102,12 +102,12 @@ class TestS11SocialLimits:
 
         def post(self, platform, content, *, approved=False):
             self.calls.append(platform)
-            from jarviscore.core.social.base import PostResult
+            from marjio.core.social.base import PostResult
             return PostResult(True, platform, post_id="x")
 
     def _pipe(self, settings):
-        import jarviscore.server.app as srv
-        from jarviscore.core.social.pipeline import ContentPipeline
+        import marjio.server.app as srv
+        from marjio.core.social.pipeline import ContentPipeline
         monkeypatch = pytest.MonkeyPatch()
         monkeypatch.setattr(srv, "settings", settings)
         return ContentPipeline(self._Social()), monkeypatch
@@ -142,7 +142,7 @@ class TestS12YoutubeResume:
         import urllib.request
         from email.message import Message
 
-        from jarviscore.core.social.youtube import YouTubeAdapter
+        from marjio.core.social.youtube import YouTubeAdapter
 
         src = tmp_path / "v.mp4"
         chunk = 8 * 1024 * 1024
@@ -183,8 +183,8 @@ class TestS12YoutubeResume:
 
 class TestS40LinkcheckDns:
     def test_domain_resolving_to_private_ip_blocked(self, monkeypatch):
-        import jarviscore.server.app  # noqa: F401 — import sırasını düzelt
-        from jarviscore.server.routes.chat import _impl
+        import marjio.server.app  # noqa: F401 — import sırasını düzelt
+        from marjio.server.routes.chat import _impl
 
         def fake_getaddrinfo(host, port):
             return [(2, 1, 6, "", ("127.0.0.1", 0))]
@@ -193,15 +193,15 @@ class TestS40LinkcheckDns:
         assert _impl._linkcheck_blocked_host("https://ornek.invalid/x") is True
 
     def test_public_domain_allowed(self):
-        import jarviscore.server.app  # noqa: F401
-        from jarviscore.server.routes.chat import _impl
+        import marjio.server.app  # noqa: F401
+        from marjio.server.routes.chat import _impl
 
         assert _impl._linkcheck_blocked_host("https://example.com/x") is False
 
 
 class TestS41BulkApproveResilience:
     def test_unknown_tool_skipped(self):
-        from jarviscore.server.pending import _exec_pending_kw
+        from marjio.server.pending import _exec_pending_kw
 
         out = _exec_pending_kw({"kind": "tool", "tool": "yok-araç",
                                 "path": "x"})
@@ -210,7 +210,7 @@ class TestS41BulkApproveResilience:
 
 class TestS32DeleteCommandGuard:
     def test_delete_patterns_detected(self):
-        from jarviscore.core.tools import ToolLayer
+        from marjio.core.tools import ToolLayer
 
         tl = object.__new__(ToolLayer)
         assert tl._is_delete_command("del C:\\x.txt") is True

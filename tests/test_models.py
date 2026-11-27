@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from jarviscore.core.models import LlamaCppServer, ModelInventory, OllamaServer
+from marjio.core.models import LlamaCppServer, ModelInventory, OllamaServer
 
 
 @pytest.fixture

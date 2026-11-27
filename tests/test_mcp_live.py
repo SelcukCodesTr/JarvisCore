@@ -1,13 +1,13 @@
-"""Gerçek MCP sunucusuyla e2e test — tools/mcp/jarvis_mcp_server.py."""
+"""Gerçek MCP sunucusuyla e2e test — tools/mcp/marjio_mcp_server.py."""
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from jarviscore.core.mcp import MCPManager
+from marjio.core.mcp import MCPManager
 
-SERVER = ROOT / "tools" / "mcp" / "jarvis_mcp_server.py"
+SERVER = ROOT / "tools" / "mcp" / "marjio_mcp_server.py"
 
 
 def _mgr(tmp_path):

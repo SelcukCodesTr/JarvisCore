@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from jarviscore.core import codegraph
+from marjio.core import codegraph
 
 
 def _mk(root: Path):

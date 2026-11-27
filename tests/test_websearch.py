@@ -1,5 +1,5 @@
 """WebSearchEngine unit testleri (network yok — provider-den altyapı)."""
-from jarviscore.core import websearch as W
+from marjio.core import websearch as W
 
 
 def test_provider_list_has_builtin():

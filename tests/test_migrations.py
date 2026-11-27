@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jarviscore.core import migrations as m
+from marjio.core import migrations as m
 
 
 @pytest.fixture

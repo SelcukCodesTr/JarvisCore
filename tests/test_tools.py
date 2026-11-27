@@ -2,10 +2,10 @@
 
 import pytest
 
-from jarviscore.core.journal import Journal
-from jarviscore.core.tools import ToolLayer
-from jarviscore.policy.engine import PolicyEngine
-from jarviscore.policy.model import PermissionMode
+from marjio.core.journal import Journal
+from marjio.core.tools import ToolLayer
+from marjio.policy.engine import PolicyEngine
+from marjio.policy.model import PermissionMode
 
 
 @pytest.fixture
@@ -59,7 +59,7 @@ class TestWriteApprovalFlow:
         tl, tmp, _ = tools
         # C:\Windows\System32\... SYSTEM sınıfı → onayla geçer ama
         # burada var olmayan dosya; asıl kontrol karar nesnesinde
-        r = tl.write_file(r"C:\Windows\System32\jarvis-test.tmp", "x",
+        r = tl.write_file(r"C:\Windows\System32\marjio-test.tmp", "x",
                           approved=True)
         # onaylı SYSTEM yazımı izinli ama dosya yazımı OSError verebilir;
         # kararın kendisi approval gerektirmiş olmalı
@@ -100,7 +100,7 @@ class TestBackgroundHandoff:
 
     def _wait_job(self, jid, timeout=15):
         import time as _t
-        from jarviscore.core import jobs as _jobs
+        from marjio.core import jobs as _jobs
         for _ in range(int(timeout / 0.2)):
             st = [j for j in _jobs.list_jobs() if j.get("id") == jid]
             if st and st[0].get("status") != "running":
@@ -110,7 +110,7 @@ class TestBackgroundHandoff:
 
     def test_timeout_detaches_to_job(self, tools, tmp_path, monkeypatch):
         tl, tmp, _ = tools
-        from jarviscore.core import jobs as _jobs
+        from marjio.core import jobs as _jobs
         monkeypatch.setattr(_jobs, "JOBS_FILE", tmp_path / "jobs.json")
         r = tl.run_command(
             'python -c "import time; time.sleep(7); print(\'bitti\')"',
@@ -128,7 +128,7 @@ class TestBackgroundHandoff:
     def test_failed_command_marks_job_failed(self, tools, tmp_path,
                                              monkeypatch):
         tl, tmp, _ = tools
-        from jarviscore.core import jobs as _jobs
+        from marjio.core import jobs as _jobs
         monkeypatch.setattr(_jobs, "JOBS_FILE", tmp_path / "jobs.json")
         r = tl.run_command(
             'python -c "import time; time.sleep(6); import sys; '
@@ -139,7 +139,7 @@ class TestBackgroundHandoff:
 
     def test_job_status_lists_recent(self, tools, tmp_path, monkeypatch):
         tl, tmp, _ = tools
-        from jarviscore.core import jobs as _jobs
+        from marjio.core import jobs as _jobs
         monkeypatch.setattr(_jobs, "JOBS_FILE", tmp_path / "jobs.json")
         jid = _jobs.start("test", "hızlı iş", lambda: "tamam")
         import time as _t
@@ -236,8 +236,8 @@ class TestGitFlagWhitelist:
                 stderr = ""
             return _P()
 
-        monkeypatch.setattr("jarviscore.core.tools.subprocess.run", _run)
-        monkeypatch.setattr("jarviscore.core.tools._git_exe",
+        monkeypatch.setattr("marjio.core.tools.subprocess.run", _run)
+        monkeypatch.setattr("marjio.core.tools._git_exe",
                             lambda: "git")
         r = tl.git(str(tmp), "log", extra="--oneline -n 5")
         assert r.ok and "--oneline" in seen[0]
@@ -254,8 +254,8 @@ class TestGitFlagWhitelist:
                 stderr = ""
             return _P()
 
-        monkeypatch.setattr("jarviscore.core.tools.subprocess.run", _run)
-        monkeypatch.setattr("jarviscore.core.tools._git_exe",
+        monkeypatch.setattr("marjio.core.tools.subprocess.run", _run)
+        monkeypatch.setattr("marjio.core.tools._git_exe",
                             lambda: "git")
         for flag in ("--output=C:\\x.txt", "--exec=calc", "-c core.hooksPath=x"):
             r = tl.git(str(tmp), "log", extra=flag)
@@ -266,7 +266,7 @@ class TestGitFlagWhitelist:
 class TestMemorySearch:
     def test_fts_returns_items(self, tools, monkeypatch):
         tl, _, _ = tools
-        import jarviscore.core.archive as arcmod
+        import marjio.core.archive as arcmod
         class _Fake:
             def search(self, q, *, limit=20, conversation_id=None):
                 return [{"role": "user", "ts": 1.0,
@@ -283,7 +283,7 @@ class TestMemorySearch:
     def test_memory_search_goes_through_gate(self, tools, monkeypatch):
         """B4: artık hardcoded approved=True yok — karar journal'a düşer."""
         tl, _, journal = tools
-        import jarviscore.core.archive as arcmod
+        import marjio.core.archive as arcmod
         class _Fake:
             def search(self, q, *, limit=20, conversation_id=None):
                 return []
@@ -297,8 +297,8 @@ class TestMemorySearch:
 
     def test_semantic_fallback_when_no_embedder(self, tools, monkeypatch):
         tl, _, _ = tools
-        import jarviscore.core.archive as arcmod
-        import jarviscore.core.embeddings as emb
+        import marjio.core.archive as arcmod
+        import marjio.core.embeddings as emb
         class _Fake:
             def search(self, *a, **k): return []
             def semantic_search(self, *a, **k): return []
@@ -352,7 +352,7 @@ class TestPythonExecApproval:
     def test_python_exec_always_needs_approval(self, tools):
         """B3: RUN_COMMAND override'ı açık olsa bile snippet onay ister."""
         tl, _, _ = tools
-        from jarviscore.policy.model import ActionType
+        from marjio.policy.model import ActionType
         tl.engine.set_approval_overrides({ActionType.RUN_COMMAND: False})
         r = tl.python_exec("print(1)")
         assert not r.ok and r.data.get("pending_approval")
@@ -360,8 +360,8 @@ class TestPythonExecApproval:
 
 class TestForge:
     def _patch_stores(self, monkeypatch, tmp_path):
-        import jarviscore.core.quarantine as q
-        import jarviscore.core.customtools as ct
+        import marjio.core.quarantine as q
+        import marjio.core.customtools as ct
         qdir = tmp_path / "quarantine"
         qdir.mkdir()
         monkeypatch.setattr(q, "QUAR_DIR", qdir)
@@ -376,7 +376,7 @@ class TestForge:
                           description="argümanları büyültür")
         assert r.ok, r.data
         assert r.data["name"] == "buyuk-harf"
-        from jarviscore.core import customtools
+        from marjio.core import customtools
         t = customtools.find("buyuk-harf")
         assert t and "forged_tools" in t["command"]
 
@@ -387,7 +387,7 @@ class TestForge:
         r = tl.forge_tool("kotu-arac", code)
         assert not r.ok
         assert r.data.get("findings")
-        from jarviscore.core import customtools
+        from marjio.core import customtools
         assert customtools.find("kotu-arac") is None
 
     def test_forge_invalid_name(self, tools):

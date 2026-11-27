@@ -1,5 +1,5 @@
 """BFCL profil eşleştirme + routing skor entegrasyonu."""
-from jarviscore.core import routing as R
+from marjio.core import routing as R
 
 
 def test_tool_category_mapping():

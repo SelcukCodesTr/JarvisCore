@@ -1148,7 +1148,7 @@
       "id": "4af279537a",
       "ts": 1795412788.0206637,
       "title": "Otomatik devam",
-      "body": "Merhaba! Ben JarvisCore. Şu an yerel model sunucusu kapalı; sohbet için llama.cpp tabanlı yerel model çalıştırmanız gerekir. Model envanterini 'modeller' bölümünden yönetebilirsiniz.",
+      "body": "Merhaba! Ben Marjio. Şu an yerel model sunucusu kapalı; sohbet için llama.cpp tabanlı yerel model çalıştırmanız gerekir. Model envanterini 'modeller' bölümünden yönetebilirsiniz.",
       "kind": "agent",
       "read": false
     },

@@ -15,14 +15,14 @@ from pathlib import Path
 
 import pytest
 
-from jarviscore.core.intent import (
+from marjio.core.intent import (
     APPROVAL, BACKFILL_PENDING, COMPLAINT, MULTILINE, QUESTION,
     SHOW_SETTINGS, classify,
 )
-from jarviscore.core.orchestrator import (
+from marjio.core.orchestrator import (
     TOOL_CONTRACT, rule_intent, verify_claims,
 )
-from jarviscore.core.reminders import (
+from marjio.core.reminders import (
     ReminderStore, _norm_reminder_text, _schedule_key,
 )
 
@@ -70,7 +70,7 @@ class TestI1PrematureSuccessBan:
 
     def test_impl_call_site_passes_pending_tools(self):
         impl = (Path(__file__).resolve().parents[1]
-                / "src/jarviscore/server/routes/chat/_impl.py")
+                / "src/marjio/server/routes/chat/_impl.py")
         src = impl.read_text(encoding="utf-8")
         assert "pending_tools=list(_pending_tools)" in src
 
@@ -162,8 +162,8 @@ class TestI3RelativeTime:
 @pytest.fixture
 def srv_env(tmp_path, monkeypatch):
     """app namespace izole depoları + pending kuyruğu."""
-    import jarviscore.server.app as srv
-    from jarviscore.core.journal import Journal
+    import marjio.server.app as srv
+    from marjio.core.journal import Journal
 
     monkeypatch.setattr(srv, "journal", Journal(tmp_path / "journal.jsonl"))
     monkeypatch.setattr(srv, "reminders",
@@ -372,8 +372,8 @@ class TestI6ApprovalPileup:
 
     def test_chat_impl_short_circuits_at_two_pending(self, srv_env,
                                                      monkeypatch):
-        import jarviscore.server.app as srv
-        from jarviscore.server.app import ChatIn
+        import marjio.server.app as srv
+        from marjio.server.app import ChatIn
 
         called = []
 
@@ -396,8 +396,8 @@ class TestI6ApprovalPileup:
 
     def test_single_pending_does_not_short_circuit(self, srv_env,
                                                     monkeypatch):
-        import jarviscore.server.app as srv
-        from jarviscore.server.app import ChatIn
+        import marjio.server.app as srv
+        from marjio.server.app import ChatIn
 
         class _ReachedModelPath(Exception):
             pass

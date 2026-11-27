@@ -6,7 +6,7 @@ serbest metin) yakalanmalı; normal kelimeler yanlış pozitif üretmemeli.
 
 import pytest
 
-from jarviscore.policy.finance import (
+from marjio.policy.finance import (
     is_finance_path,
     is_finance_url,
     finance_hit,
@@ -77,7 +77,7 @@ class TestFinancePaths:
         assert hit, f"{path} engellenmedi"
 
     @pytest.mark.parametrize("path", [
-        r"C:\JarvisCore\src\jarviscore\policy",
+        r"C:\JarvisCore\src\marjio\policy",
         r"C:\Users\kullanici\Documents\web-projesi",
         "C:/projects/saas-app",
         r"C:\Users\kullanici\Desktop\notlar",

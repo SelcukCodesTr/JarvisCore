@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import jarviscore.core.watchfolders as wf
+import marjio.core.watchfolders as wf
 
 
 def _reset(monkeypatch, tmp_path):

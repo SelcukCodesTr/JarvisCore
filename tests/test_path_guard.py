@@ -6,8 +6,8 @@ mekanik olarak engeller (örn. E:\\dosya.md vakası).
 
 import os
 
-import jarviscore.server.app as srv  # noqa: F401 — önce app import
-from jarviscore.server.routes.chat import _impl
+import marjio.server.app as srv  # noqa: F401 — önce app import
+from marjio.server.routes.chat import _impl
 
 
 def test_blocks_unknown_absolute_path():

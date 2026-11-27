@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import jarviscore.core.snapshots as sn
+import marjio.core.snapshots as sn
 
 
 @pytest.fixture(autouse=True)

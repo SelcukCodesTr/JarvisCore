@@ -10,19 +10,19 @@ from fastapi.testclient import TestClient
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    from jarviscore.core.journal import Journal
-    from jarviscore.server import app as srv
+    from marjio.core.journal import Journal
+    from marjio.server import app as srv
     j = Journal(tmp_path / "journal.jsonl")
     monkeypatch.setattr(srv, "journal", j)
     monkeypatch.setattr(srv.tools, "journal", j)
     monkeypatch.setattr(srv.quarantine, "journal", j)
-    from jarviscore.core.reminders import ReminderStore
+    from marjio.core.reminders import ReminderStore
     monkeypatch.setattr(srv, "reminders",
                         ReminderStore(tmp_path / "reminders.json"))
-    import jarviscore.core.tooldiscovery as td
-    import jarviscore.core.customtools as ct
-    from jarviscore.core import jobs
-    from jarviscore.core.mcp import mcp as _mcp
+    import marjio.core.tooldiscovery as td
+    import marjio.core.customtools as ct
+    from marjio.core import jobs
+    from marjio.core.mcp import mcp as _mcp
     monkeypatch.setattr(td, "STORE", tmp_path / "tool_candidates.json")
     monkeypatch.setattr(ct, "STORE", tmp_path / "ct.json")
     monkeypatch.setattr(_mcp, "path", tmp_path / "mcp_servers.json")
@@ -32,14 +32,14 @@ def client(tmp_path, monkeypatch):
 
 class TestDiscoveryEndpoints:
     def test_capability_search(self, client, monkeypatch):
-        from jarviscore.core import capabilitysearch
+        from marjio.core import capabilitysearch
         monkeypatch.setattr(capabilitysearch, "search",
                             lambda q: {"q": q, "groups": {"pkg": []}})
         r = client.get("/api/capability/search", params={"q": "pdf"})
         assert r.status_code == 200 and r.json()["q"] == "pdf"
 
     def test_discover_query_repo_and_errors(self, client, monkeypatch):
-        import jarviscore.core.tooldiscovery as td
+        import marjio.core.tooldiscovery as td
         monkeypatch.setattr(td, "discover",
                             lambda q: [{"id": "c1", "name": "x"}])
         r = client.post("/api/tools/discover", json={"query": "pdf"})
@@ -55,7 +55,7 @@ class TestDiscoveryEndpoints:
                            json={"repo": "bad"}).status_code == 400
 
     def test_candidates_list_decision(self, client, monkeypatch):
-        import jarviscore.core.tooldiscovery as td
+        import marjio.core.tooldiscovery as td
         monkeypatch.setattr(td, "discover",
                             lambda q: [{"id": "c1", "name": "x"}])
         c = td.add_package("paket-x", "pkg", "desc", "", "")
@@ -68,7 +68,7 @@ class TestDiscoveryEndpoints:
                            json={"approve": True}).status_code == 404
         # approve → gerçek jobs.start thread'i _install_candidate'ı
         # çalıştırır; stratejiyi stub'layıp thread'in bitmesini bekle.
-        import jarviscore.server.routes.discovery as disc
+        import marjio.server.routes.discovery as disc
         monkeypatch.setattr(disc, "_install_candidate",
                             lambda cc: True)
         r = client.post(f"/api/tools/candidates/{c['id']}/decision",
@@ -76,7 +76,7 @@ class TestDiscoveryEndpoints:
         assert r.status_code == 200 and r.json()["installing"]
 
     def test_candidate_readme_and_delete(self, client, monkeypatch):
-        import jarviscore.core.tooldiscovery as td
+        import marjio.core.tooldiscovery as td
         monkeypatch.setattr(td, "fetch_readme",
                             lambda c: {"ok": True, "readme": "# hi"})
         c = td.add_package("paket-y", "pkg", "", "", "")
@@ -90,7 +90,7 @@ class TestDiscoveryEndpoints:
             f"/api/tools/candidates/{c['id']}").status_code == 404
 
     def test_capability_readme(self, client, monkeypatch):
-        import jarviscore.core.tooldiscovery as td
+        import marjio.core.tooldiscovery as td
         monkeypatch.setattr(td, "fetch_readme",
                             lambda c: {"ok": True, "readme": "rm"})
         r = client.get("/api/capability/readme",
@@ -107,7 +107,7 @@ class TestDiscoveryEndpoints:
 
 class TestCapabilityInstall:
     def test_system_validation(self, client, monkeypatch):
-        from jarviscore.core import jobs
+        from marjio.core import jobs
         monkeypatch.setattr(jobs, "start", lambda *a, **k: "jid")
         assert client.post("/api/capability/install", json={
             "type": "system", "item": {"winget_id": "bad id!"}}
@@ -130,7 +130,7 @@ class TestCapabilityInstall:
         assert r.status_code == 400
 
     def test_skill(self, client, monkeypatch):
-        from jarviscore.core import skillpacks
+        from marjio.core import skillpacks
         monkeypatch.setattr(skillpacks, "install_from_github",
                             lambda ref: {"name": "pack", "ref": ref})
         r = client.post("/api/capability/install", json={
@@ -146,8 +146,8 @@ class TestCapabilityInstall:
             "type": "skill", "item": {"ref": "x"}}).status_code == 400
 
     def test_package_and_repo(self, client, monkeypatch):
-        import jarviscore.core.tooldiscovery as td
-        from jarviscore.core import jobs
+        import marjio.core.tooldiscovery as td
+        from marjio.core import jobs
         started = []
         monkeypatch.setattr(jobs, "start",
                             lambda *a, **k: started.append(a) or "jid")
@@ -180,7 +180,7 @@ class TestInstallCandidate:
 
     @pytest.fixture()
     def disc(self):
-        import jarviscore.server.routes.discovery as d
+        import marjio.server.routes.discovery as d
         return d
 
     class _Proc:
@@ -314,7 +314,7 @@ class TestStatusDomainCoverage:
 
     @pytest.fixture()
     def disc(self):
-        import jarviscore.server.routes.discovery as d
+        import marjio.server.routes.discovery as d
         return d
 
     class _Proc:
@@ -325,7 +325,7 @@ class TestStatusDomainCoverage:
         r = client.get("/api/persona")
         assert r.status_code == 200
         data = r.json()
-        assert "jarvis" in data and "user" in data
+        assert "marjio" in data and "user" in data
 
     def test_proactive(self, client):
         r = client.get("/api/proactive")
@@ -415,7 +415,7 @@ class TestStatusDomainCoverage:
         monkeypatch.setattr(disc, "_refresh_path", lambda: None)
         monkeypatch.setattr(
             disc.capabilitysearch if hasattr(disc, "capabilitysearch")
-            else __import__("jarviscore.core.capabilitysearch",
+            else __import__("marjio.core.capabilitysearch",
                             fromlist=["x"]),
             "SYSTEM_TOOLS", {"node.js": {"winget": "OpenJS.NodeJS.LTS"}})
         assert disc._install_with_runtime(c, "node.js") is True

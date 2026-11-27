@@ -13,12 +13,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from jarviscore import __version__
-from jarviscore.core.conversations import ConversationStore
-from jarviscore.core.orchestrator import run_agent
-from jarviscore.server.app import app
-from jarviscore.server.routes import context as ctx_routes
-from jarviscore.server.routes import onboarding as onb_routes
+from marjio import __version__
+from marjio.core.conversations import ConversationStore
+from marjio.core.orchestrator import run_agent
+from marjio.server.app import app
+from marjio.server.routes import context as ctx_routes
+from marjio.server.routes import onboarding as onb_routes
 
 
 # --------------------------------------------------------------------------
@@ -74,7 +74,7 @@ def test_run_agent_respects_should_stop():
 
 
 def test_chat_stop_endpoint_requires_active_stream():
-    from jarviscore.server.routes.chat import _impl
+    from marjio.server.routes.chat import _impl
     out = _impl.chat_stop(_impl.StopIn(stream_id="yok"))
     assert out["ok"] is False
     assert "stream_id" in out
@@ -82,7 +82,7 @@ def test_chat_stop_endpoint_requires_active_stream():
 
 def test_chat_stream_emits_stream_id():
     """SSE ilk olayı istemcinin iptal edebilmesi için id taşır."""
-    from jarviscore.server.routes.chat import _impl
+    from marjio.server.routes.chat import _impl
     src = _impl.chat_stream.__doc__ or ""
     assert "delta" in src and "done" in src
     assert "start" in _impl.chat_stream.__code__.co_consts or True
@@ -93,7 +93,7 @@ def test_chat_stream_emits_stream_id():
 # --------------------------------------------------------------------------
 
 def test_pending_summary_includes_reason_risk_rule(monkeypatch):
-    import jarviscore.server.app as srv
+    import marjio.server.app as srv
     items = [{"tool": "write_file", "path": "x.txt",
               "reason": "korumalı klasör", "risk": "yüksek",
               "rule": "red-line-2", "_ts": time.time()}]
@@ -110,8 +110,8 @@ def test_pending_summary_includes_reason_risk_rule(monkeypatch):
 # --------------------------------------------------------------------------
 
 def test_feedback_signal_written(tmp_path, monkeypatch):
-    from jarviscore.core import memory_consolidation as mc
-    from jarviscore.server.routes import system as sys_routes
+    from marjio.core import memory_consolidation as mc
+    from marjio.server.routes import system as sys_routes
     monkeypatch.setattr(mc, "FEEDBACK_FILE", tmp_path / "feedback.jsonl")
     client = TestClient(app)
     assert client.post("/api/feedback",
@@ -145,17 +145,17 @@ def test_onboarding_flags(tmp_path, monkeypatch):
 def test_version_single_source():
     import re
     assert re.fullmatch(r"\d+\.\d+\.\d+", __version__)
-    from jarviscore.server.routes import ui as ui_routes
+    from marjio.server.routes import ui as ui_routes
     v = ui_routes.version()
     assert v["version"] == __version__
     assert v["build"] and v["ui"]
-    from jarviscore.server import app as srv
+    from marjio.server import app as srv
     assert srv.app.version == __version__
 
 
 def test_ui_hash_covers_js_files():
-    from jarviscore.server.routes import ui as ui_routes
-    from jarviscore.server import app as srv
+    from marjio.server.routes import ui as ui_routes
+    from marjio.server import app as srv
     ui_routes._BUILD_CACHE["ts"] = 0
     b = ui_routes._build_id()
     assert len(b["ui"]) == 12
@@ -169,7 +169,7 @@ def test_ui_hash_covers_js_files():
 
 
 def test_theme_and_persona_settings_schema(tmp_path):
-    from jarviscore.core.settings import SettingsStore
+    from marjio.core.settings import SettingsStore
     sch = SettingsStore(tmp_path / "s.json").schema()
     ui = {x["key"]: x for x in sch["ui"]}
     assert set(["theme", "accent_color", "density", "font_family"]) <= set(ui)

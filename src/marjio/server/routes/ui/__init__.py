@@ -1,0 +1,219 @@
+"""Arayüz endpoint'leri — sohbet oturumları + sürüm/restart."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+from marjio import __version__ as APP_VERSION
+from marjio.server import app as _srv
+
+router = APIRouter()
+
+
+@router.get("/")
+def index():
+    # no-cache: WebView2 eski index.html'i cache'lemesin.
+    return FileResponse(_srv.WEB / "index.html",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/m")
+def mobile():
+    """Hafif mobil arayüz — telefondan minimal sohbet."""
+    return FileResponse(_srv.WEB / "mobile.html",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/manifest.webmanifest")
+def pwa_manifest():
+    return FileResponse(_srv.WEB / "manifest.webmanifest",
+                        media_type="application/manifest+json",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/sw.js")
+def pwa_sw():
+    # Kök scope için SW kökte servis edilmeli.
+    return FileResponse(_srv.WEB / "sw.js",
+                        media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/icons/{name}")
+def pwa_icon(name: str):
+    p = _srv.WEB / "icons" / name
+    if not p.is_file() or p.suffix != ".png":
+        raise HTTPException(404, "İkon yok")
+    return FileResponse(p, media_type="image/png")
+
+
+# --- Sohbet oturumları -------------------------------------------------------
+
+class ConversationIn(BaseModel):
+    title: str = ""
+    project_id: str | None = None
+
+
+@router.get("/api/conversations")
+def conv_list():
+    return {"items": _srv.conversations.list()}
+
+
+@router.post("/api/conversations")
+def conv_create(body: ConversationIn):
+    c = _srv.conversations.create(body.title, body.project_id)
+    return {"ok": True, "conversation": c}
+
+
+@router.get("/api/conversations-export")
+def conv_export():
+    """Tüm sohbetleri JSON olarak dışa aktarır (yedek)."""
+    return {"items": _srv.conversations.all_raw(),
+            "exported_at": time.time()}
+
+
+class ConvImportIn(BaseModel):
+    items: list = []
+
+
+@router.post("/api/conversations-import")
+def conv_import(body: ConvImportIn):
+    """Dışa aktarılmış sohbetleri yeni id'lerle içe aktarır."""
+    n = _srv.conversations.import_items(body.items)
+    _srv.journal.append("system", f"Sohbet içe aktarımı: {n} konuşma")
+    return {"ok": True, "imported": n}
+
+
+@router.get("/api/conversations/{cid}")
+def conv_get(cid: str):
+    c = _srv.conversations.get(cid)
+    if not c:
+        raise HTTPException(404, "Sohbet bulunamadı")
+    return c
+
+
+@router.get("/api/conversations/{cid}/messages")
+def conv_messages(cid: str, before: float | None = None,
+                  limit: int = 50):
+    """Sayfalı mesaj geçmişi — `before` ile eskiye doğru sayfalar."""
+    c = _srv.conversations.get(cid)
+    if not c:
+        raise HTTPException(404, "Sohbet bulunamadı")
+    msgs = [m for m in c.get("messages", [])
+            if m.get("role") in ("user", "assistant")]
+    if before is not None:
+        msgs = [m for m in msgs if m.get("ts", 0) < before]
+    has_more = len(msgs) > limit
+    return {"items": msgs[-limit:], "has_more": has_more}
+
+
+@router.patch("/api/conversations/{cid}")
+def conv_rename(cid: str, body: ConversationIn):
+    if not _srv.conversations.rename(cid, body.title):
+        raise HTTPException(404, "Sohbet bulunamadı")
+    return {"ok": True}
+
+
+class BranchIn(BaseModel):
+    up_to: int = 0   # bu indeks dahil önceki mesajlar yeni sohbete kopyalanır
+
+
+@router.post("/api/conversations/{cid}/branch")
+def conv_branch(cid: str, body: BranchIn):
+    """Sohbeti bir noktadan dallandırır: ilk N mesajı yeni sohbete kopyalar."""
+    if body.up_to < 1:
+        raise HTTPException(400, "up_to >= 1 olmalı")
+    nc = _srv.conversations.branch(cid, body.up_to - 1)
+    if not nc:
+        raise HTTPException(404, "Sohbet bulunamadı")
+    return {"ok": True, "conversation": nc}
+
+
+@router.delete("/api/conversations/{cid}")
+def conv_delete(cid: str):
+    if not _srv.conversations.delete(cid):
+        raise HTTPException(404, "Sohbet bulunamadı")
+    return {"ok": True}
+
+
+class MsgEditIn(BaseModel):
+    content: str
+
+
+@router.patch("/api/conversations/{cid}/messages/{idx}")
+def conv_edit_message(cid: str, idx: int, body: MsgEditIn):
+    """Mesaj içeriğini yerinde günceller (kullanıcı mesajı düzeltmesi)."""
+    if not _srv.conversations.get(cid):
+        raise HTTPException(404, "Sohbet bulunamadı")
+    if not _srv.conversations.update_message(cid, idx,
+                                             body.content[:20000]):
+        raise HTTPException(404, "Mesaj bulunamadı")
+    return {"ok": True}
+
+
+# --- Sürüm / canlı güncelleme -----------------------------------------------
+
+_BUILD_CACHE = {"ui": "", "code": "", "ts": 0.0}
+
+
+def _hash_paths(paths) -> str:
+    import hashlib
+    h = hashlib.sha1()
+    for f in sorted(paths):
+        try:
+            st = f.stat()
+            h.update(f"{f.name}:{st.st_mtime_ns}".encode())
+        except OSError:
+            pass
+    return h.hexdigest()[:12]
+
+
+def _build_id() -> dict[str, str]:
+    """Kaynak parmak izleri — ui (arayüz) ve code (backend) ayrı."""
+    now = time.time()
+    if now - _BUILD_CACHE["ts"] < 10:
+        return {"ui": _BUILD_CACHE["ui"], "code": _BUILD_CACHE["code"]}
+    src = list((_srv.ROOT / "src").rglob("*.py"))
+    ui_files = [_srv.WEB / "index.html",
+                *(_srv.WEB / "js").glob("*.js")] if (_srv.WEB / "js").exists() \
+        else [_srv.WEB / "index.html"]
+    _BUILD_CACHE["ui"] = _hash_paths(ui_files)
+    _BUILD_CACHE["code"] = _hash_paths(src)
+    _BUILD_CACHE["ts"] = now
+    return {"ui": _BUILD_CACHE["ui"], "code": _BUILD_CACHE["code"]}
+
+
+@router.get("/api/version")
+def version():
+    """Q1 — tek kaynaktan sürüm + build/UI parmak izi."""
+    b = _build_id()
+    return {"version": APP_VERSION, "build": b["code"], "ui": b["ui"],
+            "api_version": 2}
+
+
+@router.post("/api/system/restart")
+def system_restart():
+    """Uygulamayı güncellemek için yeniden başlatır."""
+    _srv.journal.append("system", "Uygulama yeniden başlatma istendi",
+                        data={"build": _build_id()["code"]})
+    helper = _srv.ROOT / "tools" / "restart_app.py"
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    subprocess.Popen(
+        [sys.executable, str(helper), str(os.getpid())],
+        cwd=str(_srv.ROOT), env=env,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        | getattr(subprocess, "DETACHED_PROCESS", 0)
+        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL)
+    return {"ok": True, "restarting": True,
+            "note": "Uygulama birkaç saniye içinde yeniden başlayacak."}

@@ -1,5 +1,5 @@
 """Niyet algılaması unit testleri."""
-from jarviscore.core.intent import classify, resolve_intent, classify_with_context
+from marjio.core.intent import classify, resolve_intent, classify_with_context
 
 
 def test_classify_coding_words():

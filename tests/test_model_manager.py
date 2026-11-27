@@ -2,9 +2,9 @@
 
 import pytest
 
-from jarviscore.core import model_manager as mm
-from jarviscore.core.models import LlamaCppServer
-from jarviscore.core.routing import RoutingTable
+from marjio.core import model_manager as mm
+from marjio.core.models import LlamaCppServer
+from marjio.core.routing import RoutingTable
 
 
 def _fake(monkeypatch, *, size_mb=0, kv_mb=0, moe=False, layers=None,

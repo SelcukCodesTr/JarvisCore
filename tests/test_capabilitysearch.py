@@ -9,8 +9,8 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from jarviscore.core import capabilitysearch, tooldiscovery
-from jarviscore.server.app import app
+from marjio.core import capabilitysearch, tooldiscovery
+from marjio.server.app import app
 
 
 # ---------- birim: _mark / _installed_marks ----------
@@ -125,17 +125,17 @@ class TestCapabilitySearch:
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setattr("jarviscore.server.app.DATA", tmp_path)
-    import jarviscore.server.app as srv
-    from jarviscore.core.journal import Journal
-    from jarviscore.core.reminders import ReminderStore
+    monkeypatch.setattr("marjio.server.app.DATA", tmp_path)
+    import marjio.server.app as srv
+    from marjio.core.journal import Journal
+    from marjio.core.reminders import ReminderStore
     j = Journal(tmp_path / "journal.jsonl")
     monkeypatch.setattr(srv, "journal", j)
     monkeypatch.setattr(srv, "reminders",
                         ReminderStore(tmp_path / "reminders.json"))
-    from jarviscore.core import tooldiscovery as _td
-    from jarviscore.core import customtools, skillpacks
-    from jarviscore.core.mcp import mcp as _mcp
+    from marjio.core import tooldiscovery as _td
+    from marjio.core import customtools, skillpacks
+    from marjio.core.mcp import mcp as _mcp
     monkeypatch.setattr(_td, "STORE", tmp_path / "cands.json")
     monkeypatch.setattr(customtools, "STORE", tmp_path / "ct.json")
     pk = tmp_path / "skillpacks"
@@ -144,7 +144,7 @@ def client(tmp_path, monkeypatch):
     skillpacks.list_packs(refresh=True)
     monkeypatch.setattr(_mcp, "path", tmp_path / "mcp.json")
     # kurulum thread'ini no-op yap — gerçek pipx/npx çağrılmaz
-    import jarviscore.server.routes.discovery as disc
+    import marjio.server.routes.discovery as disc
     monkeypatch.setattr(disc, "_install_candidate",
                         lambda c: None)
     # runtime-kurulum thread'i de no-op — gerçek winget çağrılmaz

@@ -3,19 +3,19 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from jarviscore.server.app import app
+from marjio.server.app import app
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     """İzole veri diziniyle test istemcisi."""
-    monkeypatch.setattr("jarviscore.server.app.DATA", tmp_path)
+    monkeypatch.setattr("marjio.server.app.DATA", tmp_path)
     # DATA sabitleri import anında bağlandı; nesneleri yeniden kur
-    import jarviscore.server.app as srv
-    from jarviscore.core.journal import Journal
-    from jarviscore.core.memory import MemoryStore
-    from jarviscore.core.models import ModelInventory
-    from jarviscore.core.workspace import WorkspaceRegistry
+    import marjio.server.app as srv
+    from marjio.core.journal import Journal
+    from marjio.core.memory import MemoryStore
+    from marjio.core.models import ModelInventory
+    from marjio.core.workspace import WorkspaceRegistry
     j = Journal(tmp_path / "journal.jsonl")
     monkeypatch.setattr(srv, "journal", j)
     # ToolLayer/Quarantine import anında gerçek journal'a bağlanır
@@ -64,7 +64,7 @@ class TestStatus:
         r = client.get("/api/status")
         assert r.status_code == 200
         data = r.json()
-        assert data["name"] == "JarvisCore"
+        assert data["name"] == "Marjio"
         assert data["finance_block"] == "aktif — istisnasız"
         assert "hardware" in data and "gpu" in data["hardware"]
 
@@ -122,7 +122,7 @@ class TestChat:
     def test_normal_chat_works(self, client):
         r = client.post("/api/chat", json={"message": "merhaba"})
         assert r.status_code == 200
-        assert "JarvisCore" in r.json()["reply"]
+        assert "Marjio" in r.json()["reply"]
 
     def test_mode_switch(self, client):
         r = client.post("/api/chat", json={"message": "selam", "mode": "yasak"})
@@ -197,7 +197,7 @@ class TestProactive:
         assert j["count"] == len(j["lines"])
 
     def test_unfinished_checkpoints_empty(self, client, monkeypatch):
-        from jarviscore.server import app as srv
+        from marjio.server import app as srv
         # Canlı arşivde kullanıcı checkpoint'i olabilir — testi
         # deterministik tutmak için arşivi boşalt.
         monkeypatch.setattr(srv.conversations, "all_raw",
@@ -220,14 +220,14 @@ class TestBriefLLM:
         assert "Model yorumu" not in r.json()["reply"]
 
     def test_enabled_unreachable_falls_back(self, client, monkeypatch):
-        from jarviscore.server import app as srv
+        from marjio.server import app as srv
         self._enable(srv, monkeypatch)
         r = client.post("/api/chat", json={"message": "/ozet"})
         assert "Model yorumu" not in r.json()["reply"]
         assert "Brifing" in r.json()["reply"]
 
     def test_enabled_reachable_appends(self, client, monkeypatch):
-        from jarviscore.server import app as srv
+        from marjio.server import app as srv
 
         class _LLM:
             def status(self):
@@ -245,23 +245,23 @@ class TestBriefLLM:
 
 class TestResearchQuery:
     def test_arastir_keyword(self):
-        from jarviscore.server import app as srv
+        from marjio.server import app as srv
         assert srv._research_query("Python 3.13 özelliklerini araştır")
 
     def test_slash_command(self):
-        from jarviscore.server import app as srv
+        from marjio.server import app as srv
         assert srv._research_query("/araştır quantum computing") \
             == "quantum computing"
 
     def test_normal_chat_none(self):
-        from jarviscore.server import app as srv
+        from marjio.server import app as srv
         assert srv._research_query("merhaba nasılsın") is None
         assert srv._research_query("bu dosyayı oku") is None
 
 class TestSelfImprove:
     def test_scan_finds_repeated_errors(self, client):
         import time as _t
-        from jarviscore.server import app as srv
+        from marjio.server import app as srv
         for _ in range(3):
             srv.journal.append("tool", "Komut zaman aşımı: dir /s",
                                data={})
@@ -271,11 +271,11 @@ class TestSelfImprove:
                            for o in out)
 
     def test_scan_empty_when_clean(self, client):
-        from jarviscore.server import app as srv
+        from marjio.server import app as srv
         assert srv._self_improve_scan() == []
 
     def test_history_endpoint(self, client):
-        from jarviscore.server import app as srv
+        from marjio.server import app as srv
         srv.journal.append("system", "Self-improve önerisi üretildi",
                            data={"suggestions": ["timeout → parçala"]})
         r = client.get("/api/self-improve")
@@ -290,7 +290,7 @@ class TestDailyNotify:
     yol açan regresyon."""
 
     def _patch(self, tmp_path, monkeypatch):
-        from jarviscore.server import app as srv
+        from marjio.server import app as srv
         monkeypatch.setattr(srv, "_DAILY_NOTIFY_FILE",
                             tmp_path / "daily_notify.json")
         srv._DAILY_NOTIFY_MEM.clear()
@@ -332,7 +332,7 @@ class TestIdleWatcher:
         """Watcher artık ensure_model beklemeden __init__'te doğmalı —
         hiç chat açılmayan oturumda foreign/orphan sunucu 42 GB
         RAM'de kalmasın diye."""
-        from jarviscore.core.llama_server import LlamaCppServer
+        from marjio.core.llama_server import LlamaCppServer
         srv = LlamaCppServer(
             binary=r"C:\nonexistent-dir\llama-server.exe", port=18099)
         assert srv._idle_thread is not None

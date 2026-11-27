@@ -1,6 +1,6 @@
 """Orkestratör testleri — kural niyetleri ve model tool-call ayrıştırma."""
 
-from jarviscore.core.orchestrator import (
+from marjio.core.orchestrator import (
     model_messages, parse_model_tool_call, parse_model_tool_calls,
     rule_intent, run_agent,
 )
@@ -268,7 +268,7 @@ class TestParseFuzz:
         assert parse_model_tool_calls(text) == []
 
     def test_strip_tool_blocks(self):
-        from jarviscore.core.orc_parse import strip_tool_blocks
+        from marjio.core.orc_parse import strip_tool_blocks
         text = ('Güzel, yazıyorum.\n```tool\nwrite_file\n'
                 '{"path": "a", "content": "x"}\n```\nBitti sayılır.')
         clean, n = strip_tool_blocks(text)
@@ -360,28 +360,28 @@ class TestRunAgent:
 
 class TestVerifyClaims:
     def test_claim_without_tools_warns(self):
-        from jarviscore.core.orchestrator import verify_claims
+        from marjio.core.orchestrator import verify_claims
         w = verify_claims("Dosyayı oluşturdum, C:\\tmp\\x\\rapor.py içindesin.", [])
         assert any("araç" in x for x in w)
 
     def test_claim_with_write_tool_ok(self):
-        from jarviscore.core.orchestrator import verify_claims
+        from marjio.core.orchestrator import verify_claims
         w = verify_claims("Dosyayı oluşturdum.", ["write_file"])
         assert not any("araç" in x for x in w)
 
     def test_no_claim_no_warn(self):
-        from jarviscore.core.orchestrator import verify_claims
+        from marjio.core.orchestrator import verify_claims
         w = verify_claims("Bence hava bugün güzel.", [])
         assert w == []
 
     def test_user_attribution_no_false_positive(self):
         # "senin yazdığın kod" → kullanıcıya atıf, uyarı olmamalı
-        from jarviscore.core.orchestrator import verify_claims
+        from marjio.core.orchestrator import verify_claims
         w = verify_claims("Senin yazdığın kodda küçük bir hata var.", [])
         assert not any("araç" in x for x in w)
 
     def test_missing_path_warns(self):
-        from jarviscore.core.orchestrator import verify_claims
+        from marjio.core.orchestrator import verify_claims
         w = verify_claims(
             "Kaydettim: C:\\JarvisCore\\_kesinlikle_yok_boyle_dosya_9x.py", [])
         assert any("diskte yok" in x for x in w)
@@ -389,7 +389,7 @@ class TestVerifyClaims:
 
 class TestDevamNote:
     def test_resume_returns_note(self):
-        from jarviscore.core.orchestrator import devam_note
+        from marjio.core.orchestrator import devam_note
         msgs = [{"role": "user", "content": "büyük proje yap"},
                 {"role": "assistant", "content": "kısmi",
                  "meta": {"checkpoint": "büyük proje yap"}}]
@@ -397,36 +397,36 @@ class TestDevamNote:
         assert "yarım" in n and "büyük proje" in n
 
     def test_no_checkpoint_empty(self):
-        from jarviscore.core.orchestrator import devam_note
+        from marjio.core.orchestrator import devam_note
         msgs = [{"role": "assistant", "content": "tamam",
                  "meta": {"sources": []}}]
         assert devam_note("devam et", msgs) == ""
 
     def test_other_message_empty(self):
-        from jarviscore.core.orchestrator import devam_note
+        from marjio.core.orchestrator import devam_note
         assert devam_note("hava nasıl", [{"role": "assistant",
                                           "content": "x",
                                           "meta": {"checkpoint": "t"}}]) == ""
 
     def test_relative_missing_path_warns(self, tmp_path):
-        from jarviscore.core.orchestrator import verify_claims
+        from marjio.core.orchestrator import verify_claims
         w = verify_claims("Kaydettim: `yok_boyle_dosya_9x.txt`", [],
                           base_dir=str(tmp_path))
         assert any("diskte yok" in x for x in w)
 
     def test_relative_existing_path_ok(self, tmp_path):
         (tmp_path / "var.txt").write_text("x", encoding="utf-8")
-        from jarviscore.core.orchestrator import verify_claims
+        from marjio.core.orchestrator import verify_claims
         w = verify_claims("Kaydettim: `var.txt`", [], base_dir=str(tmp_path))
         assert not any("diskte yok" in x for x in w)
 
     def test_backtick_nonpath_ignored(self):
-        from jarviscore.core.orchestrator import verify_claims
+        from marjio.core.orchestrator import verify_claims
         w = verify_claims("Komut `{get_weather}` çalıştırdım.", [])
         assert not any("diskte yok" in x for x in w)
 
     def test_numeric_claim_found_in_output(self):
-        from jarviscore.core.orchestrator import verify_claims
+        from marjio.core.orchestrator import verify_claims
         outs = [{"tool": "read_file",
                  "text": "toplam 42 satır, 3 fonksiyon"}]
         w = verify_claims("Dosyada 42 satır var.", ["read_file"],
@@ -434,31 +434,31 @@ class TestDevamNote:
         assert not any("doğrulanamadı" in x for x in w)
 
     def test_numeric_claim_missing_warns(self):
-        from jarviscore.core.orchestrator import verify_claims
+        from marjio.core.orchestrator import verify_claims
         outs = [{"tool": "list_dir", "text": "3 öğe listelendi"}]
         w = verify_claims("Testler geçti: 57 test.", ["run_command"],
                           tool_outputs=outs)
         assert any("57 test" in x and "doğrulanamadı" in x for x in w)
 
     def test_numeric_claim_no_tools_warns(self):
-        from jarviscore.core.orchestrator import verify_claims
+        from marjio.core.orchestrator import verify_claims
         w = verify_claims("Proje 128 dosya içeriyor.", [])
         assert any("128 dosya" in x for x in w)
 
     def test_numeric_boundary_no_false_match(self):
-        from jarviscore.core.orchestrator import verify_claims
+        from marjio.core.orchestrator import verify_claims
         outs = [{"tool": "read_file", "text": "420 satır bulundu"}]
         w = verify_claims("Dosya 42 satır.", ["read_file"],
                           tool_outputs=outs)
         assert any("42 satir" in x or "42 satır" in x for x in w)
 
     def test_numeric_no_unit_no_warn(self):
-        from jarviscore.core.orchestrator import verify_claims
+        from marjio.core.orchestrator import verify_claims
         w = verify_claims("Python 3.13 çıktı, %20 daha hızlı.", [])
         assert not any("doğrulanamadı" in x for x in w)
 
     def test_run_agent_collects_tool_outputs(self):
-        from jarviscore.core.orchestrator import run_agent
+        from marjio.core.orchestrator import run_agent
         calls = iter([
             '```tool\n{"tool":"read_file","path":"x.txt"}\n```',
             "Tamam, dosya 7 satır.",

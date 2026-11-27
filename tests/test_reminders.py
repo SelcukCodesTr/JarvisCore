@@ -2,7 +2,7 @@
 
 from datetime import date, datetime, timedelta
 
-from jarviscore.core.reminders import (
+from marjio.core.reminders import (
     ReminderStore, _islamic_date, next_special_date, special_days,
     special_label, special_names)
 
@@ -103,7 +103,7 @@ def test_special_names_cover_aliases():
 def test_custom_days_merge_and_lookup():
     """takvim.custom_days sağlayıcısı special_days'e karışır ve
     'ozel:<ad>' anahtarıyla çözülür."""
-    from jarviscore.core import reminders as rem
+    from marjio.core import reminders as rem
     rem.set_custom_days_source(lambda: [
         {"ad": "Yıldönümü", "tarih": "12-25"},
         {"ad": "TekSefer", "tarih": "2031-06-15"},

@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import jarviscore.core.loadwatch as lw
+import marjio.core.loadwatch as lw
 
 
 def test_sample_shape(monkeypatch):

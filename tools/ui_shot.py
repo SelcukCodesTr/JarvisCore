@@ -1,6 +1,6 @@
 """UI olcum harness'i (roadmap M0).
 
-Calisan JarvisCore sunucusuna baglanir, her paneli acar, yatay tasma
+Calisan Marjio sunucusuna baglanir, her paneli acar, yatay tasma
 olup olmadigini olcer ve ekran goruntusu kaydeder.
 
 Kullanim:

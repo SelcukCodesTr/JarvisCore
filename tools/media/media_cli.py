@@ -1,7 +1,7 @@
-"""Medya CLI — JarvisCore ses/video işlemlerinin tek giriş noktası.
+"""Medya CLI — Marjio ses/video işlemlerinin tek giriş noktası.
 
 media-venv python ile çalışır (faster-whisper, piper, torch, diffusers
-yalnızca bu ortamda kurulu). JarvisCore ana süreci bu betiği alt süreç
+yalnızca bu ortamda kurulu). Marjio ana süreci bu betiği alt süreç
 olarak çağırır; ağır bağımlılıklar ana ortama sızmaz.
 
 Kullanım:
@@ -28,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-MEDIA_ROOT = Path(os.environ.get("JARVIS_MEDIA_ROOT", r"E:\JarvisCoreModels"))
+MEDIA_ROOT = Path(os.environ.get("MARJIO_MEDIA_ROOT", r"E:\JarvisCoreModels"))
 AUDIO_DIR = MEDIA_ROOT / "audio"
 VIDEO_DIR = MEDIA_ROOT / "video"
 IMAGE_DIR = MEDIA_ROOT / "image"
@@ -391,7 +391,7 @@ def _zimage_workflow(files: dict[str, str], prompt: str,
         "dec": {"class_type": "VAEDecode",
                 "inputs": {"samples": ["samp", 0], "vae": ["vae", 0]}},
         "save": {"class_type": "SaveImage",
-                 "inputs": {"filename_prefix": "jarvis/zimage",
+                 "inputs": {"filename_prefix": "marjio/zimage",
                             "images": ["dec", 0]}},
     }
 

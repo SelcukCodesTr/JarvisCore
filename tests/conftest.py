@@ -1,6 +1,6 @@
 """pytest hooking: her koşunun sonucunu data/test_history.jsonl'e yazar.
 
-Jarvis persona'sı 'başarılı/başarısız test' istatistiğini buradan okur.
+Marjio persona'sı 'başarılı/başarısız test' istatistiğini buradan okur.
 """
 
 import json
@@ -16,7 +16,7 @@ def _no_os_toast(monkeypatch):
     """D3: gerçek Windows toast'u mock'la — her çağrı kapanana kadar
     bekliyordu (test suite'ini ~50 sn yavaşlatıyordu)."""
     try:
-        from jarviscore.core import notify as _notify
+        from marjio.core import notify as _notify
     except ImportError:
         return
     monkeypatch.setattr(_notify, "toast", lambda *a, **k: True)
@@ -30,10 +30,10 @@ def _isolate_server_journal(tmp_path, monkeypatch):
     bağlanır; srv.journal'ı yamak tek başına yetmez — iç referanslar
     da tmp journal'a çevrilir. app modülü import edilmemişse no-op.
     """
-    if "jarviscore.server.app" not in sys.modules:
+    if "marjio.server.app" not in sys.modules:
         return
-    import jarviscore.server.app as srv
-    from jarviscore.core.journal import Journal
+    import marjio.server.app as srv
+    from marjio.core.journal import Journal
     j = Journal(tmp_path.parent / f"journal-{tmp_path.name}.jsonl")
     monkeypatch.setattr(srv, "journal", j)
     monkeypatch.setattr(srv.tools, "journal", j)
@@ -44,10 +44,10 @@ def _isolate_server_journal(tmp_path, monkeypatch):
 def _restore_engine_mode():
     """C2: global PolicyEngine modu testler arası sızmasın — her test
     öncesi modu hatırla, sonra geri yükle."""
-    if "jarviscore.server.app" not in sys.modules:
+    if "marjio.server.app" not in sys.modules:
         yield
         return
-    import jarviscore.server.app as srv
+    import marjio.server.app as srv
     old = srv.engine.mode
     yield
     try:
@@ -86,10 +86,10 @@ def _isolate_pending_approvals(tmp_path, monkeypatch):
     _pending_save gerçek data/pending_approvals.json'a yazıyordu;
     art arda test koşularında 30 dk TTL'li kayıtlar birikip
     /api/chat'i 'onay bekliyor' yanıtına kilitliyordu (v2.2.4)."""
-    if "jarviscore.server.app" not in sys.modules:
+    if "marjio.server.app" not in sys.modules:
         yield
         return
-    import jarviscore.server.app as srv
+    import marjio.server.app as srv
     monkeypatch.setattr(srv, "_PENDING_FILE",
                         tmp_path / "pending_approvals.json")
     try:

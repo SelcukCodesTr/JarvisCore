@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import jarviscore.core.botbridge as bb
+import marjio.core.botbridge as bb
 
 
 @pytest.fixture(autouse=True)
@@ -82,8 +82,8 @@ def test_parse_update_callback():
 
 def test_pending_fingerprint():
     """2.3.0 — callback parmak izi kararlı ve duyarlı olmalı."""
-    import jarviscore.server.app  # noqa: F401 — routes.bots döngüsü için önce app
-    from jarviscore.server.routes import bots as br
+    import marjio.server.app  # noqa: F401 — routes.bots döngüsü için önce app
+    from marjio.server.routes import bots as br
     item = {"kind": "tool", "tool": "run_command", "desc": "x",
             "reason": "r", "idx": 0}
     assert br._fp_pending(item) == br._fp_pending(dict(item))

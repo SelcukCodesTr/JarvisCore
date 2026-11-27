@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-import jarviscore.server.app  # noqa: F401 — bootstrap (diğer testler gibi)
+import marjio.server.app  # noqa: F401 — bootstrap (diğer testler gibi)
 
 
 class _FakeConv:
@@ -46,35 +46,35 @@ class _Noop:
 
 @pytest.fixture
 def impl():
-    from jarviscore.server.routes.chat import _impl
+    from marjio.server.routes.chat import _impl
     return _impl
 
 
 class TestTestwatch:
     def test_has_tests_markers(self, tmp_path):
-        from jarviscore.core import testwatch
+        from marjio.core import testwatch
         assert not testwatch.has_tests(tmp_path)
         (tmp_path / "tests").mkdir()
         (tmp_path / "tests" / "test_x.py").write_text("x=1")
         assert testwatch.has_tests(tmp_path)
 
     def test_has_tests_pytest_ini(self, tmp_path):
-        from jarviscore.core import testwatch
+        from marjio.core import testwatch
         (tmp_path / "pytest.ini").write_text("[pytest]")
         assert testwatch.has_tests(tmp_path)
 
     def test_detect_command_none_without_tests(self, tmp_path):
-        from jarviscore.core import testwatch
+        from marjio.core import testwatch
         assert testwatch.detect_command(tmp_path) is None
 
     def test_detect_command_with_tests(self, tmp_path):
-        from jarviscore.core import testwatch
+        from marjio.core import testwatch
         (tmp_path / "test_a.py").write_text("def test_a(): pass")
         cmd = testwatch.detect_command(tmp_path)
         assert cmd and "-m" in cmd and "pytest" in cmd
 
     def test_summarize_counts(self):
-        from jarviscore.core import testwatch
+        from marjio.core import testwatch
         ok, s = testwatch._summarize(
             0, "...\n===== 10 passed, 2 skipped in 1.2s =====")
         assert ok and "10 geçti" in s and "2 atlandı" in s
@@ -83,7 +83,7 @@ class TestTestwatch:
         assert not ok and "3 kaldı" in s
 
     def test_context_note_fresh_and_stale(self, tmp_path, monkeypatch):
-        from jarviscore.core import testwatch
+        from marjio.core import testwatch
         store = tmp_path / "last_tests.json"
         monkeypatch.setattr(testwatch, "STORE", store)
         root = tmp_path / "proj"
@@ -105,21 +105,21 @@ class TestTestwatch:
 
     def test_maybe_schedule_blocked_under_pytest(self, tmp_path):
         """Testlerin içinden özyineleme olmasın — pytest modülünde None."""
-        from jarviscore.core import testwatch
+        from marjio.core import testwatch
         root = tmp_path / "proj"
         (root / "tests").mkdir(parents=True)
         (root / "tests" / "test_x.py").write_text("x=1")
         assert testwatch.maybe_schedule(root) is None
 
     def test_unittest_fallback_cmd(self, tmp_path):
-        from jarviscore.core import testwatch
+        from marjio.core import testwatch
         root = tmp_path / "proj"
         (root / "tests").mkdir(parents=True)
         cmd = testwatch._unittest_fallback(root)
         assert "unittest" in cmd and "discover" in cmd and "tests" in cmd
 
     def test_summarize_first_failure(self):
-        from jarviscore.core import testwatch
+        from marjio.core import testwatch
         out = ("===== 5 passed, 1 failed in 1.0s =====\n"
                "FAILED tests/test_a.py::test_b - assert 1 == 2\n")
         ok, s = testwatch._summarize(1, out)
@@ -127,14 +127,14 @@ class TestTestwatch:
         assert "test_a.py::test_b" in s
 
     def test_summarize_unittest(self):
-        from jarviscore.core import testwatch
+        from marjio.core import testwatch
         ok, s = testwatch._summarize(0, "...\nOK\n")
         assert ok and "OK" in s
         ok, s = testwatch._summarize(1, "...\nFAILED (failures=2)\n")
         assert not ok and "failures=2" in s
 
     def test_detect_command_npm_fallback(self, tmp_path, monkeypatch):
-        from jarviscore.core import testwatch
+        from marjio.core import testwatch
         (tmp_path / "package.json").write_text(json.dumps(
             {"scripts": {"test": "jest"}}), encoding="utf-8")
         monkeypatch.setattr(testwatch.shutil, "which",
@@ -143,13 +143,13 @@ class TestTestwatch:
         assert cmd and cmd[0].endswith("npm.cmd") and cmd[1] == "test"
 
     def test_detect_command_npm_no_test_script(self, tmp_path):
-        from jarviscore.core import testwatch
+        from marjio.core import testwatch
         (tmp_path / "package.json").write_text(
             json.dumps({"scripts": {"build": "tsc"}}), encoding="utf-8")
         assert testwatch.detect_command(tmp_path) is None
 
     def test_last_all_sorted(self, tmp_path, monkeypatch):
-        from jarviscore.core import testwatch
+        from marjio.core import testwatch
         store = tmp_path / "last_tests.json"
         monkeypatch.setattr(testwatch, "STORE", store)
         now = time.time()
@@ -209,14 +209,14 @@ class TestNedenCommand:
 
 class TestTracePersist:
     def test_persist_writes_trace_meta(self, impl, monkeypatch):
-        from jarviscore.server.schemas import ChatIn
+        from marjio.server.schemas import ChatIn
         fake = _FakeConv()
         monkeypatch.setattr(impl, "conversations", fake)
         monkeypatch.setattr(impl, "intent_graph", _Noop())
         monkeypatch.setattr(impl, "journal", _Noop())
-        import jarviscore.core.userprofile as _up
+        import marjio.core.userprofile as _up
         monkeypatch.setattr(_up, "observe", lambda *a, **k: None)
-        import jarviscore.core.vectormem as _vm
+        import marjio.core.vectormem as _vm
         monkeypatch.setattr(_vm, "index_async", lambda *a, **k: None)
         body = ChatIn(message="merhaba", conversation_id="c1")
         res = {"reply": "selam", "backend": "llama.cpp",
@@ -228,14 +228,14 @@ class TestTracePersist:
         assert a_msgs and a_msgs[-1]["meta"]["trace"]["route"] == "model"
 
     def test_persist_fallback_trace_for_arac(self, impl, monkeypatch):
-        from jarviscore.server.schemas import ChatIn
+        from marjio.server.schemas import ChatIn
         fake = _FakeConv()
         monkeypatch.setattr(impl, "conversations", fake)
         monkeypatch.setattr(impl, "intent_graph", _Noop())
         monkeypatch.setattr(impl, "journal", _Noop())
-        import jarviscore.core.userprofile as _up
+        import marjio.core.userprofile as _up
         monkeypatch.setattr(_up, "observe", lambda *a, **k: None)
-        import jarviscore.core.vectormem as _vm
+        import marjio.core.vectormem as _vm
         monkeypatch.setattr(_vm, "index_async", lambda *a, **k: None)
         body = ChatIn(message="/surum", conversation_id="c1")
         res = {"reply": "v2", "backend": "arac",

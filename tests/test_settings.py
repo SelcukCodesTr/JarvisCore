@@ -2,18 +2,18 @@
 import pytest
 from fastapi.testclient import TestClient
 
-import jarviscore.server.app as srv
-from jarviscore.server.app import app
-from jarviscore.core.settings import SettingsStore
+import marjio.server.app as srv
+from marjio.server.app import app
+from marjio.core.settings import SettingsStore
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setattr("jarviscore.server.app.DATA", tmp_path)
-    from jarviscore.core.journal import Journal
-    from jarviscore.core.memory import MemoryStore
-    from jarviscore.core.models import ModelInventory
-    from jarviscore.core.workspace import WorkspaceRegistry
+    monkeypatch.setattr("marjio.server.app.DATA", tmp_path)
+    from marjio.core.journal import Journal
+    from marjio.core.memory import MemoryStore
+    from marjio.core.models import ModelInventory
+    from marjio.core.workspace import WorkspaceRegistry
     srv.journal = Journal(tmp_path / "journal.jsonl")
     srv.memory = MemoryStore(tmp_path / "memory.json")
     srv.workspaces = WorkspaceRegistry(tmp_path / "workspaces.json")
@@ -26,7 +26,7 @@ def client(tmp_path, monkeypatch):
 
 class TestSettingsStore:
     def test_defaults_present(self, tmp_path):
-        from jarviscore.core.settings import SettingsStore
+        from marjio.core.settings import SettingsStore
         s = SettingsStore(tmp_path / "s.json")
         vals = s.all()
         assert vals["models"]["idle_unload_seconds"] == 600
@@ -34,7 +34,7 @@ class TestSettingsStore:
         assert vals["ui"]["theme"] == "dark"
 
     def test_update_and_persist(self, tmp_path):
-        from jarviscore.core.settings import SettingsStore
+        from marjio.core.settings import SettingsStore
         s = SettingsStore(tmp_path / "s.json")
         res = s.update("media", {"video_steps": 20})
         assert res["ok"] and res["applied"]["video_steps"] == 20
@@ -42,7 +42,7 @@ class TestSettingsStore:
         assert s2.get("media", "video_steps") == 20
 
     def test_invalid_rejected(self, tmp_path):
-        from jarviscore.core.settings import SettingsStore
+        from marjio.core.settings import SettingsStore
         s = SettingsStore(tmp_path / "s.json")
         res = s.update("media", {"video_steps": 5})
         assert res["ok"] is False
@@ -50,14 +50,14 @@ class TestSettingsStore:
         assert s.get("media", "video_steps") == 30  # değişmedi
 
     def test_unknown_group_and_key(self, tmp_path):
-        from jarviscore.core.settings import SettingsStore
+        from marjio.core.settings import SettingsStore
         s = SettingsStore(tmp_path / "s.json")
         assert s.update("yok", {"a": 1})["ok"] is False
         res = s.update("media", {"olmayan": 1})
         assert res["errors"]["olmayan"] == "Bilinmeyen ayar"
 
     def test_stored_only_explicit(self, tmp_path):
-        from jarviscore.core.settings import SettingsStore
+        from marjio.core.settings import SettingsStore
         s = SettingsStore(tmp_path / "s.json")
         s.update("policy", {"require_approval_write": False})
         st = s.stored("policy")
@@ -142,7 +142,7 @@ class TestSettingsEndpoints:
     def test_list_preserves_dict_items(self, tmp_path):
         """custom_days / kosullar.rules / ekip.roles gibi nesne
         öğeli listeler JSON yapılarını korumalı (str'e çevrilmemeli)."""
-        from jarviscore.core.settings import SettingsStore
+        from marjio.core.settings import SettingsStore
         s = SettingsStore(tmp_path / "s.json")
         res = s.update("takvim", {"custom_days":
                                   [{"ad": "Yıldönümü", "tarih": "12-25"}]})
@@ -175,10 +175,10 @@ class TestSettingsEndpoints:
         r = client.put("/api/settings/policy",
                        json={"critical_dirs": ["E:\\KritikDeneme"]})
         assert r.status_code == 200
-        from jarviscore.policy.locations import classify_location
-        from jarviscore.policy.model import LocationClass
+        from marjio.policy.locations import classify_location
+        from marjio.policy.model import LocationClass
         assert classify_location(r"E:\KritikDeneme\x.txt")[0] \
             == LocationClass.PROTECTED
         # temizlik — diğer testleri etkilemesin
-        from jarviscore.policy import locations
+        from marjio.policy import locations
         locations.set_extra_protected([])

@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import jarviscore.core.skills as skills
+import marjio.core.skills as skills
 
 
 def _reset(monkeypatch, tmp_path):

@@ -2,8 +2,8 @@
 
 import pytest
 
-from jarviscore.policy.engine import PolicyEngine
-from jarviscore.policy.model import (
+from marjio.policy.engine import PolicyEngine
+from marjio.policy.model import (
     Action,
     ActionType,
     LocationClass,

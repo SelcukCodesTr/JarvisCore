@@ -4,8 +4,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from jarviscore.core.redact import mask, mask_obj
-from jarviscore.core.journal import Journal
+from marjio.core.redact import mask, mask_obj
+from marjio.core.journal import Journal
 
 
 def test_masks_api_key():

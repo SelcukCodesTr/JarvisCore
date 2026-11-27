@@ -1,4 +1,4 @@
-"""JarvisCore yeniden başlatma yardımcısı.
+"""Marjio yeniden başlatma yardımcısı.
 
 /api/system/restart tarafından ayrı süreç olarak başlatılır.
 İki aşamalıdır — taskkill /T tüm alt süreç ağacını öldürdüğü için
@@ -66,7 +66,7 @@ def _port_listener_pid(port: int) -> int | None:
 
 
 def _sweep_stray_servers(me_pid: int) -> None:
-    """Port 8765'i tutan HER süreci ve cmdline'ında jarviscore.server.app
+    """Port 8765'i tutan HER süreci ve cmdline'ında marjio.server.app
     geçen diğer python süreçlerini kapatır.
 
     Eskiden yalnızca old_pid öldürülüyordu: dinleyiciyi kaybedip hayatta
@@ -93,8 +93,8 @@ def _sweep_stray_servers(me_pid: int) -> None:
             pid = p.get("ProcessId")
             cmd = p.get("CommandLine") or ""
             if (pid and pid != me_pid and pid != os.getpid()
-                    and ("jarviscore.server.app" in cmd
-                         or "jarviscore.desktop" in cmd)):
+                    and ("marjio.server.app" in cmd
+                         or "marjio.desktop" in cmd)):
                 pids.add(pid)
     except Exception:
         pass
@@ -107,14 +107,14 @@ def _respawn(env: dict) -> None:
     env["PYTHONPATH"] = str(ROOT / "src")
     env["PYTHONIOENCODING"] = "utf-8"
 
-    if env.get("JARVIS_SURFACE") == "desktop":
+    if env.get("MARJIO_SURFACE") == "desktop":
         # Masaüstü kullanıcısı — pencereyi geri aç
-        _spawn([sys.executable, "-m", "jarviscore.desktop"], env)
+        _spawn([sys.executable, "-m", "marjio.desktop"], env)
     else:
         # Tarayıcı kullanıcısı — yalnızca sunucuyu ayağa kaldır;
         # beklenmedik pywebview penceresi açılmasın.
         _spawn([sys.executable, "-m", "uvicorn",
-                "jarviscore.server.app:app",
+                "marjio.server.app:app",
                 "--host", "127.0.0.1", "--port", "8765"], env)
 
 
@@ -126,7 +126,7 @@ def _worker(old_pid: int) -> None:
     time.sleep(1.0)
     _sweep_stray_servers(os.getpid())
     time.sleep(0.5)
-    surface = os.environ.get("JARVIS_SURFACE", "?")
+    surface = os.environ.get("MARJIO_SURFACE", "?")
     _log(f"yeniden başlatılıyor (surface={surface})")
     _respawn(dict(os.environ))
     _log("bırakıldı")

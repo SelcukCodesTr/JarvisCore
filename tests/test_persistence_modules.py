@@ -5,10 +5,10 @@ taskqueue (öncelik/bağımlılık/durum), persona (öğrenme + kod sayaçları)
 """
 import pytest
 
-from jarviscore.core.archive import MessageArchive
-from jarviscore.core.conversations import ConversationStore
-from jarviscore.core.persona import PersonaStore
-from jarviscore.core.taskqueue import TaskQueue
+from marjio.core.archive import MessageArchive
+from marjio.core.conversations import ConversationStore
+from marjio.core.persona import PersonaStore
+from marjio.core.taskqueue import TaskQueue
 
 
 @pytest.fixture()

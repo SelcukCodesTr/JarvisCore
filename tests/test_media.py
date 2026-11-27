@@ -3,18 +3,18 @@
 import pytest
 from fastapi.testclient import TestClient
 
-import jarviscore.server.app as srv
-from jarviscore.server.app import app
-from jarviscore.core.media import MediaService
+import marjio.server.app as srv
+from marjio.server.app import app
+from marjio.core.media import MediaService
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setattr("jarviscore.server.app.DATA", tmp_path)
-    from jarviscore.core.journal import Journal
-    from jarviscore.core.memory import MemoryStore
-    from jarviscore.core.models import ModelInventory
-    from jarviscore.core.workspace import WorkspaceRegistry
+    monkeypatch.setattr("marjio.server.app.DATA", tmp_path)
+    from marjio.core.journal import Journal
+    from marjio.core.memory import MemoryStore
+    from marjio.core.models import ModelInventory
+    from marjio.core.workspace import WorkspaceRegistry
     monkeypatch.setattr(srv, "journal",
                         Journal(tmp_path / "journal.jsonl"))
     monkeypatch.setattr(srv, "memory",
@@ -155,7 +155,7 @@ class TestMediaServiceUnit:
         monkeypatch.setattr(svc, "available", lambda: True)
         monkeypatch.setattr(svc, "_free_vram_mb", lambda: 12 * 1024)
         # RAM kontrolü ortama bağlı — test makinede boş RAM az olabilir
-        from jarviscore.core.models import LlamaCppServer
+        from marjio.core.models import LlamaCppServer
         monkeypatch.setattr(LlamaCppServer, "_free_ram_mb",
                             staticmethod(lambda: 64 * 1024))
 
@@ -192,8 +192,8 @@ class TestMediaServiceUnit:
 
 class TestVoiceDedupPersist:
     def test_dedup_state_persists_to_disk(self, tmp_path, monkeypatch):
-        import jarviscore.server.voice as vm
-        import jarviscore.server.app as srv
+        import marjio.server.voice as vm
+        import marjio.server.app as srv
         # journal.path'in yanına state dosyası yazılır
         monkeypatch.setattr(vm, "_VOICE_RECENT", {})
         monkeypatch.setattr(vm, "_VOICE_STATE_LOADED", False)

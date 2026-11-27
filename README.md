@@ -1,6 +1,6 @@
-# JarvisCore — Yerel Yapay Zekâ Çalışma Ortamı (v2.3.4)
+# Marjio — Yerel Yapay Zekâ Çalışma Ortamı (v2.3.4)
 
-JarvisCore, yerel modelleri kullanarak yazılım projelerini sohbet üzerinden planlayan, geliştiren, test eden ve takip eden kişisel yapay zekâ çalışma ortamıdır.
+Marjio, yerel modelleri kullanarak yazılım projelerini sohbet üzerinden planlayan, geliştiren, test eden ve takip eden kişisel yapay zekâ çalışma ortamıdır.
 
 ## Değiştirilemez güvenlik ilkesi
 
@@ -13,9 +13,9 @@ JarvisCore, yerel modelleri kullanarak yazılım projelerini sohbet üzerinden p
 ## Çalıştırma (v2.2)
 
 ```bat
-JarvisCore.bat
-:: masaüstü penceresi (web arayüzü); tarayıcı için: JarvisCore.bat browser
-:: alternatif: set PYTHONPATH=src && python -m uvicorn jarviscore.server.app:app --port 8765
+Marjio.bat
+:: masaüstü penceresi (web arayüzü); tarayıcı için: Marjio.bat browser
+:: alternatif: set PYTHONPATH=src && python -m uvicorn marjio.server.app:app --port 8765
 ```
 
 Arayüz: http://127.0.0.1:8765 — Testler: `python -m pytest tests`

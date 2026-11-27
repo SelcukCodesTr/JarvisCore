@@ -16,8 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from jarviscore.core.media import MediaService
-from jarviscore.core.settings import SCHEMA
+from marjio.core.media import MediaService
+from marjio.core.settings import SCHEMA
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI_PATH = ROOT / "tools" / "media" / "media_cli.py"
@@ -200,7 +200,7 @@ def test_ensure_started_is_one_shot_and_passes_env(monkeypatch):
 
 
 def test_apply_settings_wires_comfyui_config(monkeypatch):
-    import jarviscore.server.app as srv
+    import marjio.server.app as srv
     for attr in ("comfyui_autostart", "comfyui_url", "comfyui_port",
                  "comfyui_extra_args"):
         monkeypatch.setattr(srv.media, attr, getattr(srv.media, attr))
@@ -242,7 +242,7 @@ subprocess.Popen, subprocess.run = _SpyPopen, _spy_run
 # bağlamış olabilir.
 import win11toast
 win11toast.toast = lambda *a, **k: None
-import jarviscore.server.app
+import marjio.server.app
 print("__CALLS__" + json.dumps(calls), flush=True)
 # app import arka planda daemon-olmayan iş parçacıkları başlatıyor;
 # bunlar 30 sn boyunca çıkışı geciktiriyor. Spy verisini yazdıktan sonra
@@ -252,7 +252,7 @@ os._exit(0)
 """
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT / "src") + os.pathsep + env.get("PYTHONPATH", "")
-    env["JARVIS_SKIP_COMFY_START"] = "0"  # pytest değil; yine de spawn olmamalı
+    env["MARJIO_SKIP_COMFY_START"] = "0"  # pytest değil; yine de spawn olmamalı
     proc = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True,
         env=env, timeout=180, encoding="utf-8", errors="replace")

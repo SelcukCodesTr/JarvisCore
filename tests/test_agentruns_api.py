@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from jarviscore.server.routes import agentruns as mod
+from marjio.server.routes import agentruns as mod
 
 
 class FakeStore:
@@ -40,7 +40,7 @@ class FakeJournal:
     def __init__(self):
         self.entries = []
 
-    def append(self, kind, summary="", *, actor="jarviscore", data=None):
+    def append(self, kind, summary="", *, actor="marjio", data=None):
         self.entries.append({"kind": kind, "summary": summary,
                              "actor": actor, "data": data or {}})
 
