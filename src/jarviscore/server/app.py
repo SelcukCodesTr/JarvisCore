@@ -45,6 +45,7 @@ from jarviscore.core.quarantine import quarantine                   # noqa: E402
 from jarviscore.core.taskqueue import queue as task_queue           # noqa: E402
 from jarviscore.core import agentruns                               # noqa: E402
 from jarviscore.core import procedures                              # noqa: E402
+from jarviscore.core import intent_graph                            # noqa: E402
 from jarviscore.core.archive import archive                         # noqa: E402
 from jarviscore.core import customtools                             # noqa: E402
 from jarviscore.core import skillpacks                              # noqa: E402

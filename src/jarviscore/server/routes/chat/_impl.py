@@ -28,7 +28,7 @@ from jarviscore.server import app as _srv
 router = APIRouter()
 
 # app.py bu modülü import etmeden önce tüm bu isimleri tanımlar.
-for _n in ('Action', 'ActionType', 'ChatIn', 'MAX_TOOL_ROUNDS', 'ToolCallIn', '_PENDING_LOCK', '_TOOL_MAP', '_active_model', '_activity', '_activity_done', '_approve_pending', '_brief_reply', '_checkpoint_reply', '_clipboard', '_create_project', '_extract_video_frames', '_get_active_id', '_gpu_busy_reply', '_list_models_reply', '_load_args', '_load_session_history', '_mcp', '_mode_enum', '_model_fit_warning', '_model_status_reply', '_ollama_model_name', '_pending_save', '_pending_tools', '_proactive_context', '_reject_pending', '_report_reply', '_research_query', '_stt_lang', '_switch_model', '_temporal_recall', '_tools_mod', '_tts_voice', '_video_intent_path', '_vision_args', '_watchfolders', 'agentruns', 'app', 'compress_agent_messages', 'conversations', 'customtools', 'devam_note', 'engine', 'journal', 'llm', 'media', 'memory', 'model_messages', 'models', 'norm_special', 'normalize_path', 'ollama', 'persona', 'planner', 'procedures', 'reminders', 'rule_intent', 'run_agent', 'settings', 'skillpacks', 'special_label', 'special_names', 'tools', 'verify_claims', 'workspaces'):
+for _n in ('Action', 'ActionType', 'ChatIn', 'MAX_TOOL_ROUNDS', 'ToolCallIn', '_PENDING_LOCK', '_TOOL_MAP', '_active_model', '_activity', '_activity_done', '_approve_pending', '_brief_reply', '_checkpoint_reply', '_clipboard', '_create_project', '_extract_video_frames', '_get_active_id', '_gpu_busy_reply', '_list_models_reply', '_load_args', '_load_session_history', '_mcp', '_mode_enum', '_model_fit_warning', '_model_status_reply', '_ollama_model_name', '_pending_save', '_pending_tools', '_proactive_context', '_reject_pending', '_report_reply', '_research_query', '_stt_lang', '_switch_model', '_temporal_recall', '_tools_mod', '_tts_voice', '_video_intent_path', '_vision_args', '_watchfolders', 'agentruns', 'app', 'compress_agent_messages', 'conversations', 'customtools', 'devam_note', 'engine', 'intent_graph', 'journal', 'llm', 'media', 'memory', 'model_messages', 'models', 'norm_special', 'normalize_path', 'ollama', 'persona', 'planner', 'procedures', 'reminders', 'rule_intent', 'run_agent', 'settings', 'skillpacks', 'special_label', 'special_names', 'tools', 'verify_claims', 'workspaces'):
     try:
         globals()[_n] = getattr(_srv, _n)
     except AttributeError:
@@ -1143,6 +1143,14 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             rt_lines.append("- " + _pnote)
     except Exception:
         pass
+    # Niyet grafı — mesajla ilişkili kayıtlı varlıkların kenarları
+    try:
+        _gnote = intent_graph.context_note(
+            body.message, getattr(body, "project_id", None))
+        if _gnote:
+            rt_lines.append("- " + _gnote)
+    except Exception:
+        pass
     runtime_ctx = "\n".join(rt_lines)
 
     try:
@@ -1268,7 +1276,10 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             if ok:
                 # Prosedürel bellek — başarılı çalışma şablon olarak
                 # saklanır; benzer isteklerde recall_note ile hatırlanır.
-                procedures.maybe_from_run(agentruns.runs.get(_ar["id"]))
+                _run = agentruns.runs.get(_ar["id"])
+                procedures.maybe_from_run(_run)
+                # Niyet grafı — proje↔araç + mesaj varlık kenarları
+                intent_graph.observe_run(_run)
         except Exception:
             pass
 
@@ -1816,6 +1827,13 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
         conv_id = res.get("conversation_id") or _resolve_conv_id(body)
         res["conversation_id"] = conv_id
         conversations.append(conv_id, "user", body.message)
+        # Niyet grafı — mesajdaki varlık eş-oluşumları kenar olarak
+        # öğrenilir (prosedürel bellekten bağımsız, her turda).
+        try:
+            intent_graph.observe(body.message,
+                                 project_id=body.project_id)
+        except Exception:
+            pass
         try:
             from jarviscore.core import userprofile  # noqa: PLC0415
             userprofile.observe(body.message)

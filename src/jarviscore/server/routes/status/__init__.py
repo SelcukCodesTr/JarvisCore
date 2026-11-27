@@ -243,6 +243,13 @@ def procedures_list(project_id: str | None = None, limit: int = 50):
                                          limit=min(limit, 200))}
 
 
+@router.get("/api/intent-graph")
+def intent_graph_stats():
+    """Niyet grafı — varlık/ilişki katmanı istatistik + güçlü kenarlar."""
+    return {"stats": _srv.intent_graph.stats(),
+            "edges": _srv.intent_graph.list_edges()}
+
+
 # --- Kod grafiği -----------------------------------------------------------------
 
 @router.get("/api/codegraph")
