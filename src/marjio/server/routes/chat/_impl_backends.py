@@ -1,0 +1,483 @@
+"""_chat_impl backend dalları — extllm/GGUF/Ollama/harici llama-server.
+
+Faz C7: _impl.py'den ayrıldı. run_backends() sohbet turunun model
+çağrısı bölümünü tek fonksiyonda toplar: dört backend'in run_agent
+orkestrasyonu, native-tools `_llm_call` varyantları, plan-first,
+otomatik eskalasyon, reflection ve ikinci-göz çağrısı üretimi.
+
+Girdi ctx dict'iyle gelir (closure'lar _impl'de tanımlı kalır ve
+çağrı anında çözülür); çıktı agent/reply/used/review_call + olası
+early-return dict'i. App store'larına erişim ImplObjectProxy ile
+geç bağlanır — test monkeypatch'leri (`_impl.*` / `srv.*`) görünür.
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+from typing import Any
+
+from marjio.core.toolschemas import openai_tools
+from marjio.server._app_proxy import ImplObjectProxy as _ImplObjectProxy
+
+for _n in ('_activity', '_activity_done', '_escalation_target',
+           '_load_args', '_model_fit_warning', '_native_unsupported',
+           '_ollama_model_name', '_plan_first_needed', '_rule_reply',
+           '_vision_args', 'agentruns', 'compress_agent_messages',
+           'engine', 'journal', 'llm', 'models', 'ollama',
+           'run_agent', 'settings'):
+    globals()[_n] = _ImplObjectProxy(_n)
+
+
+def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Backend seçimi + ajan döngüsü.
+
+    ctx anahtarları: body, messages, active, on_delta, _llm_meta,
+    _llm_label, _should_stop, _rounds, _dispatch_text, _ar,
+    _ar_finish, img_paths, project_ctx, ost, st.
+
+    Dönen dict: agent, reply, used, review_call, active, t_load_ms,
+    vision_note — ya da {"early": <final response dict>} (backend
+    erken dönüş yaptıysa; _chat_impl bunu doğrudan return eder).
+    """
+    body = ctx["body"]
+    messages = ctx["messages"]
+    active = ctx["active"]
+    on_delta = ctx["on_delta"]
+    _llm_meta = ctx["_llm_meta"]
+    _llm_label = ctx["_llm_label"]
+    _should_stop = ctx["_should_stop"]
+    _rounds = ctx["_rounds"]
+    _dispatch_text = ctx["_dispatch_text"]
+    _ar = ctx["_ar"]
+    _ar_finish = ctx["_ar_finish"]
+    img_paths = ctx["img_paths"]
+    project_ctx = ctx["project_ctx"]
+    ost = ctx["ost"]
+    st = ctx["st"]
+
+    def _agent_event(ev):
+        if ev["type"] == "llm":
+            _activity("llm", f"Model düşünüyor: {_llm_label['name']} "
+                             f"(tur {ev['round']}/{ev['max_rounds']})")
+        elif ev["type"] == "retry":
+            _activity("llm", f"Model hatası — {ev['attempt']}. deneme, "
+                             f"{ev['delay']}sn sonra "
+                             f"({str(ev.get('error'))[:60]})")
+        elif ev["type"] == "continuation":
+            _activity("llm", f"Yanıt kesildi — devam turu "
+                             f"{ev['n']}/{ev['max']}")
+        elif ev["type"] == "plan":
+            _activity("llm", f"Plan hazır: {len(ev.get('steps') or [])} "
+                             "adım — uygulanıyor")
+        elif ev["type"] == "tool_done":
+            # OpenCode step-kayıt deseninin karşılığı: tamamlanan
+            # araç adımını çalışmaya yaz — kesintide resume notuna
+            # girer, model aynı adımı tekrarlamaz.
+            try:
+                agentruns.runs.progress(
+                    _ar["id"], tool=str(ev.get("tool") or ""),
+                    out=str(ev.get("output") or "")[:200],
+                    round_no=ev.get("round"),
+                    duration_ms=int(ev.get("duration_ms") or 0),
+                    started_ts=time.time())
+            except Exception:
+                pass
+
+    def _overflow_retry(agent: dict, retry_fn) -> dict:
+        """Context taşmasında ajan mesajlarını sıkıştırıp bir kez dener.
+
+        OpenCode'un recoverOverflow deseninin karşılığı: model
+        'context too long' dönerse geçmişi yerinde sıkıştırır
+        (compress_agent_messages) ve ajan döngüsünü yeniden koşturur.
+        """
+        if not agent.get("context_overflow"):
+            return agent
+        if not compress_agent_messages(messages):
+            return agent
+        try:
+            journal.append("system",
+                           "Bağlam taşması: ajan mesajları sıkıştırılıp "
+                           "yeniden başlatıldı")
+        except Exception:
+            pass
+        _activity("llm", "Bağlam taşması — geçmiş sıkıştırılıyor, "
+                         "ajan yeniden deneniyor")
+        try:
+            return retry_fn()
+        finally:
+            _activity_done("llm")
+
+    # 1) Etkin gguf modeli → llama.cpp (gerekirse ihtiyaç halinde yükle)
+    t_load_ms = 0
+    vision_note = ""
+    # Harici litellm modeli ayarlıysa sohbet çağrılarını o üstlenir —
+    # yerel model envanterden bağımsız çalışır (API ücreti sağlayıcıda).
+    ext_model = str(settings.get("models", "external_chat_model", "")
+                    or "").strip()
+    ext_base = str(settings.get("models", "external_api_base", "")
+                   or "").strip() or None
+    agent = None
+    reply = ""
+    used = ""
+    _review_call = None
+    if ext_model:
+        from marjio.core import extllm as _extllm  # noqa: PLC0415
+
+        def _ext_call(msgs):
+            _activity("llm", f"Harici model: {ext_model}")
+            try:
+                txt = _extllm.complete(
+                    ext_model, msgs, api_base=ext_base,
+                    max_tokens=4096, temperature=0.3)
+                return {"text": txt or "(boş yanıt)"}
+            except Exception as e:  # noqa: BLE001
+                return {"error": str(e)[:200],
+                        "text": f"Model hatası: {e}"}
+            finally:
+                _activity_done("llm")
+
+        agent = _overflow_retry(
+            run_agent(messages, _ext_call, _dispatch_text,
+                      max_rounds=_rounds, on_event=_agent_event,
+                      final_tools={"ask_user"}, should_stop=_should_stop),
+            lambda: run_agent(messages, _ext_call, _dispatch_text,
+                              max_rounds=_rounds, on_event=_agent_event,
+                              final_tools={"ask_user"}, should_stop=_should_stop))
+        reply, used = agent["reply"], f"extllm:{ext_model}"
+        if agent.get("tool_calls"):
+            used += f"+{agent['tool_calls']}arac"
+        _review_call = lambda msgs: _extllm.complete(
+            ext_model, msgs, api_base=ext_base, max_tokens=2048,
+            temperature=0.2) or ""
+    # 2) Etkin gguf modeli → llama.cpp (gerekirse ihtiyaç halinde yükle)
+    elif active is not None and active.backend == "gguf":
+        extra = _vision_args(active.path)
+        if img_paths and not extra:
+            # Görsel eklendi ama aktif model mmproj'suz — envanterde
+            # vision destekli başka model varsa otomatik ona geç.
+            alt = next((r for r in models.all(enabled_only=True)
+                        if r.backend == "gguf" and r.id != active.id
+                        and _vision_args(r.path)), None)
+            if alt is not None:
+                vision_note = (f"_Not: '{active.name}' görsel desteklemediği "
+                               f"için bu yanıt **{alt.name}** ile üretildi._\n\n")
+                active = alt
+                extra = _vision_args(active.path)
+            else:
+                _ar_finish(False)
+                return {"early": {"reply": f"'{active.name}' görsel desteklemiyor "
+                                 "(mmproj dosyası yok) ve envanterde "
+                                 "vision destekli başka model yok. "
+                                 "Qwen3-VL veya Gemma-3 indirin/seçin.",
+                        "backend": "llama.cpp",
+                        "llm": False, "mode": engine.mode.value}}
+        fit_warn = _model_fit_warning(active)
+        if fit_warn:
+            _ar_finish(False)
+            return {"early": {"reply": f"Model yüklenemedi: {fit_warn}",
+                    "llm": False, "mode": engine.mode.value,
+                    "backend": "llama.cpp-hata"}}
+        _llm_label["name"] = active.name
+
+        # Native function calling: şemalar gönderilir; sunucu
+        # desteklemiyorsa (payload hatası) oturum boyunca metin
+        # protokolüne düşülür — TOOL_CONTRACT zaten sistemde.
+        _native_on = [bool(settings.get("models", "native_tools", True))]
+
+        def _llm_call(msgs, tools=None):
+            _activity("llm", f"Model düşünüyor: {active.name}")
+            _t_call = time.perf_counter()
+            _call_ok = False
+            try:
+                use_tools = tools if _native_on[0] else None
+                if on_delta is not None:
+                    parts = []
+                    finish = ""
+                    tcs_raw: list = []
+                    for ch in llm.chat_stream(msgs, tools=use_tools):
+                        if ch.startswith("\x00THINK\x00"):
+                            _llm_meta["reasoning"] += ch[8:]
+                            continue
+                        if ch.startswith("\x00FINISH\x00"):
+                            finish = ch[9:]
+                            continue
+                        if ch.startswith("\x00TOOLS\x00"):
+                            try:
+                                tcs_raw = json.loads(ch[8:])
+                            except Exception:
+                                tcs_raw = []
+                            continue
+                        parts.append(ch)
+                        on_delta(ch)
+                    _call_ok = True
+                    return {"text": "".join(parts),
+                            "finish_reason": finish or None,
+                            "tool_calls": tcs_raw}
+                r = llm.chat(msgs, tools=use_tools)
+                _llm_meta["reasoning"] = r.get("reasoning", "")
+                _call_ok = bool(r["ok"])
+                if r["ok"]:
+                    return {"text": r["reply"],
+                            "finish_reason": r.get("finish_reason"),
+                            "tool_calls": r.get("tool_calls") or []}
+                err = str(r.get("error") or "bilinmeyen hata")
+                if use_tools and _native_unsupported(err):
+                    _native_on[0] = False
+                    journal.append(
+                        "model",
+                        "Native tools desteklenmiyor — metin "
+                        "protokolüne düşüldü")
+                    return _llm_call(msgs)   # tools'suz tek seferlik
+                return {"error": err,
+                        "text": f"Model hatası: {err}"}
+            finally:
+                _activity_done("llm")
+                try:
+                    from marjio.core.routing import routing as _rt
+                    _rt.set_health(getattr(active, "id", None)
+                                   or active.name, _call_ok,
+                                   (time.perf_counter() - _t_call) * 1000)
+                except Exception:
+                    pass
+
+        _plan_done = [False]
+
+        def _run_gguf(model_rec):
+            """Bir GGUF modelini yükle + ajan döngüsünü çalıştır."""
+            nonlocal active
+            active = model_rec
+            _llm_label["name"] = model_rec.name
+            _activity("model", f"Model yükleniyor: {model_rec.name} "
+                               "(birkaç dakika sürebilir)")
+            t_ens = time.perf_counter()
+            _la = _load_args(model_rec.path,
+                             ctx_override=getattr(model_rec, "ctx_size", 0)
+                             or None)
+            try:
+                ens = llm.ensure_model(
+                    model_rec.path,
+                    n_gpu_layers=_la["n_gpu_layers"],
+                    ctx_size=_la["ctx_size"],
+                    extra_args=_la["extra_args"])
+            finally:
+                _activity_done("model")
+            load_ms = int((time.perf_counter() - t_ens) * 1000)
+            if not ens.get("ok"):
+                return {"reply": f"Model yüklenemedi: {ens.get('error')}",
+                        "final": False, "tool_calls": 0,
+                        "load_ms": load_ms, "load_failed": True}
+            journal.append("model",
+                           f"Model yüklendi (on-demand): {model_rec.name}",
+                           data={"model_id": model_rec.id, "ensure": ens})
+            # Faz 2 — plan-first: çok adımlı iş isteklerinde ajana
+            # başlamadan önce tek bir plan turu atılır; çıkan plan
+            # bağlama not olarak eklenir (adım-adım + doğrulama
+            # talimatıyla). Plan üretilemezse normal akış sürer.
+            # _plan_done: eskalasyon/overflow retry'da tekrar plan
+            # atılmaz.
+            if (not _plan_done[0]
+                    and settings.get("chat", "plan_first", True)
+                    and _plan_first_needed(body.message)):
+                _plan_done[0] = True
+                try:
+                    pres = _llm_call([
+                        {"role": "system", "content":
+                         "Sen bir planlayıcısın. Kullanıcının isteğini "
+                         "3-6 somut, sıralı adıma böl. Her satıra '1) ...' "
+                         "formatında yaz; numaralı liste dışında hiçbir "
+                         "şey yazma. Araç kullanma, sadece planı ver."},
+                        {"role": "user", "content": body.message}])
+                    ptext = (pres.get("text") or "").strip()
+                    steps = [l.strip() for l in ptext.splitlines()
+                             if re.match(r"^\s*\d+\s*[.)]", l)]
+                    if (len(steps) >= 2
+                            and not ptext.startswith("Model hatası")):
+                        messages.append({"role": "user", "content":
+                            "[SİSTEM-PLAN] İstek için önceden "
+                            "çıkarılmış plan — adımları sırayla uygula; "
+                            "her adımın sonucunu araç çıktısıyla "
+                            "DOĞRULA, doğrulamadan 'yaptım' deme:\n"
+                            + "\n".join(steps)})
+                        if _agent_event:
+                            _agent_event({"type": "plan",
+                                          "steps": steps})
+                        journal.append(
+                            "system", f"Plan-first: {len(steps)} adım",
+                            data={"preview": ptext[:300]})
+                except Exception:
+                    pass   # plan üretilemezse normal akış
+            with llm.hold():   # ajan döngüsü boyunca idle-unload kapalı
+                ag = run_agent(messages, _llm_call, _dispatch_text,
+                               max_rounds=_rounds, on_event=_agent_event,
+                               final_tools={"ask_user"},
+                               tool_schemas=openai_tools(),
+                               should_stop=_should_stop)
+            ag["load_ms"] = load_ms
+            return ag
+
+        t_agent0 = time.perf_counter()
+        agent = _overflow_retry(
+            _run_gguf(active), lambda: _run_gguf(active))
+        t_load_ms = agent.get("load_ms", 0)
+        # Faz 4 — öğrenen routing: transport sağlığı _llm_call'da
+        # zaten yazılıyor; burada GÖREV sonucu da sağlık kaydına
+        # girer — hangi model hangi işte tamamlayabildiği routing
+        # skoruna yansır.
+        try:
+            from marjio.core.routing import routing as _rt_task
+            _task_ok = bool(agent.get("final")) and not str(
+                agent.get("reply", "")).startswith("Model hatası")
+            _rt_task.set_health(
+                getattr(active, "id", None) or active.name,
+                _task_ok,
+                int((time.perf_counter() - t_agent0) * 1000))
+        except Exception:
+            pass
+        escalated = None
+
+        # Otomatik eskalasyon: hızlı model tur limitini doldurduysa,
+        # hata verdiyse veya boş kaldıysa derin profile bir kez düş.
+        if (settings.get("models", "auto_escalate", True)
+                and not agent.get("load_failed")
+                and (not agent.get("final", True)
+                     or str(agent.get("reply", "")).startswith(
+                         "Model hatası")
+                     or len(str(agent.get("reply", "")).strip()) < 3)):
+            esc_to = _escalation_target(active)
+            if esc_to is not None:
+                journal.append(
+                    "model",
+                    f"Oto-eskalasyon: {active.name} → {esc_to.name}",
+                    data={"reason": "hizli model basarisiz"})
+                agent2 = _overflow_retry(
+                    _run_gguf(esc_to), lambda: _run_gguf(esc_to))
+                t_load_ms += agent2.get("load_ms", 0)
+                ok2 = (agent2.get("final", True)
+                       and not str(agent2.get("reply", "")).startswith(
+                           "Model hatası")
+                       and len(str(agent2.get("reply", "")).strip()) >= 3)
+                if ok2 or not agent.get("final", True):
+                    agent, active, escalated = agent2, esc_to, esc_to.name
+                    agent["reply"] = (f"_⤴ {esc_to.name} ile yeniden "
+                                      f"denendi._\n\n"
+                                      + agent["reply"])
+        # Faz 3 — reflection: çok araçlı başarılı iş bitince tek
+        # seferlik öz-değerlendirme (ayar: chat.reflection). llm.chat
+        # kullanılır — _llm_call stream yolunda metni kullanıcıya
+        # sızdırırdı. Sonuç journal'a + agent meta'sına düşer.
+        if (settings.get("chat", "reflection", False)
+                and int(agent.get("tool_calls") or 0) >= 2
+                and agent.get("final", True)
+                and not str(agent.get("reply", "")).startswith(
+                    "Model hatası")):
+            try:
+                rr = llm.chat([
+                    {"role": "system", "content":
+                     "Sen bir yansıtma (reflection) modülüsün. Az önce "
+                     "tamamlanan işi 2-3 cümlede değerlendir: ne yapıldı, "
+                     "doğrulandı mı, ne öğrenildi ya da eksik kaldı? "
+                     "Sadece değerlendirme yaz, yeni iş yapma."},
+                    {"role": "user", "content":
+                     f"İstek: {body.message[:400]}\n"
+                     f"Kullanılan araçlar: "
+                     f"{', '.join(agent.get('tools') or [])}\n"
+                     f"Sonuç özeti: "
+                     f"{(agent.get('reply') or '')[:800]}"}])
+                refl = (rr.get("reply") or "").strip() if rr.get("ok") \
+                    else ""
+                if refl and not refl.startswith("Model hatası"):
+                    agent["reflection"] = refl[:600]
+                    journal.append(
+                        "system", "Ajan yansıması",
+                        data={"reflection": refl[:300],
+                              "tools": agent.get("tools")})
+            except Exception:
+                pass
+        reply, used = agent["reply"], f"llama.cpp:{active.name}"
+        if agent.get("tool_calls"):
+            used += f"+{agent['tool_calls']}arac"
+        if escalated:
+            used += f" ⤴esk:{escalated}"
+        # ikinci göz için akışsız çağrı (stream'u tekrar tetikleme)
+        _review_call = lambda msgs: (
+            lambda r: r["reply"] if r.get("ok")
+            else f"Model hatası: {r.get('error')}")(llm.chat(msgs))
+    # 3) Etkin ollama modeli (eski backend — geriye dönük uyumluluk)
+    elif active is not None and active.backend == "ollama":
+        if not ost["reachable"]:
+            started = ollama.ensure_running()
+            if not started.get("ok"):
+                _ar_finish(False)
+                return {"early": {"reply": f"Ollama başlatılamadı: {started.get('error')}",
+                        "llm": False, "mode": engine.mode.value}}
+        model_name = body.model or _ollama_model_name(active)
+        _llm_label["name"] = model_name
+
+        def _ollama_call(msgs):
+            r = ollama.chat(model_name, msgs)
+            if "error" in r:
+                return {"error": str(r["error"]),
+                        "text": f"Model hatası: {r['error']}"}
+            return {"text": r.get("message", {}).get(
+                "content", "(boş yanıt)")}
+
+        agent = _overflow_retry(
+            run_agent(messages, _ollama_call, _dispatch_text,
+                      max_rounds=_rounds, on_event=_agent_event,
+                      final_tools={"ask_user"}, should_stop=_should_stop),
+            lambda: run_agent(messages, _ollama_call, _dispatch_text,
+                              max_rounds=_rounds, on_event=_agent_event,
+                              final_tools={"ask_user"}, should_stop=_should_stop))
+        reply, used = agent["reply"], f"ollama:{model_name}"
+        if agent.get("tool_calls"):
+            used += f"+{agent['tool_calls']}arac"
+        _review_call = lambda msgs: ollama.chat(
+            model_name, msgs).get("message", {}).get("content", "")
+    # 4) Zaten çalışan harici llama-server varsa onu kullan
+    elif st["reachable"]:
+        _native_on2 = [bool(settings.get("models", "native_tools", True))]
+
+        def _llm_call(msgs, tools=None):
+            r = llm.chat(msgs,
+                         tools=tools if _native_on2[0] else None)
+            if r["ok"]:
+                return {"text": r["reply"],
+                        "finish_reason": r.get("finish_reason"),
+                        "tool_calls": r.get("tool_calls") or []}
+            err = str(r.get("error") or "bilinmeyen hata")
+            if tools and _native_on2[0] and _native_unsupported(err):
+                _native_on2[0] = False
+                journal.append(
+                    "model",
+                    "Native tools desteklenmiyor — metin "
+                    "protokolüne düşüldü")
+                return _llm_call(msgs)
+            return {"error": err,
+                    "text": f"Model hatası: {err}"}
+        with llm.hold():   # ajan döngüsü boyunca idle-unload kapalı
+            agent = _overflow_retry(
+                run_agent(messages, _llm_call, _dispatch_text,
+                          max_rounds=_rounds, on_event=_agent_event,
+                          final_tools={"ask_user"},
+                          tool_schemas=openai_tools(),
+                          should_stop=_should_stop),
+                lambda: run_agent(messages, _llm_call, _dispatch_text,
+                                  max_rounds=_rounds, on_event=_agent_event,
+                                  final_tools={"ask_user"},
+                                  tool_schemas=openai_tools(),
+                                  should_stop=_should_stop))
+        reply, used = agent["reply"], "llama.cpp"
+        if agent.get("tool_calls"):
+            used += f"+{agent['tool_calls']}arac"
+        _review_call = lambda msgs: (
+            lambda r: r["reply"] if r.get("ok")
+            else f"Model hatası: {r.get('error')}")(llm.chat(msgs))
+    else:
+        reply = _rule_reply(body.message, project_ctx)
+        used = "kural"
+        _review_call = None
+
+    return {"agent": agent, "reply": reply, "used": used,
+            "review_call": _review_call, "active": active,
+            "t_load_ms": t_load_ms, "vision_note": vision_note}
