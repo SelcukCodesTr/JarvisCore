@@ -121,6 +121,7 @@
   .msg.bot { align-self: flex-start; background: var(--bg-panel);
              border: 1px solid var(--border); border-left: 3px solid var(--accent); }
   .msg .meta { font-size: 11px; color: var(--text-dim); margin-top: 6px; }
+  .char-levelup { color: #e8c15a; font-weight: 600; }
   /* 2.3.1 — tarayıcı varsayılan link rengi (lacivert/mor) dark temada
      okunaksız; accent + alt çizgi kullan */
   .msg a, .panel a, .card a { color: var(--accent); text-decoration: underline;
@@ -1040,6 +1041,26 @@
   #ctx-menu .ctx-item:hover { background: var(--bg-2); }
   #ctx-menu .ctx-item.danger { color: #e06c75; }
   #ctx-menu .ctx-sep { height: 1px; background: var(--border); margin: 4px 6px; }
+  /* karakter kartı — statusbar rozeti tıklaması */
+  #char-pop { position: fixed; z-index: 400; width: 280px;
+    background: var(--bg-panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 14px; font-size: 12px;
+    box-shadow: 0 10px 34px rgba(0,0,0,.5); display: none;
+    color: var(--text); }
+  #char-pop.open { display: block; }
+  #char-pop .cp-title { font-weight: 700; font-size: 13px; margin-bottom: 8px; }
+  #char-pop .cp-row { display: flex; justify-content: space-between;
+    margin: 4px 0; color: var(--text-dim); }
+  #char-pop .cp-bar { height: 6px; border-radius: 3px;
+    background: var(--bg-2); overflow: hidden; margin: 3px 0 8px; }
+  #char-pop .cp-bar > i { display: block; height: 100%;
+    background: var(--accent); border-radius: 3px; }
+  #char-pop .cp-bar.form > i { background: #6fbf73; }
+  #char-pop .cp-bar.form.low > i { background: #e0a34e; }
+  #char-pop .cp-bar.form.bad > i { background: #e06c75; }
+  #char-pop .cp-note { margin-top: 8px; font-size: 11px;
+    color: var(--text-dim); border-top: 1px solid var(--border);
+    padding-top: 8px; }
 
   /* ============ Tasarim + erisilebilirlik (2026-11-25) ============ */
   .skip-link {
@@ -1457,6 +1478,7 @@
 
 <div id="toast-stack"></div>
 <div id="ctx-menu"></div>
+<div id="char-pop"></div>
 
 <script src="/static/js/00-core.js"></script>
 <script src="/static/js/10-chat.js"></script>

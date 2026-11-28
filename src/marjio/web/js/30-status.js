@@ -324,13 +324,86 @@ async function refreshStatus() {
     // Karakter rozeti — /karakter ile aynı kaynak, ucuz JSON
     try {
       const ch = await api("/api/character");
-      const el = $("#sb-char");
-      if (el && ch && ch.level)
-        el.textContent = `🎭 ${ch.level}` +
-          (ch.next_level ? ` (${ch.xp}/${ch.next_xp})` : " ★");
+      updateCharBadge(ch);
     } catch (_) {}
   } catch (e) {}
 }
+// Karakter rozeti + kartı — #sb-char tıkla → ilerleme kartı.
+// Veri /api/character'dan (character.status()); /karakter komutu
+// aynı kaynağın metin dökümünü verir.
+function updateCharBadge(ch) {
+  const el = $("#sb-char");
+  if (!el || !ch || !ch.level) return;
+  const pct = ch.next_level
+    ? Math.round((ch.progress || 0) * 100)
+    : null;
+  el.textContent = `🎭 ${ch.level}` + (pct != null ? ` %${pct}` : " ★");
+  el.style.cursor = "pointer";
+  el.title = "Karakter seviyesi — tıkla: detay kartı";
+}
+function closeCharPop() {
+  const p = document.getElementById("char-pop");
+  if (p) p.classList.remove("open");
+}
+async function toggleCharPop() {
+  const p = document.getElementById("char-pop");
+  if (!p) return;
+  if (p.classList.contains("open")) { closeCharPop(); return; }
+  let ch;
+  try { ch = await api("/api/character"); }
+  catch (e) { toast("Karakter durumu okunamadı"); return; }
+  if (!ch || !ch.level) return;
+  const esc = escapeHtml;
+  const bar = (pct, cls) =>
+    `<div class="cp-bar ${cls || ""}"><i style="width:${Math.max(2, Math.min(100, pct))}%"></i></div>`;
+  const xpPct = ch.next_xp
+    ? Math.round((ch.xp / ch.next_xp) * 100) : 100;
+  const formCls = ch.form >= 70 ? "" : ch.form >= 40 ? "low" : "bad";
+  const formIcon = ch.form >= 70 ? "🟢" : ch.form >= 40 ? "🟡" : "🔴";
+  const topSrc = Object.entries(ch.events || {})
+    .sort((a, b) => b[1] - a[1]).slice(0, 4)
+    .map(([k, v]) => `${esc(k)} ×${v}`).join(" · ");
+  const recent = (ch.recent || []).slice(-3).reverse()
+    .map(e => `<div class="cp-row"><span>${esc(e.label || e.kind || "")}</span>` +
+      `<span>+${e.xp || 0} XP</span></div>`).join("");
+  p.innerHTML = `
+    <div class="cp-title">🎭 ${esc(ch.level)}` +
+      (ch.next_level ? ` <small style="color:var(--text-dim)">→ ${esc(ch.next_level)}</small>` : " ★") +
+      `</div>
+    <div class="cp-row"><span>XP</span><span>${ch.xp}${ch.next_xp ? ` / ${ch.next_xp}` : ""}</span></div>
+    ${ch.next_xp ? bar(xpPct) : ""}
+    <div class="cp-row"><span>Form ${formIcon}</span><span>%${ch.form}</span></div>
+    ${bar(ch.form, "form " + formCls)}
+    <div class="cp-row"><span>Bugün</span><span>${ch.day_xp}/${ch.day_cap} XP</span></div>
+    ${bar(Math.round(ch.day_xp / Math.max(1, ch.day_cap) * 100))}
+    ${(ch.unlocks || []).length ? `<div class="cp-row" style="display:block"><span style="color:var(--text-dim)">Açık yetenekler:</span><br>${ch.unlocks.map(esc).join(", ")}</div>` : ""}
+    ${topSrc ? `<div class="cp-note">XP kaynakları: ${topSrc}</div>` : ""}
+    ${recent ? `<div class="cp-note">Son olaylar:<br>${recent}</div>` : ""}
+    <div class="cp-note">Tam döküm için: <code>/karakter</code></div>`;
+  // rozete göre konumlan — statusbar üstünde, taşarsa alta
+  const r = document.getElementById("sb-char").getBoundingClientRect();
+  p.classList.add("open");
+  const pr = p.getBoundingClientRect();
+  let left = Math.min(r.left, innerWidth - pr.width - 8);
+  let top = r.top - pr.height - 6;
+  if (top < 8) top = r.bottom + 6;
+  p.style.left = Math.max(8, left) + "px";
+  p.style.top = top + "px";
+}
+(function () {
+  const el = document.getElementById("sb-char");
+  if (el) el.onclick = e => { e.stopPropagation(); toggleCharPop(); };
+  document.addEventListener("click", e => {
+    const p = document.getElementById("char-pop");
+    if (p && p.classList.contains("open") &&
+        !p.contains(e.target) && e.target.id !== "sb-char")
+      closeCharPop();
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") closeCharPop();
+  });
+})();
+
 // 2.2.13 — durum çubuğu model alanı: tıkla → model işlemleri menüsü
 (function () {
   const el = document.getElementById("sb-model");

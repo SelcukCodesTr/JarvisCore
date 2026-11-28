@@ -1691,6 +1691,18 @@ function botExtras(bot, r, replyText) {
   sb.className = "speak-btn"; sb.textContent = "🔊"; sb.title = "Seslendir";
   sb.onclick = () => speakText(sb, replyText);
   meta.appendChild(sb);
+  // karakter seviye atlaması — backend res.character meta'sı
+  if (r.character && r.character.leveled) {
+    const lv = document.createElement("span");
+    lv.className = "char-levelup";
+    lv.textContent = ` 🎉 ${r.character.level}`;
+    lv.title = "Karakter seviyesi atlandı — tıkla: durum kartı";
+    lv.style.cursor = "pointer";
+    lv.onclick = e => { e.stopPropagation(); toggleCharPop?.(); };
+    meta.appendChild(lv);
+    toast(`🎉 Karakter seviyesi atlandı: <b>${escapeHtml(r.character.leveled)}</b> — 🎭 rozeti güncellendi`);
+    refreshStatus?.();
+  }
   // tts_auto_speak
   if (appSettings?.media?.tts_auto_speak && replyText) {
     speakText(null, replyText);
