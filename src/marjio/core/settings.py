@@ -318,7 +318,9 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             label="Ajan yansıması (reflection)",
             help_text="Çok araçlı başarılı iş bitince model işe "
                       "kendi değerlendirmesini üretir — journal'a "
-                      "düşer. Ek bir model çağrısı sürer."),
+                      "düşer. Ek bir model çağrısı sürer. Ayar hiç "
+                      "değiştirilmediyse Usta+ seviyede varsayılan "
+                      "açık çalışır."),
     },
     "swarm": {
         "forced_profile": SettingSpec(

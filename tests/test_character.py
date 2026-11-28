@@ -109,3 +109,33 @@ def test_feature_gates_in_status():
     assert gates["ui.theme"]["locked"] is True      # Toz
     assert gates["ui.accent_color"]["min_level"] == "Usta"
     assert gates["ui.density"]["min_level"] == "Mimar"
+
+
+def test_achievements_auto_level_unlock():
+    st = ch.status()
+    ach = {a["id"]: a for a in st["achievements"]}
+    assert ach["level_cirak"]["unlocked"] is False   # Toz
+    ch.award("seed", 60)                            # Çırak eşiği
+    ach2 = {a["id"]: a for a in ch.status()["achievements"]}
+    assert ach2["level_cirak"]["unlocked"] is True
+    assert ach2["level_usta"]["unlocked"] is False
+
+
+def test_achievements_auto_event_count():
+    for _ in range(50):
+        ch.award("turn_ok", 1)
+    ach = {a["id"]: a for a in ch.status()["achievements"]}
+    assert ach["turns_50"]["unlocked"] is True
+
+
+def test_achieve_explicit_once():
+    assert ch.achieve("first_worktree", label="deneme") is True
+    assert ch.achieve("first_worktree") is False      # tekrar açılmaz
+    a = [x for x in ch.status()["achievements"]
+         if x["id"] == "first_worktree"][0]
+    assert a["unlocked"] and a["ts"]
+
+
+def test_achieve_rejects_auto_and_unknown():
+    assert ch.achieve("level_cirak") is False        # auto rozet
+    assert ch.achieve("boyle_bir_sey_yok") is False

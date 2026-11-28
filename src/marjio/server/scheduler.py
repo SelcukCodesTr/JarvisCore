@@ -154,6 +154,18 @@ def _fire_agent_action(rem: dict, sched: dict) -> None:
             reminders.notify("🤖 Zamanlanmış ajan", reply, kind="agent")
             _notify.toast("Marjio", "Zamanlanmış görev tamamlandı")
             routines.record(rem["id"], True, reply)
+            try:
+                from marjio.core import character as _ch  # noqa: PLC0415
+                _r = _ch.award("routine_ok", 8,
+                               label=f"rutin: {prompt[:60]}")
+                _ch.achieve("first_routine",
+                            label=rem.get("text", "")[:80])
+                if _r.get("leveled"):
+                    journal.append("system",
+                                   f"Karakter seviye attı: {_r['leveled']}",
+                                   data={"xp": _r["xp"], "via": "routine"})
+            except Exception:  # noqa: BLE001 — XP hatası görevi bozmasın
+                pass
             journal.append("reminder",
                            f"Ajan görevi ateşlendi: {prompt[:80]}",
                            data={"reminder_id": rem["id"], "ok": True})
@@ -161,6 +173,12 @@ def _fire_agent_action(rem: dict, sched: dict) -> None:
             reminders.notify("🤖 Zamanlanmış ajan", f"Hata: {e}",
                              kind="agent")
             routines.record(rem["id"], False, str(e))
+            try:
+                from marjio.core import character as _ch  # noqa: PLC0415
+                _ch.award("routine_fail", 0, form_delta=-3,
+                          label=f"rutin hata: {prompt[:60]}")
+            except Exception:  # noqa: BLE001
+                pass
             journal.append("reminder",
                            f"Ajan görevi hatası: {prompt[:80]} — {e}",
                            data={"reminder_id": rem["id"], "ok": False})

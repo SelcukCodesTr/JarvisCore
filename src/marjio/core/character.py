@@ -114,6 +114,7 @@ def _norm(d: dict) -> dict:
     d.setdefault("events", {})
     d.setdefault("form", FORM_MAX)
     d.setdefault("recent", [])
+    d.setdefault("achievements", {})
     if d.get("day") != _today():
         d["day"], d["day_xp"] = _today(), 0
     return d
@@ -205,6 +206,89 @@ def level_info() -> dict[str, Any]:
     }
 
 
+# ── Başarım rozetleri ─────────────────────────────────────────────
+# İki tür: "auto" statü anında xp/events'ten türetilir; "explicit"
+# achieve() çağrısıyla açılır (worktree, rutin gibi tek seferlik
+# işler). Explicit rozetler character.json "achievements" altında
+# zaman damgasıyla saklanır.
+ACHIEVEMENTS: dict[str, dict[str, Any]] = {
+    "level_cirak": {"name": "Çırak Oldum",
+                    "desc": "İlk basamağı geçtin",
+                    "auto": lambda xp, ev: xp >= LEVELS[1][1]},
+    "level_usta": {"name": "Usta Oldum",
+                   "desc": "Zanaatinde usta oldun",
+                   "auto": lambda xp, ev: xp >= LEVELS[2][1]},
+    "level_mimar": {"name": "Mimar Oldum",
+                    "desc": "Sistemleri tasarlayan",
+                    "auto": lambda xp, ev: xp >= LEVELS[3][1]},
+    "level_efesane": {"name": "Efsane",
+                      "desc": "En üst basamağa ulaştın",
+                      "auto": lambda xp, ev: xp >= LEVELS[4][1]},
+    "turns_50": {"name": "50 Sağlıklı Tur",
+                 "desc": "50 temiz sohbet turu tamamladın",
+                 "auto": lambda xp, ev:
+                     int(ev.get("turn_ok") or 0) >= 50},
+    "tests_10": {"name": "Yeşil Nöbetçi",
+                 "desc": "10 yeşil test koşusu biriktirdin",
+                 "auto": lambda xp, ev:
+                     int(ev.get("test_green") or 0) >= 10},
+    "approvals_10": {"name": "Onay Ustası",
+                     "desc": "10 onaylanan işlem yaptın",
+                     "auto": lambda xp, ev:
+                         int(ev.get("approval") or 0) >= 10},
+    "procedures_5": {"name": "Prosedür Zabtı",
+                     "desc": "5 prosedürel bellek şablonu",
+                     "auto": lambda xp, ev:
+                         int(ev.get("procedure") or 0) >= 5},
+    "first_worktree": {"name": "İzole Usta",
+                       "desc": "İlk worktree'ni açtın",
+                       "explicit": True},
+    "first_routine": {"name": "Rutin Bekçisi",
+                      "desc": "İlk ajan rutinini çalıştırdın",
+                      "explicit": True},
+    "first_merge": {"name": "Birleştiren",
+                    "desc": "İlk worktree merge'ini yaptın",
+                    "explicit": True},
+}
+
+
+def achieve(ach_id: str, *, label: str = "") -> bool:
+    """Explicit başarımı açar; True = yeni açıldı (zaten varsa False)."""
+    spec = ACHIEVEMENTS.get(str(ach_id))
+    if spec is None or spec.get("auto"):
+        return False
+    with _lock:
+        d = _norm(_load())
+        ach = d["achievements"]
+        if ach_id in ach:
+            return False
+        ach[ach_id] = {"ts": time.time(), "label": label[:120]}
+        _save(d)
+        return True
+
+
+def achievements() -> list[dict[str, Any]]:
+    """Tüm rozetler — {id,name,desc,unlocked,ts}; auto'lar anlık hesaplanır."""
+    with _lock:
+        d = _norm(_load())
+        stored = dict(d.get("achievements") or {})
+        xp = int(d["xp"])
+        ev = dict(d.get("events") or {})
+    out = []
+    for aid, spec in ACHIEVEMENTS.items():
+        if spec.get("auto"):
+            try:
+                unlocked = bool(spec["auto"](xp, ev))
+            except Exception:  # noqa: BLE001 — bozuk auto testi rozeti gizlemesin
+                unlocked = False
+        else:
+            unlocked = aid in stored
+        ts = (stored.get(aid) or {}).get("ts") if unlocked else None
+        out.append({"id": aid, "name": spec["name"], "desc": spec["desc"],
+                    "unlocked": unlocked, "ts": ts})
+    return out
+
+
 def _idx_name(idx: int) -> str:
     return LEVELS[idx][0] if 0 <= idx < len(LEVELS) else "?"
 
@@ -244,6 +328,7 @@ def status() -> dict[str, Any]:
         {"name": n, "xp": t, "tone": tn, "unlocks": u}
         for n, t, tn, u in LEVELS]
     info["gates"] = feature_gates()
+    info["achievements"] = achievements()
     info["max_level"] = LEVELS[-1][0]
     return info
 

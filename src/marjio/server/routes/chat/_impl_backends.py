@@ -393,10 +393,18 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                                       f"denendi._\n\n"
                                       + agent["reply"])
         # Faz 3 — reflection: çok araçlı başarılı iş bitince tek
-        # seferlik öz-değerlendirme (ayar: chat.reflection). llm.chat
-        # kullanılır — _llm_call stream yolunda metni kullanıcıya
-        # sızdırırdı. Sonuç journal'a + agent meta'sına düşer.
-        if (settings.get("chat", "reflection", False)
+        # seferlik öz-değerlendirme. Ayar üç durumlu: kullanıcı
+        # chat.reflection'ı açıkça yazmadıysa Usta+ seviyede varsayılan
+        # açık (stored() ayırt eder); yazdıysa kayıtlı değer geçerli.
+        # llm.chat kullanılır — _llm_call stream yolunda metni
+        # kullanıcıya sızdırırdı. Sonuç journal'a + agent meta'sına düşer.
+        _chat_stored = settings.stored("chat") or {}
+        if "reflection" in _chat_stored:
+            _refl_on = bool(_chat_stored["reflection"])
+        else:
+            from marjio.core import character as _ch  # noqa: PLC0415
+            _refl_on = int(_ch.level_info().get("level_idx") or 0) >= 2
+        if (_refl_on
                 and int(agent.get("tool_calls") or 0) >= 2
                 and agent.get("final", True)
                 and not str(agent.get("reply", "")).startswith(

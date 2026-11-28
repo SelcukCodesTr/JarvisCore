@@ -174,6 +174,11 @@ def begin(tools: Any, repo: str, name: str, task: str = "") -> dict[str, Any]:
                    "created": time.time(), "active": True,
                    "merged": False}
         _save(d)
+    try:
+        from marjio.core import character as _ch  # noqa: PLC0415
+        _ch.achieve("first_worktree", label=slug)
+    except Exception:  # noqa: BLE001 — rozet hatası işi bozmasın
+        pass
     return {"ok": True, "name": slug, "wt_path": str(wt),
             "branch": branch, "repo": str(repo_p)}
 
@@ -233,6 +238,12 @@ def merge(tools: Any, name: str) -> dict[str, Any]:
             d[e["name"]]["active"] = False
             d[e["name"]]["merged_at"] = time.time()
             _save(d)
+    try:
+        from marjio.core import character as _ch  # noqa: PLC0415
+        _ch.award("worktree_merge", 6, label=f"wt merge: {e['name']}")
+        _ch.achieve("first_merge", label=e["name"])
+    except Exception:  # noqa: BLE001
+        pass
     return {"ok": True, "name": e["name"], "merged": branch,
             "repo": str(repo)}
 

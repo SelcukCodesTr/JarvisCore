@@ -366,6 +366,14 @@ async function toggleCharPop() {
   const recent = (ch.recent || []).slice(-3).reverse()
     .map(e => `<div class="cp-row"><span>${esc(e.label || e.kind || "")}</span>` +
       `<span>+${e.xp || 0} XP</span></div>`).join("");
+  const ach = ch.achievements || [];
+  const achUp = ach.filter(a => a.unlocked).length;
+  const achHtml = ach.length
+    ? `<div class="cp-row" style="display:block"><span style="color:var(--text-dim)">🏅 Başarımlar (${achUp}/${ach.length}):</span><br>` +
+      ach.map(a =>
+        `<span class="ach ${a.unlocked ? "on" : "off"}" ` +
+        `title="${esc(a.desc || "")}">${a.unlocked ? "🏅" : "🔒"} ${esc(a.name)}</span>`).join("") +
+      `</div>` : "";
   p.innerHTML = `
     <div class="cp-title">🎭 ${esc(ch.level)}` +
       (ch.next_level ? ` <small style="color:var(--text-dim)">→ ${esc(ch.next_level)}</small>` : " ★") +
@@ -377,6 +385,7 @@ async function toggleCharPop() {
     <div class="cp-row"><span>Bugün</span><span>${ch.day_xp}/${ch.day_cap} XP</span></div>
     ${bar(Math.round(ch.day_xp / Math.max(1, ch.day_cap) * 100))}
     ${(ch.unlocks || []).length ? `<div class="cp-row" style="display:block"><span style="color:var(--text-dim)">Açık yetenekler:</span><br>${ch.unlocks.map(esc).join(", ")}</div>` : ""}
+    ${achHtml}
     ${topSrc ? `<div class="cp-note">XP kaynakları: ${topSrc}</div>` : ""}
     ${recent ? `<div class="cp-note">Son olaylar:<br>${recent}</div>` : ""}
     <div class="cp-note">Tam döküm için: <code>/karakter</code></div>`;
