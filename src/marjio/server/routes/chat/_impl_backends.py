@@ -52,6 +52,7 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
     _rounds = ctx["_rounds"]
     collected_sources = ctx["collected_sources"]
     used_tools = ctx["used_tools"]
+    touched_files = ctx.get("touched_files")
     agent_artifacts = ctx["agent_artifacts"]
     _ar = ctx["_ar"]
     _ar_finish = ctx["_ar_finish"]
@@ -104,6 +105,10 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
     def _dispatch_text(tc: dict) -> str:
         t = tc.get("tool", "araç")
         used_tools.append(t)
+        if touched_files is not None and t in (
+                "write_file", "edit_file", "multi_edit", "apply_patch") \
+                and tc.get("path"):
+            touched_files.add(str(tc["path"]))
         _activity("tool", f"Araç çalışıyor: {t}")
         try:
             res = _dispatch_intent(tc, body.project_id,

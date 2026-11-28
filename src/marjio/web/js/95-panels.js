@@ -7,7 +7,9 @@ async function renderProfil() {
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const d = await api("/api/persona");
+    const [d, pr] = await Promise.all([
+      api("/api/persona"),
+      api("/api/procedures").catch(() => ({items: []}))]);
     if (!panelAlive(g)) return;
     const j = d.marjio || {};
     const up = j.uptime_seconds != null
@@ -65,6 +67,22 @@ async function renderProfil() {
         ${worldEntries.slice(0, lim).map(entryRow).join("") ||
           '<small style="color:var(--text-dim)">Ziyaret edilen kaynaklar burada birikir.</small>'}
         </div>${moreBtn(worldEntries.length, "Dünya bilgisi")}</details>
+      </div>
+      <div class="panel-section"><details class="pf-fold">
+        <summary><h3 style="display:inline">🧬 Prosedürel bellek</h3>
+          <small style="color:var(--text-dim)"> — başarılı iş şablonları (${(pr.items || []).length})</small></summary>
+        <div class="pf-list">
+        ${(pr.items || []).slice(0, lim).map(pc => {
+          const steps = (pc.steps || pc.plan || []).slice(0, 4)
+            .map(s => escapeHtml(String(s).slice(0, 60))).join(" → ");
+          return `<div class="mem-row" style="display:flex;gap:6px;align-items:flex-start">
+            <span style="flex:1"><b>${escapeHtml(pc.title || "?")}</b>
+              <br><small style="color:var(--text-dim)">${pc.uses || 0}× başarılı${steps ? ` · ${steps}` : ""}</small></span>
+            <button class="pf-proc-del" data-id="${pc.id}" title="Sil"
+              style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button></div>`;
+        }).join("") ||
+          '<small style="color:var(--text-dim)">Henüz şablon yok — çok adımlı başarılı işler birikince burada görünür.</small>'}
+        </div></details>
       </div>`;
     p.querySelectorAll(".pf-del").forEach(b => b.onclick = async () => {
       const row = b.closest(".mem-row");
@@ -83,6 +101,12 @@ async function renderProfil() {
     };
     p.querySelectorAll(".pf-more").forEach(b => b.onclick = () => {
       window._pfAll = true;
+      renderProfil();
+    });
+    p.querySelectorAll(".pf-proc-del").forEach(b => b.onclick = async () => {
+      if (!await uiConfirm("Bu prosedür şablonu silinsin mi?",
+                           {danger: true})) return;
+      await api(`/api/procedures/${b.dataset.id}`, {method: "DELETE"});
       renderProfil();
     });
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Profil alınamadı: " + e; }

@@ -257,6 +257,7 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
     _mem_used = _ctx["_mem_used"]
     collected_sources = _ctx["collected_sources"]
     used_tools = _ctx["used_tools"]
+    touched_files = _ctx["touched_files"]
     agent_artifacts = _ctx["agent_artifacts"]
 
     if getattr(body, "resume_run_id", None):
@@ -324,6 +325,13 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
     # Faz 18 — araştırma modu: "araştır X" istekleri araştırmacı
     # persona + genişletilmiş tur limitiyle çok-kaynaklı sentez yapar.
     research_mode = _research_query(body.message)
+    # "araştır X'i ve işle/kaydet" — sentez bitince bilgi tabanına
+    # (vectormem) otomatik işlenir; aksi halde kullanıcıya sorulur.
+    _low_msg = re.sub(r"[^a-z0-9çğıöşü ]", " ",
+                      (body.message or "").lower())
+    _research_save = bool(research_mode and re.search(
+        r"kaydet|işle|isle|basa|not et|hatırla|hatirla|kayit",
+        _low_msg))
     _rounds = 9 if research_mode else MAX_TOOL_ROUNDS
     if research_mode:
         messages.append({"role": "user", "content":
@@ -372,7 +380,8 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
         "_llm_label": _llm_label, "_should_stop": _should_stop,
         "_rounds": _rounds,
         "collected_sources": collected_sources,
-        "used_tools": used_tools, "agent_artifacts": agent_artifacts,
+        "used_tools": used_tools, "touched_files": touched_files,
+        "agent_artifacts": agent_artifacts,
         "_ar": _ar, "_ar_finish": _ar_finish,
         "img_paths": img_paths, "project_ctx": project_ctx,
         "ost": ost, "st": st})
@@ -395,6 +404,30 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
         proj_root=proj_root, intent=intent, req_mode=req_mode,
         t0=t0, ar_finish=_ar_finish, mem_used=_mem_used)
     reply = _fin["reply"]
+
+    # Araştırma + kaydet: sentez doğrudan bilgi tabanına işlenir.
+    if research_mode and _research_save:
+        try:
+            from marjio.core import ingest as _ing  # noqa: PLC0415
+            _ing.ingest_text(reply[:9000],
+                             title=f"Araştırma: {research_mode}",
+                             source="research")
+            reply += ("\n\n_📚 Bulgular bilgi tabanına işlendi — "
+                      "sonraki sorularında hatırlanacak._")
+        except Exception:  # noqa: BLE001
+            pass
+
+    # Otomatik worktree önerisi — tur ≥3 ayrı dosyaya yazdıysa ve
+    # karakter Mimar+ ise yanıt sonuna izolasyon notu düşülür.
+    try:
+        if len(touched_files) >= 3:
+            from marjio.core import character as _ch  # noqa: PLC0415
+            if int(_ch.level_info().get("level_idx") or 0) >= 3:
+                reply += ("\n\n_💡 Bu tur birden çok dosyaya dokundu "
+                          "— istersen `/wt` ile izole worktree'de "
+                          "çalışırız._")
+    except Exception:  # noqa: BLE001
+        pass
 
     return {"reply": reply, "llm": llm.status()["reachable"]
             or used.startswith(("llama.cpp", "ollama")),

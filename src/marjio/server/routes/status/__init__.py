@@ -242,6 +242,15 @@ def procedures_list(project_id: str | None = None, limit: int = 50):
                                          limit=min(limit, 200))}
 
 
+@router.delete("/api/procedures/{pid}")
+def procedures_delete(pid: str):
+    """Prosedürel bellek şablonunu siler."""
+    if not _srv.procedures.delete(pid):
+        raise HTTPException(404, "Prosedür yok")
+    _srv.journal.append("system", f"Prosedür silindi: {pid[:40]}")
+    return {"ok": True}
+
+
 @router.get("/api/intent-graph")
 def intent_graph_stats():
     """Niyet grafı — varlık/ilişki katmanı istatistik + güçlü kenarlar."""

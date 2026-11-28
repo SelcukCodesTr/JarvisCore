@@ -28,7 +28,7 @@ def _core_honest(e: Exception) -> dict:
     return _core._honest_error(e)
 
 
-for _n in ('ChatIn', '_tools_mod', 'journal', 'settings'):
+for _n in ('ChatIn', '_tools_mod', 'journal', 'settings', 'llm'):
     try:
         globals()[_n] = getattr(_srv, _n)
     except AttributeError:
@@ -201,11 +201,129 @@ def _swarm_revise(feedback: str) -> dict:
             "used": "swarm:revize", "plan": subs}
 
 
+def _swarm_parallel_slots() -> int:
+    """Paralel swarm için uygun slot sayısı; <=1 → sıralı çalış.
+
+    İki koşul birden: karakter Mimar+ olmalı VE aktif llama-server
+    /props'ta total_slots>1 bildirmeli. Tek slotlu sunucuda thread'ler
+    zaten sunucu tarafında sıralanır — kazanç yok, sadece ek hata
+    yüzeyi olur.
+    """
+    try:
+        from marjio.core import character as _ch  # noqa: PLC0415
+        if int(_ch.level_info().get("level_idx") or 0) < 3:
+            return 1
+        import urllib.request
+        with urllib.request.urlopen(f"{llm.base_url}/props",
+                                    timeout=2) as r:
+            props = json.loads(r.read().decode())
+        n = int(props.get("total_slots")
+                or props.get("n_parallel") or 1)
+        return max(1, min(4, n))
+    except Exception:  # noqa: BLE001 — ölçülemezse sıralıya düş
+        return 1
+
+
+def _swarm_execute_parallel(task: str, subs: list[str], conv_id: str,
+                            project_id: str | None = None,
+                            on_event=None, slots: int = 2) -> dict:
+    """Mimar+ paralel swarm — bağımsız alt görevler aynı anda koşar.
+
+    Sıralı varyantın aksine alt görevler birbirinin çıktısını
+    GÖRMEZ (bağlam zinciri yok); planlayıcının bağımsız alt görevler
+    üretmesi varsayımıyla çalışır, sentez birleştirir. Sunucu slot
+    sayısından fazlası kuyruğa girer — workers = min(slots, görev).
+    """
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    def _emit(ev):
+        if on_event:
+            try:
+                on_event(ev)
+            except Exception:  # noqa: BLE001
+                pass
+
+    forced = str(settings.get("swarm", "forced_profile", "auto")
+                 or "auto")
+    if forced != "auto" and forced not in subagents.SUBAGENT_PROFILES:
+        forced = "auto"
+
+    def _one(i: int, sub_task: str) -> dict:
+        prof_key = (forced if forced != "auto"
+                    else subagents.pick_profile(sub_task))
+        if prof_key:
+            role = subagents.name_for(prof_key)
+            role_prompt = (subagents.prompt_for(prof_key)
+                           + subagents.stack_hint(sub_task))
+        else:
+            role = f"Alt görev {i + 1}/{len(subs)}"
+            role_prompt = ""
+        _emit({"type": "pass", "role": role})
+        try:
+            sub = ChatIn(message=(
+                f"[ALT GÖREV {i + 1}/{len(subs)} — {role}]\n"
+                f"{role_prompt}\n{sub_task}\n\n"
+                "Bu alt görevi tamamla; gereken araçları kullan. Kısa ve "
+                "net sonuç ver."),
+                project_id=project_id, conversation_id=conv_id)
+            res = _srv._chat_impl(sub)
+            out = (res.get("reply") or "(boş yanıt)")[:4000]
+            tools_used = res.get("tools") or []
+        except Exception as e:  # noqa: BLE001 — tek görev diğerlerini bozmasın
+            out = f"Alt görev hatası: {e}"
+            tools_used = []
+        _emit({"type": "pass_done", "role": role, "tools": tools_used})
+        return {"role": role, "task": sub_task[:300], "reply": out,
+                "tools": tools_used}
+
+    workers = max(1, min(slots, len(subs)))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        results = list(ex.map(lambda a: _one(*a),
+                              enumerate(subs)))
+    passes = results
+    ctx = "".join(f"\n### {p['role']}: {p['task']}\n"
+                  f"{p['reply'][:1200]}\n" for p in passes)
+
+    # Sentez: tüm alt görev çıktılarını tek final yanıtta birleştir
+    _emit({"type": "pass", "role": "Sentezci"})
+    syn_res = _srv._chat_impl(ChatIn(
+        message=("[SENTEZ — FİNAL YANIT]\n"
+                 "Aşağıdaki alt görev sonuçlarını tek bir tutarlı "
+                 "Türkçe final yanıtında birleştir: ne yapıldı, "
+                 "sonuçlar, varsa riskler/eksikler. Araç çıktısı "
+                 "dökme, ham liste basma — okunabilir özet ver.\n\n"
+                 "Orijinal görev:\n" + task + "\n\n"
+                 "Alt görev sonuçları:\n" + ctx[-6000:]),
+        project_id=project_id, conversation_id=conv_id))
+    final = syn_res.get("reply") or "(sentez boş döndü)"
+    journal.append("agent",
+                   f"Swarm görevi (paralel): {task[:80]}",
+                   data={"subtasks": len(subs), "parallel": workers,
+                         "conversation_id": conv_id})
+    card = {"title": "🧩 Swarm Özeti", "badge": f"{len(subs)} alt görev",
+            "rows": [{"k": p["role"],
+                      "v": (p["task"][:90] +
+                            (f" · araçlar: {', '.join(p['tools'][:5])}"
+                             if p.get("tools") else ""))}
+                     for p in passes]}
+    card_json = json.dumps(card, ensure_ascii=False)
+    return {"ok": True, "conversation_id": conv_id, "passes": passes,
+            "reply": final + f"\n\n```uicard\n{card_json}\n```",
+            "used": "swarm-par:" + "+".join(p["role"] for p in passes)}
+
+
 def _swarm_execute(task: str, subs: list[str], conv_id: str,
                    project_id: str | None = None,
                    on_event=None) -> dict:
     """Onaylı planı icra eder — izole alt-ajanlar + sentez.
     _run_swarm'ın icra bölümü; on_event SSE için."""
+
+    # Mimar+ paralel varyant: sunucu slot'u varsa bağımsız alt
+    # görevler ThreadPoolExecutor ile aynı anda koşar.
+    _slots = _swarm_parallel_slots()
+    if _slots > 1 and len(subs) > 1:
+        return _swarm_execute_parallel(task, subs, conv_id, project_id,
+                                       on_event, slots=_slots)
 
     def _emit(ev):
         if on_event:

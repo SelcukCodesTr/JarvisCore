@@ -28,6 +28,7 @@ bind([
     "llm", "media", "models", "ollama", "reminders", "settings",
     "_mode_enum", "_pending_tools", "_weather_now", "ACTIVE_MODEL_FILE",
     "DATA", "MODEL_ROOTS", "SCHEMA_GROUPS",
+    "_chat_impl", "_persist_chat", "ChatIn",
 ], globals())
 
 
@@ -328,6 +329,95 @@ def _switch_model(query: str) -> dict:
                       "belleğe yüklenecek (~birkaç dakika sürebilir)."
                       + warn_txt),
             "backend": "orchestrator", "model_id": rec.id}
+
+def _split_ask_query(arg: str):
+    """`/sor` argümanını (ModelRecord|None, soru) çiftine böler.
+
+    `|` varsa sol taraf `_find_model`'a gider. Yoksa soldan büyüyen
+    önekler KATI kuralla denenir — normalize alias/id/ad/dosya-adı
+    eşitliği veya alias+ek; serbest substring YOK ("qwen" kazasını
+    önler). İlk isabet model/soru sınırıdır.
+    """
+    arg = (arg or "").strip()
+    if not arg:
+        return None, ""
+    if "|" in arg:
+        left, right = arg.split("|", 1)
+        rec = _find_model(left.strip())
+        return (rec, right.strip()) if rec else (None, "")
+    words = arg.split()
+    if len(words) < 2:
+        return None, ""
+    from marjio.core.orchestrator import _fold  # noqa: PLC0415
+    for i in range(1, len(words)):
+        prefix = " ".join(words[:i])
+        pn = re.sub(r"[^a-z0-9]", "", _fold(prefix))
+        if len(pn) < 3:
+            continue
+        for rec in models.all(enabled_only=True):
+            alias = re.sub(r"[^a-z0-9]", "",
+                           _fold((getattr(rec, "alias", "") or "").strip()))
+            ids = {re.sub(r"[^a-z0-9]", "", _fold(rec.id)),
+                   re.sub(r"[^a-z0-9]", "", _fold(rec.name)),
+                   re.sub(r"[^a-z0-9]", "",
+                          _fold(Path(rec.path).stem if rec.path else ""))}
+            hit = pn in ids or any(
+                len(pn) >= 6 and pn in x for x in ids if x)
+            if not hit and alias:
+                hit = (pn == alias
+                       or (pn.startswith(alias)
+                           and len(pn) - len(alias) <= 4))
+            if hit:
+                return rec, " ".join(words[i:])
+    return None, ""
+
+
+def _ask_model(arg: str) -> dict:
+    """`/sor <model> <soru>` — tek seferlik başka model sorgusu.
+
+    Hedef model aktif seçilir, normal sohbet hattından (_chat_impl)
+    cevap alınır, finally'de önceki aktif model geri yazılır —
+    kalıcı model değişimi olmaz (sonraki mesajda eski model yeniden
+    yüklenir, maliyet notu yanıtta belirtilir).
+    """
+    rec, question = _split_ask_query(arg)
+    if rec is None:
+        return {"reply": "Kullanım: `/sor <model> | <soru>` — örn. "
+                "`/sor kodcu | bu fonksiyonu açıkla`. Model adını "
+                "`/modeller` ile görebilirsin.",
+                "backend": "orchestrator"}
+    if not question:
+        return {"reply": f"**{rec.name}** için soru yok — "
+                f"`/sor {rec.alias or rec.name} | <sorunu>` yaz.",
+                "backend": "orchestrator"}
+    prev = _get_active_id()
+    prev_name = ""
+    if prev:
+        p = models.get(prev)
+        prev_name = p.name if p else prev
+    try:
+        if not rec.enabled:
+            models.set_enabled(rec.id, True)
+        _set_active_id(rec.id)
+        journal.append("model", f"Tek seferlik sorgu: {rec.name}",
+                       data={"model_id": rec.id, "via": "/sor"})
+        body = ChatIn(message=question)
+        res = _persist_chat(body, _chat_impl(body))
+        reply = (res.get("reply") or "(boş yanıt)")
+        return {"reply": f"🧠 **{rec.name}** diyor:\n\n{reply}\n\n"
+                f"_— tek seferlik sorgu; aktif model "
+                f"{prev_name or 'önceki'} adına döndü "
+                f"(ilk mesajında yeniden yüklenecek)._",
+                "backend": "orchestrator"}
+    except Exception as e:  # noqa: BLE001
+        return {"reply": f"Model sorgusu başarısız: {e}",
+                "backend": "orchestrator"}
+    finally:
+        try:
+            _set_active_id(prev)
+        except Exception:  # noqa: BLE001
+            pass
+
 
 # Proaktif bağlam katmanı proactive.py'de — geriye uyumluluk
 # için yeniden dışa aktarılır (C14).

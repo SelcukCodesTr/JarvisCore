@@ -17,7 +17,7 @@ from pathlib import Path
 
 from marjio.server import app as _srv
 
-for _n in ('Action', 'ActionType', 'ChatIn', 'MAX_TOOL_ROUNDS', 'ToolCallIn', '_PENDING_LOCK', '_TOOL_MAP', '_active_model', '_activity', '_activity_done', '_approve_pending', '_brief_reply', '_checkpoint_reply', '_clipboard', '_create_project', '_extract_video_frames', '_get_active_id', '_gpu_busy_reply', '_list_models_reply', '_load_args', '_load_session_history', '_mcp', '_mode_enum', '_model_fit_warning', '_model_status_reply', '_ollama_model_name', '_pending_save', '_pending_tools', '_proactive_context', '_reject_pending', '_report_reply', '_research_query', '_weekly_report', '_stt_lang', '_switch_model', '_temporal_recall', '_tools_mod', '_tts_voice', '_video_intent_path', '_vision_args', '_watchfolders', '_wt_reply', '_dod_reply', 'agentruns', 'app', 'compress_agent_messages', 'conversations', 'counterpredict', 'customtools', 'devam_note', 'engine', 'errordetect', 'intent_graph', 'journal', 'llm', 'media', 'memory', 'model_messages', 'models', 'norm_special', 'normalize_path', 'ollama', 'persona', 'planner', 'procedures', 'reminders', 'rule_intent', 'run_agent', 'settings', 'skillpacks', 'special_label', 'special_names', 'tools', 'verify_claims', 'workspaces'):
+for _n in ('Action', 'ActionType', 'ChatIn', 'MAX_TOOL_ROUNDS', 'ToolCallIn', '_PENDING_LOCK', '_TOOL_MAP', '_active_model', '_activity', '_activity_done', '_approve_pending', '_ask_model', '_brief_reply', '_checkpoint_reply', '_clipboard', '_iyilestir_command', '_create_project', '_extract_video_frames', '_get_active_id', '_gpu_busy_reply', '_list_models_reply', '_load_args', '_load_session_history', '_mcp', '_mode_enum', '_model_fit_warning', '_model_status_reply', '_ollama_model_name', '_pending_save', '_pending_tools', '_proactive_context', '_reject_pending', '_report_reply', '_research_query', '_weekly_report', '_stt_lang', '_switch_model', '_temporal_recall', '_tools_mod', '_tts_voice', '_video_intent_path', '_vision_args', '_watchfolders', '_wt_reply', '_dod_reply', 'agentruns', 'app', 'compress_agent_messages', 'conversations', 'counterpredict', 'customtools', 'devam_note', 'engine', 'errordetect', 'intent_graph', 'journal', 'llm', 'media', 'memory', 'model_messages', 'models', 'norm_special', 'normalize_path', 'ollama', 'persona', 'planner', 'procedures', 'reminders', 'rule_intent', 'run_agent', 'settings', 'skillpacks', 'special_label', 'special_names', 'tools', 'verify_claims', 'workspaces'):
     try:
         globals()[_n] = getattr(_srv, _n)
     except AttributeError:
@@ -90,6 +90,9 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
   koşul sağlanana kadar arka planda ajan turu çalıştırır. Koşul:
   `pytest` · `dosya <yol>` · `icerik <yol> <metin>` · `komut <cmd>`;
   `/dod dur|sil <ad>` yönetir.
+• `/iyilestir` — self-improve (Efsane+): son 24 saatin tekrarlayan
+  hata kalıplarını izole worktree'de ajan görevine dönüştürür;
+  `/wt bitir|iptal <ad>` ile sonuçlandırılır.
 • `/ruh [mod]` — kişilik/mizah modu: kuru, normal, espri, resmi, ruh.
 • `/plan <istek>` — çok adımlı işi alt adımlara bölüp sırayla çalıştır.
 • `/bol <görev>` — görevi planlayıcıya böldürür; her alt görevi izole
@@ -277,6 +280,8 @@ def _h_slash_info(cmd, arg, project_id):
                 "backend": "arac"}
     if cmd == "/model":
         return _switch_model(arg)
+    if cmd == "/sor":
+        return _ask_model(arg)
     if cmd == "/ozet":
         return _brief_reply()
     if cmd == "/rapor":
@@ -319,6 +324,8 @@ def _h_slash_info(cmd, arg, project_id):
         return _wt_reply(arg, project_id)
     if cmd == "/dod":
         return _dod_reply(arg, project_id)
+    if cmd == "/iyilestir":
+        return _iyilestir_command(arg, project_id)
     if cmd == "/test":
         # Proje kökünde pytest — run_command politika kapısından geçer
         root = "."

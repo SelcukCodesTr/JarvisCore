@@ -61,7 +61,7 @@ SLASH_COMMANDS = [
     "/model", "/modeller", "/derin",
     "/ozet", "/rapor", "/hafta", "/plan",
     "/hatirlat", "/hatirla", "/ruh", "/checkpoint", "/wt", "/dod",
-    "/test",
+    "/iyilestir", "/test",
     "/oku", "/yaz", "/ls", "/calistir", "/ara",
     "/konus", "/dinle", "/video", "/resim", "/yazim",
     "/site", "/web", "/link", "/pano",

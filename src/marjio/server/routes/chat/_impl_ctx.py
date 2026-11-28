@@ -205,6 +205,9 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
 
     collected_sources: list[dict] = []
     used_tools: list[str] = []
+    # Turda yazılan/değiştirilen dosya yolları — worktree önerisi
+    # gibi "bu tur ne kadar değişiklik yaptı" sinyalleri için.
+    touched_files: set[str] = set()
     # Ajan araçlarının ürettiği artefaktlar (image_job, video_job,
     # audio) — dispatch yalnızca metin döndürdüğü için burada
     # toplanıp final yanıta eklenir; yoksa görsel sessizce kaybolur.
@@ -413,4 +416,5 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
             "_mem_used": _mem_used,
             "collected_sources": collected_sources,
             "used_tools": used_tools,
+            "touched_files": touched_files,
             "agent_artifacts": agent_artifacts}

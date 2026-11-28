@@ -659,7 +659,87 @@ def _maybe_self_improve() -> None:
     body = ("Son 24 saatte tekrarlayan sorunlar tespit edildi:\n"
             + "\n".join(suggestions)
             + "\n\nBunlar öneridir — uygulanması için onayınız gerekir.")
+    try:
+        from marjio.core import character as _ch  # noqa: PLC0415
+        if int(_ch.level_info().get("level_idx") or 0) >= 4:
+            body += ("\n\n💡 Efsane yeteneği: `/iyilestir` yazarsanız "
+                     "bu kalıpları izole worktree'de ajan görevine "
+                     "dönüştürüp düzeltmeyi denerim.")
+    except Exception:  # noqa: BLE001
+        pass
     reminders.notify("🔧 Self-improve önerisi", body, kind="system")
     _notify.toast("Marjio", body[:140])
     journal.append("system", "Self-improve önerisi üretildi",
                    data={"suggestions": suggestions})
+
+
+def _iyilestir_command(arg: str, project_id: str | None = None) -> dict:
+    """`/iyilestir` — Efsane+ self-improve: tekrarlayan hata kalıplarını
+    izole worktree'de ajan görevine dönüştürür.
+
+    Akış: `_self_improve_scan` (son 24s) → worktree.begin → arka plan
+    ajan turu (dosya araçları worktree'ye yönlenir) → bildirim.
+    Worktree açık kalır: `/wt bitir <ad>` merge eder, `/wt kapat`
+    yönlendirmeyi durdurur. Onay bekleyen işlem varsa worktree
+    bilerek açık bırakılır (onaylar worktree'ye yazsın diye).
+    """
+    from marjio.core import character as _ch  # noqa: PLC0415
+    from marjio.core import worktree as _wt  # noqa: PLC0415
+    if int(_ch.level_info().get("level_idx") or 0) < 4:
+        return {"reply": "🔒 Self-improve uygulaması **Efsane** "
+                "seviyesinde açılır — `/karakter` ile ilerlemeyi gör.",
+                "backend": "arac"}
+    suggestions = _self_improve_scan()
+    if not suggestions:
+        return {"reply": "✅ Son 24 saatte tekrarlayan hata kalıbı "
+                "yok — sistem temiz.", "backend": "arac"}
+    repo = "."
+    if project_id:
+        p = workspaces.get(project_id)
+        if p:
+            repo = p["root_path"]
+    slug = f"self-improve-{time.strftime('%m%d-%H%M')}"
+    res = _wt.begin(tools, repo, slug,
+                    task="self-improve: tekrarlayan hata kalıplarını "
+                         "düzelt")
+    if not res.get("ok"):
+        return {"reply": f"⚠️ Worktree açılamadı: "
+                f"{res.get('error') or 'bilinmeyen hata'}",
+                "backend": "arac"}
+    wt_path = res.get("wt_path")
+    prompt = ("[SELF-IMPROVE GÖREVİ — EFSANE YETENEĞİ]\n"
+              "Aşağıdaki tekrarlayan sorun kalıpları için kök neden "
+              "analizi yap ve minimal, güvenli düzeltmeyi uygula; "
+              "test varsa çalıştır. Değişikliklerin bu worktree "
+              f"içinde olmalı: {wt_path}\n\n"
+              + "\n".join(suggestions))
+
+    def _go():
+        try:
+            body = ChatIn(message=prompt, project_id=project_id)
+            out = _chat_impl(body)
+            reminders.notify(
+                "🔧 Self-improve",
+                (out.get("reply") or "(boş yanıt)")[:600],
+                kind="agent")
+        except Exception as e:  # noqa: BLE001
+            reminders.notify("🔧 Self-improve", f"Hata: {e}",
+                             kind="agent")
+        finally:
+            try:
+                if not _pending_tools:
+                    _wt.deactivate()
+            except Exception:  # noqa: BLE001
+                pass
+    jobs.start("self-improve", "Self-improve worktree görevi", _go)
+    journal.append("system",
+                   "Self-improve worktree görevi başlatıldı",
+                   data={"slug": slug, "suggestions": len(suggestions)})
+    return {"reply": "🔧 Self-improve başlatıldı — worktree "
+            f"`{slug}` açıldı; ajan tekrarlayan kalıpları analiz "
+            "edip düzeltmeye çalışıyor. Bitince bildirim gelir.\n"
+            f"- Gözden geçir: `/wt bitir {slug}` (merge)\n"
+            f"- Vazgeç: `/wt iptal {slug}`\n"
+            "- Onay bekleyen işlem varsa worktree açık kalır; "
+            "yoksa `/wt kapat` ile normale döner.",
+            "backend": "arac"}

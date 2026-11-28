@@ -434,8 +434,9 @@ from .toolmap import _TOOL_MAP, _quarantine_tool  # noqa: E402,F401
 # ---------- politika (modelops.py) ----------
 
 from marjio.server.modelops import (  # noqa: E402,F401
-    _active_model, _apply_all_settings, _apply_settings, _ctx_fit_warning,
-    _find_model, _get_active_id, _journal_decision, _kv_args,
+    _active_model, _apply_all_settings, _apply_settings, _ask_model,
+    _ctx_fit_warning, _find_model, _get_active_id, _journal_decision,
+    _kv_args,
     _list_models_reply, _load_args, _model_fit_warning, _offload_args,
     _ollama_model_name, _on_startup_comfyui, _proactive_context,
     _proactive_items, _set_active_id, _set_autostart, _stt_lang,
@@ -551,6 +552,7 @@ from marjio.server.replies import (  # noqa: E402
 from marjio.server.scheduler import (  # noqa: E402
     _daily_claim,
     _fire_agent_action,
+    _iyilestir_command,
     _fire_reminder,
     _maybe_checkpoint_reminder,
     _reminder_loop,

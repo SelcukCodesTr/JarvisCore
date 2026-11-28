@@ -6,6 +6,7 @@ burada yaşar; app deyimlerine AppObjectProxy ile geç bağlanılır.
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from pathlib import Path
@@ -570,6 +571,36 @@ def _weekly_report() -> dict:
                          f"{ts['total']} geçti "
                          f"({ts['failed']} hata, {ts['runs']} koşu)")
             lines.append("")
+    except Exception:  # noqa: BLE001
+        pass
+
+    # Karakter ilerlemesi + rutin çalışmaları
+    try:
+        from marjio.core import character as _ch  # noqa: PLC0415
+        ci = _ch.level_info()
+        week_xp = sum(int(e.get("xp") or 0)
+                      for e in ci.get("recent", [])
+                      if float(e.get("ts") or 0) > since)
+        lines.append("## Karakter")
+        lines.append("")
+        lines.append(f"- **Seviye**: {ci.get('level')} "
+                     f"({ci.get('xp')} XP toplam, bu hafta +{week_xp})")
+        lines.append(f"- **Form**: %{ci.get('form')}")
+        try:
+            rh = json.loads((DATA / "routine_history.json")
+                            .read_text(encoding="utf-8"))
+            runs = ok_runs = 0
+            for h in (rh or {}).values():
+                for it in (h.get("history") or []):
+                    if float(it.get("ts") or 0) > since:
+                        runs += 1
+                        ok_runs += 1 if it.get("ok") else 0
+            if runs:
+                lines.append(f"- **Rutinler**: {runs} çalışma "
+                             f"({ok_runs} başarılı)")
+        except Exception:  # noqa: BLE001
+            pass
+        lines.append("")
     except Exception:  # noqa: BLE001
         pass
 

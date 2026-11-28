@@ -209,22 +209,50 @@ def finish_turn(*, body, active, messages, reply, used, review_call,
                 # S13 — P7 önerisi düz metin değil, kabul/red/geri al
                 # düğmeli kart (backend endpoint'leri zaten var).
                 _ikey = _norm_intent(body.message) or ""
+                _actions = [
+                    {"label": "✅ Kabul et",
+                     "api": "/api/intent-suggestions/confirm",
+                     "method": "POST",
+                     "body": {"intent": _ikey, "text": "evet"}},
+                    {"label": "❌ Reddet (30 gün)",
+                     "api": "/api/intent-suggestions/confirm",
+                     "method": "POST",
+                     "body": {"intent": _ikey, "text": "hayır"}},
+                    {"label": "↩ Geri al",
+                     "api": "/api/intent-suggestions/" + _quote(_ikey, safe=""),
+                     "method": "DELETE"},
+                ]
+                # Tekrarlanan istek zamansal ifade taşıyorsa rutin
+                # alternatifi de sunulur ("her sabah haberleri oku"
+                # → komut değil, günlük ajan görevi).
+                try:
+                    _lowm = _norm_intent(body.message) or ""
+                    if re.search(r"her\s+(gun|sabah|aksam|pazartesi|"
+                                 r"sali|carsamba|persembe|cuma|"
+                                 r"cumartesi|pazar)|sabahleyin|"
+                                 r"aksamleyin|gunluk|haftalik|"
+                                 r"hergun|her hafta", _lowm):
+                        _tm = re.search(r"(\d{1,2})[:.](\d{2})",
+                                        body.message or "")
+                        _rtime = (f"{int(_tm.group(1)):02d}:"
+                                  f"{_tm.group(2)}"
+                                  if _tm and int(_tm.group(1)) <= 23
+                                  and int(_tm.group(2)) <= 59
+                                  else "09:00")
+                        _actions.append({
+                            "label": f"🔁 Rutin yap ({_rtime})",
+                            "api": "/api/routines",
+                            "method": "POST",
+                            "body": {"name": _itxt[:80],
+                                     "prompt": _itxt[:200],
+                                     "type": "daily",
+                                     "time": _rtime}})
+                except Exception:  # noqa: BLE001
+                    pass
                 _icard = {
                     "title": "💡 Tekrarlanan istek — komut önerisi",
                     "rows": [{"k": "Öneri", "v": _itxt}],
-                    "actions": [
-                        {"label": "✅ Kabul et",
-                         "api": "/api/intent-suggestions/confirm",
-                         "method": "POST",
-                         "body": {"intent": _ikey, "text": "evet"}},
-                        {"label": "❌ Reddet (30 gün)",
-                         "api": "/api/intent-suggestions/confirm",
-                         "method": "POST",
-                         "body": {"intent": _ikey, "text": "hayır"}},
-                        {"label": "↩ Geri al",
-                         "api": "/api/intent-suggestions/" + _quote(_ikey, safe=""),
-                         "method": "DELETE"},
-                    ],
+                    "actions": _actions,
                 }
                 reply += ("\n\n```uicard\n" +
                           _json.dumps(_icard, ensure_ascii=False) + "\n```")
