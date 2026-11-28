@@ -33,7 +33,7 @@ bind([
     "_persist_chat", "_chat_impl", "ChatIn", "_projects_health", "_go",
     "_scan", "_snap", "content_pipeline", "_mode_enum",
     "_temporal_recall", "_voice_say", "agentruns", "events",
-    "_DAILY_NOTIFY_FILE", "_DAILY_NOTIFY_MEM",
+    "_DAILY_NOTIFY_FILE", "_DAILY_NOTIFY_MEM", "routines",
 ], globals())
 
 
@@ -153,12 +153,14 @@ def _fire_agent_action(rem: dict, sched: dict) -> None:
             reply = (res.get("reply") or "(boş yanıt)")[:800]
             reminders.notify("🤖 Zamanlanmış ajan", reply, kind="agent")
             _notify.toast("Marjio", "Zamanlanmış görev tamamlandı")
+            routines.record(rem["id"], True, reply)
             journal.append("reminder",
                            f"Ajan görevi ateşlendi: {prompt[:80]}",
                            data={"reminder_id": rem["id"], "ok": True})
         except Exception as e:
             reminders.notify("🤖 Zamanlanmış ajan", f"Hata: {e}",
                              kind="agent")
+            routines.record(rem["id"], False, str(e))
             journal.append("reminder",
                            f"Ajan görevi hatası: {prompt[:80]} — {e}",
                            data={"reminder_id": rem["id"], "ok": False})

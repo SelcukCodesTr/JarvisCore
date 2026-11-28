@@ -375,6 +375,9 @@ from marjio.core import reminders as _rem_mod  # noqa: E402
 _rem_mod.set_custom_days_source(
     lambda: settings.get("takvim", "custom_days", []))
 reminders = _rem_mod.ReminderStore(DATA / "reminders.json")
+from marjio.core import routines as _routines_mod  # noqa: E402
+routines = _routines_mod.RoutineStore(DATA / "routine_history.json",
+                                      reminders)
 from marjio.core import watchfolders as _watchfolders
 from marjio.core import loadwatch as _loadwatch
 from marjio.core import clipboard as _clipboard
@@ -445,7 +448,9 @@ from marjio.server.modelops import (  # noqa: E402,F401
 
 # ---------- hatırlatmalar + bildirimler routes/reminders.py'de ----------
 from marjio.server.routes import reminders as _rem_routes  # noqa: E402
+from marjio.server.routes import routines as _rt_routes  # noqa: E402
 app.include_router(_rem_routes.router)
+app.include_router(_rt_routes.router)
 
 # ---------- sistem endpoint'leri routes/system.py'de ----------
 from marjio.server.routes import system as _sys_routes  # noqa: E402
@@ -545,6 +550,7 @@ from marjio.server.replies import (  # noqa: E402
 )
 from marjio.server.scheduler import (  # noqa: E402
     _daily_claim,
+    _fire_agent_action,
     _fire_reminder,
     _maybe_checkpoint_reminder,
     _reminder_loop,

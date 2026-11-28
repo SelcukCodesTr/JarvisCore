@@ -103,6 +103,7 @@ async function renderBildirimler() {
       const t = s.time || "";
       if (s.briefing) return `her gün ${t} — brifing`;
       if (s.weather) return `her gün ${t} — 🌦 hava + hatırlatma`;
+      if (s.action === "agent") return `${t} — 🤖 ajan: ${(s.prompt || r.text || "").slice(0, 50)}`;
       if (s.action === "video") return `${t} — 🎬 video: ${(s.prompt || "").slice(0, 50)}`;
       if (s.type === "daily") return `her gün ${t}`;
       if (s.type === "weekly") return `haftalık ${t} · günler: ${(s.days||[]).join(",")}`;
@@ -115,8 +116,10 @@ async function renderBildirimler() {
     (rem.reminders || []).forEach(r => { window._remMap[r.id] = r; });
     const remRows = (rem.reminders || []).map(r => `
       <div class="mem-row" data-rid="${r.id}" style="display:flex;gap:6px;align-items:center">
-        <span style="flex:1">${r.enabled === false ? "⏸" : "⏰"} ${esc(r.text)}
+        <span style="flex:1">${r.enabled === false ? "⏸" : ((r.schedule||{}).action === "agent" ? "🤖" : "⏰")} ${esc(r.text)}
           <br><small style="color:var(--text-dim)">${esc(schDesc(r))} · sonraki: ${r.next_fire ? new Date(r.next_fire).toLocaleString("tr-TR") : "—"}</small></span>
+        ${(r.schedule||{}).action === "agent" ? `<button class="nt-run" data-id="${r.id}" title="Şimdi çalıştır"
+          style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">▶</button>` : ""}
         <button class="nt-toggle" data-id="${r.id}" data-en="${r.enabled === false ? 1 : 0}"
           style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">${r.enabled === false ? "▶" : "⏸"}</button>
         <button class="nt-del" data-id="${r.id}"
@@ -160,6 +163,7 @@ async function renderBildirimler() {
             <option value="briefing">Brifing</option>
             <option value="weather">🌦 Hava</option>
             <option value="video">🎬 Video</option>
+            <option value="agent">🤖 Ajan görevi</option>
           </select>
           <input id="nr-time" type="time" value="09:00" style="width:112px;min-width:112px">
           <input id="nr-extra" placeholder="ek (gün/tarih/özel)" style="flex:1;min-width:110px">
@@ -196,6 +200,10 @@ async function renderBildirimler() {
       if (type === "once" && extra) body.date = extra;
       if (type === "special" && extra) body.special = extra;
       if (type === "video") { body.action = "video"; if (extra) body.prompt = extra; }
+      if (type === "agent") {
+        body.type = "daily"; body.action = "agent";
+        body.prompt = extra || text;
+      }
       const url = editId ? `/api/reminders/${editId}` : "/api/reminders";
       const r = await api(url, {method: editId ? "PUT" : "POST",
         headers: {"Content-Type": "application/json"},
@@ -241,6 +249,12 @@ async function renderBildirimler() {
       await api(`/api/reminders/${b.dataset.id}/toggle?enabled=${b.dataset.en}`,
                 {method: "POST"});
       renderBildirimler();
+    });
+    p.querySelectorAll(".nt-run").forEach(b => b.onclick = async e => {
+      e.stopPropagation();
+      const r = await api(`/api/routines/${b.dataset.id}/run`, {method: "POST"});
+      const err = apiErr(r);
+      toast(err ? "❌ " + escapeHtml(err) : "▶ Rutin başlatıldı — sonuç bildirimle düşer");
     });
     // sağ tık: düzenle / aç-kapat / sil
     p.querySelectorAll(".mem-row[data-rid]").forEach(row =>

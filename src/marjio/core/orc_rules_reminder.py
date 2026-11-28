@@ -24,6 +24,20 @@ _AGENT_MARK_RE = re.compile(
     r"(ajan\b|agent|gorev|görev|hatirlat|bildir|baslat|başlat|"
     r"calistir|çalıştır|otonom\s+olarak)")
 
+# Rutin görev fiilleri — zamanlı + eylem fiili içeren istekler bildirim
+# değil ajan işi olur ("her sabah haberleri özetle" → type=agent).
+# Emir kipi kökleri; isim-fiil karışıklığı "yaz kampı" gibi durumlar
+# _EXPLICIT_REMIND_RE korumasıyla elenir.
+_TASK_VERB_RE = re.compile(
+    r"\b(?:arastir\w*|ozetle\w*|incele\w*|raporla\w*|derle\w*|"
+    r"kontrol\w*|takip\w*|guncelle\w*|hesapla\w*|cevir\w*|listele\w*|"
+    r"yazdir\w*|tara\b|yaz\b|bul\b)\b")
+_EXPLICIT_REMIND_RE = re.compile(r"\b(?:hatirlat\w*|bildir\w*)\b")
+# Yinelenme işareti — yoksa saatli istek bir sonraki oluşumda TEK SEFERLIK
+# olur ("saat 15:00'te X yap" → bugün/yarın 15:00, her gün değil).
+_RECURRENT_RE = re.compile(
+    r"\b(?:her|gunluk|hafta\w*|sabah|aksam|ogle)\b")
+
 
 def _reminder_rule(msg: str, low: str) -> dict | None:
     """Doğal dil hatırlatma kalıplarını schedule_reminder niyetine çevirir.
@@ -57,6 +71,20 @@ def _reminder_rule(msg: str, low: str) -> dict | None:
 
     intent: dict = {"tool": "schedule_reminder", "time": hm}
 
+    # Ajan görevi mi bildirim mi — "hatırla/bildir" açıkça isteniyorsa
+    # fiil içerse bile bildirimdir ("her gün 'yaz kampı' hatırlat" →
+    # yaz≠fiil). Aksi halde zamanlı eylem fiili rutin ajan görevidir.
+    explicit_remind = bool(_EXPLICIT_REMIND_RE.search(low))
+    task_verb = bool(_TASK_VERB_RE.search(low)) and not explicit_remind
+    agent_task = bool(re.search(
+        r"(otonom|ajan\b|agent|gorev|görev|kendi\s*bas\w*|"
+        r"kendin|calistir|çalıştır|baslat|başlat|"
+        r"otomatik\s+(?:olarak|gorev|görev|ajan))", low)) \
+        or task_verb \
+        or bool(re.search(r"\b(video|gorsel|görsel|resim|foto|image)"
+                          r"\w*", low)
+                and re.search(r"olustur|uret|yap\b|hazirla", low))
+
     # I3 — göreli zaman: "5 dakika sonra", "2 saat sonra" → now + delta,
     # tek seferlik (once) hatırlatma. Tarih/saat buradan türetilir; model
     # veya chat handler'ı "date eksik" diye reddetmesin.
@@ -66,7 +94,9 @@ def _reminder_rule(msg: str, low: str) -> dict | None:
         delta = (timedelta(minutes=amount) if rel.group(2) == "dakika"
                  else timedelta(hours=amount))
         when = datetime.now() + delta
-        intent.update(type="once",
+        # görev fiili varsa bildirim değil tek seferlik ajan işi
+        rtype = "agent" if agent_task else "once"
+        intent.update(type=rtype,
                       text=_reminder_text(msg, low),
                       date=when.strftime("%Y-%m-%d"),
                       time=when.strftime("%H:%M"))
@@ -83,13 +113,6 @@ def _reminder_rule(msg: str, low: str) -> dict | None:
     # Otonom görev: "otonom/ajan/agent/görev/başlat/çalıştır" içeren
     # zamanlı istekler bildirim değil, chat pipeline'ından geçen ajan
     # görevidir (sched.action="agent" → _fire_agent_action).
-    agent_task = bool(re.search(
-        r"(otonom|ajan\b|agent|gorev|görev|kendi\s*bas\w*|"
-        r"kendin|calistir|çalıştır|baslat|başlat|"
-        r"otomatik\s+(?:olarak|gorev|görev|ajan))", low)) \
-        or bool(re.search(r"\b(video|gorsel|görsel|resim|foto|image)"
-                          r"\w*", low)
-                and re.search(r"olustur|uret|yap\b|hazirla", low))
     if agent_task:
         intent.update(type="agent", text=_reminder_text(msg, low))
         if day_date:
@@ -99,6 +122,19 @@ def _reminder_rule(msg: str, low: str) -> dict | None:
                            if re.search(rf"\b{name}\b", low)})
             if days:
                 intent["days"] = days
+            elif not _RECURRENT_RE.search(low):
+                # yinelenme yok — saatin bir sonraki oluşumu, tek seferlik
+                try:
+                    hh, mm = (int(x) for x in
+                              str(intent.get("time", "09:00"))
+                              .split(":")[:2])
+                    cand = datetime.now().replace(
+                        hour=hh, minute=mm, second=0, microsecond=0)
+                    if cand <= datetime.now():
+                        cand += timedelta(days=1)
+                    intent["date"] = cand.strftime("%Y-%m-%d")
+                except (ValueError, TypeError):
+                    pass
         if not intent.get("text"):
             intent["text"] = "Otonom görev"
         return intent

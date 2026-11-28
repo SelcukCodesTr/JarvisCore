@@ -20,8 +20,8 @@ from .orc_rules_path import (  # noqa: F401
     _DIR_STOP, _FILE_EXT_RE, _PATH_RE, _dir_chain, _dir_names,
     _dir_targets, _find_path, normalize_path)
 from .orc_rules_reminder import (  # noqa: F401
-    _AGENT_MARK_RE, _REM_WEEKDAYS, _SCHED_TIME_RE, _reminder_rule,
-    _reminder_text)
+    _AGENT_MARK_RE, _REM_WEEKDAYS, _SCHED_TIME_RE, _TASK_VERB_RE,
+    _reminder_rule, _reminder_text)
 from .orc_rules_install import (  # noqa: F401
     _MODELISH_TOKENS, _SYS_INSTALL_ALIASES, _SYS_INSTALL_ALIAS_RE,
     _model_name_ok, _system_install_rule)
@@ -390,12 +390,16 @@ def rule_intent(message: str) -> dict[str, Any] | None:
     # BAŞINDA — "uygun", "dosyayı", "sayısı", "yapay" gibi kelime-içi
     # eşleşmeler sahte hatırlatma üretmesin.
     if (not is_q or "?" not in msg) \
-            and re.search(r"(hatirlat\w*|bildir\w*|otomat\w*|brifing|"
+            and (re.search(r"(hatirlat\w*|bildir\w*|otomat\w*|brifing|"
                  r"ozet\w*\s+(gonder\w*|ver\w*|at\w*)|otonom|ajan\b|"
                  r"agent|gorev\w*|görev\w*|baslat\w*|başlat\w*|"
                  r"calistir\w*|çalıştır\w*|video\w*|gorsel\w*|görsel\w*|"
                  r"resim\w*|foto\w*|image|medya\w*|"
-                 r"\d+\s*(dakika|saat)\s+sonra)", low) \
+                 r"\d+\s*(dakika|saat)\s+sonra)", low)
+                 # zamanlı eylem fiili de zamanlama isteğidir —
+                 # "her sabah haberleri özetle" gibi rutinler buradan
+                 # _reminder_rule → type=agent yoluna girer.
+                 or _TASK_VERB_RE.search(low)) \
             and re.search(r"(her\s|saat|zaman|(?<![a-z])gun|(?<![a-z])ay|"
                           r"(?<![a-z])yil|hafta|bayram|kandil|arefe|özel|"
                           r"ozel|bir\s*kez|\bgün\s|\bgun\s|bugun|bugün|"
