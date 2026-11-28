@@ -353,6 +353,29 @@ def recent(*, project_id: str | None = None, limit: int = 20
         return []
 
 
+def delete_payload(key: str, value: str) -> int:
+    """Payload alanı eşleşen tüm point'leri siler; silinen sayıyı döner.
+
+    `ingest` belge parçalarını `doc` alanıyla gruplar — yeniden
+    indekslemede eski parçalar bu yolla temizlenir."""
+    if not _ensure_collection():
+        return 0
+    try:
+        from qdrant_client.models import (  # noqa: PLC0415
+            FieldCondition, Filter, MatchValue)
+        flt = Filter(must=[FieldCondition(
+            key=key, match=MatchValue(value=value))])
+        try:
+            cnt = int(_client.count(
+                _collection_name(), count_filter=flt).count or 0)
+        except Exception:  # noqa: BLE001 — count yoksa yine de sil
+            cnt = 0
+        _client.delete(_collection_name(), points_selector=flt)
+        return cnt
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def forget_memory(entry_id: str) -> bool:
     """MemoryStore id'sine karşılık gelen indeks kaydını siler."""
     if not _ensure_collection():

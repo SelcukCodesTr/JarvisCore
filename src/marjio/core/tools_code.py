@@ -337,6 +337,97 @@ class ToolsCodeMixin:
             "count": len(removed)})
 
 
+    def knowledge_ingest(self, source: str = "", *,
+                         title: str = "", project_id: str = "",
+                         approved: bool = False) -> ToolResult:
+        """Bilgi besleme hattı: dosya/klasör/URL/metin → vektör indeksi.
+
+        `source` üç biçimden biri: mevcut dosya/klasör yolu (READ_LOCAL
+        kapısı), http(s) adresi (NETWORK_READ kapısı) veya serbest
+        metin (kullanıcının kendi içeriği — kapısız, hafıza yazımı
+        gibi). Sonuç `kind="doc"` parçaları olarak indekslenir; sonraki
+        sohbetlerde anlamsal aramayla bağlama düşer."""
+        src = (source or "").strip()
+        if not src:
+            return ToolResult(False, "knowledge_ingest", {}, {
+                "error": "source gerekli — dosya yolu, URL veya metin"})
+        from . import ingest as _ing
+        low = src.lower()
+        is_url = low.startswith(("http://", "https://"))
+        p = None if is_url else Path(src).expanduser()
+        is_path = bool(p) and (
+            p.is_file() or p.is_dir()
+            or bool(re.match(r"^([A-Za-z]:[\\/]|\\\\)", src))
+            or bool(p.suffix))
+        if is_url:
+            d, early = self._gate(Action(type=ActionType.NETWORK_READ,
+                                         url=src, approved=approved))
+            if early:
+                return early
+            res = _ing.ingest_url(src, project_id=project_id or "")
+        elif is_path:
+            d, early = self._gate(Action(type=ActionType.READ_LOCAL,
+                                         path=src, approved=approved))
+            if early:
+                return early
+            try:
+                res = (_ing.ingest_dir(p, project_id=project_id or "")
+                       if p.is_dir() else
+                       _ing.ingest_file(p, project_id=project_id or ""))
+            except Exception as e:  # noqa: BLE001
+                res = {"ok": False, "error": str(e)[:200]}
+        else:
+            # Serbest metin — kullanıcının kendi içeriği; hafıza
+            # yazımı gibi politika kapısı istemez, journal'a düşer.
+            d = Decision(allowed=True,
+                         matched_rule="bilgi-kaynak-metni")
+            res = _ing.ingest_text(src, title=title,
+                                   project_id=project_id or "")
+        ok = bool(res.get("ok"))
+        doc = res.get("doc") or {}
+        self.journal.append(
+            "tool", f"Bilgi besleme: {src[:80]}",
+            data={"ok": ok, "doc_id": doc.get("id"),
+                  "indexed": res.get("indexed"),
+                  "ingested": res.get("ingested"),
+                  "error": res.get("error")})
+        return ToolResult(ok, "knowledge_ingest", d.to_dict(), {
+            "ok": ok, "doc": doc or None,
+            "indexed": res.get("indexed"),
+            "ingested": res.get("ingested"),
+            "failed": res.get("failed"),
+            "error": res.get("error")})
+
+    def knowledge_search(self, query: str, *, k: int = 8,
+                         project_id: str = "",
+                         approved: bool = False) -> ToolResult:
+        """Yalnızca bilgi bankası (kind=doc) parçalarında anlamsal arama.
+
+        'banka ne dedi', 'kaydettiğim belgede ne vardı' sorularında
+        genel hafıza aramasından (memory_search) daha isabetli sonuç
+        verir — yalnızca bilerek indekslenen belgeleri tarar."""
+        d, early = self._gate(Action(type=ActionType.READ_LOCAL,
+                                     approved=approved))
+        if early:
+            return early
+        try:
+            from . import vectormem as _vm
+            hits = _vm.search(query or "", k=max(1, min(int(k or 8), 20)),
+                              kind="doc",
+                              project_id=project_id or None)
+            slim = [{"score": h.get("score"), "text": h.get("text"),
+                     "ref": h.get("ref"),
+                     "title": (h.get("title") or "")}
+                    for h in hits]
+            self.journal.append("tool",
+                                f"Bilgi araması: {(query or '')[:60]}",
+                                data={"query": query, "count": len(slim)})
+            return ToolResult(True, "knowledge_search", d.to_dict(), {
+                "query": query, "items": slim})
+        except Exception as e:
+            return ToolResult(False, "knowledge_search", d.to_dict(),
+                              {"error": str(e)})
+
     def forge_tool(self, name: str, code: str, *,
                    description: str = "",
                    approved: bool = False) -> ToolResult:

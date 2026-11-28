@@ -55,6 +55,13 @@ _TOOL_MAP = {
         approved=b.approved),
     "forget_memory": lambda t, b: t.forget_memory(
         b.query or b.pattern or "", approved=b.approved),
+    "knowledge_ingest": lambda t, b: t.knowledge_ingest(
+        b.path or b.url or b.content or b.source or "",
+        title=b.title or "", project_id=b.project_id or "",
+        approved=b.approved),
+    "knowledge_search": lambda t, b: t.knowledge_search(
+        b.query or b.pattern or "", k=int(b.k or 8),
+        project_id=b.project_id or "", approved=b.approved),
     "job_status": lambda t, b: t.job_status(
         b.job_id or b.path or "", approved=b.approved),
     "quarantine_file": lambda t, b: _quarantine_tool(b),

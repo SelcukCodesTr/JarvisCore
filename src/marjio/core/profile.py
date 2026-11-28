@@ -53,6 +53,7 @@ _API_RULES: tuple[tuple[str, str], ...] = (
     ("/api/linkcheck", "business"),
     ("/api/extllm", "business"),
     ("/api/vectormem", "business"),
+    ("/api/knowledge", "business"),
     ("/api/subagents", "business"),
     ("/api/turkish", "business"),
     ("/api/integrations", "business"),
@@ -79,6 +80,7 @@ _TOOL_TIERS: dict[str, str] = {
     "fetch_url": "business", "browser_observe": "business",
     "web_search": "business", "linkcheck": "business",
     "custom": "business", "mcp_call": "business",
+    "knowledge_ingest": "business", "knowledge_search": "business",
     # pro — sosyal yayın, sistem değişikliği, self-forging, karantina
     "social_post": "pro", "content_post": "pro",
     "system_install": "pro", "forge_tool": "pro",

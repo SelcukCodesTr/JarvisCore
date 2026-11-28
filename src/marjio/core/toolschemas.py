@@ -121,6 +121,19 @@ NATIVE_TOOLS: list[dict[str, Any]] = [
                          "dendiğinde)",
         {"query": _s("Silinecek kayıt metni veya id")},
         ["query"]),
+    _fn("knowledge_ingest", "Bilgi bankasına belge ekle — dosya yolu "
+                           "(txt/md/code/pdf/docx veya klasör), URL "
+                           "veya serbest metin; sonra knowledge_search "
+                           "ile bulunur",
+        {"source": _s("Dosya/klasör yolu, http(s) URL veya metin"),
+         "title": _s("Belge başlığı (opsiyonel)")},
+        ["source"]),
+    _fn("knowledge_search", "Yalnızca bilgi bankası belgelerinde "
+                           "anlamsal ara ('kaydettiğim belgede ne "
+                           "vardı' sorularında)",
+        {"query": _s("Arama metni"),
+         "k": _i("Sonuç sayısı", default=8)},
+        ["query"]),
     _fn("job_status", "Arka plan işlerinin durumu "
                       "(job_id yoksa son 20 iş)",
         {"job_id": _s("İş kimliği (opsiyonel)")}),

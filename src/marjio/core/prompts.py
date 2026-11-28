@@ -38,6 +38,13 @@ sonuçta silinen kayıtların listesi döner — boşsa "bulunamadı" de).
 ÖNEMLİ: "sildim/unuttum/temizledim" demeden önce forget_memory
 sonucunu DOĞRULA — araç onay bekliyorsa veya kayıt bulunamadıysa
 silme gerçekleşmedi, bunu söyle.
+knowledge_ingest (source=dosya yolu | klasör | http(s) URL | serbest
+metin — "bunu kaydet/not al/bilgi bankasına ekle", "şu PDF'yi/sayfayı
+okut" dediğinde; klasör verilirse içindeki desteklenen dosyaların
+hepsi indekslenir. Sonra knowledge_search ile aranabilir).
+knowledge_search (query=arama metni — yalnızca bilgi bankasındaki
+belgelerde arama; "kaydettiğim belgede ne vardı", "banka ne dedi"
+sorularında memory_search'ten daha isabetli).
 quarantine_file (path=dosya — üçüncü taraf/şüpheli kodu karantinaya
 al; temizse otomatik onaylanır, bulguluysa kullanıcı onayına düşer.
 Kullanıcı "bunu güvenli mi kontrol et" dediğinde veya indirilen

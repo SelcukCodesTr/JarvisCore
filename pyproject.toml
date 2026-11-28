@@ -9,6 +9,7 @@ dependencies = [
     "pydantic>=2.7",
     "pywebview>=6.0",
     "qrcode>=7.4",
+    "pypdf>=4.0",
 ]
 
 [project.optional-dependencies]

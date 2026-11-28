@@ -459,6 +459,7 @@ from marjio.server.routes import agentruns as _ar_routes  # noqa: E402
 from marjio.server.routes import releases as _rel_routes  # noqa: E402
 from marjio.server.routes import intentsuggest as _is_routes  # noqa: E402
 from marjio.server.routes import onboarding as _onb_routes  # noqa: E402
+from marjio.server.routes import knowledge as _kn_routes  # noqa: E402
 app.include_router(_bots_routes.router)
 app.include_router(_admin_routes.router)
 app.include_router(_ctx_routes.router)
@@ -466,6 +467,7 @@ app.include_router(_ar_routes.router)
 app.include_router(_rel_routes.router)
 app.include_router(_is_routes.router)
 app.include_router(_onb_routes.router)
+app.include_router(_kn_routes.router)
 
 # ---------- proje/arsiv/karantina routes/{projects,archive,quarantine}'da ----------
 from marjio.server.routes import projects as _proj_routes  # noqa: E402

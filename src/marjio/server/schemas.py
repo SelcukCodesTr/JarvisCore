@@ -87,6 +87,10 @@ class ToolCallIn(BaseModel):
     file_glob: str | None = None
     patch: str | None = None
     semantic: bool = False               # memory_search: anlamsal mod
+    source: str | None = None            # knowledge_ingest: yol|url|metin
+    title: str | None = None             # knowledge_ingest: belge başlığı
+    project_id: str | None = None        # araç çağrısına proje bağlamı
+    k: int | None = None                 # knowledge_search: sonuç sayısı
     arguments: dict | None = None     # MCP araç argümanları (JSON nesnesi)
     approved: bool = False
     approval_token: str | None = None  # S30 — /api/tools/approve çıktısı
