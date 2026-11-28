@@ -394,10 +394,11 @@ except Exception:
 # Canlı işlem durumları — arayüz /api/activity ile yoklar.
 MODELS_DIR = Path.home() / ".marjio" / "models"
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
-# Model dosyalarının yaşadığı kökler: NVMe (büyük/derin) + harici disk
+# Model dosyalarının yaşadığı kök: NVMe (büyük/derin modeller C:'de;
+# E:\JarvisCoreModels\gguf 2026-11'de boşaltıldı — medya dosyaları
+# audio/image/embed/runtime altında E:'de yaşamaya devam ediyor).
 MODEL_ROOTS = [
     r"C:\JarvisCore\models",
-    r"E:\JarvisCoreModels\gguf",
 ]
 
 # ---------- şemalar ----------
