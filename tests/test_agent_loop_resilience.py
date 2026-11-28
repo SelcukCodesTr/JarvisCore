@@ -6,7 +6,7 @@ bayrağı, tur limiti özet turu ve mesaj sıkıştırma testleri.
 
 import pytest
 
-from marjio.core import orchestrator
+from marjio.core import orc_agent
 from marjio.core.orchestrator import (
     _feed_text, compress_agent_messages, parse_model_tool_call,
     run_agent)
@@ -19,7 +19,9 @@ def no_sleep(monkeypatch):
         @staticmethod
         def sleep(_s):
             return None
-    monkeypatch.setattr(orchestrator, "time", _T)
+    # Faz C4 — run_agent/_call_model artık orc_agent modülünde;
+    # retry backoff'u oradaki `time` nesnesi üzerinden no-op'lanır.
+    monkeypatch.setattr(orc_agent, "time", _T)
 
 
 class TestTransientRetry:
