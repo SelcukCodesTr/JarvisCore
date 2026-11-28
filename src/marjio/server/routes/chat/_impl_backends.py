@@ -20,10 +20,11 @@ from typing import Any
 from marjio.core.toolschemas import openai_tools
 from marjio.server._app_proxy import ImplObjectProxy as _ImplObjectProxy
 
-for _n in ('_activity', '_activity_done', '_escalation_target',
-           '_load_args', '_model_fit_warning', '_native_unsupported',
-           '_ollama_model_name', '_plan_first_needed', '_rule_reply',
-           '_vision_args', 'agentruns', 'compress_agent_messages',
+for _n in ('_activity', '_activity_done', '_dispatch_intent',
+           '_escalation_target', '_load_args', '_model_fit_warning',
+           '_native_unsupported', '_ollama_model_name',
+           '_plan_first_needed', '_rule_reply', '_vision_args',
+           'agentruns', 'compress_agent_messages',
            'engine', 'journal', 'llm', 'models', 'ollama',
            'run_agent', 'settings'):
     globals()[_n] = _ImplObjectProxy(_n)
@@ -33,8 +34,9 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
     """Backend seçimi + ajan döngüsü.
 
     ctx anahtarları: body, messages, active, on_delta, _llm_meta,
-    _llm_label, _should_stop, _rounds, _dispatch_text, _ar,
-    _ar_finish, img_paths, project_ctx, ost, st.
+    _llm_label, _should_stop, _rounds, collected_sources,
+    used_tools, agent_artifacts, _ar, _ar_finish, img_paths,
+    project_ctx, ost, st.
 
     Dönen dict: agent, reply, used, review_call, active, t_load_ms,
     vision_note — ya da {"early": <final response dict>} (backend
@@ -48,7 +50,9 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
     _llm_label = ctx["_llm_label"]
     _should_stop = ctx["_should_stop"]
     _rounds = ctx["_rounds"]
-    _dispatch_text = ctx["_dispatch_text"]
+    collected_sources = ctx["collected_sources"]
+    used_tools = ctx["used_tools"]
+    agent_artifacts = ctx["agent_artifacts"]
     _ar = ctx["_ar"]
     _ar_finish = ctx["_ar_finish"]
     img_paths = ctx["img_paths"]
@@ -107,6 +111,43 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
             return retry_fn()
         finally:
             _activity_done("llm")
+
+    def _dispatch_text(tc: dict) -> str:
+        t = tc.get("tool", "araç")
+        used_tools.append(t)
+        _activity("tool", f"Araç çalışıyor: {t}")
+        try:
+            res = _dispatch_intent(tc, body.project_id,
+                                   user_text=body.message)
+            for s in res.get("sources") or []:
+                if s.get("url") and all(
+                        x.get("url") != s["url"] for x in collected_sources):
+                    collected_sources.append(s)
+            for a in res.get("artifacts") or []:
+                key = (a.get("type"), a.get("job_id") or a.get("path"))
+                if key not in {(x.get("type"),
+                                x.get("job_id") or x.get("path"))
+                               for x in agent_artifacts}:
+                    agent_artifacts.append(a)
+            out = res["reply"]
+            # Araç çıktısını vektör indeksine al — "geçen sefer pytest'te
+            # ne hata vardı" gibi sorgular araç sonuçlarını da bulur.
+            # Anlamsız kısa çıktılar atlanır; arka plan, akışı bloklamaz.
+            try:
+                if len(str(out)) > 60:
+                    from marjio.core import vectormem as _vm3  # noqa: PLC0415
+                    import hashlib as _hl3  # noqa: PLC0415
+                    _vm3.index_async(
+                        "tool", f"{t}: {str(out)[:600]}",
+                        project_id=body.project_id or "",
+                        ref="tool:" + _hl3.md5(
+                            (t + "|" + str(out)[:200]).encode(
+                                "utf-8", "ignore")).hexdigest()[:12])
+            except Exception:  # noqa: BLE001
+                pass
+            return out
+        finally:
+            _activity_done("tool")
 
     # 1) Etkin gguf modeli → llama.cpp (gerekirse ihtiyaç halinde yükle)
     t_load_ms = 0

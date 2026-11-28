@@ -414,43 +414,6 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
     used_tools = _ctx["used_tools"]
     agent_artifacts = _ctx["agent_artifacts"]
 
-    def _dispatch_text(tc: dict) -> str:
-        t = tc.get("tool", "araç")
-        used_tools.append(t)
-        _activity("tool", f"Araç çalışıyor: {t}")
-        try:
-            res = _dispatch_intent(tc, body.project_id,
-                                   user_text=body.message)
-            for s in res.get("sources") or []:
-                if s.get("url") and all(
-                        x.get("url") != s["url"] for x in collected_sources):
-                    collected_sources.append(s)
-            for a in res.get("artifacts") or []:
-                key = (a.get("type"), a.get("job_id") or a.get("path"))
-                if key not in {(x.get("type"),
-                                x.get("job_id") or x.get("path"))
-                               for x in agent_artifacts}:
-                    agent_artifacts.append(a)
-            out = res["reply"]
-            # Araç çıktısını vektör indeksine al — "geçen sefer pytest'te
-            # ne hata vardı" gibi sorgular araç sonuçlarını da bulur.
-            # Anlamsız kısa çıktılar atlanır; arka plan, akışı bloklamaz.
-            try:
-                if len(str(out)) > 60:
-                    from marjio.core import vectormem as _vm3  # noqa: PLC0415
-                    import hashlib as _hl3  # noqa: PLC0415
-                    _vm3.index_async(
-                        "tool", f"{t}: {str(out)[:600]}",
-                        project_id=body.project_id or "",
-                        ref="tool:" + _hl3.md5(
-                            (t + "|" + str(out)[:200]).encode(
-                                "utf-8", "ignore")).hexdigest()[:12])
-            except Exception:  # noqa: BLE001
-                pass
-            return out
-        finally:
-            _activity_done("tool")
-
     if getattr(body, "resume_run_id", None):
         _prog = ""
         try:
@@ -569,7 +532,9 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
         "body": body, "messages": messages, "active": active,
         "on_delta": on_delta, "_llm_meta": _llm_meta,
         "_llm_label": _llm_label, "_should_stop": _should_stop,
-        "_rounds": _rounds, "_dispatch_text": _dispatch_text,
+        "_rounds": _rounds,
+        "collected_sources": collected_sources,
+        "used_tools": used_tools, "agent_artifacts": agent_artifacts,
         "_ar": _ar, "_ar_finish": _ar_finish,
         "img_paths": img_paths, "project_ctx": project_ctx,
         "ost": ost, "st": st})
