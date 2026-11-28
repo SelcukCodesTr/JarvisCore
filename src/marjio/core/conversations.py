@@ -189,6 +189,26 @@ class ConversationStore:
         return True
 
     @_locked
+    def truncate(self, cid: str, upto: int) -> int | None:
+        """`upto` indeksinden (dahil) sonrasını siler — 'yeniden üret'
+        akışı. Silinen mesaj sayısını döner; konuşma boşsa 0.
+        `upto` 0'dan küçükse tüm geçmişi korumak için 0'a kenetlenir
+        (tam silme için `delete` kullanılır)."""
+        c = self.get(cid)
+        if not c:
+            return None
+        msgs = c["messages"]
+        if not msgs:
+            return 0
+        upto = max(0, min(int(upto), len(msgs) - 1))
+        removed = len(msgs) - (upto + 1)
+        if removed > 0:
+            del msgs[upto + 1:]
+            c["updated_at"] = time.time()
+            self._save()
+        return removed
+
+    @_locked
     def branch(self, cid: str, upto: int) -> dict | None:
         """`upto` indeksindeki mesajı da içeren yeni bir dallanmış
         sohbet oluşturur (multiverse: aynı geçmişten farklı yol)."""

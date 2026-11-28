@@ -106,12 +106,15 @@ def conv_messages(cid: str, before: float | None = None,
     c = _srv.conversations.get(cid)
     if not c:
         raise HTTPException(404, "Sohbet bulunamadı")
-    msgs = [m for m in c.get("messages", [])
+    # idx = ham listedeki mutlak konum — sayfalama penceresi kaysa bile
+    # PATCH/branch doğru mesaja gider (DOM sırası değil).
+    msgs = [(i, m) for i, m in enumerate(c.get("messages", []))
             if m.get("role") in ("user", "assistant")]
     if before is not None:
-        msgs = [m for m in msgs if m.get("ts", 0) < before]
+        msgs = [(i, m) for i, m in msgs if m.get("ts", 0) < before]
     has_more = len(msgs) > limit
-    return {"items": msgs[-limit:], "has_more": has_more}
+    return {"items": [{**m, "idx": i} for i, m in msgs[-limit:]],
+            "has_more": has_more}
 
 
 @router.patch("/api/conversations/{cid}")
@@ -119,6 +122,25 @@ def conv_rename(cid: str, body: ConversationIn):
     if not _srv.conversations.rename(cid, body.title):
         raise HTTPException(404, "Sohbet bulunamadı")
     return {"ok": True}
+
+
+class TruncIn(BaseModel):
+    upto: int = 0   # bu indeks dahil kalır, sonrası silinir
+
+
+@router.post("/api/conversations/{cid}/truncate")
+def conv_truncate(cid: str, body: TruncIn):
+    """Konuşmayı bir noktada keser — 'yeniden üret' akışı.
+    Arşiv (SQLite) append-only günlüktür; oradaki kayıtlar kalır,
+    konuşma listesi kaynağı kısalır."""
+    if not _srv.conversations.get(cid):
+        raise HTTPException(404, "Sohbet bulunamadı")
+    removed = _srv.conversations.truncate(cid, body.upto)
+    if removed is None:
+        raise HTTPException(404, "Sohbet bulunamadı")
+    _srv.journal.append("system",
+                        f"Sohbet kırpıldı: {removed} mesaj silindi")
+    return {"ok": True, "removed": removed}
 
 
 class BranchIn(BaseModel):

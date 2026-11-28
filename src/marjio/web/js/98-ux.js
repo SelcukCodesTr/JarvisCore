@@ -244,7 +244,10 @@ function attachMessageActions(el, index) {
       const full = el.dataset.full || el.querySelector(".msg-text")?.textContent || "";
       const sel = window.getSelection()?.toString() || "";
       const src = sel && full.includes(sel) ? sel : full;
-      _selectedCtx = {text: src.slice(0, 2000), index};
+      // aidx tıklama anında okunur — renderMsgEl addMsg'den sonra basar
+      _selectedCtx = {text: src.slice(0, 2000),
+        index: el.dataset.aidx !== undefined
+          ? +el.dataset.aidx : index};
       $("#composer-ctx")?.classList.add("on");
       $("#composer-ctx").textContent = "📌 " + src.slice(0, 60);
       const q = $("#input");

@@ -100,6 +100,22 @@ class TestConversations:
         assert not conv.update_message(c["id"], 99, "x")
         assert not conv.update_message("yok", 0, "x")
 
+    def test_truncate_keeps_prefix(self, conv):
+        c = conv.create()
+        for i in range(5):
+            conv.append(c["id"], "user" if i % 2 == 0 else "assistant",
+                        f"m{i}")
+        # upto=2 → m0,m1,m2 kalır; m3,m4 silinir
+        assert conv.truncate(c["id"], 2) == 2
+        msgs = conv.get(c["id"])["messages"]
+        assert [m["content"] for m in msgs] == ["m0", "m1", "m2"]
+        # sınır durumları
+        assert conv.truncate(c["id"], 99) == 0      # zaten sonda
+        assert conv.truncate(c["id"], -5) == 2      # 0'a kenetlenir
+        assert conv.truncate("yok", 0) is None
+        empty = conv.create()
+        assert conv.truncate(empty["id"], 0) == 0
+
     def test_branch_copies_prefix(self, conv):
         c = conv.create("ana")
         conv.append(c["id"], "user", "m1")

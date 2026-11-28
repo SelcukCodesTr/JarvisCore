@@ -102,6 +102,18 @@
   /* Ana: sohbet */
   #chat-col { flex: 1; display: flex; flex-direction: column; min-width: 0;
     position: relative; overflow-x: clip; }
+  #chat-head { display: flex; align-items: center; gap: 4px;
+    padding: 6px 20px; border-bottom: 1px solid var(--border);
+    background: var(--bg-panel); flex: none; }
+  #chat-head-title { flex: 1; min-width: 0; font-size: 12.5px;
+    font-weight: 600; color: var(--text); overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+  #chat-head-acts { display: none; gap: 2px; flex: none; }
+  #chat-head-acts button { background: none; border: none; cursor: pointer;
+    color: var(--text-dim); font-size: 13px; padding: 3px 7px;
+    border-radius: 6px; }
+  #chat-head-acts button:hover { color: var(--accent);
+    background: var(--bg-elev); }
   #jump-newest { position: absolute; right: 26px; bottom: 118px; z-index: 30;
                  display: none; padding: 7px 14px; border-radius: 16px;
                  background: var(--bg-elev); border: 1px solid var(--accent);
@@ -1357,6 +1369,14 @@
   <aside id="panel"></aside>
 
   <section id="chat-col">
+    <div id="chat-head">
+      <span id="chat-head-title">Yeni sohbet</span>
+      <span id="chat-head-acts">
+        <button id="ch-rename" title="Sohbeti yeniden adlandır">✎</button>
+        <button id="ch-md" title="Bu sohbeti Markdown olarak indir">⤓</button>
+        <button id="ch-search" title="Sohbette ara (Ctrl+F)">🔍</button>
+      </span>
+    </div>
     <div id="conv-search" style="display:none;gap:6px;align-items:center;padding:6px 20px;background:var(--bg-panel);border-bottom:1px solid var(--border)">
       <input id="conv-search-q" placeholder="Sohbette ara…" style="flex:1;font-size:12.5px;padding:5px 8px">
       <span id="conv-search-n" style="font-size:11px;color:var(--text-dim);white-space:nowrap"></span>

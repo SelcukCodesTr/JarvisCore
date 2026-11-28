@@ -74,7 +74,11 @@ async function renderSohbetler() {
     const r = await api("/api/conversations", {method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({project_id: $("#project-select").value || null})});
-    if (r.conversation) { activeConvId = r.conversation.id; renderSohbetler(); }
+    if (r.conversation) {
+      activeConvId = r.conversation.id;
+      renderChatHead(r.conversation);
+      renderSohbetler();
+    }
   };
   const [d, prj] = await Promise.all([
     api("/api/conversations"), api("/api/projects")]);
@@ -103,7 +107,10 @@ async function renderSohbetler() {
       if (!selSet.size || !await uiConfirm(`${selSet.size} sohbet silinsin mi?`, {danger:true})) return;
       for (const id of selSet)
         await api(`/api/conversations/${id}`, {method: "DELETE"});
-      if (selSet.has(activeConvId)) { activeConvId = null; messages.innerHTML = ""; }
+      if (selSet.has(activeConvId)) {
+        activeConvId = null; messages.innerHTML = "";
+        renderChatHead(null);
+      }
       localStorage.setItem("jc_conv_sel", "[]");
       renderSohbetler();
     };
@@ -214,7 +221,10 @@ async function renderSohbetler() {
     del.onclick = async (e) => { e.stopPropagation();
       if (!await uiConfirm(`"${c.title}" silinsin mi? Bu işlem geri alınamaz.`, {danger:true})) return;
       await api(`/api/conversations/${c.id}`, {method: "DELETE"});
-      if (activeConvId === c.id) { activeConvId = null; messages.innerHTML = ""; }
+      if (activeConvId === c.id) {
+        activeConvId = null; messages.innerHTML = "";
+        renderChatHead(null);
+      }
       renderSohbetler(); };
     row.appendChild(del);
     return row;
@@ -264,6 +274,9 @@ function renderMsgEl(m) {
     ? stripToolBlocks(m.content || "") : (m.content || "");
   const el = addMsg(content, m.role === "user" ? "user" : "bot",
                     undefined, m.ts);
+  // mutlak mesaj indeksi (sayfalama öncesi ham liste konumu) —
+  // düzenleme/dallanma/kırpma bu indeksle çalışır, DOM sırasıyla değil.
+  if (el && m.idx !== undefined) el.dataset.aidx = String(m.idx);
   if (m.role === "assistant") {
     applyRich(el);
     if (m.meta?.artifacts?.length) addArtifacts(el, m.meta.artifacts);
@@ -784,7 +797,10 @@ async function openConversation(cid) {
   draftSave();          // eski sohbetin taslağını sakla
   activeConvId = cid;
   draftLoad(cid);       // yeni sohbetin taslağını geri yükle
-  const page = await api(`/api/conversations/${cid}/messages?limit=50`);
+  const [page, cinfo] = await Promise.all([
+    api(`/api/conversations/${cid}/messages?limit=50`),
+    api(`/api/conversations/${cid}`).catch(() => null)]);
+  renderChatHead(cinfo);
   messages.innerHTML = "";
   convHasMore = !!page.has_more;
   convOldestTs = page.items?.length ? page.items[0].ts : null;
@@ -892,10 +908,35 @@ function addMsg(text, who, imgPath, ts) {
   acts.appendChild(pin);
   if (who === "bot") {
     const rg = document.createElement("button");
-    rg.textContent = "↻"; rg.title = "Yeniden üret";
-    rg.setAttribute("aria-label", "Yanit yeniden uret");
-    rg.onclick = () => {
-      if (lastUserMsg) { $("#input").value = lastUserMsg; send(); }
+    rg.textContent = "↻"; rg.title = "Bu noktadan yeniden üret";
+    rg.setAttribute("aria-label", "Bu noktadan yeniden uret");
+    rg.onclick = async () => {
+      // Bu bot mesajından ÖNCEKİ user mesajını bul — lastUserMsg'e
+      // güvenmek eski cevapların ↻'inde yanlış soruyu tekrar ederdi.
+      let n = d.previousElementSibling;
+      while (n && !(n.classList?.contains("msg") &&
+                    n.classList.contains("user")))
+        n = n.previousElementSibling;
+      const src = n ? (n.dataset.full || "") : lastUserMsg;
+      if (!src) return;
+      const aidx = n?.dataset.aidx;
+      if (activeConvId && aidx !== undefined) {
+        // Gerçek yeniden üret: o noktadan sonrası silinir, aynı soru
+        // yeniden sorulur — duplicate user mesajı yerine temiz dal.
+        const ok = await uiConfirm(
+          "Bu noktadan sonraki mesajlar silinip aynı soru yeniden " +
+          "sorulacak. Devam?", {okText: "Yeniden üret", danger: true});
+        if (!ok) return;
+        try {
+          await api(`/api/conversations/${activeConvId}/truncate`,
+            {method: "POST",
+             headers: {"Content-Type": "application/json"},
+             body: JSON.stringify({upto: +aidx})});
+        } catch (e) { toast("Kırpma başarısız: " + e); return; }
+        await openConversation(activeConvId);   // listeyi tazele
+      }
+      $("#input").value = src;
+      send();
     };
     acts.appendChild(rg);
     for (const [sym, ok] of [["👍", true], ["👎", false]]) {
@@ -931,7 +972,11 @@ function addMsg(text, who, imgPath, ts) {
         ns.textContent = d.dataset.full;
         ta.replaceWith(ns);
         if (save && v && v !== d.dataset.full && activeConvId) {
-          const idx = [...messages.querySelectorAll(".msg")].indexOf(d);
+          // aidx = sunucudaki mutlak indeks; yoksa (akışta eklenen
+          // taze mesaj) DOM sırasına düş — eski davranış.
+          const idx = d.dataset.aidx !== undefined
+            ? +d.dataset.aidx
+            : [...messages.querySelectorAll(".msg")].indexOf(d);
           if (idx >= 0) {
             await api(`/api/conversations/${activeConvId}/messages/${idx}`, {
               method: "PATCH",
@@ -957,8 +1002,11 @@ function addMsg(text, who, imgPath, ts) {
     br.onclick = async () => {
       const msgs = [...messages.querySelectorAll(".msg")]
         .filter(m => m.dataset.full !== undefined);
-      const idx = msgs.indexOf(d);
-      if (idx < 0 || !activeConvId) return;
+      const di = msgs.indexOf(d);
+      if (di < 0 || !activeConvId) return;
+      // aidx mutlak indeks; yoksa DOM sırası (taze akış mesajı)
+      const idx = d.dataset.aidx !== undefined
+        ? +d.dataset.aidx : di;
       const r = await api(`/api/conversations/${activeConvId}/branch`, {
         method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({up_to: idx + 1})});
@@ -996,7 +1044,9 @@ function addMsg(text, who, imgPath, ts) {
   messages.appendChild(d);
   // N5 — mesaj bazlı bağlam aksiyonları (seçili metin + mesaj indeksi)
   if (typeof attachMessageActions === "function") {
-    attachMessageActions(d, messages.querySelectorAll(".msg").length - 1);
+    attachMessageActions(d, d.dataset.aidx !== undefined
+      ? +d.dataset.aidx
+      : messages.querySelectorAll(".msg").length - 1);
   }
   // stickBottom=false iken (kullanıcı yukarı kaydırmış) gelen mesajlar
   // scroll'u dibe zorlamasın — 'yeni mesajlara dön' rozeti gösterir.
@@ -1062,6 +1112,83 @@ function renderPendingFiles() {
   });
 }
 // pending-img-x kaldırıldı — chip'lerin kendi ✕'i var
+
+// ---------- sohbet başlık şeridi (#chat-head) ----------
+// Aktif konuşmanın başlığı + yeniden adlandır + Markdown dışa aktar +
+// sohbet içi arama kısayolu. Konuşma yoksa "Yeni sohbet" gösterir.
+function renderChatHead(c) {
+  const t = $("#chat-head-title");
+  if (!t) return;
+  t.textContent = c ? (c.title || "Sohbet") : "Yeni sohbet";
+  t.title = c ? (c.title || "") : "";
+  const acts = $("#chat-head-acts");
+  if (acts) acts.style.display = c ? "" : "none";
+}
+async function refreshChatHead() {
+  if (!activeConvId) { renderChatHead(null); return; }
+  try {
+    renderChatHead(await api(`/api/conversations/${activeConvId}`));
+  } catch (e) { renderChatHead(null); }
+}
+function wireChatHead() {
+  $("#ch-rename")?.addEventListener("click", async () => {
+    if (!activeConvId) return;
+    const cur = $("#chat-head-title").textContent;
+    const t = prompt("Sohbet başlığı:", cur === "Yeni sohbet" ? "" : cur);
+    if (t === null) return;
+    const title = t.trim().slice(0, 120);
+    if (!title) return;
+    const r = await api(`/api/conversations/${activeConvId}`, {
+      method: "PATCH", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({title})});
+    const err = apiErr(r);
+    if (err) { toast("❌ " + escapeHtml(err)); return; }
+    renderChatHead({title});
+    renderSohbetler?.();
+  });
+  $("#ch-md")?.addEventListener("click", async () => {
+    if (!activeConvId) return;
+    try {
+      // Tüm mesajları sayfala (sayfa başına 200, üst sınır 4000)
+      const all = []; let before = null;
+      for (let i = 0; i < 20; i++) {
+        const url = `/api/conversations/${activeConvId}/messages` +
+          `?limit=200` + (before ? `&before=${before}` : "");
+        const p = await api(url);
+        const items = p.items || [];
+        all.unshift(...items);
+        if (!p.has_more || !items.length) break;
+        before = items[0].ts;
+      }
+      const head = await api(`/api/conversations/${activeConvId}`)
+        .catch(() => null);
+      const title = (head && head.title) || "Sohbet";
+      const who = m => m.role === "user" ? "👤 Sen" : "🤖 Marjio";
+      const ts = m => m.ts ? new Date(m.ts * 1000)
+        .toLocaleString("tr-TR") : "";
+      let md = `# ${title}\n\n`;
+      for (const m of all) {
+        const body = m.role === "assistant"
+          ? stripToolBlocks(m.content || "") : (m.content || "");
+        md += `**${who(m)}** · _${ts(m)}_\n\n${body}\n\n---\n\n`;
+      }
+      const blob = new Blob([md], {type: "text/markdown"});
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = (title || "sohbet").replace(/[\\/:*?"<>|]/g, "_")
+        + ".md";
+      a.click(); URL.revokeObjectURL(a.href);
+      toast(`⤓ ${all.length} mesaj Markdown indirildi`);
+    } catch (e) { toast("Dışa aktarma başarısız: " + e); }
+  });
+  $("#ch-search")?.addEventListener("click", () => {
+    const bar = $("#conv-search");
+    if (!bar) return;
+    const open = bar.style.display === "flex";
+    bar.style.display = open ? "none" : "flex";
+    if (!open) $("#conv-search-q")?.focus();
+  });
+}
 
 // ---------- sohbet dosya ekleyici (📁) ----------
 let fpPath = "C:\\JarvisCore";
@@ -1712,8 +1839,11 @@ function botExtras(bot, r, replyText) {
   maybePendingBar(bot);
 }
 
-// Onay bekleyen işlemler varsa mesajın altına Onayla/Vazgeç butonları
+// Onay bekleyen işlemler varsa mesajın altına Onayla/Vazgeç butonları.
+// Tek bar: her yeni bot cevabında eskiler kaldırılır — bayat sayaçlar
+// birikmez, güncel bekleyen listesi her zaman en altta görünür.
 async function maybePendingBar(bot) {
+  messages.querySelectorAll(".pending-bar").forEach(x => x.remove());
   try {
     const p = await api("/api/pending");
     if (!p.count) return;
@@ -1972,6 +2102,7 @@ async function _sendNow() {
     }
     if (final?.conversation_id && !convAtSend) {
       activeConvId = final.conversation_id;
+      refreshChatHead();
       renderSohbetler?.();
     }
     refreshStatus();
@@ -2061,6 +2192,7 @@ async function _sendNow() {
     }
     if (final?.conversation_id && !convAtSend) {
       activeConvId = final.conversation_id;
+      refreshChatHead();
       renderSohbetler?.();
     }
     refreshStatus();
@@ -2180,6 +2312,7 @@ async function _sendNow() {
         // Backend id'siz sohbette konuşma id'si döner — benimsiyoruz
         if (r.conversation_id && !convAtSend) {
           activeConvId = r.conversation_id;
+          refreshChatHead();
           renderSohbetler?.();
         }
         typewrite(bot, replyText, () => botExtras(bot, r, replyText));
@@ -2272,3 +2405,6 @@ document.addEventListener("contextmenu", e => {
   e.preventDefault();
   ctxMenu(e.clientX, e.clientY, items);
 });
+
+// chat-head butonlarını bir kez bağla (DOM hazır — script body sonunda)
+wireChatHead();

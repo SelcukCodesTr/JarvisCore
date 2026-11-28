@@ -407,6 +407,40 @@ class TestConversationsAPI:
                             json={"title": "yeni"}).status_code == 200
         assert client.delete(f"/api/conversations/{cid}").status_code == 200
 
+    def test_messages_carry_absolute_idx(self, client):
+        """Sayfalama penceresi kaysa bile idx ham listedeki mutlak
+        konumdur — PATCH/branch doğru mesaja gider."""
+        import marjio.server.app as srv
+        c = self._mk(client)
+        cid = c["id"]
+        for i in range(60):
+            srv.conversations.append(
+                cid, "user" if i % 2 == 0 else "assistant", f"m{i}")
+        page = client.get(
+            f"/api/conversations/{cid}/messages?limit=5").json()
+        items = page["items"]
+        assert [m["idx"] for m in items] == list(range(55, 60))
+        assert items[0]["content"] == "m55"
+        # idx ile düzenleme doğru mesaja gider
+        assert client.patch(
+            f"/api/conversations/{cid}/messages/57",
+            json={"content": "düzeltilmiş"}).status_code == 200
+        assert srv.conversations.get(cid)["messages"][57][
+            "content"] == "düzeltilmiş"
+
+    def test_truncate_endpoint(self, client):
+        import marjio.server.app as srv
+        c = self._mk(client)
+        cid = c["id"]
+        for i in range(4):
+            srv.conversations.append(cid, "user", f"m{i}")
+        r = client.post(f"/api/conversations/{cid}/truncate",
+                        json={"upto": 1})
+        assert r.status_code == 200 and r.json()["removed"] == 2
+        assert len(srv.conversations.get(cid)["messages"]) == 2
+        assert client.post("/api/conversations/yok/truncate",
+                           json={"upto": 0}).status_code == 404
+
     def test_export_import(self, client):
         import marjio.server.app as srv
         c = self._mk(client)
