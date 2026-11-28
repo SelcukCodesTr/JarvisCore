@@ -257,6 +257,7 @@ async function renderSohbetler() {
   for (const [pid, cs] of groups) {
     if (showGroups) {
       const h = document.createElement("div");
+      h.className = "conv-group-h";
       h.style.cssText = "font-size:11px;color:var(--text-dim);margin:10px 0 4px;font-weight:600";
       h.textContent = (pid ? projName(pid) : "Projesiz") + ` (${cs.length})`;
       list.appendChild(h);
@@ -272,6 +273,17 @@ async function renderSohbetler() {
       const matches = !q || (r.dataset.ctitle || "").includes(q);
       r.style.display = (!extra || q) && matches ? "" : "none";
     });
+    // grup başlıkları: altında görünür satır kalmadıysa başlığı da gizle
+    // (filtre/sayfalama eski davranışta boş "Proje (N)" başlıkları bırakıyordu)
+    for (const h of list.querySelectorAll(".conv-group-h")) {
+      let n = h.nextElementSibling, any = false;
+      while (n && !n.classList.contains("conv-group-h")) {
+        if (n.classList.contains("proj-item") &&
+            n.style.display !== "none") { any = true; break; }
+        n = n.nextElementSibling;
+      }
+      h.style.display = any ? "" : "none";
+    }
     const mb = $("#conv-more");
     if (mb) mb.style.display = (!q && rows.length > _convShown) ? "" : "none";
   };
