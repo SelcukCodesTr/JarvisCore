@@ -182,3 +182,51 @@ class TestSettingsEndpoints:
         # temizlik — diğer testleri etkilemesin
         from marjio.policy import locations
         locations.set_extra_protected([])
+
+
+class TestLevelGates:
+    """Seviye kilitli kişiselleştirme ayarları (character.FEATURE_UNLOCKS)."""
+
+    def _seed_xp(self, tmp_path, monkeypatch, xp):
+        from marjio.core import character as ch
+        monkeypatch.setattr(ch, "_FILE", tmp_path / "character.json")
+        if xp:
+            ch.award("seed", xp)
+
+    def test_theme_locked_for_toz(self, client, tmp_path, monkeypatch):
+        self._seed_xp(tmp_path, monkeypatch, 0)
+        r = client.put("/api/settings/ui", json={"theme": "light"})
+        assert r.status_code == 403
+        assert "Çırak" in str(r.json())
+
+    def test_theme_default_allowed_for_toz(self, client, tmp_path,
+                                           monkeypatch):
+        self._seed_xp(tmp_path, monkeypatch, 0)
+        r = client.put("/api/settings/ui", json={"theme": "dark"})
+        assert r.status_code == 200
+
+    def test_ungated_key_still_works(self, client, tmp_path, monkeypatch):
+        self._seed_xp(tmp_path, monkeypatch, 0)
+        r = client.put("/api/settings/ui", json={"font_scale": 1.25})
+        assert r.status_code == 200
+        assert r.json()["applied"]["font_scale"] == 1.25
+
+    def test_mixed_body_filters_locked(self, client, tmp_path, monkeypatch):
+        self._seed_xp(tmp_path, monkeypatch, 0)
+        r = client.put("/api/settings/ui",
+                       json={"theme": "light", "font_scale": 1.25})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["applied"]["font_scale"] == 1.25
+        assert "theme" not in body["applied"]
+        assert "theme" in body["locked"]
+
+    def test_unlocked_at_cirak(self, client, tmp_path, monkeypatch):
+        self._seed_xp(tmp_path, monkeypatch, 60)   # Çırak eşiği
+        r = client.put("/api/settings/ui", json={"theme": "morlak"})
+        assert r.status_code == 200
+        assert r.json()["applied"]["theme"] == "morlak"
+        # ama vurgu rengi hâlâ Usta kilitli
+        r2 = client.put("/api/settings/ui",
+                        json={"accent_color": "#ff0000"})
+        assert r2.status_code == 403

@@ -39,14 +39,16 @@ LEVELS: list[tuple[str, int, str, list[str]]] = [
     ("Çırak", 60,
      "öğrenen ve gayretli; bilmediğini saklamaz, işi sahiplendiğini belli eder",
      ["swarm /ekip /bol", "plan yürütme", "hatırlatıcılar",
-      "DoD onarım turları (kırmızı test → otomatik düzeltme)"]),
+      "DoD onarım turları (kırmızı test → otomatik düzeltme)",
+      "koyu tema dışı paletler"]),
     ("Usta", 180,
      "kendinden emin ve usta eller; alternatif yolları görür, riskli adımı açıklar",
-     ["prosedürel bellek", "niyet grafı", "onay öğrenimi"]),
+     ["prosedürel bellek", "niyet grafı", "onay öğrenimi",
+      "özel vurgu rengi"]),
     ("Mimar", 400,
      "vizyoner ve öngörülü; sistemin tamamını düşünür, 'sonra ne olur'u söyler",
      ["ekip rolleri + tartışma", "iş akışı disiplini",
-      "worktree izolasyonu (/wt)"]),
+      "worktree izolasyonu (/wt)", "yoğunluk + yazı tipi ayarları"]),
     ("Efsane", 800,
      "efsanevi ustalık; kıdemli müttefik gibi davranır, uyardığında dinlenir",
      ["genel DoD döngüsü (/dod koşul DSL'i)",
@@ -56,6 +58,19 @@ LEVELS: list[tuple[str, int, str, list[str]]] = [
 DAY_XP_CAP = 200          # günlük XP tavanı — farming'e kapalı
 FORM_MAX = 100
 _RECENT_MAX = 30
+
+# ── Seviye kilitli kişiselleştirme ayarları ─────────────────────────
+# "grup.ayar" anahtarı → min level_idx. Değer spec varsayılanına eşitse
+# herkes değiştirebilir (varsayılana dönmek unlock değildir); özel
+# değer min seviyeyi gerektirir. Sunucu tarafı routes/settings'te
+# uygulanır; UI durumu status()["gates"] üzerinden öğrenir.
+FEATURE_UNLOCKS: dict[str, int] = {
+    "ui.theme": 1,          # Çırak — dark dışı tema paletleri
+    "ui.accent_color": 2,   # Usta — özel vurgu rengi
+    "ui.density": 3,        # Mimar — yoğunluk
+    "ui.font_family": 3,    # Mimar — yazı tipi
+}
+_UNSET = object()
 
 
 def _path() -> Path:
@@ -190,12 +205,45 @@ def level_info() -> dict[str, Any]:
     }
 
 
+def _idx_name(idx: int) -> str:
+    return LEVELS[idx][0] if 0 <= idx < len(LEVELS) else "?"
+
+
+def feature_gate(key: str, value: Any, *, level_idx: int | None = None,
+                 default: Any = _UNSET) -> str | None:
+    """Kilitli özel değer için gereken seviye adını döner; açıksa None.
+
+    ``key`` "grup.ayar" biçimindedir (örn. "ui.theme"). ``default``
+    verilmişse ve ``value`` ona eşitse seviye bakılmaksızın geçer —
+    varsayılana dönmek bir unlock değildir.
+    """
+    min_idx = FEATURE_UNLOCKS.get(str(key))
+    if min_idx is None:
+        return None
+    if level_idx is None:
+        level_idx = int(level_info().get("level_idx") or 0)
+    if level_idx >= min_idx:
+        return None
+    if default is not _UNSET and value == default:
+        return None
+    return _idx_name(min_idx)
+
+
+def feature_gates() -> list[dict[str, Any]]:
+    """UI için seviye kilidi listesi — status() içinde sunulur."""
+    lvl = int(level_info().get("level_idx") or 0)
+    return [{"key": k, "min_level": _idx_name(i), "min_idx": i,
+             "locked": lvl < i}
+            for k, i in FEATURE_UNLOCKS.items()]
+
+
 def status() -> dict[str, Any]:
     """API/komut için tam durum — level_info + basamak listesi."""
     info = level_info()
     info["ladder"] = [
         {"name": n, "xp": t, "tone": tn, "unlocks": u}
         for n, t, tn, u in LEVELS]
+    info["gates"] = feature_gates()
     info["max_level"] = LEVELS[-1][0]
     return info
 

@@ -16,6 +16,10 @@ async function renderAyarlar() {
   try {
     const s = await api("/api/settings");
     appSettings = s.values;
+    // Seviye kilitli kişiselleştirme ayarları — status()["gates"]
+    const ch = await api("/api/character").catch(() => null);
+    const charGates = {};
+    for (const gt of (ch?.gates || [])) charGates[gt.key] = gt;
     let html = '<input id="set-q" placeholder="Ayarda ara…" ' +
       'style="width:100%;margin-bottom:8px;font-size:13px">' +
       '<div id="set-chips" style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px">' +
@@ -66,6 +70,7 @@ async function renderAyarlar() {
       for (const sp of specs) {
         const v = vals[sp.key];
         const restart = sp.restart ? ' <span class="set-badge">↻ restart</span>' : "";
+        const gate = charGates[`${grp}.${sp.key}`];
         let ctrl = "";
         if (sp.type === "bool") {
           ctrl = `<input type="checkbox" data-g="${grp}" data-k="${sp.key}" ${v ? "checked" : ""}>`;
@@ -111,9 +116,14 @@ async function renderAyarlar() {
               `</span>` + ctrl;
           }
         }
+        const lockBadge = gate?.locked
+          ? ` <span class="set-badge" title="${escapeHtml(gate.min_level)} seviyesinde açılır — /karakter">🔒 ${escapeHtml(gate.min_level)}+</span>` : "";
+        const lockCtrl = gate?.locked
+          ? `<span style="font-size:11px;color:var(--text-dim);cursor:help" ` +
+            `title="${escapeHtml(gate.min_level)} seviyesinde açılır — 🎭 rozetine tıkla">🔒 kilitli</span>` : ctrl;
         html += `<div class="set-row${sp.type === "list" ? " list-row" : ""}">
-          <div class="sl"><b>${sp.label}</b>${restart}
-            ${sp.help ? `<small>${sp.help}</small>` : ""}</div>${ctrl}
+          <div class="sl"><b>${sp.label}</b>${restart}${lockBadge}
+            ${sp.help ? `<small>${sp.help}</small>` : ""}</div>${lockCtrl}
           <button class="set-reset" data-g="${grp}" data-k="${sp.key}"
             data-def='${JSON.stringify(sp.default ?? "")}'
             title="Varsayılana dön">↺</button></div>`;

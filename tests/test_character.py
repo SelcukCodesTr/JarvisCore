@@ -80,3 +80,32 @@ def test_status_has_ladder():
     assert [l["name"] for l in st["ladder"]] == \
         ["Toz", "Çırak", "Usta", "Mimar", "Efsane"]
     assert st["max_level"] == "Efsane"
+
+
+def test_feature_gate_levels():
+    # varsayılan değer her seviyede serbest
+    assert ch.feature_gate("ui.theme", "dark", level_idx=0,
+                           default="dark") is None
+    # özel değer min seviyeyi ister
+    assert ch.feature_gate("ui.theme", "light", level_idx=0,
+                           default="dark") == "Çırak"
+    assert ch.feature_gate("ui.theme", "light", level_idx=1,
+                           default="dark") is None
+    assert ch.feature_gate("ui.accent_color", "#ff0000", level_idx=1,
+                           default="") == "Usta"
+    assert ch.feature_gate("ui.accent_color", "#ff0000", level_idx=2,
+                           default="") is None
+    assert ch.feature_gate("ui.density", "kompakt", level_idx=2,
+                           default="rahat") == "Mimar"
+    # kapısız anahtarlar ve bilinmeyen gruplar serbest
+    assert ch.feature_gate("ui.font_scale", 1.5, level_idx=0) is None
+    assert ch.feature_gate("models.temperature", 0.9, level_idx=0) is None
+
+
+def test_feature_gates_in_status():
+    st = ch.status()
+    gates = {g["key"]: g for g in st["gates"]}
+    assert gates["ui.theme"]["min_level"] == "Çırak"
+    assert gates["ui.theme"]["locked"] is True      # Toz
+    assert gates["ui.accent_color"]["min_level"] == "Usta"
+    assert gates["ui.density"]["min_level"] == "Mimar"
