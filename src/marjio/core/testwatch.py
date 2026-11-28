@@ -165,6 +165,42 @@ def _summarize(rc: int, out: str) -> tuple[bool, str]:
     return rc == 0, tail or f"çıkış kodu {rc}"
 
 
+def _suspects(root: Path, since_ts: float) -> list[str]:
+    """Kök altında `since_ts`'den beri değişen dosyalar (en yeni önce,
+    tekil, en fazla 8) — test-kırma korelasyonu: journal'daki
+    file_change kayıtlarından şüpheli listesini üretir."""
+    try:
+        from marjio.server import app as _srv  # noqa: PLC0415
+        j = getattr(_srv, "journal", None)
+        if j is None:
+            return []
+        base = str(root.resolve()).lower()
+        prefix = base + os.sep
+        out: list[str] = []
+        seen: set[str] = set()
+        for e in reversed(j.tail(2000, since=since_ts or None)):
+            if e.get("kind") != "file_change":
+                continue
+            p = str((e.get("data") or {}).get("path") or "")
+            if not p:
+                continue
+            try:
+                rp = str(Path(p).resolve()).lower()
+            except OSError:
+                continue
+            if rp != base and not rp.startswith(prefix):
+                continue
+            rel = os.path.relpath(p, root)
+            if rel not in seen:
+                seen.add(rel)
+                out.append(rel)
+            if len(out) >= 8:
+                break
+        return out
+    except Exception:  # noqa: BLE001 — korelasyon opsiyonel
+        return []
+
+
 def maybe_schedule(root: str | Path, *, project_id: str | None = None,
                    min_interval: float = _MIN_INTERVAL) -> str | None:
     """Test koşusunu arka plana atar; iş kimliği veya None döner.
@@ -202,12 +238,27 @@ def maybe_schedule(root: str | Path, *, project_id: str | None = None,
             ok, summary = False, f"zaman aşımı ({_TIMEOUT}sn)"
         except Exception as e:  # noqa: BLE001 — işçi sınırı
             ok, summary = False, str(e)[:200]
+        # Test-kırma korelasyonu: kırmızıdaysa son yeşil koşudan (yoksa
+        # önceki koşudan) beri kök altında değişen dosyaları şüpheli
+        # olarak kaydet — onarım turu ve context_note kullanır.
+        prev_rec = _load().get(k) or {}
+        _lg = float(prev_rec.get("last_green_ts") or 0)
+        suspects = ([] if ok else _suspects(
+            r, _lg or float(prev_rec.get("ts") or ts0)))
         with _lock:
             d = _load()
-            d[k] = {"ts": time.time(), "ts_start": ts0,
-                    "ok": ok, "summary": summary,
-                    "cmd": " ".join(used_cmd[-3:]),
-                    "project_id": project_id}
+            rec = {"ts": time.time(), "ts_start": ts0,
+                   "ok": ok, "summary": summary,
+                   "cmd": " ".join(used_cmd[-3:]),
+                   "project_id": project_id}
+            if ok:
+                rec["last_green_ts"] = time.time()
+            else:
+                if _lg:
+                    rec["last_green_ts"] = _lg
+                if suspects:
+                    rec["suspects"] = suspects
+            d[k] = rec
             # kök başına tek kayıt — en eskileri buda
             if len(d) > _MAX_ROOTS:
                 for old in sorted(d, key=lambda x: d[x].get("ts", 0))[
@@ -267,6 +318,11 @@ def context_note(root: str | Path | None) -> str:
     ago = (f"{int(age // 60)} dk önce" if age >= 120
            else f"{int(age)} sn önce")
     icon = "✅" if e.get("ok") else "❌"
-    return (f"Son otomatik test koşusu ({when}, {ago}): "
-            f"{icon} {e.get('summary') or '?'} — `{e.get('cmd')}`. "
-            "Güncel doğrulama için run_command ile tekrar koşturabilirsin.")
+    note = (f"Son otomatik test koşusu ({when}, {ago}): "
+            f"{icon} {e.get('summary') or '?'} — `{e.get('cmd')}`.")
+    susp = e.get("suspects") or []
+    if susp:
+        note += (" Şüpheli dosyalar (son yeşilden beri değişen): "
+                 + ", ".join(str(s) for s in susp[:5]) + ".")
+    return (note + " Güncel doğrulama için run_command ile tekrar "
+            "koşturabilirsin.")

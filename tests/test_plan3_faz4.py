@@ -160,6 +160,62 @@ class TestTestwatch:
         runs = testwatch.last_all()
         assert len(runs) == 2 and runs[0]["summary"] == "2 kaldı"
 
+    def test_suspects_filters_by_root_and_since(self, tmp_path,
+                                                monkeypatch):
+        """_suspects: kök dışı + since öncesi + since'ı type'ı girmez."""
+        import os
+        from marjio.core import testwatch
+        from marjio.server import app as srv
+        root = tmp_path / "proj"
+        (root / "src").mkdir(parents=True)
+        f1 = root / "src" / "a.py"
+        f2 = root / "src" / "b.py"
+        f1.write_text("x"); f2.write_text("y")
+        outside = tmp_path / "other.py"
+        outside.write_text("z")
+
+        class _J:
+            def tail(self, n, since=None):
+                ents = [
+                    {"kind": "file_change", "ts": 99.0,
+                     "data": {"path": str(f1)}},          # since<100 → düşer
+                    {"kind": "file_change", "ts": 100.0,
+                     "data": {"path": str(f1)}},
+                    {"kind": "chat", "ts": 101.0, "summary": "x"},
+                    {"kind": "file_change", "ts": 102.0,
+                     "data": {"path": str(outside)}},      # kök dışı → düşer
+                    {"kind": "file_change", "ts": 103.0,
+                     "data": {"path": str(f2)}},
+                ]
+                return [e for e in ents
+                        if since is None
+                        or float(e.get("ts") or 0) >= since]
+
+        monkeypatch.setattr(srv, "journal", _J())
+        s = testwatch._suspects(root, 100.0)
+        # en yeni önce, tekil, göreli yol
+        assert s == [os.path.normpath(os.path.relpath(f2, root)),
+                     os.path.normpath(os.path.relpath(f1, root))]
+        # journal yoksa sessizce boş
+        monkeypatch.setattr(srv, "journal", None)
+        assert testwatch._suspects(root, 100.0) == []
+
+    def test_context_note_shows_suspects(self, tmp_path, monkeypatch):
+        from marjio.core import testwatch
+        store = tmp_path / "last_tests.json"
+        monkeypatch.setattr(testwatch, "STORE", store)
+        root = tmp_path / "proj"
+        root.mkdir()
+        k = testwatch._key(root)
+        store.write_text(json.dumps({k: {
+            "ts": time.time() - 60, "ok": False,
+            "summary": "3 kaldı", "cmd": "pytest -q",
+            "suspects": ["src/a.py", "src/b.py"]}}),
+            encoding="utf-8")
+        note = testwatch.context_note(root)
+        assert "3 kaldı" in note and "Şüpheli" in note \
+            and "src/a.py" in note
+
 
 class TestNedenCommand:
     def test_neden_no_conv(self, impl):

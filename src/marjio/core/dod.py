@@ -107,12 +107,22 @@ def maybe_repair(root: str | Path, *, project_id: str | None,
         _save(d)
         _running.add(k)
 
+    # Test-kırma korelasyonu — son yeşilden beri değişen dosyalar
+    # onarım prompt'una şüpheli listesi olarak girer.
+    _susp: list = []
+    try:
+        from marjio.core import testwatch as _tw  # noqa: PLC0415
+        _susp = ((_tw.latest(root) or {}).get("suspects") or [])[:6]
+    except Exception:  # noqa: BLE001
+        pass
     prompt = (
         "[Otomatik onarım — DoD] Bu projenin son test koşusu KIRMIZI: "
         f"{summary}. Önce hatayı oku (pytest çıktısındaki FAILED satırı "
         "bağlamda), sonra kodu düzelt ve `python -m pytest -q` ile "
         "doğrula. Testi geçmek için testi zayıflatma; gerçek düzeltme "
-        "yap. Bitince tek cümleyle neyi düzelttiğini söyle.")
+        "yap. Bitince tek cümleyle neyi düzelttiğini söyle."
+        + (f" Şüpheli dosyalar (son yeşil koşudan beri değişen): "
+           f"{', '.join(str(s) for s in _susp)}." if _susp else ""))
 
     def _go() -> None:
         try:
