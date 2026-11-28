@@ -98,6 +98,11 @@ async function renderModeller() {
         }</b></div>`).join("")}
       </div>`;
     }
+    html += `<div class="panel-section" style="display:flex;gap:6px;align-items:center">
+      <input id="mm-filter" placeholder="🔎 Envanterde filtrele — isim/id…"
+        style="flex:1;min-width:160px;font-size:11.5px">
+      <small id="mm-filter-n" style="color:var(--text-dim)"></small>
+    </div>`;
     for (const m of items) {
       const [label, color] = VERDICT[m.verdict] || VERDICT.bilinmiyor;
       const dead = m.state && m.state !== "ready";
@@ -106,7 +111,7 @@ async function renderModeller() {
         dead ? `⛔ pasif (${m.state})` : (m.enabled ? "" : "devre dışı"),
         m.moe ? "MoE" : "",
         m.layers ? m.layers + " katman" : ""].filter(Boolean).join(" · ");
-      html += `<div class="panel-section" style="border-left:3px solid ${dead ? "var(--err,#e06c75)" : color}">
+      html += `<div class="panel-section mm-card" data-s="${escapeHtml((m.name || m.id || "").toLowerCase())}" style="border-left:3px solid ${dead ? "var(--err,#e06c75)" : color}">
         <h3 style="margin:0">${escapeHtml(m.name || m.id)}
           <small style="color:${dead ? "var(--err,#e06c75)" : color};font-weight:normal"> ${dead ? "⛔ pasif" : label}</small></h3>
         ${dead ? `<div class="kv"><span>Neden pasif</span><b>${escapeHtml(m.missing_reason || m.reason || "—")}</b></div>` : ""}
@@ -177,6 +182,18 @@ async function renderModeller() {
     }
     html += `</div>`;
     p.innerHTML = html;
+    const mmf = $("#mm-filter");
+    if (mmf) mmf.oninput = () => {
+      const q = mmf.value.trim().toLowerCase();
+      let shown = 0;
+      p.querySelectorAll(".mm-card").forEach(c => {
+        const ok = !q || (c.dataset.s || "").includes(q);
+        c.style.display = ok ? "" : "none";
+        if (ok) shown++;
+      });
+      const nn = $("#mm-filter-n");
+      if (nn) nn.textContent = q ? `${shown}/${items.length}` : "";
+    };
     p.querySelectorAll(".rt-sel").forEach(sel => sel.onchange = async () => {
       try {
         await api("/api/routing", {method: "POST",
