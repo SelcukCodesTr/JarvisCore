@@ -537,8 +537,11 @@ $("#theme-toggle").onclick = async () => {
 if ((appSettings?.ui?.theme || "dark") === "light") $("#theme-toggle").textContent = "☀";
 
 // ---------- slash komut tamamlama ----------
-api("/api/capabilities").then(c => { slashCmds = c.slash_commands || []; })
-  .catch(() => {});
+let slashMeta = {};
+api("/api/capabilities").then(c => {
+  slashCmds = c.slash_commands || [];
+  slashMeta = c.slash_command_meta || {};
+}).catch(() => {});
 $("#input").addEventListener("input", slashUpdate);
 
 // ---------- bildirim merkezi ----------
@@ -614,11 +617,16 @@ document.addEventListener("keydown", e => {
 $("#conv-search-q")?.addEventListener("input", () => { csIndex = -1; csRun(1); });
 $("#conv-search-q")?.addEventListener("keydown", e => {
   if (e.key === "Enter") { e.preventDefault(); csRun(e.shiftKey ? -1 : 1); }
-  if (e.key === "Escape") { $("#conv-search").style.display = "none"; }
+  if (e.key === "Escape") {
+    $("#conv-search").style.display = "none";
+    _csArchClose?.();
+  }
   e.stopPropagation();
 });
-$("#conv-search-x")?.addEventListener("click",
-  () => $("#conv-search").style.display = "none");
+$("#conv-search-x")?.addEventListener("click", () => {
+  $("#conv-search").style.display = "none";
+  _csArchClose?.();
+});
 
 // ---------- gömülü terminal ----------
 (function () {

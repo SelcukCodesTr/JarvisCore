@@ -124,6 +124,22 @@ def conv_rename(cid: str, body: ConversationIn):
     return {"ok": True}
 
 
+class PinIn(BaseModel):
+    text: str = ""
+    on: bool = True
+
+
+@router.post("/api/conversations/{cid}/pins")
+def conv_pin(cid: str, body: PinIn):
+    """Mesaj sabitleme — metin-bazlı, tarayıcılar arası senkron."""
+    if not _srv.conversations.get(cid):
+        raise HTTPException(404, "Sohbet bulunamadı")
+    pins = _srv.conversations.set_pin(cid, body.text, body.on)
+    if pins is None:
+        raise HTTPException(404, "Sohbet bulunamadı")
+    return {"ok": True, "pins": pins}
+
+
 class TruncIn(BaseModel):
     upto: int = 0   # bu indeks dahil kalır, sonrası silinir
 

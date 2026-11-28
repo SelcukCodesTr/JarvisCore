@@ -112,6 +112,7 @@ async function renderSohbetler() {
       if (selSet.has(activeConvId)) {
         activeConvId = null; messages.innerHTML = "";
         renderChatHead(null); syncProjectLock(null);
+        _serverPins = new Set(); renderPins();
       }
       localStorage.setItem("jc_conv_sel", "[]");
       renderSohbetler();
@@ -242,6 +243,7 @@ async function renderSohbetler() {
       if (activeConvId === c.id) {
         activeConvId = null; messages.innerHTML = "";
         renderChatHead(null); syncProjectLock(null);
+        _serverPins = new Set(); renderPins();
       }
       renderSohbetler(); };
     row.appendChild(del);
@@ -820,6 +822,7 @@ async function openConversation(cid) {
     api(`/api/conversations/${cid}`).catch(() => null)]);
   renderChatHead(cinfo);
   syncProjectLock(cinfo);
+  _serverPins = new Set((cinfo?.pins || []).map(_pinKey));
   messages.innerHTML = "";
   convHasMore = !!page.has_more;
   convOldestTs = page.items?.length ? page.items[0].ts : null;
@@ -836,6 +839,7 @@ async function openConversation(cid) {
   for (const m of (page.items || [])) renderMsgEl(m);
   if (!(page.items || []).length) renderEmptyStates?.();
   renderPins();
+  _restoreQueuedInput(cid);
   closePanel();
 }
 
@@ -1171,7 +1175,11 @@ function renderChatHead(c) {
   if (acts) acts.style.display = c ? "" : "none";
 }
 async function refreshChatHead() {
-  if (!activeConvId) { renderChatHead(null); syncProjectLock(null); return; }
+  if (!activeConvId) {
+    renderChatHead(null); syncProjectLock(null);
+    _serverPins = new Set(); renderPins();
+    return;
+  }
   try {
     const c = await api(`/api/conversations/${activeConvId}`);
     renderChatHead(c);
@@ -1776,29 +1784,61 @@ function checkMsgLinks(d) {
 }
 
 // ---------- sabitlenen mesajlar + tarih ayraçları ----------
+// Pin'ler artık sunucuda (conversations.pins) — tarayıcılar arası
+// senkron. Sohbetsiz ("genel") durumda localStorage yedeği kalır.
+// Anahtar: metnin ilk 4000 karakteri (backend set_pin ile aynı).
 let pinnedMsgs = {};
-const pinKey = () => activeConvId || "genel";
-function isPinned(text) {
-  return (pinnedMsgs[pinKey()] || []).includes(text);
+let _serverPins = new Set();
+const _pinKey = t => String(t || "").slice(0, 4000);
+function _pinItems() {
+  return activeConvId ? [..._serverPins]
+                      : (pinnedMsgs["genel"] || []);
 }
-function togglePin(el) {
-  const k = pinKey(), text = el.dataset.full || "";
-  pinnedMsgs[k] = pinnedMsgs[k] || [];
-  const i = pinnedMsgs[k].indexOf(text);
-  if (i >= 0) { pinnedMsgs[k].splice(i, 1); el.classList.remove("pinned"); }
-  else { pinnedMsgs[k].push(text); el.classList.add("pinned"); }
+function isPinned(text) {
+  const k = _pinKey(text);
+  return _pinItems().some(p => _pinKey(p) === k);
+}
+async function togglePin(el) {
+  const text = el.dataset.full || "";
+  if (!text) return;
+  const on = !isPinned(text);
+  if (activeConvId) {
+    // iyimser güncelleme — hata olursa geri alınır
+    const k = _pinKey(text);
+    if (on) _serverPins.add(k); else _serverPins.delete(k);
+    el.classList.toggle("pinned", on);
+    renderPins();
+    try {
+      const r = await api(`/api/conversations/${activeConvId}/pins`, {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({text, on})});
+      if (r.pins) _serverPins = new Set(r.pins.map(_pinKey));
+      renderPins();
+    } catch (e) {
+      if (on) _serverPins.delete(k); else _serverPins.add(k);
+      el.classList.toggle("pinned", !on);
+      renderPins();
+      toast("Pin kaydedilemedi");
+    }
+    return;
+  }
+  pinnedMsgs["genel"] = pinnedMsgs["genel"] || [];
+  const i = pinnedMsgs["genel"].findIndex(p => _pinKey(p) === _pinKey(text));
+  if (i >= 0) { pinnedMsgs["genel"].splice(i, 1); el.classList.remove("pinned"); }
+  else { pinnedMsgs["genel"].push(text); el.classList.add("pinned"); }
   localStorage.setItem("jc-pins", JSON.stringify(pinnedMsgs));
   renderPins();
 }
 function renderPins() {
   const bar = $("#pins-bar");
-  const items = pinnedMsgs[pinKey()] || [];
+  const items = _pinItems();
   bar.style.display = items.length ? "flex" : "none";
   bar.innerHTML = items.map(t =>
     `<span class="pin-chip" title="${escapeHtml(t.slice(0, 200))}">📌 ${escapeHtml(t.slice(0, 40))}${t.length > 40 ? "…" : ""}</span>`).join("");
   bar.querySelectorAll(".pin-chip").forEach((c, i) => c.onclick = () => {
+    const want = _pinKey(items[i]);
     const el = [...messages.querySelectorAll(".msg")]
-      .find(m => m.dataset.full === items[i]);
+      .find(m => _pinKey(m.dataset.full || "") === want);
     if (el) { el.scrollIntoView({behavior: "smooth", block: "center"});
       el.style.outline = "2px solid var(--accent-warm)";
       setTimeout(() => el.style.outline = "", 1500); }
@@ -2080,19 +2120,54 @@ async function loadSuggestions() {
 // Yanıt akarken ikinci gönderim denemesi — metin kutuda kalır,
 // tek seferde tek istek (backend'de çift user+assistant yazımı
 // ve akışların birbirine karışması önlenir).
+// İstisna: metin mesajları küçük bir kuyruğa alınır (ekler alınamaz);
+// mevcut yanıt bitince FIFO ile otomatik gönderilir. Kuyruk
+// sohbet-başınadır — yalnızca aynı konuşma aktifken boşalır.
 let _sendBusy = false, _sendBusyToastAt = 0;
+const _sendQueue = [];   // {text, conv} — conv: activeConvId|null
 async function send() {
   if (_sendBusy) {
-    const now = Date.now();
-    if (now - _sendBusyToastAt > 3000) {
-      _sendBusyToastAt = now;
-      toast("⏳ Önceki yanıt hâlâ yazılıyor — bitince tekrar gönder");
+    const text = $("#input").value.trim();
+    const hasAtt = pendingImages.length || pendingFiles.length;
+    if (!text && !hasAtt) return;
+    if (hasAtt) {
+      toast("Ekli mesajlar kuyruğa alınamaz — yanıt bitince gönder");
+      return;
     }
+    if (_sendQueue.length >= 3) {
+      toast("Kuyruk dolu (3) — önceki yanıtı bekleyin");
+      return;
+    }
+    _sendQueue.push({text, conv: activeConvId || null});
+    $("#input").value = "";
+    draftClear?.();
+    toast(`⏳ Kuyruğa alındı (${_sendQueue.length}/3)`);
     return;
   }
   _sendBusy = true;
   try { await _sendNow(); }
   finally { _sendBusy = false; }
+  _flushQueue();
+}
+// Tamamlanan gönderimden sonra: kuyruk başı aktif sohbetinse gönder.
+// Her send() sonunda tekrar çağrılır → zincirleme boşalma.
+function _flushQueue() {
+  const head = _sendQueue[0];
+  if (head && head.conv === (activeConvId || null)) {
+    _sendQueue.shift();
+    $("#input").value = head.text;
+    send();
+  }
+}
+// Başka sohbete ait kuyruk öğesi: konuşma açılınca input'a geri yükle
+// (otomatik gönderme yok — kullanıcı kontrolü).
+function _restoreQueuedInput(cid) {
+  const i = _sendQueue.findIndex(q => q.conv === (cid || null));
+  if (i < 0 || _sendBusy) return;
+  const [item] = _sendQueue.splice(i, 1);
+  $("#input").value = item.text;
+  draftSave?.();
+  toast("⏳ Kuyruktan mesaj geri yüklendi — gönder'e bas");
 }
 
 async function _sendNow() {
@@ -2453,8 +2528,13 @@ function slashUpdate() {
     menu.classList.remove("open"); return;
   }
   slashSel = 0;
-  menu.innerHTML = slashShown.map((c, i) =>
-    `<div class="slash-item${i === 0 ? " sel" : ""}" data-c="${c}">${c}</div>`).join("");
+  menu.innerHTML = slashShown.map((c, i) => {
+    const desc = slashMeta[c];
+    return `<div class="slash-item${i === 0 ? " sel" : ""}" data-c="${c}">` +
+      `<span class="sl-cmd">${c}</span>` +
+      (desc ? `<span class="sl-desc">${escapeHtml(desc)}</span>` : "") +
+      `</div>`;
+  }).join("");
   menu.classList.add("open");
   menu.querySelectorAll(".slash-item").forEach(el =>
     el.onmousedown = e => { e.preventDefault(); slashPick(el.dataset.c); });

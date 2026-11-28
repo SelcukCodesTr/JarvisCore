@@ -198,6 +198,27 @@ class ConversationStore:
         return True
 
     @_locked
+    def set_pin(self, cid: str, text: str, on: bool = True) -> list | None:
+        """Mesaj metnini sabitler/kaldırır — metin-bazlı (eski UI ile
+        aynı semantik); tarayıcılar arası senkron olur. En çok 50 pin,
+        metin 4000 karaktere kırpılır."""
+        c = self.get(cid)
+        if not c:
+            return None
+        pins = c.setdefault("pins", [])
+        key = str(text or "")[:4000]
+        if not key:
+            return pins
+        if on and key not in pins:
+            pins.append(key)
+            del pins[:-50]
+        elif not on and key in pins:
+            pins.remove(key)
+        c["updated_at"] = time.time()
+        self._save()
+        return pins
+
+    @_locked
     def delete_message(self, cid: str, index: int) -> bool:
         """Tek mesajı siler — orta mesaj silinirse sonraki bağlam
         bütünlüğü kullanıcı sorumluluğundadır (UI uyarır)."""

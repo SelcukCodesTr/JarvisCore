@@ -1072,9 +1072,13 @@ function palRender(filter) {
   palItems._shown = shown;
 }
 let csIndex = -1, csMatches = [];
+let _csArchTimer = null, _csArchSeq = 0;
 function csRun(dir) {
   const q = ($("#conv-search-q").value || "").toLowerCase().trim();
-  if (!q) { csMatches = []; $("#conv-search-n").textContent = ""; return; }
+  if (!q) {
+    csMatches = []; $("#conv-search-n").textContent = "";
+    _csArchClose(); return;
+  }
   csMatches = [...messages.querySelectorAll(".msg")]
     .filter(m => (m.dataset.full || "").toLowerCase().includes(q));
   csIndex = csMatches.length ? (csIndex + dir + csMatches.length) % csMatches.length : -1;
@@ -1086,6 +1090,52 @@ function csRun(dir) {
     el.style.outline = "2px solid var(--accent-warm)";
     setTimeout(() => el.style.outline = "", 1200);
   }
+  _csArchSearch(q);
+}
+// Konuşma-içi arama tamamlayıcısı — DOM yalnızca yüklü mesajları tarar;
+// aktif sohbette FTS5 arşivi TÜM geçmişi tarar (sayfalama öncesi dahil).
+function _csArchClose() {
+  const box = $("#conv-search-arch");
+  if (box) { box.classList.remove("open"); box.innerHTML = ""; }
+}
+function _csArchSearch(q) {
+  const box = $("#conv-search-arch");
+  if (!box) return;
+  clearTimeout(_csArchTimer);
+  if (q.length < 3 || !activeConvId) { _csArchClose(); return; }
+  _csArchTimer = setTimeout(async () => {
+    const seq = ++_csArchSeq;
+    try {
+      const r = await api("/api/archive/search?q=" +
+        encodeURIComponent(q) + "&limit=5&conversation_id=" +
+        encodeURIComponent(activeConvId));
+      if (seq !== _csArchSeq) return;   // daha yeni sorgu var
+      const items = r.items || [];
+      box.innerHTML = items.map((m, i) =>
+        `<div class="cs-arch-item" data-i="${i}">` +
+        `<span style="color:var(--accent)">${escapeHtml((m.content || "").slice(0, 110))}</span>` +
+        `<small style="color:var(--text-dim)"> · ${m.role} · ` +
+        `${new Date(m.ts * 1000).toLocaleDateString("tr-TR")}</small></div>`
+      ).join("") || '<div class="cs-arch-item"><small style="color:var(--text-dim)">Arşivde de sonuç yok</small></div>';
+      box.classList.add("open");
+      box.querySelectorAll(".cs-arch-item[data-i]").forEach(el =>
+        el.onclick = () => {
+          const m = items[+el.dataset.i];
+          const needle = (m.content || "").slice(0, 40).toLowerCase();
+          const hit = [...messages.querySelectorAll(".msg")]
+            .find(x => (x.dataset.full || "").toLowerCase()
+              .includes(needle));
+          _csArchClose();
+          if (hit) {
+            hit.scrollIntoView({behavior: "smooth", block: "center"});
+            hit.style.outline = "2px solid var(--accent-warm)";
+            setTimeout(() => hit.style.outline = "", 1500);
+          } else {
+            toast("Bu mesaj yüklü değil — '↑ Daha eski mesajlar' ile getirin");
+          }
+        });
+    } catch (e) { /* sessiz */ }
+  }, 400);
 }
 let termHistory = JSON.parse(localStorage.getItem("jc_term_hist") || "[]");
 let termBusy = false;

@@ -10,6 +10,16 @@ from marjio.core.quarantine import quarantine
 router = APIRouter()
 
 
+def _slash_meta() -> dict:
+    """Komut → açıklama haritası (UI slash menüsü ikinci sütunu)."""
+    try:
+        from marjio.server.routes.chat._impl_toolreply import (
+            SLASH_COMMAND_INFO)
+        return dict(SLASH_COMMAND_INFO)
+    except Exception:
+        return {}
+
+
 @router.get("/api/archive/search")
 def archive_search(q: str, limit: int = 20,
                    conversation_id: str | None = None):
@@ -66,6 +76,7 @@ def capabilities():
                           "enabled": t.get("enabled", True)}
                          for t in ct],
         "slash_commands": list(getattr(_srv, "SLASH_COMMANDS", [])),
+        "slash_command_meta": _slash_meta(),
         "media": _srv.media.status(),
         "models": {"total": len(_srv.models.all()),
                    "enabled": len(_srv.models.all(enabled_only=True)),

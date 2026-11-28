@@ -114,6 +114,15 @@
     border-radius: 6px; }
   #chat-head-acts button:hover { color: var(--accent);
     background: var(--bg-elev); }
+  #conv-search-arch { display: none; flex: none; margin: 0 20px;
+    background: var(--bg-elev); border: 1px solid var(--border);
+    border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.4);
+    max-height: 240px; overflow-y: auto; z-index: 40; }
+  #conv-search-arch.open { display: block; }
+  .cs-arch-item { padding: 7px 12px; cursor: pointer; font-size: 12px;
+    border-bottom: 1px solid var(--border); }
+  .cs-arch-item:last-child { border-bottom: none; }
+  .cs-arch-item:hover { background: var(--bg-panel); }
   #jump-newest { position: absolute; right: 26px; bottom: 118px; z-index: 30;
                  display: none; padding: 7px 14px; border-radius: 16px;
                  background: var(--bg-elev); border: 1px solid var(--accent);
@@ -788,12 +797,18 @@
   #slash-menu { position: absolute; bottom: 100%; left: 0; margin-bottom: 6px;
 
     background: var(--bg-elev); border: 1px solid var(--border);
-    border-radius: 10px; min-width: 240px; max-height: 220px;
+    border-radius: 10px; min-width: 340px; max-height: 260px;
     overflow-y: auto; display: none; z-index: 50;
     box-shadow: 0 10px 30px rgba(0,0,0,.4); }
   #slash-menu.open { display: block; }
-  .slash-item { padding: 8px 12px; font-size: 13px; cursor: pointer;
-    font-family: Consolas, monospace; }
+  .slash-item { padding: 7px 12px; font-size: 13px; cursor: pointer;
+    font-family: Consolas, monospace; display: flex; gap: 10px;
+    align-items: baseline; }
+  .slash-item .sl-cmd { flex: none; }
+  .slash-item .sl-desc { flex: 1; min-width: 0; font-family: inherit;
+    font-size: 11px; color: var(--text-dim); overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+  .slash-item:hover .sl-desc, .slash-item.sel .sl-desc { color: var(--accent); }
   .slash-item:hover, .slash-item.sel { background: var(--bg-panel); color: var(--accent); }
   #composer { position: relative; }
   #chat-col.drop-hint { outline: 2px dashed var(--accent); outline-offset: -8px; }
@@ -1382,6 +1397,7 @@
       <span id="conv-search-n" style="font-size:11px;color:var(--text-dim);white-space:nowrap"></span>
       <button id="conv-search-x" style="background:none;border:none;cursor:pointer;color:var(--text-dim)">✕</button>
     </div>
+    <div id="conv-search-arch"></div>
     <div id="pro-strip" title="Bugünün proaktif özeti — tıkla: tam brifing">
       <span id="pro-text"></span>
       <button id="pro-x" title="Bugünlük gizle">✕</button>

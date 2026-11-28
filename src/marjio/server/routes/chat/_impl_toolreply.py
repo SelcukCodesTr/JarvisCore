@@ -73,6 +73,47 @@ SLASH_COMMANDS = [
     "/karakter",
 ]
 
+# UI slash menüsü açıklamaları — alias → kısa Türkçe açıklama.
+# SLASH_COMMANDS ile senkron tut; menüde komut adı yanında görünür.
+SLASH_COMMAND_INFO = {
+    "/yardim": "Komut listesi ve yardım", "/help": "Komut listesi ve yardım",
+    "/onay": "Bekleyen işlemi onayla", "/onayla": "Bekleyen işlemi onayla",
+    "/approve": "Bekleyen işlemi onayla",
+    "/onay-tum": "Tüm bekleyenleri onayla", "/onay-tumu": "Tüm bekleyenleri onayla",
+    "/approve-all": "Tüm bekleyenleri onayla",
+    "/reddet": "Bekleyeni reddet", "/deny": "Bekleyeni reddet",
+    "/model": "Model değiştir", "/modeller": "Kurulu modeller",
+    "/derin": "Detaylı model listesi",
+    "/ozet": "Kısa özet", "/rapor": "Durum raporu",
+    "/hafta": "Haftalık içgörü", "/plan": "Görev planı çıkar",
+    "/hatirlat": "Hatırlatıcı kur", "/hatirla": "Hatırlatıcı kur",
+    "/ruh": "Karakter tonu seç", "/checkpoint": "Checkpoint kaydet",
+    "/wt": "Git worktree izolasyonu", "/dod": "Tanım-koruma onarımı",
+    "/iyilestir": "Kendini iyileştir (Efsane+)", "/test": "Test çalıştır",
+    "/oku": "Dosya oku", "/yaz": "Dosya yaz", "/ls": "Klasör listele",
+    "/calistir": "Komut çalıştır", "/ara": "Dosyalarda ara",
+    "/konus": "Sesli konuş", "/dinle": "Dinle (STT)",
+    "/video": "Video üret", "/resim": "Görsel üret", "/yazim": "Yazım öner",
+    "/site": "Site aç", "/web": "Web'de aç", "/link": "Bağlantı önizle",
+    "/pano": "Panoyu oku",
+    "/arastir": "Web araştırması", "/arastirma": "Web araştırması",
+    "/araştır": "Web araştırması", "/araştırma": "Web araştırması",
+    "/research": "Web araştırması",
+    "/bol": "Görevi parçalara böl (swarm)", "/parcala": "Görevi parçalara böl",
+    "/parçala": "Görevi parçalara böl", "/swarm": "Swarm çalıştır",
+    "/ajan": "Ajan görevi",
+    "/plan-duzelt": "Planı düzelt", "/plan-düzelt": "Planı düzelt",
+    "/planduzelt": "Planı düzelt",
+    "/isler": "Arka plan işleri", "/jobs": "Arka plan işleri",
+    "/gorevler": "Arka plan işleri",
+    "/mcp": "MCP sunucuları", "/mcp-durum": "MCP durumu",
+    "/surum": "Sürüm bilgisi", "/version": "Sürüm bilgisi",
+    "/v": "Sürüm bilgisi",
+    "/guven": "Oturum güveni aç/kapat", "/neden": "Karar izi (trace)",
+    "/why": "Karar izi (trace)",
+    "/karakter": "Karakter kartı",
+}
+
 # 2.3.5 — modelin uydurduğu slash komutlarını temizleyen bekçi.
 # Backtick içindeki `/xyz` kalıpları yalnızca bilinen listedeyse
 # kalır; aksi halde backtick'siz düz metne çevrilir ("/sistem_detalari"

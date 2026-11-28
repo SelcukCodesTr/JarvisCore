@@ -137,6 +137,31 @@ class TestConversations:
         empty = conv.create()
         assert conv.truncate(empty["id"], 0) == 0
 
+    def test_set_pin(self, conv):
+        c = conv.create()
+        assert conv.set_pin(c["id"], "önemli mesaj") == ["önemli mesaj"]
+        # tekrar pin aynı metni ikinci kez eklemez
+        pins = conv.set_pin(c["id"], "önemli mesaj")
+        assert pins == ["önemli mesaj"]
+        pins = conv.set_pin(c["id"], "önemli mesaj", on=False)
+        assert pins == []
+        # 4000 karakter sınırı
+        pins = conv.set_pin(c["id"], "x" * 5000)
+        assert pins == ["x" * 4000]
+        # sınır durumları
+        assert conv.set_pin("yok", "t") is None
+        c2 = conv.create()
+        assert conv.set_pin(c2["id"], "") == []
+
+    def test_set_pin_cap_50(self, conv):
+        c = conv.create()
+        for i in range(60):
+            conv.set_pin(c["id"], f"m{i}")
+        pins = conv.get(c["id"])["pins"]
+        assert len(pins) == 50
+        assert pins[0] == "m10"          # en eskiler düştü
+        assert pins[-1] == "m59"
+
     def test_branch_copies_prefix(self, conv):
         c = conv.create("ana")
         conv.append(c["id"], "user", "m1")
