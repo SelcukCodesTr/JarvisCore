@@ -153,6 +153,11 @@ def _vision_args(model_path: str) -> list[str]:
 
 def _model_fit_warning(rec) -> str | None:
     """Model dosyası RAM+VRAM'e sığmıyorsa uyarı metni; yoksa None."""
+    # mmap overcommit açıkken dosya boyutu resident RAM gerektirmez —
+    # llama-server sayfalayarak çalıştırır; asıl denetim _preflight'te
+    # (KV + çalışma seti) yapılır.
+    if settings.get("models", "allow_overcommit", False):
+        return None
     size = getattr(rec, "size_bytes", 0) or 0
     if not size:
         return None
