@@ -101,6 +101,7 @@
 
   /* Ana: sohbet */
   #chat-col { flex: 1; display: flex; flex-direction: column; min-width: 0;
+    container-type: inline-size;
     position: relative; overflow-x: clip; }
   #chat-head { display: flex; align-items: center; gap: 4px;
     padding: 6px 20px; border-bottom: 1px solid var(--border);
@@ -256,14 +257,28 @@
 
   #composer {
     padding: 14px 20px; border-top: 1px solid var(--border);
-    background: var(--bg-panel); display: flex; gap: 10px; align-items: flex-end;
-    flex-wrap: wrap;
+    background: var(--bg-panel); display: flex; gap: 10px;
+    align-items: flex-end; flex-wrap: nowrap;
   }
-  #composer select { min-width: 0; max-width: 180px; }
+  #composer select { flex: none; min-width: 0; max-width: 150px;
+    font-size: 12.5px; }
   #input {
-    flex: 1 1 180px; min-width: 0; resize: none; background: var(--bg-elev); color: var(--text);
+    flex: 1 1 0; min-width: 90px; resize: none;
+    background: var(--bg-elev); color: var(--text);
     border: 1px solid var(--border); border-radius: var(--radius);
     padding: 12px 14px; font: inherit; max-height: 160px;
+  }
+  /* çipler ve butonlar sıkışmasın — daralınca taşmak yerine kırpılır */
+  #proj-chip, #ctx-chip, #composer-ctx {
+    flex: 0 1 auto; min-width: 0; }
+  #composer button { flex: none; white-space: nowrap; }
+  /* chat-col daralınca (panel/browser-panel açılınca veya küçük
+     pencere) composer tek satıra sığmaz — input kendi satırına iner,
+     kontroller üstte kalır. Viewport değil KONTEYNER genişliği:
+     panel açılması viewport'u değiştirmez. */
+  @container (max-width: 860px) {
+    #composer { flex-wrap: wrap; row-gap: 8px; }
+    #input { flex: 1 1 100%; order: 10; min-width: 0; }
   }
   #input:focus { outline: none; border-color: var(--accent); }
   select, button, input, textarea {
