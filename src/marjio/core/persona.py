@@ -265,10 +265,19 @@ class PersonaStore:
         data = self._load()
         entries = data.get("entries", [])
         j_entries = [e for e in entries if e["scope"] == "marjio"]
+        # first_activity_ts bir kez yazılır, sonra değişmez —
+        # journal tail dönerek ilk kayıt pencereden düşse bile
+        # tarih kaymaz (kullanıcı talebi: sabit başlangıç tarihi).
+        fa_ts = data.get("first_activity_ts")
+        if not fa_ts:
+            fa_ts = journal_first_ts or data.get("born_ts")
+            if fa_ts:
+                data["first_activity_ts"] = fa_ts
+                self._save(data)
         return {
             "born_ts": data.get("born_ts"),
             "uptime_seconds": uptime_seconds,
-            "first_activity_ts": journal_first_ts or data.get("born_ts"),
+            "first_activity_ts": fa_ts,
             "learned_count": len(entries),
             "loc_peak": int(data.get("loc_peak") or 0),
             "code_stats": data.get("code_stats") or {},
