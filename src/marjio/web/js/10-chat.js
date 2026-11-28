@@ -131,6 +131,10 @@ async function renderSohbetler() {
     list.appendChild(mb);
   }
   const convPins = JSON.parse(localStorage.getItem("jc_conv_pins") || "[]");
+  // katlanmış proje grupları — localStorage'da kalıcı
+  const collapsedGroups = new Set(
+    JSON.parse(localStorage.getItem("jc_conv_groups") || "[]"));
+  const gkeyOf = pid => pid || "__none__";
   const items = [...d.items].sort((a, b) =>
     (convPins.includes(b.id) - convPins.includes(a.id)) ||
     (b.updated_at || 0) - (a.updated_at || 0));
@@ -146,9 +150,10 @@ async function renderSohbetler() {
     groups.get(k).push(c);
   }
   const showGroups = groups.size > 1;
-  const rowFor = c => {
+  const rowFor = (c, gkey) => {
     const row = document.createElement("div");
     row.className = "proj-item" + (c.id === activeConvId ? " active" : "");
+    row.dataset.gkey = gkey;
     row.style.cssText = "display:flex;align-items:center;gap:8px";
     row.dataset.ctitle = (c.title || "").toLowerCase();
     if (selMode) {
@@ -253,16 +258,28 @@ async function renderSohbetler() {
     row.appendChild(del);
     return row;
   };
-  // gruplu render: proje başına başlık
+  // gruplu render: proje başına başlık — tıklanabilir katlama
   for (const [pid, cs] of groups) {
+    const gkey = gkeyOf(pid);
     if (showGroups) {
+      const col = collapsedGroups.has(gkey);
       const h = document.createElement("div");
       h.className = "conv-group-h";
-      h.style.cssText = "font-size:11px;color:var(--text-dim);margin:10px 0 4px;font-weight:600";
-      h.textContent = (pid ? projName(pid) : "Projesiz") + ` (${cs.length})`;
+      h.dataset.gkey = gkey;
+      h.style.cssText = "font-size:11px;color:var(--text-dim);margin:10px 0 4px;" +
+        "font-weight:600;cursor:pointer;user-select:none";
+      h.textContent = `${col ? "▸" : "▾"} ` +
+        (pid ? projName(pid) : "Projesiz") + ` (${cs.length})`;
+      h.title = col ? "Grubu genişlet" : "Grubu katla";
+      h.onclick = () => {
+        col ? collapsedGroups.delete(gkey) : collapsedGroups.add(gkey);
+        localStorage.setItem("jc_conv_groups",
+          JSON.stringify([...collapsedGroups]));
+        renderSohbetler();
+      };
       list.appendChild(h);
     }
-    cs.forEach(c => list.appendChild(rowFor(c)));
+    cs.forEach(c => list.appendChild(rowFor(c, gkey)));
   }
   // M7: ilk 5 sohbet görünür; kalanlar "daha fazla göster" ile açılır.
   const applyConvLimit = () => {
@@ -271,11 +288,15 @@ async function renderSohbetler() {
     rows.forEach((r, i) => {
       const extra = i >= _convShown;
       const matches = !q || (r.dataset.ctitle || "").includes(q);
-      r.style.display = (!extra || q) && matches ? "" : "none";
+      const gcol = collapsedGroups.has(r.dataset.gkey || "__none__");
+      r.style.display = !gcol && (!extra || q) && matches ? "" : "none";
     });
-    // grup başlıkları: altında görünür satır kalmadıysa başlığı da gizle
-    // (filtre/sayfalama eski davranışta boş "Proje (N)" başlıkları bırakıyordu)
+    // grup başlıkları: katlıysa her zaman görünür; değilse altında
+    // görünür satır yoksa gizle
     for (const h of list.querySelectorAll(".conv-group-h")) {
+      if (collapsedGroups.has(h.dataset.gkey || "__none__")) {
+        h.style.display = ""; continue;
+      }
       let n = h.nextElementSibling, any = false;
       while (n && !n.classList.contains("conv-group-h")) {
         if (n.classList.contains("proj-item") &&
