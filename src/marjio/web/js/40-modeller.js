@@ -13,6 +13,12 @@ const VERDICT = {
 let lastBench = JSON.parse(localStorage.getItem("jc_last_bench") || "null");
 const MCAT = {code: "kod", deep: "derin", vision: "görsel",
               light: "hafif", default: "varsayılan"};
+function mmScanRows(list, cap = 40) {
+  const shown = list.slice(0, cap);
+  const rest = list.length - shown.length;
+  return shown.map(mmScannedRow).join("") +
+    (rest > 0 ? `<small style="color:var(--text-dim);display:block;margin-top:4px">…ve ${rest} dosya daha — daraltmak için özel klasör taraması kullan.</small>` : "");
+}
 function mmScannedRow(s) {
   const size = `${Math.round((s.size_bytes || 0) / 1048576)} MB`;
   const sug = [s.suggested_profile, ...(s.suggested_tasks || [])]
@@ -68,6 +74,7 @@ async function renderModeller() {
       "Akıllı katman dağıtımı" açıkken yüklemede uygulanır.</small></div>`;
     // yükleme planı özeti — ne sığar, ne sırayla yüklenir
     const items = d.items || [];
+    const byId = Object.fromEntries(items.map(m => [m.id, m]));
     const fit = v => items.filter(m => m.verdict === v && m.enabled);
     const planRows = [
       ["✅ Sığan", fit("tam_gpu").length, "tam GPU'ya yüklenir"],
@@ -119,9 +126,18 @@ async function renderModeller() {
             ${profs ? `<div class="kv"><span>BFCL profil</span><b><small>${profs}</small></b></div>` : ""}`;
         })() : ""}
         ${flags ? `<div class="kv"><span>Durum</span><b>${flags}</b></div>` : ""}
-        ${!dead && m.backend === "gguf" ? `<button class="mm-load" data-id="${m.id}" style="margin-top:6px;font-size:11.5px">⚡ Belleğe yükle</button>` : ""}
-        ${!dead && m.backend === "gguf" && m.loaded ? `<button class="mm-unload" data-id="${m.id}" style="margin-top:4px;margin-left:4px;font-size:11.5px" title="Bu modeli bellekten boşalt">⏹ Boşalt</button>` : ""}
-        ${!dead && m.backend === "gguf" && !m.active ? `<button class="mm-bench" data-id="${m.id}" style="margin-top:4px;margin-left:4px;font-size:11.5px" title="Aktif modelle karşılaştır (sırayla yükler, tok/s ölçer)">⚖ Aktifle kıyasla</button>` : ""}
+        <div style="display:flex;gap:4px;margin-top:6px;flex-wrap:wrap;align-items:center">
+          ${!dead && !m.active ? `<button class="mm-active" data-id="${m.id}" data-name="${escapeHtml(m.name || m.id)}" style="font-size:11px" title="Bu modeli aktif sohbet modeli yap">⭐ Aktif yap</button>` : ""}
+          ${!dead && m.backend === "gguf" ? `<button class="mm-load" data-id="${m.id}" style="font-size:11px" title="Modele belleğe yükle">⚡ Yükle</button>` : ""}
+          ${!dead && m.backend === "gguf" && m.loaded ? `<button class="mm-unload" data-id="${m.id}" style="font-size:11px" title="Bu modeli bellekten boşalt">⏹ Boşalt</button>` : ""}
+          ${!dead && m.backend === "gguf" && !m.active ? `<button class="mm-bench" data-id="${m.id}" style="font-size:11px" title="Aktif modelle karşılaştır (sırayla yükler, tok/s ölçer)">⚖ Kıyasla</button>` : ""}
+          ${!dead ? `<button class="mm-toggle" data-id="${m.id}" data-on="${m.enabled ? 0 : 1}" style="font-size:11px" title="${m.enabled ? "Envanterde devre dışı bırak" : "Envanterde etkinleştir"}">${m.enabled ? "⏸ Kapat" : "▶ Aç"}</button>` : ""}
+          ${!dead ? `<select class="mm-prof" data-id="${m.id}" style="font-size:10.5px" title="Performans profili">
+            ${["hizli", "dengeli", "derin", "izole"].map(pr =>
+              `<option value="${pr}"${pr === (m.profile || "dengeli") ? " selected" : ""}>${pr}</option>`).join("")}
+          </select>` : ""}
+          <button class="mm-del" data-id="${m.id}" data-name="${escapeHtml(m.name || m.id)}" style="font-size:11px;color:var(--err,#e06c75)" title="Envanter kaydını sil (dosyaya dokunmaz)">🗑</button>
+        </div>
       </div>`;
     }
     // Akıllı tarama: backend her adayı envanterle karşılaştırıp
@@ -140,7 +156,7 @@ async function renderModeller() {
       </div>
       <div id="mm-scan-out"></div>
       ${scanned.length ? `<small style="color:var(--text-dim);display:block;margin-top:6px">${newScan.length} yeni · ${scanned.length - newScan.length} envanterde — her satırda öneri ve uyarılar görünür.</small>
-        ${scanned.map(mmScannedRow).join("")}`
+        ${mmScanRows(scanned)}`
       : `<small style="color:var(--text-dim);display:block;margin-top:6px">Tarama köklerinde GGUF yok.</small>`}
     </div>`;
     // rol-bazlı yönlendirme tablosu
@@ -189,6 +205,10 @@ async function renderModeller() {
       renderModeller();
     });
     p.querySelectorAll(".mm-load").forEach(b => b.onclick = async () => {
+      const it = byId[b.dataset.id];
+      if (it && /sığmaz|sığmıyor/i.test(it.reason || "")) {
+        if (!await uiConfirm(`"${it.name || it.id}" belleğe sığmayabilir (${it.reason}). Yine de yüklensin mi?`, {danger: true})) return;
+      }
       b.disabled = true; b.textContent = "yükleniyor…";
       try {
         const r = await api("/api/models/start", {method: "POST",
@@ -217,7 +237,7 @@ async function renderModeller() {
         const r = await api("/api/models/scan?path=" + encodeURIComponent(path));
         const list = r.scanned || [];
         out.innerHTML = list.length
-          ? list.map(mmScannedRow).join("")
+          ? mmScanRows(list)
           : '<small style="color:var(--text-dim)">Bu klasörde GGUF bulunamadı.</small>';
         out.querySelectorAll(".mm-add").forEach(b => b.onclick = () => mmAddModel(b));
       } catch (e) {
@@ -226,6 +246,42 @@ async function renderModeller() {
       }
       scanGo.disabled = false;
     };
+    p.querySelectorAll(".mm-active").forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await api("/api/models/active", {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({model_id: b.dataset.id})});
+        toast("⭐ Aktif model: " + (r.active || b.dataset.name));
+      } catch (e) { toast("Hata: " + e); }
+      renderModeller();
+    });
+    p.querySelectorAll(".mm-toggle").forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const on = b.dataset.on === "1";
+        await api(`/api/models/${b.dataset.id}/enable?enabled=${on}`,
+          {method: "POST"});
+        toast(on ? "▶ Model etkinleştirildi" : "⏸ Model devre dışı");
+      } catch (e) { toast("Hata: " + e); }
+      renderModeller();
+    });
+    p.querySelectorAll(".mm-prof").forEach(sel => sel.onchange = async () => {
+      try {
+        await api(`/api/models/${sel.dataset.id}/profile?profile=${sel.value}`,
+          {method: "POST"});
+        toast(`Profil → ${sel.value}`);
+      } catch (e) { toast("Hata: " + e); renderModeller(); }
+    });
+    p.querySelectorAll(".mm-del").forEach(b => b.onclick = async () => {
+      if (!await uiConfirm(`"${b.dataset.name}" envanterden silinsin mi?\n(Kayıt gider; model dosyasına dokunulmaz)`, {danger: true})) return;
+      b.disabled = true;
+      try {
+        await api(`/api/models/${b.dataset.id}`, {method: "DELETE"});
+        toast("🗑 Envanter kaydı silindi");
+      } catch (e) { toast("Hata: " + e); }
+      renderModeller();
+    });
     p.querySelectorAll(".mm-bench").forEach(b => b.onclick = async () => {
       const active = (d.items || []).find(m => m.active);
       if (!active) { toast("Önce bir model aktif olmalı"); return; }

@@ -539,6 +539,26 @@ class TestModelsAPI:
         assert client.post("/api/models/active",
                            json={"model_id": "yok"}).status_code == 404
 
+    def test_remove_model(self, client):
+        mid = self._add(client).json()["id"]
+        assert client.delete(f"/api/models/{mid}").status_code == 200
+        assert client.delete(f"/api/models/{mid}").status_code == 404
+        assert client.get("/api/models").json()["inventory"] == []
+
+    def test_unload_refuses_when_other_model_loaded(
+            self, client, monkeypatch):
+        import marjio.server.app as srv
+        mid = self._add(client).json()["id"]
+        monkeypatch.setattr(srv.llm, "loaded_model",
+                            lambda: "C:\\other\\farkli.gguf")
+        r = client.post(f"/api/models/{mid}/unload")
+        assert r.status_code == 409
+        # aynı dosya yüklüyse serbestçe boşaltır
+        monkeypatch.setattr(srv.llm, "loaded_model",
+                            lambda: "C:\\m\\test.gguf")
+        assert client.post(f"/api/models/{mid}/unload"
+                           ).status_code == 200
+
     def test_models_manager_and_routing_get(self, client):
         assert client.get("/api/models/manager").status_code == 200
         r = client.get("/api/routing")

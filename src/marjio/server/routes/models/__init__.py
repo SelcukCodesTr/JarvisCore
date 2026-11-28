@@ -52,6 +52,7 @@ def list_models(refresh: bool = False, extra: str = ""):
         f_hw = ex.submit(HardwareProbe.report)
         llm_st, ol_st, hw = f_llm.result(), f_ol.result(), f_hw.result()
     gpu = hw.get("gpu") or {}
+    active = _srv._active_model(prefer_chat=True)
     scanned = _srv.models.annotate_scanned(
         found, ram_gb=hw.get("ram_gb") or 0,
         vram_gb=gpu.get("vram_gb") or 0,
@@ -63,10 +64,8 @@ def list_models(refresh: bool = False, extra: str = ""):
         "scanned": scanned,
         "llm": llm_st,
         "ollama": ol_st,
-        "active_model": (_srv._active_model(prefer_chat=True).name
-                         if _srv._active_model(prefer_chat=True)
-                         else None),
-        "hardware": HardwareProbe.report(),
+        "active_model": active.name if active else None,
+        "hardware": hw,
     }
 
 
@@ -196,6 +195,26 @@ def set_model_profile(mid: str, profile: str = "dengeli"):
     return {"id": mid, "profile": profile}
 
 
+@router.delete("/api/models/{mid}")
+def remove_model(mid: str):
+    _invalidate_caches()
+    """Envanter kaydını siler — dosyaya dokunmaz, yalnızca kaydı kaldırır."""
+    rec = _srv.models.get(mid)
+    if not rec:
+        raise HTTPException(404, "Model bulunamadı")
+    action = Action(type=ActionType.MODEL_MANAGE,
+                    detail=f"remove {mid}", approved=True)
+    decision = _srv.engine.evaluate(action)
+    if not decision.allowed:
+        raise HTTPException(403, decision.reason)
+    if not _srv.models.remove(mid):
+        raise HTTPException(404, "Model bulunamadı")
+    _srv.journal.append("model",
+                        f"Model envanterden silindi: {rec.name}",
+                        data={"model_id": mid, "path": rec.path})
+    return {"ok": True, "removed": mid}
+
+
 @router.post("/api/models/{mid}/unload")
 def unload_model(mid: str):
     _invalidate_caches()
@@ -204,6 +223,13 @@ def unload_model(mid: str):
     if not rec:
         raise HTTPException(404, "Model bulunamadı")
     if rec.backend == "gguf":
+        # Yüklü modelle eşleşmezse sunucuyu kapatma — başka modelin
+        # belleğini yanlışlıkla boşaltma.
+        loaded = _srv.llm.loaded_model()
+        if loaded and Path(str(loaded)).name != Path(rec.path).name:
+            raise HTTPException(
+                409, f"Bellekte '{Path(str(loaded)).name}' yüklü — "
+                     f"önce onu boşaltın")
         result = _srv.llm.stop()
         _srv.journal.append("model", f"Model boşaltıldı: {mid}",
                             data=result)
