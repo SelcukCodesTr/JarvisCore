@@ -68,6 +68,134 @@ def _checkpoint_reply(arg: str, project_id: str | None = None):
             "backend": "arac", "tool": result.to_dict()}
 
 
+def _wt_gate() -> str | None:
+    """Worktree özelliği Mimar+ seviyesinde açılır; altındaysa
+    seviye + gerekli XP'yi söyleyen mesaj döner."""
+    try:
+        from marjio.core import character  # noqa: PLC0415
+        info = character.level_info()
+    except Exception:  # noqa: BLE001 — seviye okunamazsa izin ver
+        return None
+    if int(info.get("level_idx") or 0) >= 3:
+        return None
+    nxt = info.get("next_xp")
+    return ("🔒 Worktree izolasyonu **Mimar** seviyesinde açılır "
+            f"(şu an: {info.get('level')}, {info.get('xp')} XP). "
+            + (f"Sonraki basamak: {info.get('next_level')} — "
+               f"{nxt} XP." if nxt else ""))
+
+
+def _wt_reply(arg: str, project_id: str | None = None):
+    """`/wt` — git worktree izolasyonu (Mimar+).
+
+    `/wt` liste · `/wt baslat <ad> [görev] [repo]` · `/wt bitir <ad>`
+    (merge) · `/wt iptal <ad>` (sil) · `/wt kapat` (yönlendirmeyi durdur).
+    """
+    from marjio.core import worktree as _wt  # noqa: PLC0415
+    gate = _wt_gate()
+    if gate:
+        return {"reply": gate, "backend": "arac"}
+    parts = (arg or "").strip().split(None, 2)
+    sub = (parts[0] if parts else "").lower()
+    rest = parts[1] if len(parts) > 1 else ""
+    task = parts[2] if len(parts) > 2 else ""
+
+    def _fmt(res: dict) -> dict:
+        if res.get("pending_approval"):
+            with _PENDING_LOCK:
+                _pending_tools.append({
+                    "tool": "run_command",
+                    "command": res.get("command") or "",
+                    "_ts": time.time(),
+                    "reason": str(res.get("reason") or "")[:300]})
+                _pending_save()
+            return {"reply": f"⏳ {res.get('hint') or 'Onay bekliyor'}\n"
+                             "_(bekleyen onay — `/onay` onaylar)_",
+                    "backend": "arac"}
+        if not res.get("ok"):
+            return {"reply": f"⚠️ {res.get('error') or 'İşlem başarısız'}",
+                    "backend": "arac"}
+        journal.append("system", f"Worktree: {sub} {rest}"[:120],
+                       data={"sub": sub, "name": rest[:40]})
+        return {"reply": _wt_fmt_result(sub, res), "backend": "arac"}
+
+    if sub in ("", "liste", "list", "durum"):
+        items = _wt.list_all()
+        act = _wt.active()
+        if not items:
+            return {"reply": "Aktif worktree yok. Başlatmak için "
+                             "`/wt baslat <ad> [görev]` yaz.",
+                    "backend": "arac"}
+        lines = ["🌿 Worktree'ler:"]
+        for it in items:
+            mark = "🟢 aktif" if it.get("active") and not it.get("merged") \
+                else ("✅ merge" if it.get("merged") else "⚪")
+            lines.append(f"- `{it['name']}` {mark} — {it.get('branch','?')}"
+                         + (f" · {it.get('task','')[:60]}"
+                            if it.get("task") else ""))
+        return {"reply": "\n".join(lines), "backend": "arac"}
+
+    if sub in ("kapat", "kapa", "deactivate"):
+        return _fmt(_wt.deactivate())
+
+    if sub in ("baslat", "start", "yeni", "new"):
+        name = rest.split(None, 1)[0] if rest else ""
+        task_txt = rest.split(None, 1)[1] if rest and " " in rest else ""
+        repo = "."
+        if project_id:
+            p = workspaces.get(project_id)
+            if p:
+                repo = p["root_path"]
+        if task:
+            task_txt = (task_txt + " " + task).strip()
+        if not name:
+            return {"reply": "Kullanım: `/wt baslat <ad> [görev]`\n"
+                             "Ör: `/wt baslat odeme-api ödeme endpoint'i "
+                             "ve testlerini yaz`", "backend": "arac"}
+        return _fmt(_wt.begin(tools, repo, name, task_txt))
+
+    if sub in ("bitir", "merge", "uygula"):
+        if not rest:
+            return {"reply": "Kullanım: `/wt bitir <ad>` — worktree'deki "
+                             "işi ana dala merge eder.", "backend": "arac"}
+        return _fmt(_wt.merge(tools, rest.split()[0]))
+
+    if sub in ("iptal", "sil", "discard", "abort"):
+        if not rest:
+            return {"reply": "Kullanım: `/wt iptal <ad>` — worktree'yi ve "
+                             "branch'i siler (değişiklikler gider).",
+                    "backend": "arac"}
+        return _fmt(_wt.discard(tools, rest.split()[0]))
+
+    return {"reply": "Kullanım: `/wt` liste · `/wt baslat <ad> [görev]`"
+                     " · `/wt bitir <ad>` · `/wt iptal <ad>`"
+                     " · `/wt kapat`", "backend": "arac"}
+
+
+def _wt_fmt_result(sub: str, res: dict) -> str:
+    name = res.get("name", "?")
+    if sub in ("baslat", "start", "yeni", "new"):
+        return (f"🌿 Worktree açıldı: `{name}`\n"
+                f"- Repo: `{res.get('repo')}`\n"
+                f"- Worktree: `{res.get('wt_path')}`\n"
+                f"- Branch: `{res.get('branch')}`\n"
+                "Artık bu repo'daki dosya yazma/düzenleme/okuma "
+                "işlemleri worktree kopyasında yapılır — ana ağaç "
+                "temiz kalır. Bitirmek için `/wt bitir "
+                f"{name}`, vazgeçmek için `/wt iptal {name}`.")
+    if sub in ("bitir", "merge", "uygula"):
+        return (f"✅ `{name}` merge edildi → `{res.get('repo')}`\n"
+                "Worktree ve branch temizlendi; aktif yönlendirme "
+                "kapatıldı.")
+    if sub in ("iptal", "sil", "discard", "abort"):
+        return f"🗑 `{name}` worktree'si ve branch'i silindi."
+    if sub in ("kapat", "kapa", "deactivate"):
+        return (f"🔌 `{name}` için worktree yönlendirmesi kapatıldı — "
+                "dosyalar worktree dizininde duruyor "
+                "(`/wt bitir` ile merge edebilirsin).")
+    return f"✅ {name}"
+
+
 def _weekly_digest() -> list[str]:
     """Pazartesi brifingine eklenen kompakt haftalık özet —
     profil (konular + rutinler + tercihler), 7 günlük aktivite

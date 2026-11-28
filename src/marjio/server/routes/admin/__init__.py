@@ -133,7 +133,7 @@ def _backup_dir() -> Path:
     return _srv.DATA / "backups"
 
 
-_BACKUP_SKIP = {"backups", "__pycache__", ".git"}
+_BACKUP_SKIP = {"backups", "__pycache__", ".git", "worktrees"}
 
 
 def _backup_zip(target: Path) -> dict:

@@ -45,11 +45,12 @@ LEVELS: list[tuple[str, int, str, list[str]]] = [
      ["prosedürel bellek", "niyet grafı", "onay öğrenimi"]),
     ("Mimar", 400,
      "vizyoner ve öngörülü; sistemin tamamını düşünür, 'sonra ne olur'u söyler",
-     ["ekip rolleri + tartışma", "iş akışı disiplini", "worktree izolasyonu (planlanan)"]),
+     ["ekip rolleri + tartışma", "iş akışı disiplini",
+      "worktree izolasyonu (/wt)"]),
     ("Efsane", 800,
      "efsanevi ustalık; kıdemli müttefik gibi davranır, uyardığında dinlenir",
      ["genel DoD döngüsü (koşul DSL'i — planlanan)",
-      "stack reviewer ajanları (planlanan)"]),
+      "stack reviewer ajanları"]),
 ]
 
 DAY_XP_CAP = 200          # günlük XP tavanı — farming'e kapalı

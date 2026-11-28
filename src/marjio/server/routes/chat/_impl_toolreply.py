@@ -13,7 +13,7 @@ from pathlib import Path
 
 from marjio.server import app as _srv
 
-for _n in ('Action', 'ActionType', 'ChatIn', 'MAX_TOOL_ROUNDS', 'ToolCallIn', '_PENDING_LOCK', '_TOOL_MAP', '_active_model', '_activity', '_activity_done', '_approve_pending', '_brief_reply', '_checkpoint_reply', '_clipboard', '_create_project', '_extract_video_frames', '_get_active_id', '_gpu_busy_reply', '_list_models_reply', '_load_args', '_load_session_history', '_mcp', '_mode_enum', '_model_fit_warning', '_model_status_reply', '_ollama_model_name', '_pending_save', '_pending_tools', '_proactive_context', '_reject_pending', '_report_reply', '_research_query', '_weekly_report', '_stt_lang', '_switch_model', '_temporal_recall', '_tools_mod', '_tts_voice', '_video_intent_path', '_vision_args', '_watchfolders', 'agentruns', 'app', 'compress_agent_messages', 'conversations', 'counterpredict', 'customtools', 'devam_note', 'engine', 'errordetect', 'intent_graph', 'journal', 'llm', 'media', 'memory', 'model_messages', 'models', 'norm_special', 'normalize_path', 'ollama', 'persona', 'planner', 'procedures', 'reminders', 'rule_intent', 'run_agent', 'settings', 'skillpacks', 'special_label', 'special_names', 'tools', 'verify_claims', 'workspaces'):
+for _n in ('Action', 'ActionType', 'ChatIn', 'MAX_TOOL_ROUNDS', 'ToolCallIn', '_PENDING_LOCK', '_TOOL_MAP', '_active_model', '_activity', '_activity_done', '_approve_pending', '_brief_reply', '_checkpoint_reply', '_clipboard', '_create_project', '_extract_video_frames', '_get_active_id', '_gpu_busy_reply', '_list_models_reply', '_load_args', '_load_session_history', '_mcp', '_mode_enum', '_model_fit_warning', '_model_status_reply', '_ollama_model_name', '_pending_save', '_pending_tools', '_proactive_context', '_reject_pending', '_report_reply', '_research_query', '_weekly_report', '_stt_lang', '_switch_model', '_temporal_recall', '_tools_mod', '_tts_voice', '_video_intent_path', '_vision_args', '_watchfolders', '_wt_reply', 'agentruns', 'app', 'compress_agent_messages', 'conversations', 'counterpredict', 'customtools', 'devam_note', 'engine', 'errordetect', 'intent_graph', 'journal', 'llm', 'media', 'memory', 'model_messages', 'models', 'norm_special', 'normalize_path', 'ollama', 'persona', 'planner', 'procedures', 'reminders', 'rule_intent', 'run_agent', 'settings', 'skillpacks', 'special_label', 'special_names', 'tools', 'verify_claims', 'workspaces'):
     try:
         globals()[_n] = getattr(_srv, _n)
     except AttributeError:
@@ -76,6 +76,9 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
 • `/test` — proje kökünde `python -m pytest -q` çalıştır.
 • `/pano` — son kopyalanan metinleri listele (akıllı pano geçmişi).
 • `/checkpoint [klasör]` — git reposunda değişiklikleri commit'le.
+• `/wt` — git worktree izolasyonu (Mimar+): `/wt baslat <ad> [görev]`
+  repo değişikliklerini izole worktree'de çalıştırır, `/wt bitir <ad>`
+  merge eder, `/wt iptal <ad>` siler, `/wt kapat` yönlendirmeyi durdurur.
 • `/ruh [mod]` — kişilik/mizah modu: kuru, normal, espri, resmi, ruh.
 • `/plan <istek>` — çok adımlı işi alt adımlara bölüp sırayla çalıştır.
 • `/bol <görev>` — görevi planlayıcıya böldürür; her alt görevi izole
@@ -114,7 +117,7 @@ SLASH_COMMANDS = [
     "/onayla", "/reddet", "/approve", "/approve-all", "/deny",
     "/model", "/modeller", "/derin",
     "/ozet", "/rapor", "/hafta", "/plan",
-    "/hatirlat", "/hatirla", "/ruh", "/checkpoint", "/test",
+    "/hatirlat", "/hatirla", "/ruh", "/checkpoint", "/wt", "/test",
     "/oku", "/yaz", "/ls", "/calistir", "/ara",
     "/konus", "/dinle", "/video", "/resim", "/yazim",
     "/site", "/web", "/link", "/pano",
@@ -286,6 +289,8 @@ def _tool_reply(msg: str, project_id: str | None = None,
         return out
     if cmd == "/checkpoint":
         return _checkpoint_reply(arg)
+    if cmd == "/wt":
+        return _wt_reply(arg, project_id)
     if cmd == "/test":
         # Proje kökünde pytest — run_command politika kapısından geçer
         root = "."

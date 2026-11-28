@@ -42,6 +42,10 @@ REQUEST_MODE: contextvars.ContextVar = contextvars.ContextVar(
 # None = doğrudan yerel çağrı/test (eski davranış korunur).
 REQUEST_SCOPE: contextvars.ContextVar = contextvars.ContextVar(
     "marjio_request_scope", default=None)
+# Worktree yönetim komutları (begin/merge/discard) ana repo'da
+# çalışmalı — bu contextvar set iken _resolve remap yapmaz.
+WT_BYPASS: contextvars.ContextVar = contextvars.ContextVar(
+    "marjio_wt_bypass", default=False)
 
 
 def _git_exe() -> str | None:
@@ -155,7 +159,16 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin):
         elif len(s) >= 3 and s[0].isalpha() and s[1] == ":" \
                 and s[2] not in "\\/":
             s = s[:2] + "\\" + s[2:]
-        return Path(s).expanduser().resolve()
+        p = Path(s).expanduser().resolve()
+        # Aktif git worktree varsa repo-içi yollar wt köküne eşlenir
+        # (worktree.py); WT_BYPASS yönetim komutlarını korur.
+        if not WT_BYPASS.get():
+            try:
+                from marjio.core import worktree as _wt  # noqa: PLC0415
+                p = _wt.map_path(p)
+            except Exception:  # noqa: BLE001 — asla çözümlemeyi bozma
+                pass
+        return p
 
 
     def check_read(self, path: str, *, approved: bool = False
