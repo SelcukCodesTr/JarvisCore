@@ -76,6 +76,19 @@ def scan_models_path(path: str = "", refresh: bool = False):
     Sonuçlar 120sn önbelleklenir; refresh=true önbelleği atlar."""
     if not path.strip():
         raise HTTPException(400, "path gerekli")
+    # MODEL_ROOTS dışı tarama — dosya listesi zaten dönüyor; audit
+    # için journal'a not düşülür (salt-okunur, politika kapısı yok).
+    try:
+        import os
+        ap = os.path.normcase(os.path.abspath(path))
+        roots = [os.path.normcase(os.path.abspath(r))
+                 for r in _srv.MODEL_ROOTS]
+        if not any(ap == r or ap.startswith(r + os.sep)
+                   for r in roots):
+            _srv.journal.append(
+                "model", f"MODEL_ROOTS dışı klasör tarandı: {path}")
+    except Exception:  # noqa: BLE001 — audit opsiyonel
+        pass
     found = _srv.models.scan_directory(path, refresh=refresh)
     hw = HardwareProbe.report()
     gpu = hw.get("gpu") or {}

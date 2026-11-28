@@ -12,8 +12,6 @@ Saf hesaplama — hiçbir süreç başlatmaz, dosya indirmez.
 
 from __future__ import annotations
 
-import re
-import struct
 from pathlib import Path
 from typing import Any
 
@@ -24,49 +22,6 @@ VRAM_HEADROOM = 0.85        # boş VRAM'in en fazla %85'i modele
 RAM_HEADROOM = 0.90         # boş RAM+VRAM'in en fazla %90'ı
 
 
-def _block_count(model_path: str) -> int | None:
-    """GGUF metadata'sından transformer katman (block) sayısı."""
-    try:
-        with open(model_path, "rb") as f:
-            if f.read(4) != b"GGUF":
-                return None
-            _ver, _nt, n_kv = struct.unpack("<IQQ", f.read(20))
-            for _ in range(min(n_kv, 400)):
-                klen = struct.unpack("<Q", f.read(8))[0]
-                key = f.read(klen).decode("utf-8", "replace")
-                vtype = struct.unpack("<I", f.read(4))[0]
-                if vtype == 8:
-                    slen = struct.unpack("<Q", f.read(8))[0]
-                    f.seek(min(slen, 1 << 30), 1)
-                    continue
-                if vtype == 9:
-                    etype = struct.unpack("<I", f.read(4))[0]
-                    alen = struct.unpack("<Q", f.read(8))[0]
-                    if etype == 8:
-                        for _s in range(min(alen, 2_000_000)):
-                            sl = struct.unpack("<Q", f.read(8))[0]
-                            f.seek(min(sl, 1 << 30), 1)
-                        continue
-                    esz = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4,
-                           7: 1, 10: 8, 11: 8, 12: 8}.get(etype)
-                    if esz is None or alen > 10_000_000:
-                        return None
-                    f.seek(esz * alen, 1)
-                    continue
-                if key.endswith(".block_count") and vtype in (4, 5, 6):
-                    return struct.unpack("<I", f.read(4))[0]
-                if key.endswith(".block_count") and vtype in (10, 11, 12):
-                    return struct.unpack("<Q", f.read(8))[0]
-                sz = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4,
-                      7: 1, 10: 8, 11: 8, 12: 8}.get(vtype)
-                if sz is None:
-                    return None
-                f.seek(sz, 1)
-    except Exception:
-        pass
-    return None
-
-
 def plan_model(model_path: str, *, ctx_size: int = 8192,
                vram_free_mb: int | None = None,
                ram_free_mb: int | None = None) -> dict[str, Any]:
@@ -74,10 +29,11 @@ def plan_model(model_path: str, *, ctx_size: int = 8192,
     path = str(model_path)
     size_b = LlamaCppServer._gguf_size_bytes(path)
     size_mb = int(size_b / (1024 * 1024))
-    kv_b = LlamaCppServer._gguf_kv_bytes(path, ctx_size)
-    kv_mb = int(kv_b / (1024 * 1024))
-    moe = LlamaCppServer._gguf_is_moe(path)
-    layers = _block_count(path)
+    # Tek dosya açılışı: KV tahmini + MoE + katman sayısı
+    info = LlamaCppServer._gguf_inspect(path, ctx_size)
+    kv_mb = int(info["kv_bytes"] / (1024 * 1024))
+    moe = bool(info["is_moe"])
+    layers = info["block_count"]
 
     if vram_free_mb is None:
         vram_free_mb = LlamaCppServer._free_vram_mb()
@@ -155,9 +111,13 @@ def manager_report(models_all: list[ModelRecord], *,
     items = []
     for rec in models_all:
         if rec.backend != "gguf":
+            reason = ("Ollama kaydı — ollama/* endpoint'leriyle "
+                      "yönetilir" if rec.backend == "ollama"
+                      else "GGUF değil")
             items.append({"id": rec.id, "name": rec.name,
                           "enabled": rec.enabled, "backend": rec.backend,
-                          "verdict": "dis", "reason": "GGUF değil"})
+                          "profile": rec.profile,
+                          "verdict": "dis", "reason": reason})
             continue
         st = rec.status_info()
         if st["state"] != "ready":
@@ -175,6 +135,18 @@ def manager_report(models_all: list[ModelRecord], *,
                   "loaded": bool(loaded_path) and
                             Path(loaded_path).name == Path(rec.path).name})
         items.append(p)
+    # Sıralama: hazır→pasif, aktif→yüklü→diğer, verdict, isim.
+    _VO = {"tam_gpu": 0, "cpu_moe": 1, "kismi_gpu": 2, "cpu": 3,
+           "bilinmiyor": 4, "dis": 5}
+
+    def _rank(m: dict) -> tuple:
+        dead = 1 if (m.get("state") and m.get("state") != "ready") else 0
+        return (dead,
+                0 if m.get("active") else 1 if m.get("loaded") else 2,
+                _VO.get(m.get("verdict"), 9),
+                str(m.get("name") or m.get("id") or "").lower())
+
+    items.sort(key=_rank)
     return {"ctx_size": ctx_size, "items": items,
             "vram_free_mb": LlamaCppServer._free_vram_mb(),
             "ram_free_mb": LlamaCppServer._free_ram_mb()}

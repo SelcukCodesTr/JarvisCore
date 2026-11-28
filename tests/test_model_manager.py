@@ -13,12 +13,10 @@ def _fake(monkeypatch, *, size_mb=0, kv_mb=0, moe=False, layers=None,
         LlamaCppServer, "_gguf_size_bytes",
         staticmethod(lambda p: size_mb * 1024 * 1024))
     monkeypatch.setattr(
-        LlamaCppServer, "_gguf_kv_bytes",
-        staticmethod(lambda p, c: kv_mb * 1024 * 1024))
-    monkeypatch.setattr(
-        LlamaCppServer, "_gguf_is_moe",
-        staticmethod(lambda p: moe))
-    monkeypatch.setattr(mm, "_block_count", lambda p: layers)
+        LlamaCppServer, "_gguf_inspect",
+        staticmethod(lambda p, c: {
+            "kv_bytes": kv_mb * 1024 * 1024,
+            "is_moe": moe, "block_count": layers}))
     monkeypatch.setattr(
         LlamaCppServer, "_free_vram_mb", staticmethod(lambda: vram_mb))
     monkeypatch.setattr(
