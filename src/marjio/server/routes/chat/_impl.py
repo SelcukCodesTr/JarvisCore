@@ -505,6 +505,16 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
     except Exception:  # noqa: BLE001
         pass
 
+    # Karakter seviyesi — XP'den türeyen ton talimatı (seviye + form).
+    try:
+        from marjio.core import character as _ch  # noqa: PLC0415
+        _cdir = _ch.directive()
+        if _cdir:
+            mem_ctx = (mem_ctx + "\n" + _cdir).strip() \
+                if mem_ctx else _cdir
+    except Exception:  # noqa: BLE001 — karakter katmanı opsiyonel
+        pass
+
     collected_sources: list[dict] = []
     used_tools: list[str] = []
     # Ajan araçlarının ürettiği artefaktlar (image_job, video_job,
@@ -1412,6 +1422,23 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
         verify_warnings=_vwarns,
         model_retries=int(_agent.get("retries") or 0),
         overflow_retry=bool(_agent.get("context_overflow")))
+    # Karakter XP — turun sağlık/araç sinyalinden deterministik ödül.
+    # Seviye atlanırsa journal'a düşer; reply'e eklenmez (stream
+    # güvenliği), meta üzerinden UI'ya taşınır.
+    _char_leveled = None
+    _char_level = None
+    try:
+        from marjio.core import character as _ch  # noqa: PLC0415
+        _cw = _ch.turn(_health.get("level") or "ok",
+                       tools_used=bool(_tools))
+        _char_leveled = _cw.get("leveled")
+        _char_level = _cw.get("level")
+        if _char_leveled:
+            journal.append("system",
+                           f"Karakter seviyesi atlandı: {_char_leveled}",
+                           data={"xp": _cw.get("xp")})
+    except Exception:  # noqa: BLE001 — karakter katmanı opsiyonel
+        pass
     # PLAN-3.0 Faz 4.1 — tur karar izi: rota/niyet/bağlam/araçlar/sağlık
     # konuşma meta'sına yazılır; `/neden` ve UI detay kutusu buradan okur.
     _trace = {
@@ -1453,7 +1480,10 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             "stopped": bool(_agent.get("stopped")),
             "checkpoint": _ckpt,
             "checkpoint_task": body.message[:160] if _ckpt else None,
-            "needs_input": bool(_agent.get("needs_input"))}
+            "needs_input": bool(_agent.get("needs_input")),
+            "character": ({"level": _char_level,
+                           "leveled": _char_leveled}
+                          if _char_level else None)}
 
 def _persist_chat(body: ChatIn, res: dict) -> dict:
     """Her sohbet turunu (model veya deterministik) konuşma arşivine,

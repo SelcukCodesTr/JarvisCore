@@ -104,6 +104,8 @@ CUDA'lı llama.cpp build'i. Ağır medya bağımlılıkları izole
 - `/isler` — arka plan işleri · `/mcp` — MCP sunucu durumu
 - `/onay` `/onay-tum` `/reddet` — onay kuyruğu
 - `/neden` (`/why`) — son turun karar izi · `/surum` — sürüm
+- `/karakter` — seviye/XP/form dökümü (Toz→Çırak→Usta→Mimar→Efsane;
+  statusbar'da 🎭 rozeti)
 - `/yardim` — tam liste. Yetki: her komut politika motorundan geçer;
   riskli eylemler onay ister, finansal hedefler her zaman engellenir.
 

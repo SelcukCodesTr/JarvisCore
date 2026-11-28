@@ -1,0 +1,216 @@
+"""Karakter ilerleme sistemi — XP defteri + seviye + ton profili.
+
+Marjio'nun "karakteri" statik persona değildir; ölçülebilir işlerle
+birikir. XP kaynakları deterministik ve journal'la uyumludur:
+
+- ``turn``      — sağlıklı tamamlanan sohbet turu (araç kullanımı bonus)
+- ``test_green``— testwatch arka plan koşusu yeşil
+- ``test_red``  — test koşusu kırmızı (XP yok, form düşer)
+- ``approval``  — onay kalıbı onaylandı (red → form düşer)
+- ``procedure`` — prosedürel bellek şablonu güçlendi/yeni
+
+Seviyeler: Toz → Çırak → Usta → Mimar → Efsane. Her basamak
+``directive()`` ile modele ton talimatı olarak, ``status()`` ile
+``/karakter`` ve ``/api/character`` üzerinden görünür.
+
+Dürüstlük koşulu (prensip 8): XP yalnızca gerçek sinyallerden gelir,
+günlük tavan vardır (farma kapalı); form metresi düşebilir — karakter
+"formda değil" diyebilir.
+
+Kayıt: ``data/character.json``
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+_FILE: Path | None = None
+_lock = threading.RLock()
+
+# (ad, kümülatif XP eşiği, ton tarifı, açılan yetenekler)
+LEVELS: list[tuple[str, int, str, list[str]]] = [
+    ("Toz", 0,
+     "temkinli, meraklı; her şeyi sorgular, kolay kolay iddia etmez",
+     ["temel sohbet", "dosya/komut araçları"]),
+    ("Çırak", 60,
+     "öğrenen ve gayretli; bilmediğini saklamaz, işi sahiplendiğini belli eder",
+     ["swarm /ekip /bol", "plan yürütme", "hatırlatıcılar"]),
+    ("Usta", 180,
+     "kendinden emin ve usta eller; alternatif yolları görür, riskli adımı açıklar",
+     ["prosedürel bellek", "niyet grafı", "onay öğrenimi"]),
+    ("Mimar", 400,
+     "vizyoner ve öngörülü; sistemin tamamını düşünür, 'sonra ne olur'u söyler",
+     ["ekip rolleri + tartışma", "iş akışı disiplini", "worktree izolasyonu (planlanan)"]),
+    ("Efsane", 800,
+     "efsanevi ustalık; kıdemli müttefik gibi davranır, uyardığında dinlenir",
+     ["DoD döngüsü (planlanan)", "stack reviewer ajanları (planlanan)"]),
+]
+
+DAY_XP_CAP = 200          # günlük XP tavanı — farming'e kapalı
+FORM_MAX = 100
+_RECENT_MAX = 30
+
+
+def _path() -> Path:
+    global _FILE
+    if _FILE is None:
+        try:
+            from marjio.server import app as _srv  # noqa: PLC0415
+            _FILE = _srv.DATA / "character.json"
+        except Exception:  # noqa: BLE001 — core bağımsız kullanım
+            _FILE = Path("data/character.json")
+    return _FILE
+
+
+def _today() -> str:
+    return time.strftime("%Y-%m-%d")
+
+
+def _load() -> dict[str, Any]:
+    try:
+        d = json.loads(_path().read_text(encoding="utf-8"))
+        if isinstance(d, dict):
+            return d
+    except Exception:  # noqa: BLE001
+        pass
+    return {}
+
+
+def _save(d: dict) -> None:
+    p = _path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1),
+                   encoding="utf-8")
+    tmp.replace(p)
+
+
+def _norm(d: dict) -> dict:
+    d.setdefault("xp", 0)
+    d.setdefault("day", "")
+    d.setdefault("day_xp", 0)
+    d.setdefault("events", {})
+    d.setdefault("form", FORM_MAX)
+    d.setdefault("recent", [])
+    if d.get("day") != _today():
+        d["day"], d["day_xp"] = _today(), 0
+    return d
+
+
+def _level_of(xp: int) -> tuple[int, str, str, list[str], int, int]:
+    """(idx, ad, ton, yetenekler, sonraki_esik, xp_önceki_seviye)."""
+    idx = 0
+    for i, (name, thr, tone, unlocks) in enumerate(LEVELS):
+        if xp >= thr:
+            idx = i
+        else:
+            break
+    name, _thr, tone, unlocks = LEVELS[idx]
+    nxt_thr = LEVELS[idx + 1][1] if idx + 1 < len(LEVELS) else None
+    base = LEVELS[idx][1]
+    return idx, name, tone, list(unlocks), nxt_thr, base
+
+
+def _level_name(xp: int) -> str:
+    return _level_of(xp)[1]
+
+
+def award(kind: str, xp: int = 0, *, label: str = "",
+          form_delta: int = 0) -> dict[str, Any]:
+    """XP/form olayı işler; seviye atlandıysa bildirir.
+
+    Döner: {"xp", "level", "leveled"(seviye adı|None), "form"}.
+    Günlük tavan aşılınca XP kırpılır; form [-0,100] aralığında kalır.
+    """
+    kind = str(kind or "")[:40]
+    xp = max(0, int(xp or 0))
+    with _lock:
+        d = _norm(_load())
+        prev_level = _level_name(int(d["xp"]))
+        # Günlük tavan
+        room = max(0, DAY_XP_CAP - int(d["day_xp"]))
+        granted = min(xp, room)
+        d["xp"] = int(d["xp"]) + granted
+        d["day_xp"] = int(d["day_xp"]) + granted
+        ev = d["events"]
+        ev[kind] = int(ev.get(kind) or 0) + 1
+        d["form"] = max(0, min(FORM_MAX,
+                              int(d["form"]) + int(form_delta or 0)))
+        d["recent"] = (d["recent"] + [{
+            "ts": time.time(), "kind": kind, "xp": granted,
+            "form": int(form_delta or 0), "label": label[:120]}]
+            )[-_RECENT_MAX:]
+        _save(d)
+        new_level = _level_name(int(d["xp"]))
+        leveled = new_level if new_level != prev_level else None
+        return {"xp": int(d["xp"]), "level": new_level,
+                "leveled": leveled, "form": int(d["form"]),
+                "granted": granted}
+
+
+def turn(health: str = "ok", *, tools_used: bool = False) -> dict[str, Any]:
+    """Sohbet turu ödülü — sağlık seviyesine göre XP + form.
+
+    ok: +3 XP (+2 araç bonusu), form +5
+    warn: +1 XP, form -5
+    bad:  XP yok, form -15
+    """
+    h = str(health or "ok")
+    if h == "bad":
+        return award("turn_bad", 0, form_delta=-15)
+    if h == "warn":
+        return award("turn_warn", 1, form_delta=-5)
+    return award("turn_ok", 3 + (2 if tools_used else 0),
+                 form_delta=5)
+
+
+def level_info() -> dict[str, Any]:
+    d = _norm(_load())
+    xp = int(d["xp"])
+    idx, name, tone, unlocks, nxt, base = _level_of(xp)
+    progress = None
+    if nxt is not None:
+        progress = round((xp - base) / max(1, nxt - base), 3)
+    return {
+        "level": name, "level_idx": idx, "xp": xp,
+        "form": int(d["form"]), "day_xp": int(d["day_xp"]),
+        "day_cap": DAY_XP_CAP,
+        "next_level": LEVELS[idx + 1][0] if idx + 1 < len(LEVELS) else None,
+        "next_xp": nxt, "progress": progress,
+        "tone": tone, "unlocks": unlocks,
+        "events": dict(d["events"]),
+        "recent": list(d["recent"])[-_RECENT_MAX:],
+    }
+
+
+def status() -> dict[str, Any]:
+    """API/komut için tam durum — level_info + basamak listesi."""
+    info = level_info()
+    info["ladder"] = [
+        {"name": n, "xp": t, "tone": tn, "unlocks": u}
+        for n, t, tn, u in LEVELS]
+    info["max_level"] = LEVELS[-1][0]
+    return info
+
+
+def directive() -> str:
+    """Her turda mem_ctx'e enjekte edilecek tek satır ton talimatı.
+
+    Seviye + form + (varsa) dikkat çekici XP durumunu modele
+    deterministik olarak bildirir; model 'hangi karakterde
+    konuştuğunu' bilir."""
+    info = level_info()
+    bits = [f"KARAKTER: {info['level']} seviyesi — {info['tone']}."]
+    if info["form"] < 40:
+        bits.append("Formun düşük: bunu doğal ve hafifçe belli et; "
+                    "işini gevşetme, sadece tonu yumuşat.")
+    elif info["form"] < 70:
+        bits.append("Formun orta: normal ton, abartısız.")
+    if info["next_level"]:
+        bits.append(f"Sonraki basamak {info['next_level']} "
+                    f"({info['xp']}/{info['next_xp']} XP).")
+    return " ".join(bits)

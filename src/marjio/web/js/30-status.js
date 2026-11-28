@@ -321,6 +321,14 @@ async function refreshStatus() {
       ? `VRAM boş: ${Math.round(vf / 1024 * 10) / 10} GB` : "";
     $("#sb-vram").style.color = vf != null && vf < 9216 ? "var(--accent-warm)" : "";
     loadSuggestions?.();   // Öneri Motoru — 60sn backend cache'li
+    // Karakter rozeti — /karakter ile aynı kaynak, ucuz JSON
+    try {
+      const ch = await api("/api/character");
+      const el = $("#sb-char");
+      if (el && ch && ch.level)
+        el.textContent = `🎭 ${ch.level}` +
+          (ch.next_level ? ` (${ch.xp}/${ch.next_xp})` : " ★");
+    } catch (_) {}
   } catch (e) {}
 }
 // 2.2.13 — durum çubuğu model alanı: tıkla → model işlemleri menüsü

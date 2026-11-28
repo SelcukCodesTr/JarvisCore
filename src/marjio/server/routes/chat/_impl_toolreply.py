@@ -22,7 +22,7 @@ for _n in ('Action', 'ActionType', 'ChatIn', 'MAX_TOOL_ROUNDS', 'ToolCallIn', '_
 from ._impl_helpers import _split_first_arg  # noqa: E402
 from ._impl_tools import _format_tool_result  # noqa: E402
 from ._impl_intents import (  # noqa: E402
-    _dispatch_intent, _hatirlat_command, _ruh_command,
+    _dispatch_intent, _hatirlat_command, _karakter_command, _ruh_command,
 )
 from ._impl_team import (  # noqa: E402
     _run_swarm, _swarm_execute, _swarm_pending_drop,
@@ -100,6 +100,8 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
 • `/surum` — uygulama sürümünü göster.
 • `/neden` — son turun karar izini göster (rota, bağlam, araçlar,
   sağlık skoru). `/why` aynı işi yapar.
+• `/karakter` — karakter seviyesi: XP, form, açılan yetenekler ve
+  'neden bu seviyedesin' dökümü (Toz→Çırak→Usta→Mimar→Efsane).
 
 Yetki: her komut önce politika motorundan geçer. Riskli eylemler
 (sistem klasörü, korumalı proje, silme, kurulum vb.) önce onay ister;
@@ -121,6 +123,7 @@ SLASH_COMMANDS = [
     "/plan-duzelt", "/plan-düzelt", "/planduzelt",
     "/isler", "/jobs", "/gorevler", "/mcp", "/mcp-durum",
     "/surum", "/version", "/v", "/guven", "/neden", "/why",
+    "/karakter",
 ]
 
 # 2.3.5 — modelin uydurduğu slash komutlarını temizleyen bekçi.
@@ -268,6 +271,8 @@ def _tool_reply(msg: str, project_id: str | None = None,
                 "backend": "arac"}
     if cmd == "/ruh":
         return _ruh_command(arg)
+    if cmd == "/karakter":
+        return _karakter_command(arg)
     if cmd == "/plan":
         if not arg:
             return usage("`/plan <çok adımlı istek>` — örn: "

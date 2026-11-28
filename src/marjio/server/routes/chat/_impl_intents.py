@@ -72,6 +72,42 @@ def _ruh_command(arg: str):
             "backend": "arac"}
 
 
+def _karakter_command(arg: str):
+    """`/karakter` — seviye, XP, form ve 'neden bu seviyedesin' dökümü."""
+    from marjio.core import character as _ch  # noqa: PLC0415
+    st = _ch.status()
+    nxt = (f" → sonraki: **{st['next_level']}** "
+           f"({st['xp']}/{st['next_xp']} XP, %{int((st['progress'] or 0) * 100)})"
+           if st.get("next_level") else " — **en üst basamak**")
+    form_icon = ("🟢" if st["form"] >= 70 else
+                 "🟡" if st["form"] >= 40 else "🔴")
+    lines = [
+        f"🎭 **Karakter: {st['level']}**{nxt}",
+        f"XP: **{st['xp']}** (bugün {st['day_xp']}/{st['day_cap']}) · "
+        f"form {form_icon} %{st['form']}",
+        f"_Ton: {st['tone']}_",
+        "",
+        "**Açılan yetenekler:** " + ", ".join(st["unlocks"]),
+    ]
+    ev = st.get("events") or {}
+    if ev:
+        top = sorted(ev.items(), key=lambda kv: -kv[1])[:6]
+        lines.append("**XP kaynakları:** " + " · ".join(
+            f"{k} ×{v}" for k, v in top))
+    rec = st.get("recent") or []
+    if rec:
+        lines.append("**Son olaylar:**")
+        for e in rec[-5:][::-1]:
+            when = time.strftime("%d.%m %H:%M",
+                                 time.localtime(e.get("ts") or 0))
+            lines.append(f"- {when} {e.get('label') or e.get('kind')}"
+                         + (f" (+{e['xp']} XP)" if e.get("xp") else ""))
+    lines.append("\n_Seviye ölçülebilir işlerden gelir: tur sağlığı, "
+                 "yeşil testler, onaylar, prosedürler. `/ruh` tonu "
+                 "ayrı seçer; bu rütbe kazançla büyür._")
+    return {"reply": "\n".join(lines), "backend": "arac"}
+
+
 def _hatirlat_command(arg: str):
     """`/hatirlat metin | tip saat [ek]` — doğrudan hatırlatma kurar
     (onay gerekmez; kullanıcı zaten açıkça komut verdi)."""

@@ -92,6 +92,14 @@ def record(action_type: str, target: str, *, approved: bool) -> None:
                                  )[:len(d) - 500]:
                     d.pop(kk, None)
             _save(d)
+        # Karakter XP — onay küçük ödül, red form kaybettirir.
+        try:
+            from marjio.core import character as _ch  # noqa: PLC0415
+            _ch.award("approval", 2 if approved else 0,
+                      label=f"onay {'verildi' if approved else 'reddedildi'}",
+                      form_delta=0 if approved else -4)
+        except Exception:  # noqa: BLE001 — karakter opsiyonel
+            pass
 
 
 def record_tool(tool: str, target: str, *, approved: bool) -> None:

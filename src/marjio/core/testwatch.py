@@ -214,6 +214,16 @@ def maybe_schedule(root: str | Path, *, project_id: str | None = None,
                         :len(d) - _MAX_ROOTS]:
                     d.pop(old, None)
             _save(d)
+        # Karakter XP — yeşil koşu ödül, kırmızı form kaybettirir.
+        try:
+            from marjio.core import character as _ch  # noqa: PLC0415
+            _ch.award("test_green" if ok else "test_red",
+                      40 if ok else 0,
+                      label=f"test {'yeşil' if ok else 'kırmızı'}: "
+                            f"{r.name}",
+                      form_delta=0 if ok else -15)
+        except Exception:  # noqa: BLE001 — karakter opsiyonel
+            pass
         return summary
 
     from marjio.core import jobs  # noqa: PLC0415 — tembel

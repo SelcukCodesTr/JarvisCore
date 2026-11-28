@@ -109,6 +109,7 @@ class Procedures:
                     p["last_used"] = now
                     p["message_sample"] = msg[:300]
                     self._save(data)
+                    _award_proc(10, p.get("title") or "prosedür")
                     return p
             pid = f"p{int(now)}{len(procs) % 97:02d}"
             proc = {
@@ -133,6 +134,7 @@ class Procedures:
                 for k, _ in ordered[:len(procs) - MAX_PROCEDURES]:
                     procs.pop(k, None)
             self._save(data)
+            _award_proc(25, proc.get("title") or "prosedür")
             return proc
 
     # -- hatırlama ------------------------------------------------------------
@@ -212,6 +214,15 @@ class Procedures:
                 + (f" — adımlar: {step_txt}" if step_txt else "")
                 + ". Kullanıcıya 'geçen sefer şöyle yapmıştık' diye "
                   "kısaca değinebilirsin; aynı yolu izlemeni öner.")
+
+
+def _award_proc(xp: int, label: str) -> None:
+    """Karakter XP — prosedür kaydı/tekrarı küçük ödül."""
+    try:
+        from marjio.core import character as _ch  # noqa: PLC0415
+        _ch.award("procedure", xp, label=f"prosedür: {label[:80]}")
+    except Exception:  # noqa: BLE001 — karakter opsiyonel
+        pass
 
 
 def _title(msg: str) -> str:

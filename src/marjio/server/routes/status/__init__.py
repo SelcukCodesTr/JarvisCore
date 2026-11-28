@@ -257,6 +257,13 @@ def approval_patterns_stats():
     return _ap.stats()
 
 
+@router.get("/api/character")
+def character_status():
+    """Karakter ilerleme sistemi — seviye, XP, form, yetenekler."""
+    from marjio.core import character as _ch  # noqa: PLC0415
+    return _ch.status()
+
+
 @router.get("/api/profile")
 def profile_info():
     """Aktif ürün profili (core|business|pro) + gating özeti."""
