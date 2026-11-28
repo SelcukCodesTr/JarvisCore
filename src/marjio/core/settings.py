@@ -306,6 +306,19 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       "eklenir. Yalnızca verilen olgular yorumlanır; "
                       "model kapalıysa veya hata verirse deterministik "
                       "brifing aynen döner. Ek ~birkaç saniye sürer."),
+        "plan_first": SettingSpec(
+            "plan_first", type_="bool", default=True,
+            label="Plan-önce ajan modu",
+            help_text="Çok adımlı iş isteklerinde ajana başlamadan "
+                      "önce tek bir plan turu atılır; plan bağlama "
+                      "not olarak eklenir ve adım-adım + doğrulama "
+                      "talimatı verilir. Basit isteklerde çalışmaz."),
+        "reflection": SettingSpec(
+            "reflection", type_="bool", default=False,
+            label="Ajan yansıması (reflection)",
+            help_text="Çok araçlı başarılı iş bitince model işe "
+                      "kendi değerlendirmesini üretir — journal'a "
+                      "düşer. Ek bir model çağrısı sürer."),
     },
     "swarm": {
         "forced_profile": SettingSpec(

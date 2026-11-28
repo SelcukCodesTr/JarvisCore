@@ -179,6 +179,33 @@ def _native_unsupported(err: str) -> bool:
     return bool(_NATIVE_UNSUPPORTED_RE.search(err or ""))
 
 
+_PLAN_HINT_RE = re.compile(
+    r"(dosya|klas[oö]r|proje|kod|test|config|\.py|\.js|\.ts|"
+    r"kur|y[uü]kle|sil|yaz|d[uü]zenle|olu[sş]tur|ekle|g[uü]ncelle|"
+    r"deploy|refactor|migrate|bağla|bagla|entegrasyon)",
+    re.IGNORECASE)
+
+
+_PLAN_CLAUSE_RE = re.compile(
+    r"\s+ve\s+|,|;|\bsonra\b|\bard[ıi]ndan\b|\ba ayr[ıi]ca\b|"
+    r"\bson olarak\b", re.IGNORECASE)
+
+
+def _plan_first_needed(text: str) -> bool:
+    """Plan-first tetikleyici: çok adımlı + iş-odaklı istekler.
+
+    İki sinyal birlikte: (a) iş-odaklı anahtar kelime (dosya/kod/
+    kur/test...), (b) çok adımlılık — planner.looks_like_plan veya
+    've'/virgül/sonra bağlaçlarıyla >=3 parçaya ayrılan cümle."""
+    t = text or ""
+    if not _PLAN_HINT_RE.search(t):
+        return False
+    if planner.looks_like_plan(t):
+        return True
+    clauses = [c for c in _PLAN_CLAUSE_RE.split(t) if c.strip()]
+    return len(clauses) >= 3
+
+
 def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
     """Sohbet akışı: model sunucusu çalışıyorsa ona iletir, değilse
     politika-farkında kural tabanlı yanıt verir.
@@ -904,6 +931,9 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
         elif ev["type"] == "continuation":
             _activity("llm", f"Yanıt kesildi — devam turu "
                              f"{ev['n']}/{ev['max']}")
+        elif ev["type"] == "plan":
+            _activity("llm", f"Plan hazır: {len(ev.get('steps') or [])} "
+                             "adım — uygulanıyor")
         elif ev["type"] == "tool_done":
             # OpenCode step-kayıt deseninin karşılığı: tamamlanan
             # araç adımını çalışmaya yaz — kesintide resume notuna
@@ -1071,6 +1101,8 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                 except Exception:
                     pass
 
+        _plan_done = [False]
+
         def _run_gguf(model_rec):
             """Bir GGUF modelini yükle + ajan döngüsünü çalıştır."""
             nonlocal active
@@ -1098,6 +1130,43 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             journal.append("model",
                            f"Model yüklendi (on-demand): {model_rec.name}",
                            data={"model_id": model_rec.id, "ensure": ens})
+            # Faz 2 — plan-first: çok adımlı iş isteklerinde ajana
+            # başlamadan önce tek bir plan turu atılır; çıkan plan
+            # bağlama not olarak eklenir (adım-adım + doğrulama
+            # talimatıyla). Plan üretilemezse normal akış sürer.
+            # _plan_done: eskalasyon/overflow retry'da tekrar plan
+            # atılmaz.
+            if (not _plan_done[0]
+                    and settings.get("chat", "plan_first", True)
+                    and _plan_first_needed(body.message)):
+                _plan_done[0] = True
+                try:
+                    pres = _llm_call([
+                        {"role": "system", "content":
+                         "Sen bir planlayıcısın. Kullanıcının isteğini "
+                         "3-6 somut, sıralı adıma böl. Her satıra '1) ...' "
+                         "formatında yaz; numaralı liste dışında hiçbir "
+                         "şey yazma. Araç kullanma, sadece planı ver."},
+                        {"role": "user", "content": body.message}])
+                    ptext = (pres.get("text") or "").strip()
+                    steps = [l.strip() for l in ptext.splitlines()
+                             if re.match(r"^\s*\d+\s*[.)]", l)]
+                    if (len(steps) >= 2
+                            and not ptext.startswith("Model hatası")):
+                        messages.append({"role": "user", "content":
+                            "[SİSTEM-PLAN] İstek için önceden "
+                            "çıkarılmış plan — adımları sırayla uygula; "
+                            "her adımın sonucunu araç çıktısıyla "
+                            "DOĞRULA, doğrulamadan 'yaptım' deme:\n"
+                            + "\n".join(steps)})
+                        if _agent_event:
+                            _agent_event({"type": "plan",
+                                          "steps": steps})
+                        journal.append(
+                            "system", f"Plan-first: {len(steps)} adım",
+                            data={"preview": ptext[:300]})
+                except Exception:
+                    pass   # plan üretilemezse normal akış
             with llm.hold():   # ajan döngüsü boyunca idle-unload kapalı
                 ag = run_agent(messages, _llm_call, _dispatch_text,
                                max_rounds=_rounds, on_event=_agent_event,
@@ -1107,9 +1176,24 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             ag["load_ms"] = load_ms
             return ag
 
+        t_agent0 = time.perf_counter()
         agent = _overflow_retry(
             _run_gguf(active), lambda: _run_gguf(active))
         t_load_ms = agent.get("load_ms", 0)
+        # Faz 4 — öğrenen routing: transport sağlığı _llm_call'da
+        # zaten yazılıyor; burada GÖREV sonucu da sağlık kaydına
+        # girer — hangi model hangi işte tamamlayabildiği routing
+        # skoruna yansır.
+        try:
+            from marjio.core.routing import routing as _rt_task
+            _task_ok = bool(agent.get("final")) and not str(
+                agent.get("reply", "")).startswith("Model hatası")
+            _rt_task.set_health(
+                getattr(active, "id", None) or active.name,
+                _task_ok,
+                int((time.perf_counter() - t_agent0) * 1000))
+        except Exception:
+            pass
         escalated = None
 
         # Otomatik eskalasyon: hızlı model tur limitini doldurduysa,
@@ -1138,6 +1222,38 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                     agent["reply"] = (f"_⤴ {esc_to.name} ile yeniden "
                                       f"denendi._\n\n"
                                       + agent["reply"])
+        # Faz 3 — reflection: çok araçlı başarılı iş bitince tek
+        # seferlik öz-değerlendirme (ayar: chat.reflection). llm.chat
+        # kullanılır — _llm_call stream yolunda metni kullanıcıya
+        # sızdırırdı. Sonuç journal'a + agent meta'sına düşer.
+        if (settings.get("chat", "reflection", False)
+                and int(agent.get("tool_calls") or 0) >= 2
+                and agent.get("final", True)
+                and not str(agent.get("reply", "")).startswith(
+                    "Model hatası")):
+            try:
+                rr = llm.chat([
+                    {"role": "system", "content":
+                     "Sen bir yansıtma (reflection) modülüsün. Az önce "
+                     "tamamlanan işi 2-3 cümlede değerlendir: ne yapıldı, "
+                     "doğrulandı mı, ne öğrenildi ya da eksik kaldı? "
+                     "Sadece değerlendirme yaz, yeni iş yapma."},
+                    {"role": "user", "content":
+                     f"İstek: {body.message[:400]}\n"
+                     f"Kullanılan araçlar: "
+                     f"{', '.join(agent.get('tools') or [])}\n"
+                     f"Sonuç özeti: "
+                     f"{(agent.get('reply') or '')[:800]}"}])
+                refl = (rr.get("reply") or "").strip() if rr.get("ok") \
+                    else ""
+                if refl and not refl.startswith("Model hatası"):
+                    agent["reflection"] = refl[:600]
+                    journal.append(
+                        "system", "Ajan yansıması",
+                        data={"reflection": refl[:300],
+                              "tools": agent.get("tools")})
+            except Exception:
+                pass
         reply, used = agent["reply"], f"llama.cpp:{active.name}"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
