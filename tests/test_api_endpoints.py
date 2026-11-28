@@ -1131,6 +1131,37 @@ class TestModelSwitchAndSanitize:
         assert mo._find_model("qwen coder 30b") is not None
         assert mo._find_model("qwen coder 30b").id == "qwen3-coder-30b"
 
+    def test_find_model_alias_wins(self, client, monkeypatch):
+        """Takma ad birebir eşleşince diğer adayları ezer — 'qwen'
+        gibi belirsiz sorgular alias ile tek modele bağlanır."""
+        import marjio.server.app as srv
+        import marjio.server.modelops as mo
+        a = type("R", (), {"id": "m1", "name": "Qwen3-Coder-Next",
+                           "alias": "hızlı", "size_bytes": 1,
+                           "enabled": True, "backend": "gguf",
+                           "path": r"E:\m\a.gguf", "profile": "derin"})()
+        b = type("R", (), {"id": "m2", "name": "Qwen3-Coder-30B",
+                           "alias": "", "size_bytes": 1,
+                           "enabled": True, "backend": "gguf",
+                           "path": r"E:\m\b.gguf", "profile": "hizli"})()
+        c = type("R", (), {"id": "m3", "name": "Qwen3-VL-8B",
+                           "alias": "", "size_bytes": 1,
+                           "enabled": True, "backend": "gguf",
+                           "path": r"E:\m\c.gguf", "profile": "dengeli"})()
+        class Inv:
+            def all(self, enabled_only=False):
+                return [r for r in (a, b, c) if not enabled_only or r.enabled]
+            def get(self, i): return next(
+                (r for r in (a, b, c) if r.id == i), None)
+            def set_enabled(self, i, v): pass
+            def set_alias(self, i, v): pass
+        monkeypatch.setattr(srv, "models", Inv())
+        # 'hizli' alias → m1; isimsiz 'hizli' profile'ı m2'de de var ama
+        # alias skoru (100) profil eşleşmesini ezer.
+        assert mo._find_model("hizli").id == "m1"
+        # alias substring'i de güçlü sinyal
+        assert mo._find_model("hız").id == "m1"
+
     def test_switch_next_picks_lightest(self, client, monkeypatch):
         import marjio.server.app as srv
         import marjio.server.modelops as mo

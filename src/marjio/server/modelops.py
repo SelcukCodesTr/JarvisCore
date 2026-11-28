@@ -73,6 +73,19 @@ def _find_model(query: str):
                 score = (2 if q == ca else 1) + (1 if rec.enabled else 0)
                 if best is None or score > best[0]:
                     best = (score, rec)
+        # Takma ad: birebir eşleşme her şeyi ezer — kullanıcının
+        # koyduğu isim belirsizliğe yer bırakmaz.
+        al = _re.sub(r"[^a-z0-9]", "",
+                     _fold((getattr(rec, "alias", "") or "").strip()))
+        if al:
+            if q == al:
+                score = 100
+            elif q in al or (len(al) >= 3 and al in q):
+                score = 3 + (1 if rec.enabled else 0)
+            else:
+                score = 0
+            if score and (best is None or score > best[0]):
+                best = (score, rec)
     if best is None:
         # Rakam-duyarsız tur — "qwen coder 30b" ≈ "qwen3-coder-30b".
         # Önce tam eşitlik, sonra ≥6 karakterlik içerme (çakışma riskini

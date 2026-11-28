@@ -115,6 +115,7 @@ def manager_report(models_all: list[ModelRecord], *,
                       "yönetilir" if rec.backend == "ollama"
                       else "GGUF değil")
             items.append({"id": rec.id, "name": rec.name,
+                          "alias": getattr(rec, "alias", ""),
                           "enabled": rec.enabled, "backend": rec.backend,
                           "profile": rec.profile,
                           "verdict": "dis", "reason": reason})
@@ -122,6 +123,7 @@ def manager_report(models_all: list[ModelRecord], *,
         st = rec.status_info()
         if st["state"] != "ready":
             items.append({"id": rec.id, "name": rec.name,
+                          "alias": getattr(rec, "alias", ""),
                           "enabled": rec.enabled, "backend": "gguf",
                           "verdict": "dis", "state": st["state"],
                           "missing_reason": st["missing_reason"],
@@ -129,6 +131,7 @@ def manager_report(models_all: list[ModelRecord], *,
             continue
         p = plan_model(rec.path, ctx_size=ctx_size)
         p.update({"id": rec.id, "name": rec.name,
+                  "alias": getattr(rec, "alias", ""),
                   "enabled": rec.enabled, "profile": rec.profile,
                   "backend": "gguf",
                   "active": rec.id == active_id,

@@ -208,6 +208,24 @@ def set_model_profile(mid: str, profile: str = "dengeli"):
     return {"id": mid, "profile": profile}
 
 
+@router.post("/api/models/{mid}/alias")
+def set_model_alias(mid: str, alias: str = ""):
+    _invalidate_caches()
+    """Modelin kullanıcı takma adını ayarla (boş = temizle).
+
+    Takma ad `/model <ad>` sorgusunda birebir eşleşince diğer tüm
+    adayları ezer — belirsiz model adlarında tek kelimelik komut
+    yazılabilir ('hızlı', 'kodcu' gibi)."""
+    rec = _srv.models.get(mid)
+    if not rec:
+        raise HTTPException(404, "Model bulunamadı")
+    alias = alias.strip()[:60]
+    _srv.models.set_alias(mid, alias)
+    _srv.journal.append("model",
+                        f"Takma ad ayarlandı: {mid} → {alias or '(temizlendi)'}")
+    return {"id": mid, "alias": alias}
+
+
 @router.delete("/api/models/{mid}")
 def remove_model(mid: str):
     _invalidate_caches()

@@ -11,6 +11,10 @@ const VERDICT = {
   dis:      ["—", "var(--text-dim)"],
 };
 let lastBench = JSON.parse(localStorage.getItem("jc_last_bench") || "null");
+// Özel klasör taraması sonucu — renderModeller her yenilemede paneli
+// baştan kurar; tarama listesini burada tut ki "+ Ekle" sonrası
+// kullanıcının yolu tekrar yazıp yeniden taramasına gerek kalmasın.
+let mmScanCache = {path: "", list: []};
 const MCAT = {code: "kod", deep: "derin", vision: "görsel",
               light: "hafif", default: "varsayılan"};
 function mmScanRows(list, cap = 40) {
@@ -51,6 +55,10 @@ async function mmAddModel(b) {
         profile: b.dataset.profile || "",
         size_bytes: parseInt(b.dataset.size || "0", 10) || null})});
     toast("➕ Envantere eklendi: " + b.dataset.name);
+    // Tarama listesindeki satırı 'envanterde' işaretle — render sonrası
+    // aynı sonuçlar korunur, tekrar tarama gerekmez.
+    const hit = mmScanCache.list.find(s => s.path === b.dataset.path);
+    if (hit) { hit.in_inventory = true; hit.inventory_id = b.dataset.name; }
   } catch (e) { toast("Hata: " + e); b.disabled = false; b.textContent = "+ Ekle"; return; }
   renderModeller();
 }
@@ -113,7 +121,11 @@ async function renderModeller() {
         m.layers ? m.layers + " katman" : ""].filter(Boolean).join(" · ");
       html += `<div class="panel-section mm-card" data-s="${escapeHtml((m.name || m.id || "").toLowerCase())}" style="border-left:3px solid ${dead ? "var(--err,#e06c75)" : color}">
         <h3 style="margin:0">${escapeHtml(m.name || m.id)}
+          ${m.alias ? `<small style="color:var(--accent,#6ea8fe);font-weight:normal"> 🏷 ${escapeHtml(m.alias)}</small>` : ""}
           <small style="color:${dead ? "var(--err,#e06c75)" : color};font-weight:normal"> ${dead ? "⛔ pasif" : label}</small></h3>
+        <div class="kv"><span title="Takma ad — '/model <ad>' veya sohbette '<ad>' yazınca bu model seçilir; birebir eşleşme diğer adayları ezer">Takma ad</span><b>
+          <input class="mm-alias" data-id="${m.id}" value="${escapeHtml(m.alias || "")}" placeholder="ör. hızlı, kodcu"
+            style="font-size:11px;width:140px" ${dead ? "disabled" : ""}></b></div>
         ${dead ? `<div class="kv"><span>Neden pasif</span><b>${escapeHtml(m.missing_reason || m.reason || "—")}</b></div>` : ""}
         <div class="kv"><span>Yerleşim</span><b>${escapeHtml(m.reason || "—")}</b></div>
         ${m.model_mb ? `<div class="kv"><span>Ağırlık / KV</span><b>${gb(m.model_mb)} / ${gb(m.kv_mb || 0)}</b></div>` : ""}
@@ -253,6 +265,7 @@ async function renderModeller() {
       try {
         const r = await api("/api/models/scan?path=" + encodeURIComponent(path));
         const list = r.scanned || [];
+        mmScanCache = {path, list};
         out.innerHTML = list.length
           ? mmScanRows(list)
           : '<small style="color:var(--text-dim)">Bu klasörde GGUF bulunamadı.</small>';
@@ -263,6 +276,23 @@ async function renderModeller() {
       }
       scanGo.disabled = false;
     };
+    // Tarama sonucu panel yeniden kurulsa bile korunur — kullanıcı
+    // "+ Ekle" sonrası aynı listeden devam eder.
+    const scanInp = $("#mm-scan-path");
+    if (scanInp && mmScanCache.path) scanInp.value = mmScanCache.path;
+    const scanOut = $("#mm-scan-out");
+    if (scanOut && mmScanCache.list.length) {
+      scanOut.innerHTML = mmScanRows(mmScanCache.list);
+      scanOut.querySelectorAll(".mm-add")
+        .forEach(b => b.onclick = () => mmAddModel(b));
+    }
+    p.querySelectorAll(".mm-alias").forEach(inp => inp.onchange = async () => {
+      try {
+        await api(`/api/models/${inp.dataset.id}/alias?alias=` +
+          encodeURIComponent(inp.value), {method: "POST"});
+        toast(inp.value.trim() ? `🏷 Takma ad: ${inp.value.trim()}` : "Takma ad temizlendi");
+      } catch (e) { toast("Hata: " + e); renderModeller(); }
+    });
     p.querySelectorAll(".mm-active").forEach(b => b.onclick = async () => {
       b.disabled = true;
       try {

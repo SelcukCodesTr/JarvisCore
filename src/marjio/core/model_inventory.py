@@ -38,6 +38,7 @@ class ModelRecord:
                                     # taşmasını önler — Inkling 64k'da
                                     # ~38GB KV istiyor)
     notes: str = ""
+    alias: str = ""                 # kullanıcı takma adı — /model <alias>
     added_at: float = field(default_factory=time.time)
     last_benchmark: dict[str, Any] | None = None
 
@@ -153,6 +154,18 @@ class ModelInventory:
         for r in records:
             if r.get("id") == model_id:
                 r["enabled"] = enabled
+                found = True
+        if found:
+            self._save(records)
+        return found
+
+    def set_alias(self, model_id: str, alias: str) -> bool:
+        """Kullanıcı takma adını yazar (boş = temizler)."""
+        records = self._load()
+        found = False
+        for r in records:
+            if r.get("id") == model_id:
+                r["alias"] = (alias or "").strip()[:60]
                 found = True
         if found:
             self._save(records)
