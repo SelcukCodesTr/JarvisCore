@@ -34,9 +34,12 @@ def _load(path: Path | None = None) -> list[dict[str, Any]]:
 
 def _save(jobs: list[dict[str, Any]], path: Path | None = None) -> None:
     try:
-        (path or JOBS_FILE).write_text(
+        p = path or JOBS_FILE
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(
             json.dumps(jobs[-_MAX_JOBS:], ensure_ascii=False, indent=1),
             encoding="utf-8")
+        tmp.replace(p)
     except OSError:
         pass
 

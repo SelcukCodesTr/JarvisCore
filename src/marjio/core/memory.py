@@ -8,6 +8,7 @@ güven düzeyiyle saklanır. Kullanıcı silebilir ve dışa aktarabilir
 from __future__ import annotations
 
 import json
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -20,6 +21,7 @@ class MemoryStore:
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
         if not self.path.exists():
             self.path.write_text("{}", encoding="utf-8")
 
@@ -41,7 +43,6 @@ class MemoryStore:
                  source: str = "user", confidence: float = 1.0,
                  tags: list[str] | None = None) -> dict[str, Any]:
         """kind: preference | decision | requirement | task_result | note"""
-        data = self._load()
         entry = {
             "id": uuid.uuid4().hex[:12],
             "ts": time.time(),
@@ -52,8 +53,10 @@ class MemoryStore:
             "confidence": confidence,
             "tags": tags or [],
         }
-        data.setdefault("entries", []).append(entry)
-        self._save(data)
+        with self._lock:
+            data = self._load()
+            data.setdefault("entries", []).append(entry)
+            self._save(data)
         # Vektör indeksi — opsiyonel; hata ana akışı etkilemez
         try:
             from marjio.core import vectormem  # noqa: PLC0415
@@ -80,13 +83,14 @@ class MemoryStore:
         return out
 
     def forget(self, entry_id: str) -> bool:
-        data = self._load()
-        entries = data.get("entries", [])
-        new = [e for e in entries if e.get("id") != entry_id]
-        if len(new) == len(entries):
-            return False
-        data["entries"] = new
-        self._save(data)
+        with self._lock:
+            data = self._load()
+            entries = data.get("entries", [])
+            new = [e for e in entries if e.get("id") != entry_id]
+            if len(new) == len(entries):
+                return False
+            data["entries"] = new
+            self._save(data)
         try:
             from marjio.core import vectormem  # noqa: PLC0415
             vectormem.forget_memory(entry_id)

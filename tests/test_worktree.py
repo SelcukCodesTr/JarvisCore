@@ -145,6 +145,30 @@ class TestWriteMergeDiscard:
             (repo / "app.py").resolve()
 
 
+class TestGitQuoting:
+    def test_git_args_always_quoted(self, tools, repo, monkeypatch):
+        """Kullanıcı-kaynaklı argüman (task/commit mesajı) tırnak
+        enjeksiyonu yapamamalı — argümanlar her zaman "..." içinde
+        ve içteki çift tırnak temizlenir."""
+        seen = {}
+
+        class _Cap:
+            def run_command(self, cmd, **kw):
+                seen["cmd"] = cmd
+                class R:
+                    ok = True
+                    data = {"output": ""}
+                return R()
+
+        evil = 'x" & calc & "'
+        wt._git(_Cap(), repo, ["commit", "-m", f"msg {evil}"])
+        cmd = seen["cmd"]
+        # İçteki tırnaklar temizlendi; mesaj tek tırnaklı argüman
+        # olarak kaldı — & argüman sınırını aşamaz.
+        assert '"msg x & calc & "' in cmd
+        assert cmd.count('"') % 2 == 0  # dengeli tırnaklama
+
+
 class TestGate:
     def test_gate_blocks_below_mimar(self, monkeypatch):
         import marjio.server.app as _srv  # noqa: F401 — tam init gerekli

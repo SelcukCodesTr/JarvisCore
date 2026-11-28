@@ -111,8 +111,12 @@ def _git(tools: Any, repo: Path, args: list[str],
     from marjio.core import tools as _tools_mod  # noqa: PLC0415
     git = _git_exe()
     g = f'"{git}"' if " " in git else git
-    cmd = f"{g} -C \"{repo}\" " + " ".join(
-        f'"{a}"' if " " in a else a for a in args)
+    # Argümanlar her zaman tırnaklanır ve içteki " temizlenir —
+    # task/commit mesajı gibi kullanıcı-kaynaklı metinler cmd.exe
+    # tırnaklamasını kırıp komut enjeksiyonu yapamasın.
+    def _q(a: str) -> str:
+        return '"' + str(a).replace('"', "") + '"'
+    cmd = f"{g} -C {_q(repo)} " + " ".join(_q(a) for a in args)
     tok = _tools_mod.WT_BYPASS.set(True)
     try:
         return tools.run_command(cmd, timeout=timeout)

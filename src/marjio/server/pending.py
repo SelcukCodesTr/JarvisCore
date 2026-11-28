@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import time
+from pathlib import Path
 
 from marjio.server._app_proxy import bind
 
@@ -45,10 +46,17 @@ def _pending_save() -> None:
     global _PENDING_LAST_COUNT
     with _PENDING_LOCK:
         try:
-            _PENDING_FILE.write_text(
+            # _PENDING_FILE AppObjectProxy olabilir — replace gerçek
+            # Path ister; proxy'de parent/name üzerinden çöz.
+            dst = _PENDING_FILE
+            if not isinstance(dst, Path):
+                dst = dst.parent / dst.name
+            tmp = dst.with_suffix(".tmp")
+            tmp.write_text(
                 json.dumps(list(_pending_tools), ensure_ascii=False,
                            indent=1),
                 encoding="utf-8")
+            tmp.replace(dst)
         except OSError:
             pass
         # Yeni onay kuyruğa girdiğinde kullanıcıyı haberdar et —
