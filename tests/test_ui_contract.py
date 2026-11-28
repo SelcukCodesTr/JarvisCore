@@ -126,6 +126,71 @@ class TestSectionsContract:
         assert not dead, f"Ölü render fonksiyonları: {dead}"
 
 
+class TestWiringOrder:
+    """renderAyarlar bug'ının regresyonu: panel içeriği innerHTML ile
+    basıldıktan sonra, handler'lar bağlanmadan ÖNCE top-level await
+    çalışırsa panel görünür ama tıklamalar boşa gider (ölü pencere).
+
+    Sezgisel: büyük (>300 char) innerHTML şablonundan sonra, girinti
+    ≤4'teki ilk `await` ile ilk handler bağlaması (onclick=/on*=/
+    addEventListener) yarışır — await önce gelirse hata. Handler
+    içi await'ler girinti ≥6'da olduğu için sayılmaz; küçük
+    placeholder innerHTML'ler ("yükleniyor…") kapsam dışı.
+    """
+
+    _WIRE = re.compile(
+        r'\.(onclick|onchange|oninput|onsubmit|onkeydown|onkeyup)\s*='
+        r'|addEventListener\(')
+    _AWAIT = re.compile(r'\bawait\b')
+
+    @staticmethod
+    def _template_end(lines: list[str], start: int) -> tuple[int, int]:
+        """(içerik_uzunluğu, kapanış_satırı) — `` `; `` biten satırı bul."""
+        buf, j = [], start
+        while j < len(lines) and j < start + 400:
+            buf.append(lines[j])
+            if lines[j].rstrip().endswith("`;") or \
+                    lines[j].rstrip().endswith("`,") or \
+                    lines[j].rstrip().endswith("`)" ):
+                break
+            j += 1
+        return sum(len(x) for x in buf), j
+
+    def test_no_dead_window_after_content_render(self):
+        bad = []
+        for name, src in JS_FILES.items():
+            lines = src.splitlines()
+            for i, l in enumerate(lines):
+                if ".innerHTML" not in l or "= `" not in l:
+                    continue
+                size, end = self._template_end(lines, i)
+                if size < 300:          # placeholder/küçük parça
+                    continue
+                # innerHTML sonrası ilk top-level await vs wire
+                await_at = wire_at = None
+                for k in range(end + 1, min(end + 160, len(lines))):
+                    s = lines[k]
+                    ind = len(s) - len(s.lstrip())
+                    if ind > 4:
+                        continue        # handler/iç blok — sayma
+                    if await_at is None and self._AWAIT.search(s):
+                        await_at = k
+                    if wire_at is None and self._WIRE.search(s):
+                        wire_at = k
+                    if await_at is not None and wire_at is not None:
+                        break
+                    # fonksiyon sonu / yeni fonksiyon → dur
+                    if re.match(r'^(async function|function|const \w+ = \()',
+                                s.lstrip()) and ind == 0:
+                        break
+                if await_at is not None and \
+                        (wire_at is None or await_at < wire_at):
+                    bad.append(f"{name}:{await_at+1} "
+                               f"(innerHTML@{i+1}, await önce)")
+        assert not bad, \
+            f"Panel içeriği await'ten önce wiresız kalıyor: {bad}"
+
+
 class TestElementRefs:
     def test_js_element_refs_exist(self):
         known = _ids_in_html() | _ids_in_js_templates()
