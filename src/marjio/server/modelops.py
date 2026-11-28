@@ -74,14 +74,17 @@ def _find_model(query: str):
                 if best is None or score > best[0]:
                     best = (score, rec)
         # Takma ad: birebir eşleşme her şeyi ezer — kullanıcının
-        # koyduğu isim belirsizliğe yer bırakmaz.
+        # koyduğu isim belirsizliğe yer bırakmaz. Yalnızca tam eşleşme
+        # veya kısa ekli başlangıç kabul edilir ("kodcuyu" gibi Türkçe
+        # ekler); cümlenin ORTASINDA geçen alias eşleşmez — "kodcu ve
+        # qwen beraber" gibi sorgular yanlış modele düşmesin.
         al = _re.sub(r"[^a-z0-9]", "",
                      _fold((getattr(rec, "alias", "") or "").strip()))
         if al:
             if q == al:
                 score = 100
-            elif q in al or (len(al) >= 3 and al in q):
-                score = 3 + (1 if rec.enabled else 0)
+            elif q.startswith(al) and len(q) - len(al) <= 4:
+                score = 50
             else:
                 score = 0
             if score and (best is None or score > best[0]):

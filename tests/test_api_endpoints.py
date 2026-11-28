@@ -1159,8 +1159,12 @@ class TestModelSwitchAndSanitize:
         # 'hizli' alias → m1; isimsiz 'hizli' profile'ı m2'de de var ama
         # alias skoru (100) profil eşleşmesini ezer.
         assert mo._find_model("hizli").id == "m1"
-        # alias substring'i de güçlü sinyal
-        assert mo._find_model("hız").id == "m1"
+        # Kısa ekli başlangıç da alias sayılır ("hizliyi" = alias+yi)
+        assert mo._find_model("hizliyi").id == "m1"
+        # Alias cümlenin ortasında/sonunda geçiyorsa sayılmaz —
+        # "kodcu ve qwen" tarzı karma sorgular yanlış modele düşmez.
+        hit = mo._find_model("qwen ve hizli beraber")
+        assert hit is None or hit.id != "m1"
 
     def test_switch_next_picks_lightest(self, client, monkeypatch):
         import marjio.server.app as srv
