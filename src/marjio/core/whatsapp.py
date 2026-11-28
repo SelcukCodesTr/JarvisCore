@@ -78,6 +78,13 @@ def status() -> dict[str, Any]:
             out["bridge"] = wa_bridge.status()
         except Exception:  # noqa: BLE001
             pass
+    elif c["enabled"] and not c["app_secret"]:
+        # app_secret yoksa verify_signature her imzayı kabul eder —
+        # webhook'a sahte mesaj enjeksiyonu mümkün. verify_token
+        # yalnızca GET aboneliğini korur, POST'u korumaz.
+        out["warning"] = ("app_secret tanımsız — webhook imza "
+                          "doğrulaması kapalı; /api/whatsapp/webhook "
+                          "herkes tarafından çağrılabilir")
     return out
 
 

@@ -21,6 +21,17 @@ def test_search_no_results_when_dead():
     assert e.search("") == []
 
 
+def test_fetch_url_rejects_non_http():
+    """file:/// gibi şemalar yerel dosya okumasın — /api/webfetch
+    keyfi URL aldığı için şema beyaz listesi zorunlu."""
+    e = W.WebSearchEngine()
+    out = e.fetch_url("file:///C:/Windows/win.ini")
+    assert out.get("text") == ""
+    assert "http" in (out.get("error") or "")
+    out2 = e.fetch_url("ftp://x/y")
+    assert out2.get("text") == ""
+
+
 def test_fetch_url_dead():
     e = W.WebSearchEngine()
     out = e.fetch_url("http://127.0.0.1:1/nope", timeout=1)

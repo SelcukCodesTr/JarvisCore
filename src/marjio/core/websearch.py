@@ -238,6 +238,11 @@ class WebSearchEngine:
 
     def fetch_url(self, url: str, max_chars: int = 4000,
                   timeout: int = 20) -> dict[str, Any]:
+        # /api/webfetch keyfi URL alır — file:// gibi şemalarla yerel
+        # dosya okunmasını engelle (tools_web.fetch_url ile aynı kural).
+        if not str(url or "").lower().startswith(("http://", "https://")):
+            return {"title": "", "text": "",
+                    "error": "Yalnızca http/https desteklenir."}
         try:
             req = urllib.request.Request(url, headers={
                 "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
