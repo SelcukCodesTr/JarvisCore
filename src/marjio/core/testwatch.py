@@ -224,6 +224,17 @@ def maybe_schedule(root: str | Path, *, project_id: str | None = None,
                       form_delta=0 if ok else -15)
         except Exception:  # noqa: BLE001 — karakter opsiyonel
             pass
+        # DoD onarım döngüsü — kırmızıda sınırlı otomatik onarım turu
+        # (Çırak+ seviye kapılı, devre kesicili); yeşilde sayaç sıfırlanır.
+        try:
+            from marjio.core import dod as _dod  # noqa: PLC0415
+            if ok:
+                _dod.note_green(r)
+            else:
+                _dod.maybe_repair(r, project_id=project_id,
+                                  summary=summary)
+        except Exception:  # noqa: BLE001 — DoD opsiyonel
+            pass
         return summary
 
     from marjio.core import jobs  # noqa: PLC0415 — tembel

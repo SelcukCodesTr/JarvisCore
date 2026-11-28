@@ -38,7 +38,8 @@ LEVELS: list[tuple[str, int, str, list[str]]] = [
      ["temel sohbet", "dosya/komut araçları"]),
     ("Çırak", 60,
      "öğrenen ve gayretli; bilmediğini saklamaz, işi sahiplendiğini belli eder",
-     ["swarm /ekip /bol", "plan yürütme", "hatırlatıcılar"]),
+     ["swarm /ekip /bol", "plan yürütme", "hatırlatıcılar",
+      "DoD onarım turları (kırmızı test → otomatik düzeltme)"]),
     ("Usta", 180,
      "kendinden emin ve usta eller; alternatif yolları görür, riskli adımı açıklar",
      ["prosedürel bellek", "niyet grafı", "onay öğrenimi"]),
@@ -47,7 +48,8 @@ LEVELS: list[tuple[str, int, str, list[str]]] = [
      ["ekip rolleri + tartışma", "iş akışı disiplini", "worktree izolasyonu (planlanan)"]),
     ("Efsane", 800,
      "efsanevi ustalık; kıdemli müttefik gibi davranır, uyardığında dinlenir",
-     ["DoD döngüsü (planlanan)", "stack reviewer ajanları (planlanan)"]),
+     ["genel DoD döngüsü (koşul DSL'i — planlanan)",
+      "stack reviewer ajanları (planlanan)"]),
 ]
 
 DAY_XP_CAP = 200          # günlük XP tavanı — farming'e kapalı
