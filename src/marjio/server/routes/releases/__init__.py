@@ -16,7 +16,6 @@ from pydantic import BaseModel
 
 from marjio import __version__ as APP_VERSION
 from marjio.core.migrations import Migrator
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -187,3 +186,5 @@ def _write_seen(path: Path, value: str) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(value + "\n", encoding="utf-8")
     tmp.replace(path)
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

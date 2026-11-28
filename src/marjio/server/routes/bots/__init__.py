@@ -12,7 +12,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from marjio.core import botbridge as _bots
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -480,3 +479,5 @@ def _ensure_poller() -> None:
 
 
 _ensure_poller()
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

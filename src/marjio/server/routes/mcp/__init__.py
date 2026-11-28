@@ -9,7 +9,6 @@ from marjio.core.mcp import catalog as _mcp_catalog, \
     install_catalog as _mcp_install_catalog, \
     mcp as _mcp, stuck_analysis as _mcp_stuck
 from marjio.policy.model import Action, ActionType
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -136,3 +135,5 @@ def mcp_call(body: MCPCallIn):
                         data={"ok": res.get("ok")})
     return {"ok": res.get("ok"), "text": _srv._mcp_text(res),
             "raw": res}
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

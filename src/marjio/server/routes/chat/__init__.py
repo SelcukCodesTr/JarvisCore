@@ -7,5 +7,13 @@ from ._impl import (  # noqa: F401
 
 
 def __getattr__(name):
-    """app.py global'lerine delege — rebound güvenli (ör. _pending_tools)."""
+    """app.py global'lerine delege — rebound güvenli (ör. _pending_tools).
+
+    `router` tembel çözülür: chat paketi app.py'den ÖNCE import
+    edilirse app include_router'ı kısmi modülü görür; _impl'i o
+    anda yükleyip gerçek router'ı döndürür (C16)."""
+    if name == "router":
+        from . import _impl as _impl_mod
+        globals()["router"] = _impl_mod.router
+        return _impl_mod.router
     return getattr(_srv, name)

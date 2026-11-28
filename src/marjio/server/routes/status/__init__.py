@@ -11,8 +11,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 
 from marjio import __version__ as APP_VERSION
-from marjio.server import app as _srv
-from marjio.server.app import ActionIn, ModeIn  # noqa: F401 — şema tipleri
+from marjio.server.schemas import ActionIn, ModeIn  # noqa: F401 — şema tipleri
 
 router = APIRouter()
 
@@ -504,3 +503,5 @@ def evaluate(body: ActionIn):
     decision = _srv.engine.evaluate(action)
     _srv._journal_decision(action, decision)
     return decision.to_dict()
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

@@ -12,7 +12,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from marjio.core.reminders import norm_special, special_days
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -166,3 +165,5 @@ def test_notify():
     ok = _srv._notify.toast("Marjio",
                             "Bildirim testi — sistem çalışıyor.")
     return {"ok": True, "toast": ok, "notification": n}
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

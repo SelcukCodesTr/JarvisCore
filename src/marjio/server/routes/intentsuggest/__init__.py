@@ -14,7 +14,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from marjio.core.intentsuggest import normalize, store as _store
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -147,3 +146,5 @@ def intent_suggestions_delete(intent: str):
     return {"ok": bool(removed or tool_removed),
             "record_removed": bool(removed),
             "tool_removed": bool(tool_removed)}
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

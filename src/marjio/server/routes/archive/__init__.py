@@ -6,7 +6,6 @@ from fastapi import APIRouter, HTTPException
 
 from marjio.core.archive import archive
 from marjio.core.quarantine import quarantine
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -90,3 +89,5 @@ def capabilities():
         "policy": {"mode": _srv.engine.mode.value,
                    "finance_block": "aktif — istisnasız"},
     }
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

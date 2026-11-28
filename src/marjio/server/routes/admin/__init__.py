@@ -16,7 +16,6 @@ from pydantic import BaseModel
 
 from marjio.core import events as _events
 from marjio.core import snapshots as _snaps
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -518,3 +517,5 @@ def events_stream():
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",
                                       "X-Accel-Buffering": "no"})
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from marjio.core.models import HardwareProbe
 from marjio.policy.model import Action, ActionType
-from marjio.server import app as _srv
+from marjio.server.schemas import ModelAddIn, ModelStartIn  # noqa: F401 — C16: app import'u tetiklemez
 
 router = APIRouter()
 
@@ -128,7 +128,7 @@ def ollama_sync():
 
 
 @router.post("/api/models/add")
-def add_model(body: _srv.ModelAddIn):
+def add_model(body: ModelAddIn):
     _invalidate_caches()
     # docs/06: ekleme her zaman onay kapısından geçer
     action = Action(type=ActionType.MODEL_MANAGE,
@@ -255,7 +255,7 @@ def unload_model(mid: str):
 
 
 @router.post("/api/models/start")
-def start_model(body: _srv.ModelStartIn):
+def start_model(body: ModelStartIn):
     _invalidate_caches()
     rec = _srv.models.get(body.model_id)
     if not rec:
@@ -439,3 +439,5 @@ def set_routing(body: RoutingIn):
                         f"Yönlendirme: {body.category} -> "
                         f"{body.model_id or '(otomatik)'}")
     return {"ok": True, "routes": routing.get()}
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

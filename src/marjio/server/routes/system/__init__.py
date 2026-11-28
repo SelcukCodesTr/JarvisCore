@@ -14,7 +14,6 @@ from pydantic import BaseModel
 from marjio.core import clipboard as _clipboard
 from marjio.core import loadwatch as _loadwatch
 from marjio.core import watchfolders as _watchfolders
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -224,3 +223,5 @@ def activity():
             _srv._ACTIVITIES.pop(k, None)
         return {"items": [{"key": k, "text": v["text"]}
                           for k, v in _srv._ACTIVITIES.items()]}
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

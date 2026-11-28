@@ -9,13 +9,13 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from marjio.server import app as _srv
+from marjio.server.schemas import ToolCallIn  # noqa: F401 — C16: app import'u tetiklemez
 from marjio.server import approval_tokens
 
 router = APIRouter()
 
 
-def _approval_payload(body: _srv.ToolCallIn) -> dict:
+def _approval_payload(body: ToolCallIn) -> dict:
     return body.model_dump(exclude={"approved", "approval_token"})
 
 
@@ -35,7 +35,7 @@ def _tool_fn(tool: str):
 
 
 @router.post("/api/tools/approve")
-def tool_approve(body: _srv.ToolCallIn):
+def tool_approve(body: ToolCallIn):
     """S30/F2 — onay kararını sunucu verir; istemci bayrak değil.
 
     Önce aynı çağrıyı ``approved=False`` ile çalıştırıp kararı alır; gerçek
@@ -54,7 +54,7 @@ def tool_approve(body: _srv.ToolCallIn):
 
 
 @router.post("/api/tools/call")
-def tool_call(body: _srv.ToolCallIn):
+def tool_call(body: ToolCallIn):
     fn = _tool_fn(body.tool)
     if body.approved and not approval_tokens.consume(
             body.approval_token, _approval_payload(body)):
@@ -82,3 +82,5 @@ def git_checkpoint(body: CheckpointIn):
     politika kapısından geçer (kısıtlı modda onay kuyruğuna düşer).
     """
     return _srv._checkpoint_reply(body.repo, body.project_id)
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

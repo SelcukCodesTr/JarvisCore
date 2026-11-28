@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -65,3 +64,5 @@ def pending_reject_one(idx: int):
     except Exception:
         pass
     return {"reply": "İşlem reddedildi.", "count": len(_srv._pending_tools)}
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

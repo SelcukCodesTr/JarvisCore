@@ -14,7 +14,6 @@ from typing import Any
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -97,3 +96,5 @@ def context_drop(body: DropIn):
         msg = f"{len(added)} mesaj bağlamdan düşürüldü."
     return {"ok": True, "conversation_id": cid, "excluded_indexes": added,
             "message": msg}
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from marjio.server import app as _srv
+from marjio.server.schemas import TaskIn, TaskStatusIn  # noqa: F401 — C16: app import'u tetiklemez
 
 router = APIRouter()
 
@@ -52,7 +52,7 @@ def project_tasks(pid: str):
 
 
 @router.post("/api/projects/{pid}/tasks")
-def add_project_task(pid: str, body: _srv.TaskIn):
+def add_project_task(pid: str, body: TaskIn):
     if not _srv.workspaces.get(pid):
         raise HTTPException(404, "Proje bulunamadı")
     task = _srv.workspaces.add_task(pid, body.title,
@@ -64,7 +64,7 @@ def add_project_task(pid: str, body: _srv.TaskIn):
 
 
 @router.post("/api/projects/{pid}/tasks/{tid}/status")
-def set_task_status(pid: str, tid: str, body: _srv.TaskStatusIn):
+def set_task_status(pid: str, tid: str, body: TaskStatusIn):
     if not _srv.workspaces.get(pid):
         raise HTTPException(404, "Proje bulunamadı")
     if not _srv.workspaces.set_task_status(pid, tid, body.status):
@@ -81,3 +81,5 @@ def delete_task(pid: str, tid: str):
     if not _srv.workspaces.remove_task(pid, tid):
         raise HTTPException(404, "Görev bulunamadı")
     return {"ok": True}
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

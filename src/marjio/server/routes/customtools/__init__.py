@@ -5,7 +5,6 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 
 from marjio.core import customtools
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -56,3 +55,5 @@ def custom_tools_run(tid: str, body: dict):
                                  timeout=int(body.get("timeout", 60)),
                                  approved=bool(body.get("approved", False)))
     return res.to_dict()
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

@@ -9,7 +9,6 @@ from pydantic import BaseModel
 
 from marjio.core import skillpacks
 from marjio.core import skills as _skills
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -130,3 +129,5 @@ def skillpacks_remove(name: str):
         raise HTTPException(404, "Paket bulunamadı")
     _srv.journal.append("system", f"Skill paketi kaldırıldı: {name}")
     return {"ok": True}
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

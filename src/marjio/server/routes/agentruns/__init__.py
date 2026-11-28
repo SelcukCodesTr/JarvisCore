@@ -14,7 +14,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from marjio.core.runreport import build_result_report, build_timeline
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -265,3 +264,5 @@ def agentruns_feedback(rid: str, body: FeedbackIn):
     )
     _note_importance(rid, vote)
     return {"ok": True}
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

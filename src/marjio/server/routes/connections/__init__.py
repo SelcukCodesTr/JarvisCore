@@ -12,7 +12,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from marjio.core.connections import SERVICES
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -75,3 +74,5 @@ def connections_verify(service: str):
                         f"{'OK' if ok else 'HATA'} {detail[:100]}",
                         data={"service": service, "ok": ok})
     return {"ok": ok, "detail": detail}
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

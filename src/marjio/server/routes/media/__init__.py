@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from marjio.policy.model import Action, ActionType
-from marjio.server import app as _srv
+from marjio.server.schemas import ImageIn, TranscribeIn, TtsIn, VideoIn  # noqa: F401 — C16: app import'u tetiklemez
 
 router = APIRouter()
 
@@ -50,7 +50,7 @@ def media_comfy_free():
 
 
 @router.post("/api/media/transcribe")
-def media_transcribe(body: _srv.TranscribeIn):
+def media_transcribe(body: TranscribeIn):
     """Ses dosyasını metne çevirir (faster-whisper, media-venv)."""
     p = Path(body.path)
     if not p.exists():
@@ -230,7 +230,7 @@ async def media_transcribe_upload(file: UploadFile, language: str | None = None,
 
 
 @router.post("/api/media/tts")
-def media_tts(body: _srv.TtsIn):
+def media_tts(body: TtsIn):
     """Metni Türkçe sesle WAV dosyasına sentezler (Piper)."""
     action = Action(type=ActionType.RUN_COMMAND,
                     command=f"tts:{len(body.text)} karakter",
@@ -251,7 +251,7 @@ def media_tts(body: _srv.TtsIn):
 
 
 @router.post("/api/media/video")
-def media_video(body: _srv.VideoIn):
+def media_video(body: VideoIn):
     """Metinden video üretimini arka planda başlatır (Wan2.2 TI2V-5B)."""
     action = Action(type=ActionType.RUN_COMMAND,
                     command=f"video:{body.prompt[:80]}",
@@ -278,7 +278,7 @@ def media_video(body: _srv.VideoIn):
 
 
 @router.post("/api/media/image")
-def media_image(body: _srv.ImageIn):
+def media_image(body: ImageIn):
     """Metinden görsel üretimini arka planda başlatır (ComfyUI +
     Z-Image-Turbo)."""
     action = Action(type=ActionType.RUN_COMMAND,
@@ -374,3 +374,5 @@ def preview_file(path: str):
     if not p.exists() or not p.is_file():
         raise HTTPException(404, "Dosya bulunamadı")
     return FileResponse(p)
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

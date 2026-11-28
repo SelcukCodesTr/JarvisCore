@@ -14,7 +14,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from marjio.core.social.base import PostContent
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -231,3 +230,5 @@ def social_draft_publish(did: str):
                            draft_id=did)
     return {"ok": all(r.ok for r in results.values()),
             "results": {p: r.to_dict() for p, r in results.items()}}
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

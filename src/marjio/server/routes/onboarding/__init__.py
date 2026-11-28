@@ -12,7 +12,6 @@ from pathlib import Path
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -148,3 +147,5 @@ def demo_run():
                         data={"conversation_id": res.get(
                             "conversation_id")})
     return res
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

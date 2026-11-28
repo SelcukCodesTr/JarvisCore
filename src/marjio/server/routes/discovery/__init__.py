@@ -13,7 +13,6 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 
 from marjio.core import customtools, tooldiscovery
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -448,3 +447,5 @@ def tools_candidate_remove(cid: str):
     if not tooldiscovery.remove(cid):
         raise HTTPException(404, "Aday yok")
     return {"ok": True}
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from marjio.core.scaffold import scaffold_project, starter_tasks
-from marjio.server import app as _srv
+from marjio.server.schemas import ProjectIn  # noqa: F401 — C16: app import'u tetiklemez
 
 router = APIRouter()
 
@@ -102,7 +102,7 @@ def _create_project(name: str, root_path: str, description: str = "") -> dict:
 
 
 @router.post("/api/projects")
-def create_project(body: _srv.ProjectIn):
+def create_project(body: ProjectIn):
     return _create_project(body.name, body.root_path, body.description)
 
 
@@ -216,3 +216,5 @@ def project_cockpit(pid: str):
             "journal_entries": len(recent),
         },
     }
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

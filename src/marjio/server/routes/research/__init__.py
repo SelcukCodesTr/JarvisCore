@@ -20,13 +20,20 @@ from marjio.core import websearch as _websearch
 from marjio.core.memory_consolidation import (
     MemoryConsolidator, default_embed_fn)
 from marjio.policy.model import Action, ActionType
-from marjio.server import app as _srv
 
 router = APIRouter()
 
 # M10: favicon / link önizleme disk önbelleği
-FAVICON_DIR = _srv.DATA / "favicons"
-FAVICON_DIR.mkdir(parents=True, exist_ok=True)
+def __getattr__(name: str):
+    """FAVICON_DIR tembel çözülür — _srv import'u
+    dosya sonunda (C16 import-sırası düzeltmesi)."""
+    if name == "FAVICON_DIR":
+        d = _srv.DATA / "favicons"
+        d.mkdir(parents=True, exist_ok=True)
+        globals()["FAVICON_DIR"] = d
+        return d
+    raise AttributeError(
+        f"module {__name__!r} has no attribute {name!r}")
 _FAV_TTL = 30 * 86400        # 30 gün başarılı önbellek
 _MISS_TTL = 3 * 86400        # 3 gün başarısız deneme
 _MAX_IMG = 512 * 1024
@@ -292,3 +299,5 @@ def api_memory_consolidate():
     stats = consolidator.consolidate(embed_fn=default_embed_fn(), journal=True)
     _srv.journal.append("memory", "[hafiza-konsolidasi]", data=stats)
     return stats
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

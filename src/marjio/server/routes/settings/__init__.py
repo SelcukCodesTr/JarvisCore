@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -25,3 +24,5 @@ def put_settings(group: str, body: dict):
                         data={"applied": applied, "errors": res["errors"]})
     return {"ok": True, "applied": applied,
             "errors": res["errors"], "restart_notes": notes}
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

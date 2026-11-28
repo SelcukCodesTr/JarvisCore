@@ -9,7 +9,6 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from marjio.server import app as _srv
 
 router = APIRouter()
 
@@ -99,3 +98,5 @@ def fs_write(body: FsWriteIn):
         out.setdefault("data", {}).setdefault(
             "hint", "Önce /api/tools/approve ile onay jetonu alın.")
     return out
+
+from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)
