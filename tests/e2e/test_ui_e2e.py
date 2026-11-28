@@ -30,6 +30,13 @@ SSE_REPLY = (
 )
 
 
+def _sse(text: str) -> str:
+    """Tek mesajlık SSE akışı — delta + done."""
+    return ('data: ' + json.dumps({"delta": text}) + '\n\n'
+            + 'data: ' + json.dumps(
+                {"done": True, "payload": {"reply": text}}) + '\n\n')
+
+
 @pytest.fixture(scope="session")
 def live_server(tmp_path_factory):
     """Uvicorn'u ayrı thread'de başlatır; jobs.json'u korur
@@ -214,6 +221,77 @@ class TestComposerAndChat:
 
     def test_mode_select_exists(self, page):
         assert page.locator("#mode-select option").count() == 3
+
+    def test_uicard_renders_from_sse(self, page):
+        """```uicard bloğu gerçek kart markup'ına dönüşmeli."""
+        spec = {"title": "Haftalık Özet", "badge": "test",
+                "rows": [{"k": "Tur", "v": "42"}],
+                "progress": 65,
+                "actions": [{"label": "Detay", "cmd": "detay"}]}
+        text = "İşte kartın:\n```uicard\n" + json.dumps(spec) + "\n```"
+        page.route("**/api/chat/stream",
+                   lambda r: r.fulfill(body=_sse(text),
+                                       content_type="text/event-stream"))
+        page.fill("#input", "kart göster")
+        page.click("#send")
+        page.wait_for_selector(".uicard .uc-title", timeout=10000)
+        assert "Haftalık Özet" in page.locator(".uicard").inner_text()
+        assert page.locator(".uicard .uc-row").count() == 1
+        assert page.locator(".uicard .uc-btn").count() == 1
+
+
+class TestPanels:
+    def test_settings_toggle_writes_api(self, page):
+        """Ayar checkbox'ı PUT /api/settings/{grup} ateşlemeli —
+        istek route ile yakalanır, backend'e yazılmaz."""
+        bodies = []
+
+        def _guard(route):
+            if route.request.method != "PUT":
+                route.continue_()
+                return
+            bodies.append(route.request.post_data)
+            route.fulfill(json={"ok": True, "applied": {}})
+
+        page.route("**/api/settings/*", _guard)
+        page.click('.rail-btn[data-sec="ayarlar"]')
+        page.wait_for_selector("#panel.open")
+        # renderAyarlar innerHTML'i erken basar ama wiring (onchange/
+        # oninput) birden çok await'ten SONRA bağlanır — set-q'nun
+        # handler'ı bağlı olana kadar bekle.
+        page.wait_for_function(
+            "document.getElementById('set-q') && "
+            "document.getElementById('set-q').oninput !== null",
+            timeout=20000)
+        cb = page.locator(
+            'input[type="checkbox"][data-g][data-k]:visible')
+        if cb.count() == 0:
+            pytest.skip("Açık checkbox ayarı yok (tümü kilitli?)")
+        cb.first.click()
+        page.wait_for_timeout(1200)
+        assert bodies, "Toggle PUT isteği göndermedi"
+        key = cb.first.get_attribute("data-k")
+        grp = cb.first.get_attribute("data-g")
+        parsed = [json.loads(b) for b in bodies if b]
+        assert any(key in p for p in parsed), (
+            f"PUT gövdelerinde {grp}.{key} yok: {parsed}")
+
+    def test_bildirimler_panel(self, page):
+        page.click('.rail-btn[data-sec="bildirimler"]')
+        page.wait_for_selector("#panel.open")
+        page.wait_for_timeout(400)
+        content = page.eval_on_selector(
+            "#panel",
+            "el => el.querySelectorAll('.panel-section, h3, table,"
+            " .card, .empty-state').length")
+        assert content > 0
+
+
+class TestMobilePage:
+    def test_mobile_page_loads(self, page, live_server):
+        page.goto(live_server + "/m", wait_until="domcontentloaded")
+        page.wait_for_selector("#tabs", timeout=8000)
+        assert page.title() == "Marjio — Mobil"
 
 
 class TestResponsive:
