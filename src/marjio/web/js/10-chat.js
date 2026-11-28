@@ -76,9 +76,10 @@ async function renderSohbetler() {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({project_id: $("#project-select").value || null})});
     if (r.conversation) {
-      activeConvId = r.conversation.id;
-      renderChatHead(r.conversation);
-      syncProjectLock(r.conversation);
+      // openConversation mesaj alanını da temizler — eskiden yalnızca
+      // başlık/proje güncelleniyor, ÖNCEKİ sohbetin mesajları ekranda
+      // kalıyordu ("yeni sohbet açtım ama içerik değişmedi" bug'ı).
+      await openConversation(r.conversation.id);
       renderSohbetler();
     }
   };
@@ -227,7 +228,7 @@ async function renderSohbetler() {
       ck.title = "Yarım görev — tıkla: sohbeti aç ve 'devam et' hazırla";
       ck.style.cssText = "cursor:pointer;font-size:12px;flex:none";
       ck.onclick = (e) => { e.stopPropagation();
-        activeConvId = c.id; openConversation(c.id);
+        openConversation(c.id);
         setTimeout(() => { const i = $("#input");
           if (i) { i.value = "devam et"; i.focus(); } }, 300); };
       row.appendChild(ck);
@@ -241,7 +242,7 @@ async function renderSohbetler() {
         localStorage.setItem("jc_conv_sel", JSON.stringify([...selSet]));
         renderSohbetler(); return;
       }
-      activeConvId = c.id; openConversation(c.id);
+      openConversation(c.id);
     };
     const del = document.createElement("button");
     del.textContent = "✕"; del.title = "Sil";
@@ -850,13 +851,23 @@ function bpClose() {
   bp.classList.remove("open");
   $("#bp-frame").src = "about:blank";
 }
+let _openGen = 0;   // openConversation nesil sayacı — yarış koruması
 async function openConversation(cid) {
+  const gen = ++_openGen;
   draftSave();          // eski sohbetin taslağını sakla
+  let page, cinfo;
+  try {
+    [page, cinfo] = await Promise.all([
+      api(`/api/conversations/${cid}/messages?limit=50`),
+      api(`/api/conversations/${cid}`).catch(() => null)]);
+  } catch (e) {
+    if (gen === _openGen)
+      toast("Sohbet açılamadı: " + (e.message || e));
+    return;   // aktifConvId değişmedi — eski görünüm korunur
+  }
+  if (gen !== _openGen) return;   // daha yeni bir açılış var — bu artık bayat
   activeConvId = cid;
   draftLoad(cid);       // yeni sohbetin taslağını geri yükle
-  const [page, cinfo] = await Promise.all([
-    api(`/api/conversations/${cid}/messages?limit=50`),
-    api(`/api/conversations/${cid}`).catch(() => null)]);
   renderChatHead(cinfo);
   syncProjectLock(cinfo);
   _serverPins = new Set((cinfo?.pins || []).map(_pinKey));
@@ -882,10 +893,17 @@ async function openConversation(cid) {
 
 let convHasMore = false, convOldestTs = null;
 async function loadOlderMessages() {
-  if (!activeConvId || !convHasMore) return;
+  const cid = activeConvId, gen = _openGen;
+  if (!cid || !convHasMore) return;
   const before = messages.scrollHeight;
-  const page = await api(`/api/conversations/${activeConvId}/messages` +
-    `?before=${convOldestTs}&limit=50`);
+  let page;
+  try {
+    page = await api(`/api/conversations/${cid}/messages` +
+      `?before=${convOldestTs}&limit=50`);
+  } catch (e) { return; }
+  // fetch sürerken sohbet değiştiyse bu sayfa artık bayat —
+  // eski sohbetin mesajları yeni görünümün üstüne eklenmesin.
+  if (gen !== _openGen || cid !== activeConvId) return;
   const btn = $("#older-btn");
   const frag = document.createDocumentFragment();
   const scrollBefore = messages.scrollHeight;
@@ -1003,11 +1021,8 @@ function addMsg(text, who, imgPath, ts) {
         method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({up_to: idx + 1})});
       if (r.conversation) {
-        activeConvId = r.conversation.id;
-        renderChatHead(r.conversation);
-        syncProjectLock(r.conversation);
         toast("⑂ Yeni dal: " + r.conversation.title);
-        openConversation(r.conversation.id);
+        await openConversation(r.conversation.id);
         renderSohbetler();
       }
     };
@@ -1046,9 +1061,6 @@ function addMsg(text, who, imgPath, ts) {
         body: JSON.stringify({up_to: +aidx})});
     }
     if (!r.conversation) { toast("Dallanamadı"); return; }
-    activeConvId = r.conversation.id;
-    renderChatHead(r.conversation);
-    syncProjectLock(r.conversation);
     await openConversation(r.conversation.id);
     renderSohbetler();
     $("#input").value = text;
@@ -1370,9 +1382,6 @@ function wireChatHead() {
         method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({project_id: want || null})});
       if (r.conversation) {
-        activeConvId = r.conversation.id;
-        renderChatHead(r.conversation);
-        syncProjectLock(r.conversation);
         await openConversation(r.conversation.id);
         renderSohbetler?.();
         return;
@@ -1918,7 +1927,16 @@ async function togglePin(el) {
   renderPins();
 }
 function renderPins() {
-  const bar = $("#pins-bar");
+  // #pins-bar #messages ÇOCUĞU — messages.innerHTML="" onu da siler.
+  // openConversation her seferinde bunu yaptığı için eleman çoğu
+  // zaman yoktur; yoksa başa yeniden oluştur (eskiden renderPins
+  // TypeError fırlatıyor, closePanel/_restoreQueuedInput atlanıyordu).
+  let bar = $("#pins-bar");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "pins-bar";
+    messages.prepend(bar);
+  }
   const items = _pinItems();
   bar.style.display = items.length ? "flex" : "none";
   bar.innerHTML = items.map(t =>

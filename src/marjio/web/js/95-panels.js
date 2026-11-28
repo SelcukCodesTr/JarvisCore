@@ -1051,7 +1051,7 @@ async function palOpen() {
     const d = await api("/api/conversations");
     for (const c of (d.items || []))
       palItems.push({label: "🗨 " + c.title, hint: "sohbet",
-        run: () => { activeConvId = c.id; openConversation(c.id); }});
+        run: () => openConversation(c.id)});
   } catch (e) {}
   palSel = 0; palRender("");
 }

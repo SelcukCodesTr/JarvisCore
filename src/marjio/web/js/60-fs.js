@@ -273,7 +273,6 @@ function renderDosyalar() {
 
 // ---------- günlük paneli ----------
 async function archOpen(cid) {
-  activeConvId = cid;
   await openConversation(cid);
   closePanel();
 }
