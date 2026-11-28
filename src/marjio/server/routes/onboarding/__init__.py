@@ -92,6 +92,44 @@ def backup_dismissed(body: BackupFlagIn | None = None):
     return _write("backup_reminder", cur)
 
 
+class OnboardProfileIn(BaseModel):
+    name: str = ""
+    role: str = ""
+    tone: str = ""
+
+
+@router.post("/api/onboarding/profile")
+def onboarding_profile(body: OnboardProfileIn):
+    """Sihirbaz kişisel adımı — ad/rol/üslup tercihini persona'ya
+    kalıcı bilgi olarak yazar (hatirla akışıyla aynı depo)."""
+    learned = []
+    name = " ".join((body.name or "").split())[:80]
+    role = " ".join((body.role or "").split())[:120]
+    tone = (body.tone or "").strip().lower()[:40]
+    if name:
+        _srv.persona.learn("user", "ad", name,
+                           source="onboarding", confidence=0.9)
+        learned.append("ad")
+    if role:
+        _srv.persona.learn("user", "rol", role,
+                           source="onboarding", confidence=0.8)
+        learned.append("rol")
+    tone_map = {"samimi": "samimi ve sıcak",
+                "resmi": "resmi ve ölçülü",
+                "kisa": "kısa ve net",
+                "detayli": "detaylı ve açıklayıcı"}
+    if tone in tone_map:
+        _srv.persona.learn(
+            "user", "tercih",
+            f"İletişim üslubum {tone_map[tone]} olsun",
+            source="onboarding", confidence=0.8)
+        learned.append("üs lup")
+    _srv.journal.append(
+        "system", "Onboarding profil adımı",
+        data={"learned": learned, "name": bool(name)})
+    return {"ok": True, "learned": learned}
+
+
 # --- satış demosu ---------------------------------------------------------
 
 @router.get("/api/demo")

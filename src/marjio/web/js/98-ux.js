@@ -58,11 +58,64 @@ async function initWizard(close, always) {
               if (err) toast("Model seçilemedi: " + err);
             } catch (e) { toast("Model seçilemedi: " + e.message); }
           }
-          taskStep();
+          profileStep();
         };
         host.appendChild(b);
       });
-    $("#wiz-skip-model").onclick = taskStep;
+    $("#wiz-skip-model").onclick = profileStep;
+  };
+  const profileStep = () => {
+    setStep(2);
+    body.innerHTML = `<div class="land-logo" style="font-size:30px">👤</div>
+      <div style="font-size:14px">Seni tanıyalım — adın ve rolün</div>
+      <input id="wiz-name" class="wizard-opt" style="width:90%;text-align:center"
+        placeholder="Adın (örn. Kullanici)" maxlength="80">
+      <input id="wiz-role" class="wizard-opt" style="width:90%;text-align:center"
+        placeholder="Rolün (örn. yazılımcı, öğretmen)" maxlength="120">
+      <div style="font-size:12px;color:var(--text-dim)">Üslubum:</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+        <button class="wizard-opt" data-tone="samimi">🤝 Samimi</button>
+        <button class="wizard-opt" data-tone="resmi">🎩 Resmi</button>
+        <button class="wizard-opt" data-tone="kisa">⚡ Kısa-net</button>
+        <button class="wizard-opt" data-tone="detayli">📖 Detaylı</button>
+      </div>
+      <button class="wizard-opt" id="wiz-prof-skip">Geç</button>`;
+    let tone = "";
+    body.querySelectorAll("[data-tone]").forEach(b => b.onclick = () => {
+      tone = b.dataset.tone;
+      body.querySelectorAll("[data-tone]").forEach(x =>
+        x.style.borderColor = x === b ? "var(--accent)" : "");
+    });
+    const go = () => {
+      const name = ($("#wiz-name")?.value || "").trim();
+      const role = ($("#wiz-role")?.value || "").trim();
+      api("/api/onboarding/profile", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({name, role, tone})}).catch(() => {});
+      taskStep();
+    };
+    $("#wiz-prof-skip") && ($("#wiz-prof-skip").onclick = taskStep);
+    const nameEl = $("#wiz-name");
+    if (nameEl) nameEl.addEventListener("keydown", e => {
+      if (e.key === "Enter") go();
+    });
+    // Enter ile de ilerle — role alanında Enter submit etsin
+    const roleEl = $("#wiz-role");
+    if (roleEl) roleEl.addEventListener("keydown", e => {
+      if (e.key === "Enter") go();
+    });
+    // Devam butonu: tone seçimlerinden biri de doğrudan devam eder
+    body.querySelectorAll("[data-tone]").forEach(b => {
+      const orig = b.onclick;
+      b.onclick = () => { orig(); setTimeout(go, 350); };
+    });
+    // İsimsiz hızlı geçiş için body'ye tıklanabilir alan yok;
+    // kullanıcı Enter'a basar ya da tone seçer. Ayrıca skip var.
+    const hint = document.createElement("div");
+    hint.style.cssText = "font-size:11px;color:var(--text-dim)";
+    hint.textContent = "Enter veya üslup seçimiyle devam";
+    body.appendChild(hint);
+    setTimeout(() => nameEl && nameEl.focus(), 50);
   };
   const taskStep = () => {
     setStep(2);

@@ -138,6 +138,25 @@ def test_onboarding_flags(tmp_path, monkeypatch):
     assert (tmp_path / "flags" / "first_run_done.json").exists()
 
 
+def test_onboarding_profile(tmp_path, monkeypatch):
+    """Sihirbaz kişisel adımı — ad/rol/üslup persona'ya yazılır."""
+    import marjio.server.app as srv
+    monkeypatch.setattr(srv.persona, "path", tmp_path / "persona.json")
+    client = TestClient(app)
+    r = client.post("/api/onboarding/profile", json={
+        "name": "Kullanici", "role": "yazılımcı", "tone": "kisa"})
+    assert r.status_code == 200
+    assert set(r.json()["learned"]) == {"ad", "rol", "üs lup"}
+    texts = {(e["kind"], e["text"]) for e in srv.persona.entries("user")}
+    assert ("ad", "Kullanici") in texts
+    assert ("rol", "yazılımcı") in texts
+    assert any(k == "tercih" and "kısa ve net" in t.lower()
+               for k, t in texts)
+    # Boş gövde de güvenli
+    assert client.post("/api/onboarding/profile",
+                       json={}).json()["learned"] == []
+
+
 # --------------------------------------------------------------------------
 # Q1/Q3/Q5 — sürüm kimliği ve şema genişlemeleri
 # --------------------------------------------------------------------------
