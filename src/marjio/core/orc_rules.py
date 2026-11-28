@@ -83,7 +83,7 @@ def rule_intent(message: str) -> dict[str, Any] | None:
                  r"|\b(araştır|arastir|incele|öğren|ogren)\b[^?]*"
                  r"(internette|internetten|webde)", low):
         q = re.sub(r"(?i)\b(internette|internetten|webde|google'?da|"
-                   r"duckduckgo|araştır|arastir|bul|incele|öğren|ogren|"
+                   r"duckduckgo|ara|araştır|arastir|bul|incele|öğren|ogren|"
                    r"bana|bir|ve|ile|için|icin|lutfen|lütfen|hakkında|"
                    r"hakkinda|nedir|ne\s)\b", " ", msg)
         q = re.sub(r"\s+", " ", q).strip(" ?!.,;:")
@@ -270,7 +270,12 @@ def rule_intent(message: str) -> dict[str, Any] | None:
 
     for v in list_verbs:
         if v in low:
-            path = _find_path(msg) or ("." if not _HERE_RE.search(low) else "")
+            _lp = _find_path(msg)
+            # "süreçleri/process'leri listele" dosya listeleme değil —
+            # açık yol yoksa modele bırak (sistem sorgusu).
+            if not _lp and re.search(r"\b(surec\w*|process\w*)\b", low):
+                break
+            path = _lp or ("." if not _HERE_RE.search(low) else "")
             return {"tool": "list_dir", "path": path}
     for v in read_verbs:
         if v in low:
@@ -475,7 +480,8 @@ def rule_intent(message: str) -> dict[str, Any] | None:
 
     # saat / tarih / gün
     if re.search(r"\b(saat\s+kac|tarih\s+ne|ayin\s+kac|hangi\s+gun|"
-                 r"gunlerden\s+ne|bugun\s+gunlerden|yarin\s+ne\s+zaman)",
+                 r"gunlerden\s+ne|bugun\s+gunlerden|bugun\s+ne\s+gun|"
+                 r"yarin\s+ne\s+zaman)",
                  low):
         return {"tool": "datetime_info"}
 

@@ -176,7 +176,7 @@ def _reminder_text(msg: str, low: str) -> str:
     """Zaman ifadelerini atıp hatırlatma metnini çıkarır."""
     t = msg
     t = re.sub(r"(?i)\b(hatirlat\w*|bildir\w*|bana|her\s+\w+|saat\s+\d+\s*['’]?(?:da|de|ta|te)?|"
-               r"|\d{1,2}[:：]\d{2}'?(de|da|te|ta)?|pazartesi|salı|sali|"
+               r"|\d{1,2}[:：]\d{2}\s*['’]?\s*(?:de|da|te|ta)?|pazartesi|salı|sali|"
                r"çarşamba|carsamba|perşembe|persembe|cuma|cumartesi|"
                r"pazar|sabah|aksam|akşam|öğle|ogle|öğlen|oglen|"
                r"hafta\s+içi|hafta\s+ici|hafta\s+sonu|bir\s+kez|"

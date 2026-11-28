@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "description": "parse_model_tool_calls regresyon seti — model metninden araç çağrısı çıkarma. expect: çağrı listesi (args alt küme); count ayrıca doğrulanır.",
+  "cases": [
+    {"id": "p-single", "text": "Önce şunu çalıştırıyorum:\n```tool\n{\"tool\": \"write_file\", \"path\": \"a.txt\", \"content\": \"x\"}\n```\nTamam.",
+     "expect": [{"tool": "write_file", "args": {"path": "a.txt", "content": "x"}}]},
+    {"id": "p-multi", "text": "```tool\n{\"tool\":\"read_file\",\"path\":\"a.txt\"}\n```\n```tool\n{\"tool\":\"list_dir\",\"path\":\".\"}\n```",
+     "expect": [{"tool": "read_file", "args": {"path": "a.txt"}},
+                {"tool": "list_dir", "args": {"path": "."}}]},
+    {"id": "p-dedup", "text": "```tool\n{\"tool\":\"read_file\",\"path\":\"a.txt\"}\n```\n```tool\n{\"tool\":\"read_file\",\"path\":\"a.txt\"}\n```",
+     "expect": [{"tool": "read_file", "args": {"path": "a.txt"}}]},
+    {"id": "p-named", "text": "```tool\nwrite_file\n{\"path\": \"a.txt\", \"content\": \"merhaba\"}\n```",
+     "expect": [{"tool": "write_file", "args": {"path": "a.txt", "content": "merhaba"}}]},
+    {"id": "p-bare-json", "text": "{\"tool\": \"datetime_info\"}",
+     "expect": [{"tool": "datetime_info"}]},
+    {"id": "p-prose-json", "text": "Örnek: {\"tool\": \"x\"} gibi bir şey yazılır.",
+     "expect": []},
+    {"id": "p-unclosed-json", "text": "```tool\n{\"tool\": \"write_file\", \"path\": \"a.txt\", \"content\": \"x\"",
+     "expect": [{"tool": "write_file", "args": {"path": "a.txt"}}]},
+    {"id": "p-unclosed-named", "text": "```tool\nwrite_file\n{\"path\": \"a.txt\", \"content\": \"x\"",
+     "expect": [{"tool": "write_file", "args": {"path": "a.txt"}}]},
+    {"id": "p-no-tool", "text": "Sadece düz metin cevap, araç yok.",
+     "expect": []},
+    {"id": "p-non-tool-json", "text": "{\"foo\": 1, \"bar\": \"x\"}",
+     "expect": []}
+  ]
+}
