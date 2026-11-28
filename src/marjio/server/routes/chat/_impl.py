@@ -26,6 +26,7 @@ from marjio.core.hardware_probe import HardwareProbe
 from ._impl_backends import run_backends as _run_backends
 from ._impl_ctx import build_context as _build_ctx
 from ._impl_finish import finish_turn as _finish_turn
+from ._impl_guards import run_guards as _run_guards
 from marjio.server import app as _srv
 
 router = APIRouter()
@@ -219,170 +220,14 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
 
     def _should_stop() -> bool:
         return bool(cancel is not None and getattr(cancel, "is_set", lambda: False)())
-    req_mode = None
-    if body.mode:
-        try:
-            req_mode = _mode_enum(body.mode)
-        except ValueError:
-            raise HTTPException(400, f"Geçersiz mod: {body.mode}")
-    # Not: REQUEST_MODE contextvar'ı endpoint sarmalayıcılarında
-    # set/reset edilir (chat/chat_stream) — burada yalnızca etkin
-    # mod değeri hesaplanır.
-
-    project_ctx = ""
-    if body.project_id:
-        p = workspaces.get(body.project_id)
-        if p:
-            project_ctx = f" [proje: {p['name']}]"
-
-    # `/derin <mesaj>` — bu isteği derin profile sahip GGUF modeline zorla
-    dm = re.match(r"(?i)^/derin\s+(.+)$", body.message.strip(), re.DOTALL)
-    if dm:
-        deep = next((m for m in models.all(enabled_only=True)
-                     if m.backend == "gguf" and m.profile == "derin"),
-                    None)
-        if deep is None:
-            return {"reply": "Envanterde 'derin' profilli GGUF model yok "
-                             "(örn. Ornith-122B).",
-                    "llm": False, "mode": engine.mode.value,
-                    "backend": "orchestrator"}
-        journal.append("model", f"/derin → {deep.name}",
-                       data={"message": dm.group(1)[:120]})
-        body = body.model_copy(update={
-            "message": dm.group(1).strip(), "model": deep.id})
-
-    # /ajan <rol> <görev> — tek subagent profiliyle ajan turu.
-    # Mesajı rol talimatıyla sarar; normal model/araç akışı devam eder
-    # (swarm'ın tek-ajan karşılığı).
-    _aj = body.message.strip()
-    if _aj.lower().startswith("/ajan"):
-        _ap = _aj.split(None, 2)
-        _role_names = ", ".join(
-            f"`{k}` ({subagents.name_for(k)})"
-            for k in subagents.SUBAGENT_PROFILES)
-        if len(_ap) < 3:
-            return {"reply": "Kullanım: `/ajan <rol> <görev>`\n"
-                    f"Roller: {_role_names}",
-                    "backend": "arac", "llm": False,
-                    "mode": engine.mode.value}
-        _rq = _ap[1].lower()
-        _prof = next((k for k in subagents.SUBAGENT_PROFILES
-                      if k == _rq or
-                      subagents.SUBAGENT_PROFILES[k]["name"].lower()
-                      == _rq), None)
-        if _prof is None:
-            return {"reply": f"Bilinmeyen rol: `{_ap[1]}`\n"
-                    f"Roller: {_role_names}",
-                    "backend": "arac", "llm": False,
-                    "mode": engine.mode.value}
-        body = body.model_copy(update={"message":
-            f"[AJAN — {subagents.name_for(_prof)}]\n"
-            f"{subagents.prompt_for(_prof)}"
-            f"{subagents.stack_hint(_ap[2])}\n\n"
-            f"Görev:\n{_ap[2]}\n\nBu rolü üstlen; görevi tamamla ve "
-            "kısa net sonuç ver."})
-
-    # Slash-komutları araç katmanına gider (model çağrılmaz)
-    tool_out = _tool_reply(
-        body.message, body.project_id,
-        conv_resolver=lambda: _resolve_conv_id(body))
-    if tool_out is not None:
-        journal.append("chat", body.message[:200],
-                       data={"project_id": body.project_id, "backend": "arac"})
-        return {**tool_out, "llm": False, "mode": engine.mode.value}
-
-    # Doğal dil tercih kaydı — "bunu hatırla: X", "unutma: Y",
-    # "kuralın olsun: Z" → persona'ya kalıcı 'tercih' olarak yazılır
-    # (model çağrılmaz; iki nokta şartı belirsizliği keser).
-    _pref_m = re.match(
-        r"^\s*(?:bunu\s+)?(?:hat[ıi]rla|unutma|bunu\s+bil|"
-        r"kural[ıi]n\s+olsun)\s*[:：]\s*(.+)$",
-        body.message.strip(), flags=re.IGNORECASE)
-    if _pref_m and len(_pref_m.group(1).strip()) >= 5:
-        _ptxt = _pref_m.group(1).strip()[:300]
-        persona.learn("user", "tercih", _ptxt)
-        journal.append("chat", body.message[:200],
-                       data={"project_id": body.project_id,
-                             "backend": "tercih"})
-        return {"reply": "Not aldım — kalıcı tercih olarak "
-                         f"kaydettim: {_ptxt[:140]}",
-                "backend": "arac", "llm": False,
-                "mode": engine.mode.value}
-
-    # Çok adımlı istek → orkestra şefi: planla + adım adım çalıştır.
-    # (Tek niyetlilerde None döner, akış devam eder.)
-    plan_out = (None if body.no_plan
-                else _run_plan(body.message, body.project_id))
-    if plan_out is not None:
-        journal.append("chat", body.message[:200],
-                       data={"project_id": body.project_id,
-                             "backend": "orkestra-plani"})
-        return {**plan_out, "llm": False, "mode": engine.mode.value}
-
-    # Kural niyet eşleştirici — belirgin eylemleri model beklemeden yakalar
-    intent = rule_intent(body.message)
-    prep_note = ""
-    if intent is not None and intent.get("tool") == "prepare_project":
-        # "hazırla/oluştur" isteği: önce projeyi kur, sonra modele brief'i
-        # verip devam ettir (açıklama yerine icra bekleniyor).
-        path = intent.get("path") or ""
-        if not path:
-            intent = None
-        else:
-            name = path.replace("/", "\\").rstrip("\\").split("\\")[-1] or "Proje"
-            try:
-                proj = _create_project(name.title(), path,
-                                       intent.get("brief", ""))
-                prep_note = (f"[Sistem: '{name}' projesi '{path}' altında "
-                             f"oluşturuldu (id={proj['id']}). Kullanıcının "
-                             f"brief'i: {intent.get('brief','')[:400]}. "
-                             f"Şimdi brief'i araç çağrılarıyla UYGULA — "
-                             f"dosyaları write_file ile yaz, bitince özetle.]")
-                body = body.model_copy(update={"project_id": proj["id"]})
-                journal.append("chat", body.message[:200],
-                               data={"project_id": proj["id"],
-                                     "backend": "orkestrator-hazirla"})
-            except HTTPException as e:
-                return {"reply": f"Proje oluşturulamadı: {e.detail}",
-                        "llm": False, "mode": engine.mode.value,
-                        "backend": "orchestrator"}
-    if intent is not None and intent.get("tool") != "prepare_project":
-        out = _dispatch_intent(intent, body.project_id,
-                               user_text=body.message)
-        journal.append("chat", body.message[:200],
-                       data={"project_id": body.project_id,
-                             "backend": "orkestrator-kural",
-                             "intent": intent.get("tool")})
-        return {**out, "llm": False, "mode": engine.mode.value}
-
-    # Zamansal hatırlama — "dün ne yaptın?" gibi sorular model
-    # çağırmadan journal'dan cevaplanır (hızlı + deterministik).
-    recall = _temporal_recall(body.message)
-    if recall is not None:
-        journal.append("chat", body.message[:200],
-                       data={"project_id": body.project_id,
-                             "backend": "orkestrator-hatirla"})
-        return {**recall, "llm": False, "mode": engine.mode.value}
-
-    # I6 — onay yığını koruması: 2+ bekleyen işlem varken modeli çağırma.
-    # Deterministik kısa yönlendirme döner; modelin tek harfli/belirsiz
-    # mesajlara ("c") uydurma araç çağrısı üretmesi böylece engellenir.
-    # Slash komutları (/onay, /reddet, /hatirlat) yukarıda işlendiği için
-    # onay kuyruğunu yönetmek hâlâ mümkün. _pending_tools yalnızca OKUNUR
-    # (rebind yapılmaz — test monkeypatch'leri ve exec namespace korunur).
-    if len(_pending_tools) >= 2:
-        _n_pending = len(_pending_tools)
-        journal.append("chat", body.message[:200],
-                       data={"project_id": body.project_id,
-                             "backend": "approval-pileup-guard",
-                             "pending_count": _n_pending})
-        return {"reply": (f"⏳ {_n_pending} işlem onayınızı bekliyor. "
-                          "Önce `/onay` yazın (veya **Onayla**ya basın); "
-                          "devamını onay sonrası konuşuruz. Vazgeçmek için "
-                          "`/reddet`."),
-                "llm": False, "mode": engine.mode.value,
-                "backend": "approval-pileup-guard",
-                "pending_count": _n_pending}
+    _g = _run_guards(body)
+    if _g["early"] is not None:
+        return _g["early"]
+    body = _g["body"]
+    req_mode = _g["req_mode"]
+    prep_note = _g["prep_note"]
+    intent = _g["intent"]
+    project_ctx = _g["project_ctx"]
 
     st = llm.status()
     ost = ollama.status()
