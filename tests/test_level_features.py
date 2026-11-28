@@ -172,6 +172,16 @@ def test_iyilestir_clean_when_no_patterns(tmp_path, monkeypatch):
     assert "temiz" in r["reply"]
 
 
+# ---------- olay türü etiketleri (kullanıcı dostu) ----------
+
+def test_kind_labels_are_turkish():
+    """İç kind adları kullanıcıya ham gösterilmez."""
+    assert ch.kind_label("turn_ok") == "Sağlıklı sohbet turu"
+    assert ch.kind_label("routine_fail") == "Başarısız rutin"
+    assert ch.kind_label("bilinmeyen_tur") == "bilinmeyen_tur"  # fallback
+    assert "kind_labels" in ch.status()
+
+
 # ---------- prosedür silme endpoint'i ----------
 
 def test_procedures_delete_route(tmp_path, monkeypatch):

@@ -90,15 +90,21 @@ def _karakter_command(arg: str):
     if ev:
         top = sorted(ev.items(), key=lambda kv: -kv[1])[:6]
         lines.append("**XP kaynakları:** " + " · ".join(
-            f"{k} ×{v}" for k, v in top))
+            f"{_ch.kind_label(k)} ×{v}" for k, v in top))
     rec = st.get("recent") or []
     if rec:
         lines.append("**Son olaylar:**")
         for e in rec[-5:][::-1]:
             when = time.strftime("%d.%m %H:%M",
                                  time.localtime(e.get("ts") or 0))
-            lines.append(f"- {when} {e.get('label') or e.get('kind')}"
-                         + (f" (+{e['xp']} XP)" if e.get("xp") else ""))
+            what = e.get("label") or _ch.kind_label(e.get("kind"))
+            deltas = []
+            if e.get("xp"):
+                deltas.append(f"+{e['xp']} XP")
+            if e.get("form"):
+                deltas.append(f"form {e['form']:+d}")
+            lines.append(f"- {when} {what}"
+                         + (f" ({', '.join(deltas)})" if deltas else ""))
     lines.append("\n_Seviye ölçülebilir işlerden gelir: tur sağlığı, "
                  "yeşil testler, onaylar, prosedürler. `/ruh` tonu "
                  "ayrı seçer; bu rütbe kazançla büyür._")

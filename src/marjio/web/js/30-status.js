@@ -360,12 +360,14 @@ async function toggleCharPop() {
     ? Math.round((ch.xp / ch.next_xp) * 100) : 100;
   const formCls = ch.form >= 70 ? "" : ch.form >= 40 ? "low" : "bad";
   const formIcon = ch.form >= 70 ? "🟢" : ch.form >= 40 ? "🟡" : "🔴";
+  const kl = ch.kind_labels || {};
+  const kindTr = k => kl[k] || k;
   const topSrc = Object.entries(ch.events || {})
     .sort((a, b) => b[1] - a[1]).slice(0, 4)
-    .map(([k, v]) => `${esc(k)} ×${v}`).join(" · ");
+    .map(([k, v]) => `${esc(kindTr(k))} ×${v}`).join(" · ");
   const recent = (ch.recent || []).slice(-3).reverse()
-    .map(e => `<div class="cp-row"><span>${esc(e.label || e.kind || "")}</span>` +
-      `<span>+${e.xp || 0} XP</span></div>`).join("");
+    .map(e => `<div class="cp-row"><span>${esc(e.label || kindTr(e.kind) || "")}</span>` +
+      `<span>${e.xp ? `+${e.xp} XP` : ""}${e.form ? ` form ${e.form > 0 ? "+" : ""}${e.form}` : ""}</span></div>`).join("");
   const ach = ch.achievements || [];
   const achUp = ach.filter(a => a.unlocked).length;
   const achHtml = ach.length

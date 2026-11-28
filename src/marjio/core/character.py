@@ -59,6 +59,26 @@ DAY_XP_CAP = 200          # günlük XP tavanı — farming'e kapalı
 FORM_MAX = 100
 _RECENT_MAX = 30
 
+# Olay türü → kullanıcı dostu etiket. İç kind adları (turn_ok vb.)
+# `/karakter`, `/api/character` ve UI kartında ASLA ham gösterilmez.
+KIND_LABELS: dict[str, str] = {
+    "turn_ok": "Sağlıklı sohbet turu",
+    "turn_warn": "Uyarı veren tur",
+    "turn_bad": "Sorunlu tur",
+    "test_green": "Yeşil test koşusu",
+    "test_red": "Kırmızı test koşusu",
+    "approval": "Onay kararı",
+    "procedure": "Prosedürel bellek şablonu",
+    "worktree_merge": "Worktree birleştirme",
+    "routine_ok": "Başarılı rutin",
+    "routine_fail": "Başarısız rutin",
+}
+
+
+def kind_label(kind: str) -> str:
+    """İç olay adını kullanıcı dostu Türkçe etiketine çevirir."""
+    return KIND_LABELS.get(str(kind or ""), str(kind or "?"))
+
 # ── Seviye kilitli kişiselleştirme ayarları ─────────────────────────
 # "grup.ayar" anahtarı → min level_idx. Değer spec varsayılanına eşitse
 # herkes değiştirebilir (varsayılana dönmek unlock değildir); özel
@@ -329,6 +349,7 @@ def status() -> dict[str, Any]:
         for n, t, tn, u in LEVELS]
     info["gates"] = feature_gates()
     info["achievements"] = achievements()
+    info["kind_labels"] = dict(KIND_LABELS)
     info["max_level"] = LEVELS[-1][0]
     return info
 
