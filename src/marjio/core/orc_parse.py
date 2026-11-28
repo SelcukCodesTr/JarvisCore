@@ -120,10 +120,9 @@ def parse_model_tool_calls(text: str) -> list[dict[str, Any]]:
     # "ad\n{json}" biçimi — args içinde "tool" anahtarı olmayabilir,
     # bloktaki adı enjekte et.
     for m in _TOOL_NAMED_BLOCK_RE.finditer(text):
-        name, raw_args = m.group(1), m.group(2)
-        tc = _named_tc(name, raw_args, seen, out)
-        if tc is not None:
-            continue
+        # _named_tc sonucu doğrudan out/seen'e işler — dönüş değeri
+        # kullanılmaz (eski ölü `continue` temizlendi).
+        _named_tc(m.group(1), m.group(2), seen, out)
     # "ad\n{json}" kesik hali — kapanış } yok; onarım dene.
     if not out:
         m = _TOOL_NAMED_OPEN_RE.search(text)

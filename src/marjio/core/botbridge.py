@@ -8,32 +8,125 @@ kayıtlı chat_id'den kabul edilir (başkası yazarsa yok sayılır).
 
 from __future__ import annotations
 
+import base64
+import ctypes
 import json
+import os
 import time
 import uuid
+from ctypes import wintypes
 from pathlib import Path
 from typing import Any
 
 DATA_PATH = Path(__file__).resolve().parents[3] / "data" / "bots.json"
 
 _store: list[dict[str, Any]] | None = None
+_DPAPI_PREFIX = "dpapi:"
+_DPAPI_ENTROPY = b"marjio-botbridge-v1"
+
+
+# ── Windows DPAPI (CryptProtectData) — token diskte şifreli durur ──
+# Aynı Windows kullanıcısı + makine dışında çözülemez; uygulama
+# içinde _store her zaman düz metindir, şifreleme yalnızca dosya
+# sınırında uygulanır. Windows dışı/başarısızlıkta düz metne düşer.
+
+class _DATA_BLOB(ctypes.Structure):
+    _fields_ = [("cbData", wintypes.DWORD),
+                ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+
+def _blob(data: bytes) -> tuple[_DATA_BLOB, ctypes.Array]:
+    buf = ctypes.create_string_buffer(data, len(data))
+    blob = _DATA_BLOB(len(data),
+                      ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    return blob, buf
+
+
+def _dpapi_crypt(data: bytes, *, protect: bool) -> bytes | None:
+    """DPAPI koruma/çözme; Windows değilse veya hata → None."""
+    if os.name != "nt" or not data:
+        return None
+    try:
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        kernel32.LocalFree.argtypes = [wintypes.HLOCAL]
+        kernel32.LocalFree.restype = wintypes.HLOCAL
+        in_blob, in_buf = _blob(data)
+        ent_blob, ent_buf = _blob(_DPAPI_ENTROPY)
+        out_blob = _DATA_BLOB()
+        # CryptProtectData ve CryptUnprotectData aynı 7 parametreli
+        # imzayı paylaşır: (in, descr, entropy, reserved, prompt,
+        # flags, out).
+        fn = (crypt32.CryptProtectData if protect
+              else crypt32.CryptUnprotectData)
+        fn.argtypes = [ctypes.POINTER(_DATA_BLOB), wintypes.LPWSTR,
+                       ctypes.POINTER(_DATA_BLOB), wintypes.LPVOID,
+                       wintypes.LPVOID, wintypes.DWORD,
+                       ctypes.POINTER(_DATA_BLOB)]
+        fn.restype = wintypes.BOOL
+        ok = fn(ctypes.byref(in_blob), None, ctypes.byref(ent_blob),
+                None, None, 0, ctypes.byref(out_blob))
+        if not ok:
+            return None
+        try:
+            raw = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+        finally:
+            kernel32.LocalFree(out_blob.pbData)
+        return raw
+    except Exception:  # noqa: BLE001 — DPAPI her zaman opsiyonel
+        return None
+
+
+def _protect_token(token: str) -> str:
+    enc = _dpapi_crypt(str(token or "").encode("utf-8"), protect=True)
+    if enc is None:
+        return str(token or "")
+    return _DPAPI_PREFIX + base64.b64encode(enc).decode("ascii")
+
+
+def _unprotect_token(value: str) -> str:
+    """dpapi: önekli değeri çözer; düz metin/başarısızlıkta olduğu gibi
+    döner (eski kayıtlar ve Windows-dışı dosyalarla uyum)."""
+    v = str(value or "")
+    if not v.startswith(_DPAPI_PREFIX):
+        return v
+    try:
+        raw = _dpapi_crypt(base64.b64decode(v[len(_DPAPI_PREFIX):]),
+                           protect=False)
+        return raw.decode("utf-8") if raw else ""
+    except Exception:  # noqa: BLE001 — çözülemezse token'ı boşalt
+        return ""
 
 
 def _load() -> list[dict[str, Any]]:
     global _store
     if _store is None:
         try:
-            _store = json.loads(DATA_PATH.read_text(encoding="utf-8"))
+            raw = json.loads(DATA_PATH.read_text(encoding="utf-8"))
+            _store = raw if isinstance(raw, list) else []
         except Exception:
             _store = []
+        for b in _store:
+            if isinstance(b, dict) and "token" in b:
+                b["token"] = _unprotect_token(b["token"])
     return _store
 
 
 def _save() -> None:
     try:
         DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
-        DATA_PATH.write_text(json.dumps(_store, ensure_ascii=False,
-                                        indent=1), encoding="utf-8")
+        # Disk kopyası: token'lar DPAPI ile şifrelenir, _store'daki
+        # düz metin kayıtlara dokunulmaz.
+        disk = []
+        for b in (_store or []):
+            bb = dict(b)
+            if "token" in bb:
+                bb["token"] = _protect_token(bb["token"])
+            disk.append(bb)
+        tmp = DATA_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(disk, ensure_ascii=False, indent=1),
+                       encoding="utf-8")
+        tmp.replace(DATA_PATH)
     except Exception:
         pass
 

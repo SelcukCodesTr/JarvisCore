@@ -248,3 +248,38 @@ def test_tool_search(tl):
     r = layer.knowledge_search("ne kaydetmiştim", k=3)
     assert r.ok and r.tool == "knowledge_search"
     assert r.data["items"][0]["text"] == "parca"
+
+
+def test_detect_dim_is_async(monkeypatch):
+    """_detect_dim çağıranı bloklamaz — yoklama daemon thread'de,
+    boyut bulunana dek FALLBACK döner, tekrar deneme cooldown'a
+    takılır."""
+    import marjio.core.vectormem as vm
+    monkeypatch.setattr(vm, "_dim", None)
+    monkeypatch.setattr(vm, "_probe_fail_at", 0.0)
+    monkeypatch.setattr(vm, "_detect_thread", None)
+    monkeypatch.setattr(vm, "_embedder_up", lambda: False)
+
+    assert vm._detect_dim() == vm._FALLBACK_DIM
+    t1 = vm._detect_thread
+    assert t1 is not None
+    # İkinci çağrı yeni thread başlatmaz (ilki canlı veya cooldown)
+    vm._detect_dim()
+    assert vm._detect_thread is t1
+
+
+def test_detect_dim_caches_real_dim(monkeypatch):
+    """Arka plan tespiti _dim'i doldurunca çağıranlar gerçek
+    boyutu görür."""
+    import marjio.core.vectormem as vm
+    monkeypatch.setattr(vm, "_dim", None)
+    monkeypatch.setattr(vm, "_probe_fail_at", 0.0)
+    monkeypatch.setattr(vm, "_detect_thread", None)
+    monkeypatch.setattr(vm, "_embedder_up", lambda: False)
+    vm._detect_dim()                      # thread'i başlat
+    t = vm._detect_thread
+    t.join(timeout=5)
+    # embedder kapalı → boyut bulunamadı, fallback'te kaldı ama
+    # cooldown set edildi (tekrar deneme 30sn bekler)
+    assert vm._dim is None
+    assert vm._probe_fail_at > 0

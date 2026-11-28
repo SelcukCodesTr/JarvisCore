@@ -357,6 +357,26 @@ class TestPythonExecApproval:
         r = tl.python_exec("print(1)")
         assert not r.ok and r.data.get("pending_approval")
 
+    def test_python_exec_timeout_kills_tree(self, tools, tmp_path):
+        """Timeout'ta snippet + torun süreçleri de ölür — torun
+        3sn sonra dosya yazmaya çalışır ama ağaç çoktan ölmüştür."""
+        tl, tmp, _ = tools
+        marker = tmp / "grandchild_alive.txt"
+        # İleri-slash yol — snippet içindeki -c literal'inde
+        # backslash escape sorunu çıkmasın.
+        mposix = marker.as_posix()
+        code = (
+            "import subprocess, sys, time\n"
+            f"subprocess.Popen([sys.executable, '-c', "
+            f"'import time,pathlib;time.sleep(3);"
+            f"pathlib.Path(\"{mposix}\").write_text(\"x\")'])\n"
+            "time.sleep(60)\n")
+        r = tl.python_exec(code, timeout=1, approved=True)
+        assert not r.ok and "zaman aşımı" in (r.data.get("error") or "")
+        import time as _t
+        _t.sleep(4)   # torun uyanıp yazacak anı bekle
+        assert not marker.exists()
+
 
 class TestForge:
     def _patch_stores(self, monkeypatch, tmp_path):

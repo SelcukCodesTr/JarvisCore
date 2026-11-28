@@ -133,7 +133,13 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin):
                         data={"action": action.type.value,
                               "target": _path,
                               "via": _why})
-                    return d, None
+                    # Karar kopyası: requires_approval kapalı +
+                    # metadata'da auto_approved — downstream
+                    # d.to_dict() "onay bekliyor" gibi görünmesin.
+                    return replace(
+                        d, requires_approval=False,
+                        metadata={**(d.metadata or {}),
+                                  "auto_approved": _why}), None
             except Exception:
                 pass
             return d, ToolResult(False, action.type.value, d.to_dict(), {

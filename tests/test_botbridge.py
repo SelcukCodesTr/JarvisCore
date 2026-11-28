@@ -61,6 +61,42 @@ def test_parse_update():
     assert bb.parse_update({}) is None
 
 
+def test_token_encrypted_at_rest():
+    """DPAPI: diskteki bots.json'da token açık metin durmaz;
+    yeniden yüklemede çözülüp by_token çalışır."""
+    import json as _json
+    bb.add("b", "42:super-secret-token", "1")
+    raw = bb.DATA_PATH.read_text(encoding="utf-8")
+    assert "super-secret-token" not in raw
+    saved = _json.loads(raw)
+    tok = saved[0]["token"]
+    if sys.platform == "win32":
+        assert tok.startswith("dpapi:")
+    # bellek içi kayıt hâlâ düz metin — API yüzeyi değişmez
+    assert bb.by_token("42:super-secret-token") is not None
+    # süreç yeniden başlasa gibi: store'u sıfırla, dosyadan çöz
+    bb._store = None
+    assert bb.by_token("42:super-secret-token") is not None
+    # public() maskeleme şifreli/sacilı fark etmez
+    assert bb.list_bots()[0]["token"].startswith("…")
+
+
+def test_legacy_plaintext_token_still_loads():
+    """Eski düz-metin kayıtlar geriye dönük çalışır; ilk _save'de
+    şifrelenir."""
+    import json as _json
+    bb.DATA_PATH.write_text(_json.dumps([{
+        "id": "old1", "name": "eski", "token": "7:plain-tok",
+        "chat_id": "9", "enabled": True}]), encoding="utf-8")
+    bb._store = None
+    assert bb.by_token("7:plain-tok") is not None
+    bb.set_enabled("old1", False)          # _save tetikler
+    raw = bb.DATA_PATH.read_text(encoding="utf-8")
+    if sys.platform == "win32":
+        assert "plain-tok" not in raw
+        assert "dpapi:" in raw
+
+
 def test_set_conversation():
     r = bb.add("b", "3:t", "9")
     bb.set_conversation(r["bot"]["id"], "conv-1")

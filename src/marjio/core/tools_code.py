@@ -26,6 +26,30 @@ from .tools_base import (  # noqa: F401
     ToolResult, _parse_unified, _apply_hunks)
 
 
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Süreç + tüm torunlarını öldürür.
+
+    Windows'ta `taskkill /T /F` tüm ağacı süpürür; POSIX'te process
+    group kill denenir, olmazsa doğrudan kill'e düşer.
+    """
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True, timeout=15,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return
+        try:
+            os.killpg(os.getpgid(proc.pid), 9)  # noqa: PLR2004
+        except Exception:  # noqa: BLE001 — group yoksa tek süreç
+            proc.kill()
+    except Exception:  # noqa: BLE001
+        try:
+            proc.kill()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 class ToolsCodeMixin:
     def multi_edit(self, path: str, edits: list[dict], *,
                    approved: bool = False) -> ToolResult:
@@ -224,12 +248,22 @@ class ToolsCodeMixin:
         f = snip_dir / f"s_{int(time.time()*1000)}.py"
         try:
             f.write_text(code, encoding="utf-8")
-            proc = subprocess.run(
-                [sys.executable, str(f)], capture_output=True, text=True,
-                timeout=timeout, encoding="utf-8", errors="replace",
+            proc = subprocess.Popen(
+                [sys.executable, str(f)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace",
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            out = (proc.stdout or "") + (
-                ("\n[stderr]\n" + proc.stderr) if proc.stderr else "")
+            try:
+                so, se = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                # subprocess.run'un aksine torun süreçleri de ölür —
+                # snippet'in spawn ettiği alt süreçler yetim kalmasın.
+                _kill_tree(proc)
+                return ToolResult(False, "python_exec", d.to_dict(), {
+                    "error": f"{timeout} sn zaman aşımı — "
+                             "süreç ağacı sonlandırıldı"})
+            out = (so or "") + (
+                ("\n[stderr]\n" + se) if se else "")
             self.journal.append("tool", "Python snippet çalıştı",
                                 data={"bytes": len(code),
                                       "rc": proc.returncode})
@@ -238,9 +272,9 @@ class ToolsCodeMixin:
                 "returncode": proc.returncode,
                 "output": out[:MAX_OUTPUT],
             })
-        except subprocess.TimeoutExpired:
+        except OSError as e:
             return ToolResult(False, "python_exec", d.to_dict(),
-                              {"error": f"{timeout} sn zaman aşımı"})
+                              {"error": str(e)})
         finally:
             try:
                 f.unlink(missing_ok=True)

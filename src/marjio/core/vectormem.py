@@ -155,39 +155,61 @@ def _probe_embed_dim(timeout: int = 6) -> int | None:
         return None
 
 
-def _detect_dim() -> int:
-    """Embed boyutunu Algılar — gerçek boyut bulununca cache'lenir,
-    bulunamazsa 384 döner ama CACHE'LENMEZ (sonraki çağrılar tekrar
-    dener; embed sunucusu geç ısınırsa boyut yükselir).
+_detect_thread: threading.Thread | None = None
 
-    Başarısız yoklamadan sonra 30sn cooldown — model yükleme
-    penceresinde her index/search'ün 20sn+ beklemesini önler.
-    """
+
+def _detect_dim_bg() -> None:
+    """Arka plan boyut tespiti — embed ısınırken çağıranı bloklamaz.
+
+    Eski senkron sürüm ilk search/index'te 18-60sn bekletebiliyordu;
+    artık yoklama daemon thread'de koşar, _dim hazır olana dek
+    çağıranlar _FALLBACK_DIM ile devam eder (hashing yedeği zaten
+    aynı boyutta çalışır)."""
     global _dim, _probe_fail_at
+    try:
+        if _embedder_up():
+            if _embed_port_open():
+                for _ in range(2):
+                    d = _probe_embed_dim()
+                    if d:
+                        _dim = d
+                        return
+                    time.sleep(6)
+            else:
+                # Sunucu hiç yok — embedder'ın kendi yaşam döngüsü
+                # başlatsın
+                try:
+                    from marjio.core import embeddings  # noqa: PLC0415
+                    vecs = embeddings.embedder.embed(["boyut"])
+                    if vecs and vecs[0]:
+                        _dim = len(vecs[0])
+                        return
+                except Exception:  # noqa: BLE001
+                    pass
+        _probe_fail_at = time.time()
+    except Exception:  # noqa: BLE001 — tespit hatası sessiz
+        _probe_fail_at = time.time()
+
+
+def _detect_dim() -> int:
+    """Embed boyutunu döner — gerçek boyut arka planda tespit edilir.
+
+    İlk çağrılar (tespit bitmeden) _FALLBACK_DIM döner; boyut
+    bulununca cache'lenir ve sonraki çağrılar gerçek boyutu verir.
+    Başarısızlıkta 30sn cooldown (_PROBE_RETRY_SEC) tekrar denemeyi
+    sınırlar — model yükleme penceresinde her index/search'ün
+    beklemesini önler.
+    """
+    global _detect_thread
     if _dim is not None:
         return _dim
-    now = time.time()
-    if now - _probe_fail_at < _PROBE_RETRY_SEC:
+    if time.time() - _probe_fail_at < _PROBE_RETRY_SEC:
         return _FALLBACK_DIM
-    if _embedder_up():
-        if _embed_port_open():
-            for _ in range(2):
-                d = _probe_embed_dim()
-                if d:
-                    _dim = d
-                    return _dim
-                time.sleep(6)
-        else:
-            # Sunucu hiç yok — embedder'ın kendi yaşam döngüsü başlatsın
-            try:
-                from marjio.core import embeddings  # noqa: PLC0415
-                vecs = embeddings.embedder.embed(["boyut"])
-                if vecs and vecs[0]:
-                    _dim = len(vecs[0])
-                    return _dim
-            except Exception:  # noqa: BLE001
-                pass
-    _probe_fail_at = now
+    if _detect_thread is None or not _detect_thread.is_alive():
+        _detect_thread = threading.Thread(target=_detect_dim_bg,
+                                          daemon=True,
+                                          name="vectormem-dim")
+        _detect_thread.start()
     return _FALLBACK_DIM
 
 
