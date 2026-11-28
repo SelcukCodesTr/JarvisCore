@@ -464,6 +464,19 @@ class LlamaCppServer:
         # önce canlı süreci mutlaka kapat.
         if self.status().get("running"):
             self.stop()
+        # Yükleme ortasındaki orphan görünmez: port henüz sağlıklı
+        # cevap vermiyorsa loaded=None, _proc=None → start() ikinci
+        # kopyayı başlatır ve iki ~60GB'lık yükleme diski boğar
+        # (2026-11-28'de uygulamanın donmasına yol açan senaryo).
+        want = os.path.normcase(path)
+        for p in self.foreign_llama_servers():
+            cmd = os.path.normcase(p.get("cmd") or "")
+            if p.get("port") == self.port and want in cmd:
+                return {"ok": False, "loading": True,
+                        "pid": p.get("pid"),
+                        "error": "Aynı model zaten yükleniyor "
+                                 f"(pid {p.get('pid')}) — bitince "
+                                 "tekrar deneyin."}
         return self.start(path, n_gpu_layers=n_gpu_layers,
                           ctx_size=ctx_size, extra_args=extra_args)
 

@@ -308,6 +308,31 @@ class TestLlamaCppServer:
         assert out.get("already") is True
         assert out.get("managed") is False
 
+    def test_loading_orphan_same_model_blocks_duplicate_spawn(
+            self, server, tmp_path, monkeypatch):
+        """Yükleme ortasındaki orphan (port 503, _proc=None) ikinci
+        kopya başlatılmasına izin vermez — disk ikiye katlanırdı."""
+        f = tmp_path / "m.gguf"
+        f.write_bytes(b"GGUF" + b"\x00" * 100)
+        calls = {"start": 0}
+        monkeypatch.setattr(server, "loaded_model", lambda: None)
+        monkeypatch.setattr(server, "status",
+                            lambda: {"reachable": False,
+                                     "running": False})
+        monkeypatch.setattr(server, "foreign_llama_servers",
+                            lambda: [{"pid": 999, "port": server.port,
+                                      "mem_mb": 512,
+                                      "cmd": f"llama-server.exe -m {f} "
+                                             f"--port {server.port}"}])
+        monkeypatch.setattr(server, "start",
+                            lambda *a, **k: calls.__setitem__(
+                                "start", calls["start"] + 1)
+                            or {"ok": True})
+        out = server.ensure_model(str(f), ctx_size=8192)
+        assert out["ok"] is False
+        assert out.get("loading") is True
+        assert calls["start"] == 0
+
     def test_stop_kills_unmanaged_listener(self, server, monkeypatch):
         server._model_path = "C:/x.gguf"
         monkeypatch.setattr(server, "status",
