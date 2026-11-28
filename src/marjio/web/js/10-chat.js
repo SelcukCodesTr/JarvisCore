@@ -3,6 +3,7 @@
 // arasinda global kapsamda paylasilir; yukleme sirasi onemli.
 
 let activeConvId = null;
+let _convProject = "";   // aktif sohbetin projesi (proje-seçici kilidi)
 let activeStream = null;   // N3 — aktif SSE akışı (AbortController + stream_id)
 let _convShown = 5;   // M7: ilk 5 sohbet, fazlası "daha fazla göster"
 
@@ -77,6 +78,7 @@ async function renderSohbetler() {
     if (r.conversation) {
       activeConvId = r.conversation.id;
       renderChatHead(r.conversation);
+      syncProjectLock(r.conversation);
       renderSohbetler();
     }
   };
@@ -109,7 +111,7 @@ async function renderSohbetler() {
         await api(`/api/conversations/${id}`, {method: "DELETE"});
       if (selSet.has(activeConvId)) {
         activeConvId = null; messages.innerHTML = "";
-        renderChatHead(null);
+        renderChatHead(null); syncProjectLock(null);
       }
       localStorage.setItem("jc_conv_sel", "[]");
       renderSohbetler();
@@ -192,7 +194,23 @@ async function renderSohbetler() {
       };
       inp.onblur = () => commit(false);
     };
-    row.appendChild(titleEl);
+    const txtWrap = document.createElement("div");
+    txtWrap.style.cssText = "flex:1;min-width:0;display:flex;" +
+      "flex-direction:column;gap:1px";
+    titleEl.style.flex = "none";
+    titleEl.style.width = "100%";
+    txtWrap.appendChild(titleEl);
+    // son mesaj önizlemesi — "hangi sohbet neydi" listede görünür
+    if (c.last_msg?.text) {
+      const sn = document.createElement("small");
+      sn.style.cssText = "color:var(--text-dim);font-size:10.5px;" +
+        "overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+      sn.textContent = (c.last_msg.role === "user" ? "👤 " : "🤖 ") +
+        c.last_msg.text;
+      sn.title = c.last_msg.text;
+      txtWrap.appendChild(sn);
+    }
+    row.appendChild(txtWrap);
     if (c.has_checkpoint) {
       const ck = document.createElement("span");
       ck.textContent = "⏸";
@@ -223,7 +241,7 @@ async function renderSohbetler() {
       await api(`/api/conversations/${c.id}`, {method: "DELETE"});
       if (activeConvId === c.id) {
         activeConvId = null; messages.innerHTML = "";
-        renderChatHead(null);
+        renderChatHead(null); syncProjectLock(null);
       }
       renderSohbetler(); };
     row.appendChild(del);
@@ -801,6 +819,7 @@ async function openConversation(cid) {
     api(`/api/conversations/${cid}/messages?limit=50`),
     api(`/api/conversations/${cid}`).catch(() => null)]);
   renderChatHead(cinfo);
+  syncProjectLock(cinfo);
   messages.innerHTML = "";
   convHasMore = !!page.has_more;
   convOldestTs = page.items?.length ? page.items[0].ts : null;
@@ -906,6 +925,53 @@ function addMsg(text, who, imgPath, ts) {
   pin.setAttribute("aria-label", "Sabitle / sabitlemeyi kaldir");
   pin.onclick = () => togglePin(d);
   acts.appendChild(pin);
+  const del = document.createElement("button");
+  del.textContent = "🗑"; del.title = "Mesajı sil";
+  del.setAttribute("aria-label", "Mesaji sil");
+  del.onclick = async () => {
+    // aidx yoksa (az önce akan mesaj) mutlak indeks bilinmiyor —
+    // sayfa yenilenmeden silme Backend'e yanlış indeks gönderebilir.
+    if (d.dataset.aidx === undefined || !activeConvId) {
+      toast("Bu mesaj henüz kaydedilmedi — sohbeti yeniden açıp deneyin");
+      return;
+    }
+    if (!await uiConfirm("Bu mesaj silinecek. Devam?",
+                         {danger: true})) return;
+    const r = await api(
+      `/api/conversations/${activeConvId}/messages/${d.dataset.aidx}`,
+      {method: "DELETE"});
+    const err = apiErr(r);
+    if (err) { toast("❌ " + escapeHtml(err)); return; }
+    toast("🗑 Mesaj silindi");
+    await openConversation(activeConvId);
+  };
+  acts.appendChild(del);
+  // dallanma düğmesi — user ve bot mesajlarında ortak
+  const mkBranch = () => {
+    const br = document.createElement("button");
+    br.textContent = "⑂";
+    br.title = "Buradan yeni sohbete dallan";
+    br.setAttribute("aria-label", "Buradan yeni sohbete dallan");
+    br.onclick = async () => {
+      const msgs = [...messages.querySelectorAll(".msg")]
+        .filter(m => m.dataset.full !== undefined);
+      const di = msgs.indexOf(d);
+      if (di < 0 || !activeConvId) return;
+      const idx = d.dataset.aidx !== undefined ? +d.dataset.aidx : di;
+      const r = await api(`/api/conversations/${activeConvId}/branch`, {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({up_to: idx + 1})});
+      if (r.conversation) {
+        activeConvId = r.conversation.id;
+        renderChatHead(r.conversation);
+        syncProjectLock(r.conversation);
+        toast("⑂ Yeni dal: " + r.conversation.title);
+        openConversation(r.conversation.id);
+        renderSohbetler();
+      }
+    };
+    return br;
+  };
   if (who === "bot") {
     const rg = document.createElement("button");
     rg.textContent = "↻"; rg.title = "Bu noktadan yeniden üret";
@@ -952,6 +1018,7 @@ function addMsg(text, who, imgPath, ts) {
       };
       acts.appendChild(fb);
     }
+    acts.appendChild(mkBranch());
   } else {
     const ed = document.createElement("button");
     ed.textContent = "✎"; ed.title = "Yerinde düzenle (Enter: kaydet, Esc: vazgeç)";
@@ -996,28 +1063,7 @@ function addMsg(text, who, imgPath, ts) {
       ta.onblur = () => finish(false);
     };
     acts.appendChild(ed);
-    const br = document.createElement("button");
-    br.textContent = "⑂"; br.title = "Buradan yeni sohbete dallan";
-    br.setAttribute("aria-label", "Burada yeni sohbete dallan");
-    br.onclick = async () => {
-      const msgs = [...messages.querySelectorAll(".msg")]
-        .filter(m => m.dataset.full !== undefined);
-      const di = msgs.indexOf(d);
-      if (di < 0 || !activeConvId) return;
-      // aidx mutlak indeks; yoksa DOM sırası (taze akış mesajı)
-      const idx = d.dataset.aidx !== undefined
-        ? +d.dataset.aidx : di;
-      const r = await api(`/api/conversations/${activeConvId}/branch`, {
-        method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({up_to: idx + 1})});
-      if (r.conversation) {
-        activeConvId = r.conversation.id;
-        toast("⑂ Yeni dal: " + r.conversation.title);
-        openConversation(r.conversation.id);
-        renderSohbetler();
-      }
-    };
-    acts.appendChild(br);
+    acts.appendChild(mkBranch());
   }
   d.appendChild(acts);
   if (imgPath && (appSettings?.ui?.show_thumbnails !== false)) {
@@ -1125,10 +1171,33 @@ function renderChatHead(c) {
   if (acts) acts.style.display = c ? "" : "none";
 }
 async function refreshChatHead() {
-  if (!activeConvId) { renderChatHead(null); return; }
+  if (!activeConvId) { renderChatHead(null); syncProjectLock(null); return; }
   try {
-    renderChatHead(await api(`/api/conversations/${activeConvId}`));
-  } catch (e) { renderChatHead(null); }
+    const c = await api(`/api/conversations/${activeConvId}`);
+    renderChatHead(c);
+    syncProjectLock(c);
+  } catch (e) { renderChatHead(null); syncProjectLock(null); }
+}
+// Proje seçici aktif sohbetin projesini gösterir — select kilitli
+// DEĞİL: değiştirirse change dinleyicisi onayla yeni sohbet açar.
+// (_convProject loadProjects'un select rebuild'inden de sağ çıkar.)
+function syncProjectLock(c) {
+  const sel = $("#project-select");
+  if (!sel) return;
+  _convProject = c?.project_id || "";
+  const pid = _convProject;
+  if (pid) {
+    if (![...sel.options].some(o => o.value === pid)) {
+      const o = document.createElement("option");
+      o.value = pid; o.textContent = "🗂 " + pid;
+      sel.appendChild(o);
+    }
+    sel.value = pid;
+    sel.title = "Aktif sohbetin projesi — değiştirirsen yeni sohbet açılır";
+  } else {
+    sel.title = "Proje";
+  }
+  updateProjChip?.();
 }
 function wireChatHead() {
   $("#ch-rename")?.addEventListener("click", async () => {
@@ -1187,6 +1256,34 @@ function wireChatHead() {
     const open = bar.style.display === "flex";
     bar.style.display = open ? "none" : "flex";
     if (!open) $("#conv-search-q")?.focus();
+  });
+  // Proje değişimi: aktif sohbet başka projedeyse onayla yeni sohbet
+  // aç (mevcut sohbette proje değiştirmek tutarsız checkpoint üretir).
+  $("#project-select")?.addEventListener("change", async e => {
+    const want = e.target.value;
+    // Projesiz sohbet + proje seçimi de aynı kural: yeni sohbet aç.
+    if (!activeConvId || want === _convProject) return;
+    const optText = v => [...e.target.options]
+      .find(o => o.value === v)?.textContent || (v || "Proje yok");
+    const ok = await uiConfirm(
+      `Aktif sohbet "${optText(_convProject)}" projesinde. ` +
+      `"${optText(want)}" için yeni sohbet açılsın mı?`,
+      {okText: "Yeni sohbet"});
+    if (ok) {
+      const r = await api("/api/conversations", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({project_id: want || null})});
+      if (r.conversation) {
+        activeConvId = r.conversation.id;
+        renderChatHead(r.conversation);
+        syncProjectLock(r.conversation);
+        await openConversation(r.conversation.id);
+        renderSohbetler?.();
+        return;
+      }
+    }
+    e.target.value = _convProject;   // vazgeç — seçimi geri al
+    updateProjChip?.();
   });
 }
 

@@ -428,6 +428,21 @@ class TestConversationsAPI:
         assert srv.conversations.get(cid)["messages"][57][
             "content"] == "düzeltilmiş"
 
+    def test_delete_message_endpoint(self, client):
+        import marjio.server.app as srv
+        c = self._mk(client)
+        cid = c["id"]
+        for i in range(3):
+            srv.conversations.append(cid, "user", f"m{i}")
+        assert client.delete(
+            f"/api/conversations/{cid}/messages/1").status_code == 200
+        assert [m["content"] for m in
+                srv.conversations.get(cid)["messages"]] == ["m0", "m2"]
+        assert client.delete(
+            f"/api/conversations/{cid}/messages/9").status_code == 404
+        assert client.delete(
+            "/api/conversations/yok/messages/0").status_code == 404
+
     def test_truncate_endpoint(self, client):
         import marjio.server.app as srv
         c = self._mk(client)

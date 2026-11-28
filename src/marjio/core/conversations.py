@@ -94,6 +94,15 @@ class ConversationStore:
             item["has_checkpoint"] = bool(
                 _last_asst
                 and (_last_asst.get("meta") or {}).get("checkpoint"))
+            # liste önizlemesi — son user/assistant mesajından kısa alıntı
+            _last_msg = next(
+                (m for m in reversed(c.get("messages", []))
+                 if m.get("role") in ("user", "assistant")
+                 and m.get("content")), None)
+            if _last_msg:
+                item["last_msg"] = {
+                    "role": _last_msg["role"],
+                    "text": str(_last_msg["content"]).strip()[:80]}
             out.append(item)
         out.sort(key=lambda c: c.get("updated_at", 0), reverse=True)
         return out
@@ -184,6 +193,18 @@ class ConversationStore:
         if not c or index < 0 or index >= len(c["messages"]):
             return False
         c["messages"][index]["content"] = content
+        c["updated_at"] = time.time()
+        self._save()
+        return True
+
+    @_locked
+    def delete_message(self, cid: str, index: int) -> bool:
+        """Tek mesajı siler — orta mesaj silinirse sonraki bağlam
+        bütünlüğü kullanıcı sorumluluğundadır (UI uyarır)."""
+        c = self.get(cid)
+        if not c or index < 0 or index >= len(c["messages"]):
+            return False
+        del c["messages"][index]
         c["updated_at"] = time.time()
         self._save()
         return True

@@ -146,11 +146,18 @@ class TestNavigation:
         page.keyboard.press("Control+k")
         page.wait_for_selector("#palette-ov.open", timeout=5000)
         page.fill("#palette-q", "ayarlar")
-        page.wait_for_timeout(200)
+        # Filtreleme async — ilk öğe 'ayarlar' içeren görünene kadar bekle;
+        # sabit sleep Enter'ın eski/yanlış öğeyi seçmesine yol açıyordu.
+        page.wait_for_function(
+            "() => { const el = document.querySelector("
+            "'#palette-list .pal-item'); return el && "
+            "el.innerText.toLowerCase().includes('ayarlar'); }",
+            timeout=5000)
         items = page.locator("#palette-list .pal-item")
         assert items.count() > 0, "Palet 'ayarlar' için sonuç vermedi"
         page.keyboard.press("Enter")
-        page.wait_for_selector("#panel.open", timeout=5000)
+        # renderAyarlar ~8 API await'i yapar — yük altında 5sn yetmeyebilir
+        page.wait_for_selector("#panel.open", timeout=15000)
         active = page.eval_on_selector(
             ".rail-btn.active", "el => el.dataset.sec", strict=False)
         assert active == "ayarlar"

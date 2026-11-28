@@ -13,6 +13,16 @@ async function loadProjects() {
     sel.innerHTML = '<option value="">Proje yok</option>' +
       r.projects.map(p => `<option value="${p.id}">${p.name}</option>`).join("");
     if (cur) sel.value = cur;
+    // Aktif sohbetin projesi listede yoksa (silinmiş/arşivli) bile
+    // seçim korunur — sohbetin proje bağı sessizce kaybolmasın.
+    if (typeof _convProject !== "undefined" && _convProject &&
+        ![...sel.options].some(o => o.value === _convProject)) {
+      const o = document.createElement("option");
+      o.value = _convProject; o.textContent = "🗂 " + _convProject;
+      sel.appendChild(o);
+    }
+    if (typeof _convProject !== "undefined" && _convProject)
+      sel.value = _convProject;
   } catch (e) {}
 }
 

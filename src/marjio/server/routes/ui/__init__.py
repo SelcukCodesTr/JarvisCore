@@ -180,6 +180,16 @@ def conv_edit_message(cid: str, idx: int, body: MsgEditIn):
     return {"ok": True}
 
 
+@router.delete("/api/conversations/{cid}/messages/{idx}")
+def conv_delete_message(cid: str, idx: int):
+    """Tek mesajı siler — ara mesajlarda sonraki bağlam etkilenebilir."""
+    if not _srv.conversations.get(cid):
+        raise HTTPException(404, "Sohbet bulunamadı")
+    if not _srv.conversations.delete_message(cid, idx):
+        raise HTTPException(404, "Mesaj bulunamadı")
+    return {"ok": True}
+
+
 # --- Sürüm / canlı güncelleme -----------------------------------------------
 
 _BUILD_CACHE = {"ui": "", "code": "", "ts": 0.0}

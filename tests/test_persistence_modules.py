@@ -100,6 +100,27 @@ class TestConversations:
         assert not conv.update_message(c["id"], 99, "x")
         assert not conv.update_message("yok", 0, "x")
 
+    def test_delete_message(self, conv):
+        c = conv.create()
+        conv.append(c["id"], "user", "m0")
+        conv.append(c["id"], "assistant", "r0")
+        conv.append(c["id"], "user", "m1")
+        assert conv.delete_message(c["id"], 1)
+        assert [m["content"] for m in
+                conv.get(c["id"])["messages"]] == ["m0", "m1"]
+        assert not conv.delete_message(c["id"], 9)
+        assert not conv.delete_message(c["id"], -1)
+        assert not conv.delete_message("yok", 0)
+
+    def test_list_last_msg_preview(self, conv):
+        c = conv.create()
+        conv.append(c["id"], "user", "ilk soru")
+        conv.append(c["id"], "assistant", "uzun cevap " * 20)
+        item = next(i for i in conv.list() if i["id"] == c["id"])
+        assert item["last_msg"]["role"] == "assistant"
+        assert item["last_msg"]["text"].startswith("uzun cevap")
+        assert len(item["last_msg"]["text"]) <= 80
+
     def test_truncate_keeps_prefix(self, conv):
         c = conv.create()
         for i in range(5):
