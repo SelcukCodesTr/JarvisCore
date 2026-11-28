@@ -1,6 +1,6 @@
-# Marjio — Yerel Yapay Zekâ Çalışma Ortamı (v2.3.4)
+# Marjio — Yerel Yapay Zekâ Çalışma Ortamı (v2.3.8)
 
-Marjio, yerel modelleri kullanarak yazılım projelerini sohbet üzerinden planlayan, geliştiren, test eden ve takip eden kişisel yapay zekâ çalışma ortamıdır.
+Marjio, yerel modelleri kullanarak yazılım projelerini sohbet üzerinden planlayan, geliştiren, test eden ve takip eden kişisel yapay zekâ çalışma ortamıdır. FastAPI backend + pywebview/tek-sayfa web arayüzü; tüm etkiler politika motoru ve günlük kaydından geçer.
 
 ## Değiştirilemez güvenlik ilkesi
 
@@ -10,7 +10,7 @@ Marjio, yerel modelleri kullanarak yazılım projelerini sohbet üzerinden planl
 
 Önce güvenilir bir metin + kod ajanı yapılır. Ses, görsel ve video becerileri aynı çekirdeğe sonradan modül olarak eklenir. Böylece sistem erken kullanılabilir olur, karmaşıklık kontrollü artar.
 
-## Çalıştırma (v2.2)
+## Çalıştırma
 
 ```bat
 Marjio.bat
@@ -19,41 +19,100 @@ Marjio.bat
 ```
 
 Arayüz: http://127.0.0.1:8765 — Testler: `python -m pytest tests`
+(~1146 test). Masaüstü kabuğu `Marjio.bat` veya `python -m marjio.desktop`
+(tepsi-only için `--tray`).
 
-## Medya (ses / video)
+Gereksinimler: Python 3.12 + `pyproject.toml` bağımlılıkları
+(`pip install -e .` veya proje venv'i), `runtime/llama.cpp` altında
+CUDA'lı llama.cpp build'i. Ağır medya bağımlılıkları izole
+`media-venv`'de çalışır.
 
-Ağır medya bağımlılıkları izole `media-venv` ortamında çalışır
-(`E:\JarvisCoreModels\runtime\media-venv`); modeller `E:\JarvisCoreModels`
-altında tutulur. Tüm medya işlemleri politika motoru ve günlük kaydından
-gerçekleşir.
+## Yetenekler
 
-| Uç | İşlev |
-|---|---|
-| `GET /api/media/status` | STT/TTS/video hazırlık durumu |
-| `POST /api/media/transcribe` | `{path, language?}` → metin (faster-whisper large-v3-turbo, CUDA) |
-| `POST /api/media/tts` | `{text, out_path?, voice?}` → WAV (Piper tr_TR-dfki-medium) |
-| `POST /api/media/video` | `{prompt, frames?, steps?, height?, width?}` → arka plan işi (Wan2.2-TI2V-5B) |
-| `GET /api/media/video/{job_id}` | Video işi durumu |
-| `GET /api/media/jobs` | Tüm video işleri |
-| `POST /api/media/upload_image` | Görsel yükleme → `{path}` (sonra `/api/chat` `image_path`) |
-
-Ses/video CLI: `tools/media/media_cli.py` (media-venv python ile).
+- **Sohbet + ajan döngüsü** — araç çağrıları (dosya, komut, web,
+  medya), politika kapılı onaylar, plan yürütme, karar izi
+  (`meta.trace` + `/neden`).
+- **Ekip / swarm** — `/bol <görev>` planlayıcı→izole alt-ajanlar→
+  sentez; `/ajan <rol> <görev>` tek profille ajan turu; `/ekip` ve
+  `/tartisma` UI'dan çok-rollerli akışlar (`/api/team`, `/api/swarm`).
+- **Bellek katmanları** — anılar + notlar (vektör indeksli),
+  prosedürel bellek (başarılı run şablonları), niyet grafı, öğrenen
+  kullanıcı profili; hepsi her turda bağlama enjekte edilir.
+- **Otonomi** — onay kalıbı öğrenimi (onaylanan rutinler SERBEST'te
+  otomatikleşir; silme/komut/sistem asla öğrenmeyle açılmaz), sağlık
+  skoru, hata örüntüsü radarı, testwatch (kod değişince arka plan
+  pytest + sonraki tur notu).
+- **Otomasyon** — hatırlatıcılar (günlük/haftalık/yıllık/özel gün/
+  brifing/zincir), koşul kuralları, webhook tetikleyiciler
+  (`/api/hooks`), zamanlanmış işler, yedekleme + geri yükleme
+  sihirbazı, haftalık rapor.
+- **Model yönetimi** — GGUF envanteri, disk taraması + akıllı öneriler
+  (envanter eşleşmesi, shard/fit uyarısı, görev/profil önerisi),
+  VRAM/RAM yerleşim planı (tam GPU / MoE→CPU / kısmi / CPU), kıyaslama
+  benchmark'ı, rol-bazlı yönlendirme.
+- **Medya** — Whisper STT, Piper TTS, Wan2.2 video, Z-Image-Turbo
+  görsel (ComfyUI), sesli komut.
+- **WhatsApp** — Meta Cloud API (resmi) + Baileys kişisel-numara
+  köprüsü (ertelendi); sohbet hattına bağlanır.
+- **Ürün profilleri** — `core|business|pro` gating (route/araç/ayar
+  görünürlüğü); satış demosu modu; MCP istemcisi + sunucusu.
 
 ## Sohbet komutları
 
 - `/model <ad>` `/modeller` — model listele/değiştir ("aktif modeli X olsun" da olur)
-- `/konus <metin>` — Piper ile seslendir
-- `/dinle <ses-dosyası>` — Whisper ile metne çevir
-- `/video <prompt>` — Wan2.2 ile video üret (arka plan işi)
-- `/yardim` — komut listesi
-- Arayüzde 📎 ile görsel eklenebilir (Qwen3-VL / Gemma Vision ile analiz)
+- `/derin <mesaj>` — isteği derin profile sahip modele zorla
+- `/ozet` — son 24 saatin brifingi · `/rapor [gün]` — aktivite raporu
+- `/hafta` — haftalık satış özeti · `/plan <istek>` — işi alt adımlara böl
+- `/bol <görev>` `/ajan <rol> <görev>` — swarm / tek-rol ajan turu
+- `/hatirlat <metin> | <tip> <saat> [ek]` — hatırlatma/otomasyon kur
+- `/hatirla <tercih>` — kalıcı kullanıcı tercihi kaydet
+- `/konus <metin>` `/dinle <ses>` — TTS / STT
+- `/video <prompt>` `/resim <prompt>` — video / görsel üretimi
+- `/yazim <metin>` — Türkçe yazım denetimi · `/pano` — pano geçmişi
+- `/checkpoint` — git commit · `/ruh [mod]` — kişilik modu
+- `/isler` — arka plan işleri · `/mcp` — MCP sunucu durumu
+- `/onay` `/onay-tum` `/reddet` — onay kuyruğu
+- `/neden` (`/why`) — son turun karar izi · `/surum` — sürüm
+- `/yardim` — tam liste. Yetki: her komut politika motorundan geçer;
+  riskli eylemler onay ister, finansal hedefler her zaman engellenir.
 
 ## Model altyapısı
 
 Ollama bağımlılığı yoktur. Modeller GGUF dosyalarıdır; `llama-server`
-(`C:\JarvisCore\runtime\llama.cpp`) ihtiyaç oldukça başlatılır, tek model
-bellekte tutulur, ~10 dk boşta kalınca kendini kapatır. Büyük modeller
-`C:\JarvisCore\models`, diğerleri `E:\JarvisCoreModels\gguf` altında.
+(`runtime/llama.cpp`, CUDA) ihtiyaç oldukça başlatılır, tek model
+bellekte tutulur, ~10 dk boşta kalınca kendini kapatır
+(`idle_unload_seconds`).
+
+Model dosyaları `E:\JarvisCoreModels\gguf` (+ `audio`, `image`,
+`out`, `runtime` alt dizinleri) altında tutulur; model envanteri
+`data/models.json`'da, tarama kökleri `models.model_roots`
+ayarıyla genişletilebilir.
+
+`models.allow_overcommit` ("Bellek aşımı serbest") açıkken RAM'den
+büyük modeller `mmap` ile sayfalayarak yüklenebilir — yavaştır ama
+çalışır; kapalıyken boyut denetimi sıkıdır. Model Yöneticisi paneli
+(Ayarlar → Modeller) yerleşim planı, benchmark ve akıllı tarama
+önerileri sunar. Ollama isteğe bağlı köprü olarak desteklenir
+(`ollama://` backend kayıtları).
+
+## Medya (ses / video / görsel)
+
+Ağır medya bağımlılıkları izole `media-venv` ortamında çalışır
+(`E:\JarvisCoreModels\runtime\media-venv`); modeller `E:\JarvisCoreModels`
+altında tutulur. Tüm medya işlemleri politika motoru ve günlük kaydından
+geçer.
+
+| Uç | İşlev |
+|---|---|
+| `GET /api/media/status` | STT/TTS/video/görsel hazırlık durumu |
+| `POST /api/media/transcribe` | `{path, language?}` → metin (faster-whisper large-v3-turbo, CUDA) |
+| `POST /api/media/tts` | `{text, out_path?, voice?}` → WAV (Piper tr_TR-dfki-medium) |
+| `POST /api/media/video` | `{prompt, frames?, steps?, height?, width?}` → arka plan işi (Wan2.2-TI2V-5B) |
+| `POST /api/media/image` | `{prompt, ...}` → görsel (Z-Image-Turbo, ComfyUI :8188) |
+| `GET /api/media/jobs` | Arka plan medya işleri |
+| `POST /api/media/upload_image` | Görsel yükleme → `{path}` (sonra `/api/chat` `image_path`) |
+
+Ses/video/görsel CLI: `tools/media/media_cli.py` (media-venv python ile).
 
 ## Entegrasyonlar (opsiyonel)
 
@@ -61,23 +120,22 @@ Dört harici paket tembel yüklenir — kurulu değilse ilgili özellikler
 kapanır, ana akış etkilenmez. Durum: Ayarlar → Entegrasyonlar.
 
 - **LiteLLM + Instructor** (`litellm`, `instructor`) — harici model
-  tamamlama ve şemalı yapılandırılmış çıktı.
+  tamamlama ve şemalı yapılandırılmış çıktı; `external_chat_model`
+  doluysa ana sohbet de buradan geçer.
   `POST /api/extllm/complete`, `POST /api/extllm/structured`.
-  OpenAI/Anthropic anahtarları Ayarlar → Hesap Bağlantıları'ndan
-  otomatik çözülür.
 - **TurkishNLP** (`turkishnlp`) — heceleme, bitişik yazı→kelime
-  ayırma, Türkçe tespiti. `turkish.correct()` bitişik yazıları
-  otomatik ayırır; `analyze()` `is_turkish` alanı döndürür.
+  ayırma, Türkçe tespiti.
 - **Vektör hafıza** (`qdrant-client`, local mod) — anılar ve notlar
-  bge-m3 embedding ile `data/qdrant/` altında indekslenir; sohbet
-  her mesajda ilgili anıları prompt'a enjekte eder.
+  bge-m3 embedding ile `data/qdrant/` altında indekslenir.
   `POST /api/vectormem/{index,search}`.
-- **Subagent profilleri** — `/bol` swarm'ının alt görevlerine 8 rol
-  (Araştırmacı, Kodcu, Testçi, İncelemeci, Güvenlik, Veri, Çevirmen,
-  Planlayıcı) otomatik atanır; `swarm.forced_profile` ayarıyla
-  zorlanabilir. `GET /api/subagents`.
+- **MCP** — `core/mcp.py` dış MCP sunucularını istemci olarak yönetir
+  (araçlarını ajana açar); `mcp_server.py` ise Marjio'yu MCP sunucusu
+  yapar (stdio, 9 araç).
+- **Subagent profilleri** — 8 rol (Araştırmacı, Kodcu, Testçi,
+  İncelemeci, Güvenlik, Veri, Çevirmen, Planlayıcı).
 
-Kalan işler için bkz. [ROADMAP.md](ROADMAP.md).
+Kalan işler için bkz. [ROADMAP.md](ROADMAP.md); mimari ve geliştirme
+notları [AGENTS.md](AGENTS.md)'de.
 
 ## Belgeler
 
@@ -100,4 +158,3 @@ Kalan işler için bkz. [ROADMAP.md](ROADMAP.md).
 - [Teknoloji yığını kararı](docs/17-teknoloji-yigini-karari.md)
 - [Ölçüm, test ve ilerleme takibi](tracking/01-metrikler-ve-testler.md)
 - [Canlı sürüm durumu](tracking/02-surum-durumu.md)
-
