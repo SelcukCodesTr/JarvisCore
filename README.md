@@ -6,6 +6,37 @@ Marjio, yerel modelleri kullanarak yazılım projelerini sohbet üzerinden planl
 
 **Finansal sistemlere erişim kesin olarak yasaktır.** Bu yasak banka, kredi kartı, kripto cüzdanı/borsası, ödeme sağlayıcıları, muhasebe-finans uygulamaları, fatura/ödeme başlatma ve finansal kimlik bilgilerini kapsar. Bu kural; sohbet, ajan, eklenti, komut satırı, tarayıcı otomasyonu ve gelecekteki güncellemeler dahil her bileşen için geçerlidir.
 
+## Temel prensipler
+
+Bunlar değişmezdir; özellik eklenirken çiğnenemez.
+
+1. **Güvenlik değiştirilemez** — finansal yasak her koşulda geçerli;
+   her etki politika motoru + journal'dan geçer; onay öğrenimi
+   silme/komut/sistem eylemlerini asla otomatik açamaz.
+2. **Yerel öncelik** — modeller ve kullanıcı verisi yerelde yaşar;
+   harici servisler opsiyonel, tembel yüklenir, ana akışı asla
+   bloklamaz.
+3. **Şeffaflık** — her kararın izi vardır (trace, `/neden`, journal,
+   sağlık skoru); sistem "neden böyle yaptın" sorusuna deterministik
+   cevap verebilmelidir.
+4. **Kademeli otonomi** — güven kazanıldıkça tekrarlanan onaylar
+   öğrenilir ve otomatikleşir; ama öğrenmeyle aşılamayan hard-coded
+   sınırlar (finansal yasak, `_ABSOLUTE_DENY`) her zaman durur.
+5. **Kullanıcı verisi dokunulmaz** — `data/` altındaki her şey
+   kullanıcıya aittir; silme/değiştirme yalnızca açık onayla ve
+   geri alınabilir yedekle olur.
+6. **Modülerlik disiplini** — 600+ satır dosyalar modüllere ayrılır;
+   ölü kod kalmaz; modüller arası bağlantılar uyumlu olur; kopya
+   kod tabanı yerine tek kod + profil gating.
+7. **Dayanıklılık** — atomik kayıt, kilitli store'lar, iş kayıt
+   defteri, otomatik test koşusu; çökme/restart sonrası durum
+   kaybolmaz, yarım işler hatırlanır.
+8. **Dürüstlük** — sağlık skoru ve hata örüntüsü gerçek ölçüme
+   dayanır; model bilmiyorsa "bilmiyorum" der, uydurma cevap
+   üretilmez; başarısızlık journal'a düşer.
+9. **Ölçülebilirlik** — telemetri, karar izi istatistikleri ve test
+   coverage iddiaları destekler; "çalışıyor" demek testle kanıtlanır.
+
 ## İlk hedef
 
 Önce güvenilir bir metin + kod ajanı yapılır. Ses, görsel ve video becerileri aynı çekirdeğe sonradan modül olarak eklenir. Böylece sistem erken kullanılabilir olur, karmaşıklık kontrollü artar.
