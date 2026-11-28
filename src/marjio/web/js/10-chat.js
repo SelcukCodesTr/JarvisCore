@@ -1659,7 +1659,10 @@ function botExtras(bot, r, replyText) {
   const meta = document.createElement("div");
   meta.className = "meta";
   meta.textContent = `mod: ${r.mode} · ${r.backend || "kural"}` +
-    (r.model ? ` · ${r.model}` : "") +
+    // backend "llama.cpp:ModelAdı+2arac" biçiminde adı zaten taşır —
+    // r.model ile aynıysa ikinci kez yazma.
+    (r.model && !(r.backend || "").includes(":" + r.model)
+      ? ` · ${r.model}` : "") +
     (r.routed_from ? ` ⤴${r.routed_from}` : "") +
     (r.backend && r.backend.includes("esk:") ? ` · ${r.backend.split("esk:")[1]}` : "") +
     (r.elapsed_ms != null ? ` · ⏱ ${Math.round(r.elapsed_ms / 1000)}sn` : "") +
