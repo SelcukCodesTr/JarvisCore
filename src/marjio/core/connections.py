@@ -173,19 +173,44 @@ class ConnectionStore:
         self._file = self.dir / "connections.json"
         self._lock = threading.Lock()
 
+    # Gizli alanlar diskte DPAPI ile şifrelenir (botbridge ile aynı
+    # koruma); _read/_write sınırında uygulanır, bellek içi değerler
+    # her zaman düz metindir. Entropi depoya özeldir.
+    _SECRET_SUFFIXES = ("token", "secret", "key", "password")
+    _DPAPI_ENTROPY = b"marjio-connections-v1"
+
+    @classmethod
+    def _is_secret_key(cls, key: str) -> bool:
+        return str(key).lower().endswith(cls._SECRET_SUFFIXES)
+
     def _read(self) -> dict[str, dict[str, Any]]:
         try:
             raw = json.loads(self._file.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
-                return {k: v for k, v in raw.items()
-                        if isinstance(v, dict)}
+                out = {k: v for k, v in raw.items()
+                       if isinstance(v, dict)}
+                for acc in out.values():
+                    for k, v in acc.items():
+                        if self._is_secret_key(k) and isinstance(v, str):
+                            from marjio.core import dpapi  # noqa: PLC0415
+                            acc[k] = dpapi.unprotect(
+                                v, entropy=self._DPAPI_ENTROPY)
+                return out
         except (OSError, ValueError):
             pass
         return {}
 
     def _write(self, data: dict[str, dict[str, Any]]) -> None:
+        from marjio.core import dpapi  # noqa: PLC0415
+        disk = {}
+        for svc, acc in data.items():
+            disk[svc] = {
+                k: (dpapi.protect(v, entropy=self._DPAPI_ENTROPY)
+                    if self._is_secret_key(k) and isinstance(v, str)
+                    else v)
+                for k, v in acc.items()}
         tmp = self._file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1),
+        tmp.write_text(json.dumps(disk, ensure_ascii=False, indent=1),
                        encoding="utf-8")
         tmp.replace(self._file)
         try:

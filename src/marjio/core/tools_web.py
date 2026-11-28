@@ -56,6 +56,12 @@ class ToolsWebMixin:
             return ToolResult(False, "fetch_url", d.to_dict(),
                               {"error": "Yalnızca http/https desteklenir."})
         try:
+            from marjio.policy.ssrf import check_url_public, SSRFError
+            check_url_public(url)
+        except SSRFError as e:
+            return ToolResult(False, "fetch_url", d.to_dict(),
+                              {"error": str(e)})
+        try:
             import ssl
             try:
                 import certifi

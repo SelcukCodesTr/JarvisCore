@@ -244,6 +244,11 @@ class WebSearchEngine:
             return {"title": "", "text": "",
                     "error": "Yalnızca http/https desteklenir."}
         try:
+            from marjio.policy.ssrf import check_url_public, SSRFError
+            check_url_public(url)
+        except SSRFError as e:
+            return {"title": "", "text": "", "error": str(e)}
+        try:
             req = urllib.request.Request(url, headers={
                 "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                                "AppleWebKit/537.36")})

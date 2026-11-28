@@ -40,7 +40,12 @@ _MAX_IMG = 512 * 1024
 
 
 def _gate_url(url: str) -> None:
-    """Ağ okuması politika motorundan geçmeli (M10 teknik notu)."""
+    """Ağ okuması politika motorundan + SSRF korumasından geçmeli."""
+    from marjio.policy.ssrf import check_url_public, SSRFError
+    try:
+        check_url_public(url)
+    except SSRFError as e:
+        raise HTTPException(403, str(e)) from e
     d = _srv.engine.evaluate(Action(type=ActionType.NETWORK_READ, url=url))
     if not d.allowed:
         raise HTTPException(403, d.reason or "ağ erişimi politika tarafından engellendi")
@@ -273,6 +278,15 @@ def api_websearch(body: dict):
 @router.post("/api/webfetch")
 def api_webfetch(body: dict):
     url = body.get("url", "")
+    # Politika kapısı: finans engeli + mod + onay (require_approval_fetch).
+    # Eskiden websearch.fetch_url doğrudan çağrılıyordu — kapı bypass'ı.
+    d = _srv.engine.evaluate(Action(
+        type=ActionType.NETWORK_READ, url=url,
+        approved=bool(body.get("approved"))))
+    if not d.allowed:
+        if d.requires_approval:
+            raise HTTPException(409, d.reason or "Onay gerekli")
+        raise HTTPException(403, d.reason or "ağ erişimi engellendi")
     out = _websearch.websearch.fetch_url(url)
     _srv.journal.append("web", f"[webfetch] {url} — {out.get('title', '?')[:80]}",
                         data={"url": url, "title": out.get("title", ""),

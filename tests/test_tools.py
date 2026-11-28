@@ -183,7 +183,9 @@ class TestFetchUrl:
     def test_fetch_ok(self, tools, monkeypatch):
         tl, _, _ = tools
         self._mock_urlopen(monkeypatch)
-        r = tl.fetch_url("https://ornek.com/sayfa")
+        # Literal global IP — SSRF kontrolü DNS'e gitmeden geçer,
+        # urlopen mock'u ağsız çalışır.
+        r = tl.fetch_url("https://93.184.216.34/sayfa")
         assert r.ok
         assert r.data["title"] == "Test Sayfası"
         assert "Merhaba" in r.data["content"]
@@ -206,7 +208,7 @@ class TestFetchUrl:
 
         monkeypatch.setattr(urllib.request, "build_opener",
                             lambda *a, **k: _Opener())
-        r = tl.fetch_url("https://ornek.com")
+        r = tl.fetch_url("https://93.184.216.34")
         assert not r.ok and "bağlantı" in r.data["error"]
 
 

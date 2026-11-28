@@ -147,6 +147,26 @@ def _danger_level(command: str | None) -> tuple[RiskLevel, str] | None:
     return None
 
 
+# Hassas dosya adları — READ_LOCAL'de onay ister. Sır deposu
+# dosyaları (.env, anahtarlar, kimlik dosyaları) prompt-injection
+# ile sessizce okunup modele/journal'a sızmasın. Onay kullanıcı
+# override'ıyla KAPATILAMAZ (aşağıda sensitive_hit ile korunur).
+_SENSITIVE_READ_RE = re.compile(
+    r"(?:^|[\\/])"
+    r"(?:\.env(?:\.[\w.-]+)?|"           # .env, .env.local, .env.production
+    r"[^\\/]*\.(?:pem|key|pfx|p12|ppk|kdbx|keystore|jks)|"
+    r"id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)|"
+    r"connections\.json|"
+    r"ntuser(?:\.dat|\.log))$",
+    re.IGNORECASE)
+
+
+def _sensitive_read(path: str | None) -> bool:
+    if not path:
+        return False
+    return bool(_SENSITIVE_READ_RE.search(str(path).replace("/", "\\")))
+
+
 # Konum sınıfına göre ek sıkılaştırma.
 _LOCATION_APPROVAL: dict[LocationClass, frozenset[ActionType]] = {
     LocationClass.PROTECTED: frozenset({
@@ -348,6 +368,13 @@ class PolicyEngine:
             approval = ov
             loc_rule_name = (loc_rule_name
                              or f"user-override:{action.type.value}")
+
+        # 5d) Hassas dosya okuma — sır adayları her zaman onay ister.
+        # 5c'den SONRA çalışır: kullanıcı override'ı bunu kapatamaz.
+        if action.type == ActionType.READ_LOCAL and _sensitive_read(
+                action.path):
+            approval = True
+            loc_rule_name = loc_rule_name or "sensitive-read"
 
         # 6) Karar
         meta = {"location_rule": loc_rule_name} if loc_rule_name else {}
