@@ -5,8 +5,9 @@
 $$(".rail-btn[data-sec]").forEach(b =>
   b.onclick = () => openSection(b.dataset.sec));
 $("#rail-collapse").onclick = () => {
-  if ($("#panel").classList.contains("open")) closePanel();
-  else $("#panel").classList.add("open");
+  if ($("#panel").classList.contains("open")) { closePanel(); return; }
+  // Boş panel açma — son görüntülenen bölümü geri getir.
+  if (!openSection(_lastSec || "chat")) openSection("chat");
 };
 $("#ck-settings").onclick = () => openSection("ayarlar");
 $("#files-btn")?.addEventListener("click", openFilePicker);
@@ -834,3 +835,9 @@ setInterval(loadProactive, 300000);
 setInterval(() => { refreshStatus(); pollNotify(); }, 15000);
 pollNotify();
 setInterval(pollJobs, 20000);
+
+// PWA — masaüstü UI da kurulabilir olsun (sw.js ağ-önce,
+// statik kabuk cache'ler; API isteklerine dokunmaz).
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}

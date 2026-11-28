@@ -96,9 +96,11 @@ const SECTIONS = {
   karantina: () => renderKarantina(), yetenekler: () => renderYetenekler(),
   profil: () => renderProfil(), bildirimler: () => renderBildirimler(),
   botlar: () => renderBotlar(), sosyal: () => renderSosyal(),
-  isler: () => renderIsler(),
+  isler: () => renderIsler(), terminal: () => renderTerminal(),
 };
 let activeSec = null;
+// Son açılan bölüm — rail-collapse paneli geri açarken bunu hatırlar.
+let _lastSec = null;
 // Ürün profili gating — /api/profile'daki sections_hidden seti;
 // 99-init.js doldurur, openSection gizli bölümü reddeder.
 let _profileHidden = new Set();
@@ -116,6 +118,7 @@ function openSection(name) {
   if (_profileHidden.has(name)) return false;
   if (activeSec === name) { closePanel(); return true; }
   activeSec = name;
+  _lastSec = name;
   _panelGid++;   // bekleyen render'ları geçersiz kıl
   $$(".rail-btn[data-sec]").forEach(b =>
     b.classList.toggle("active", b.dataset.sec === name));

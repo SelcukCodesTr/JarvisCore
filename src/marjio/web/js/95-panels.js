@@ -923,6 +923,7 @@ const PAL_SECTIONS = [
   ["karantina", "🛡 Karantina"], ["yetenekler", "🧩 Yetenekler"],
   ["profil", "👤 Profil"], ["bildirimler", "🔔 Bildirimler"],
   ["botlar", "🤖 Botlar"], ["sosyal", "📣 Sosyal"],
+  ["isler", "🧭 Ajan Çalışmaları"], ["terminal", "⌨️ Terminal"],
 ];
 let palItems = [], palSel = 0;
 

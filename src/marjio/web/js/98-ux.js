@@ -364,6 +364,17 @@ function initShortcuts() {
 
 // ---------- Q4 — panel/rail düzeni (localStorage) ----------
 const RAIL_KEY = "jc_rail_order", RAIL_HIDE = "jc_rail_hidden";
+// Alt+1..9 ipuçları — rail butonlarının title'ına sıra numarasını
+// ekler; rail sürüklendiğinde harita değişir, tooltip güncel kalır.
+function refreshRailHints() {
+  const rail = $("#rail");
+  if (!rail) return;
+  [...rail.querySelectorAll(".rail-btn[data-sec]")].forEach((b, i) => {
+    const base = b.dataset.tip || (b.dataset.tip = b.title || "");
+    b.title = base + (i < 9 ? ` · Alt+${i + 1}` : "");
+  });
+}
+
 function initRailLayout() {
   const rail = $("#rail");
   if (!rail) return;
@@ -383,6 +394,7 @@ function initRailLayout() {
       const cur = [...rail.querySelectorAll(".rail-btn[data-sec]")]
         .map(x => x.dataset.sec);
       localStorage.setItem(RAIL_KEY, JSON.stringify(cur));
+      refreshRailHints();
     });
     b.addEventListener("dragover", e => { e.preventDefault(); b.classList.add("drop-target"); });
     b.addEventListener("dragleave", () => b.classList.remove("drop-target"));
@@ -648,6 +660,7 @@ function initUX() {
   initShortcuts();
   initVersionBadge();
   initRailLayout();
+  refreshRailHints();
   renderBriefCard();
   renderBackupReminder();
   $("#stream-stop")?.addEventListener("click", async () => {
