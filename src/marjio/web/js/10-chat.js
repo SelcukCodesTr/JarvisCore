@@ -134,10 +134,14 @@ async function renderSohbetler() {
   const items = [...d.items].sort((a, b) =>
     (convPins.includes(b.id) - convPins.includes(a.id)) ||
     (b.updated_at || 0) - (a.updated_at || 0));
-  // proje bazlı gruplama — birden çok proje varsa başlık göster
+  // proje bazlı gruplama — birden çok proje varsa başlık göster.
+  // Silinmiş/bilinmeyen project_id'ler "Projesiz"e düşer — yoksa her
+  // yetim sohbet kendi "Projesiz (1)" başlığıyla ayrı görünür.
+  const validPids = new Set((prj.projects || []).map(x => x.id));
   const groups = new Map();
   for (const c of items) {
-    const k = c.project_id || "";
+    const pid = c.project_id;
+    const k = (pid && validPids.has(pid)) ? pid : "";
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(c);
   }
