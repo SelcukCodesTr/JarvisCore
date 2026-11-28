@@ -207,181 +207,6 @@ async function renderAyarlar() {
     if (!panelAlive(g)) return;
     p.innerHTML = html;
     applyThemeAndScale();
-    // WhatsApp köprüsü kartı — cloud/baileys durumu + QR + kontroller
-    (function waCard() {
-      const el = p.querySelector("#wa-card");
-      if (!el) return;
-      let poll = null;
-      async function draw() {
-        if (!panelAlive(g) || !el.isConnected) { clearInterval(poll); return; }
-        try {
-          const [st, qr] = await Promise.all([
-            api("/api/whatsapp/status").catch(() => null),
-            api("/api/whatsapp/bridge/qr").catch(() => null)]);
-          if (!st) { el.innerHTML = "WhatsApp durumu alınamadı"; return; }
-          const b = st.bridge || {};
-          const gw = st.gateway || "cloud";
-          let h = `<div class="kv"><span>Gateway</span><b>${gw === "baileys" ? "Kişisel numara (Baileys)" : "Meta Cloud API"}</b></div>` +
-            `<div class="kv"><span>Durum</span><b>${st.enabled ? (st.configured ? "● Hazır" : "○ Ayar eksik") : "○ Kapalı"}</b></div>`;
-          if (gw === "baileys") {
-            h += `<div class="kv"><span>Köprü</span><b>${b.connected ? "● Bağlı " + escapeHtml(b.phone || "") : b.running ? "◌ Bağlanıyor…" : "○ Kapalı"}</b></div>`;
-            if (b.last_error) h += `<div style="font-size:11px;color:var(--danger,#f7768e)">${escapeHtml(b.last_error)}</div>`;
-            if (!b.bridge_installed) h += `<div style="font-size:11px;color:var(--text-dim)">Node bağımlılıkları yok — tools/whatsapp-baileys'te <code>npm install</code></div>`;
-            if (!b.node_ok) h += `<div style="font-size:11px;color:var(--danger,#f7768e)">Node.js bulunamadı</div>`;
-            h += `<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">` +
-              `<button class="wa-bridge-btn" data-a="start" style="font-size:11px">▶ Başlat</button>` +
-              `<button class="wa-bridge-btn" data-a="stop" style="font-size:11px">■ Durdur</button>` +
-              `<button class="wa-bridge-btn" data-a="logout" style="font-size:11px" title="Oturumu sıfırla — yeniden QR gerekir">↺ QR sıfırla</button></div>`;
-            if (qr && qr.qr) {
-              h += `<div style="margin-top:8px"><img src="/api/whatsapp/bridge/qr.png?t=${Date.now()}" style="width:200px;border-radius:8px;background:#fff;padding:6px" alt="WhatsApp QR">` +
-                `<div style="font-size:10.5px;color:var(--text-dim);margin-top:4px">WhatsApp → Bağlı cihazlar → Cihaz bağla ile okut (QR ~20sn'de yenilenir)</div></div>`;
-            } else if (b.running && !b.connected) {
-              h += `<div style="font-size:11px;color:var(--text-dim);margin-top:6px">QR bekleniyor… (köprü başlatıldıysa birkaç saniye sürebilir)</div>`;
-            }
-          } else {
-            h += `<div style="font-size:11px;color:var(--text-dim);margin-top:4px">Resmi API: Ayarlar → WhatsApp alanlarını doldur + Meta dashboard'da webhook'u <code>/api/whatsapp/webhook</code> adresine bağla.</div>`;
-          }
-          el.innerHTML = h;
-          el.querySelectorAll(".wa-bridge-btn").forEach(btn => {
-            btn.onclick = async () => {
-              const a = btn.dataset.a;
-              if (a === "logout" && !confirm("WhatsApp oturumu sıfırlansın mı? Yeniden QR okutman gerekir.")) return;
-              btn.disabled = true;
-              try {
-                await api(`/api/whatsapp/bridge/${a}`, {method: "POST"});
-              } catch (e) { toast("Köprü: " + (e.message || e)); }
-              setTimeout(draw, 800);
-            };
-          });
-          // QR varken 4sn'de bir tazele (QR ~20sn'de yenilenir)
-          clearInterval(poll);
-          if (qr && qr.qr) poll = setInterval(draw, 4000);
-        } catch (e) { el.innerHTML = "WhatsApp kartı hatası"; }
-      }
-      draw();
-    })();
-    // Eklenti özeti — MCP + özel araç + skill paketleri tek satırda
-    try {
-      const [mcp, ct, sp, sk] = await Promise.all([
-        api("/api/mcp/servers"), api("/api/custom-tools"),
-        api("/api/skillpacks"), api("/api/skills")]);
-      const mcpSrv = mcp.servers || mcp.items || [];
-      const mcpBad = mcpSrv.filter(s => s.probe && s.probe.ok === false).length;
-      const tools = ct.items || [];
-      const packs = sp.packs || sp.items || [];
-      const skills = sk.skills || sk.items || [];
-      const parts = [
-        `${mcpSrv.length} MCP sunucu${mcpBad ? ` (${mcpBad} ⚠)` : ""}`,
-        `${tools.length} özel araç`,
-        `${packs.length} skill paketi`,
-        `${skills.length} skill`];
-      const el = p.querySelector("#plugins-sum");
-      if (el) el.innerHTML = parts.join(" · ") +
-        ` — yönetim: <a href="#yetenekler" style="color:var(--accent)">Yetenekler</a>`;
-    } catch (e) {}
-    // Entegrasyonlar — litellm/instructor, turkishnlp, qdrant + subagent'lar
-    try {
-      const [ist, subs, up] = await Promise.all([
-        api("/api/integrations/status").catch(() => null),
-        api("/api/subagents").catch(() => null),
-        api("/api/userprofile").catch(() => null)]);
-      const el = p.querySelector("#int-sum");
-      if (el) {
-        const mark = ok => ok ? "✅" : "⚪";
-        const L = (ist && ist.litellm_instructor) || {};
-        const T = (ist && ist.turkishnlp) || {};
-        const V = (ist && ist.vectormem) || {};
-        el.innerHTML =
-          `<div class="kv"><span>LiteLLM + Instructor</span>` +
-          `<b>${mark(L.litellm)} ${L.litellm ? "kurulu" : "yok"}` +
-          `${(L.connected || []).length ? " · bağlı: " + L.connected.join(", ") : ""}` +
-          `${!(L.connected || []).length && (L.providers || []).length ? " · " + L.providers.length + " env anahtarı" : ""}</b></div>` +
-          `<div class="kv"><span>TurkishNLP</span>` +
-          `<b>${mark(T.turkishnlp)} ${T.data_ready ? "veri hazır" : "veri yok"}</b></div>` +
-          `<div class="kv"><span>Vektör Hafıza (Qdrant)</span>` +
-          `<b>${mark(V.qdrant)} ${V.points ?? 0} kayıt · ${escapeHtml(V.collection || "")}</b></div>` +
-          `<div class="kv"><span>Subagent Profilleri</span>` +
-          `<b>${((subs && subs.profiles) || []).length} rol — /bol görevlerinde otomatik</b></div>` +
-          (up ? `<div class="kv"><span>Kullanıcı Profili</span>` +
-            `<b>${up.messages || 0} mesaj · ${up.facts || 0} tercih` +
-            ` · ${up.keywords || 0} konu` +
-            ` <button id="up-reset" style="font-size:10px;margin-left:6px">sıfırla</button></b></div>` : "") +
-          `<div style="margin-top:6px;font-size:11px;color:var(--text-dim)">` +
-          `Roller: ${((subs && subs.profiles) || []).map(x => escapeHtml(x.name)).join(", ")}</div>` +
-          (up && up.context ? `<details style="margin-top:6px;font-size:11px;color:var(--text-dim)"><summary>profil bağlamı (modele giden)</summary><pre style="white-space:pre-wrap;font-size:10.5px">${escapeHtml(up.context)}</pre></details>` : "");
-        const ur = p.querySelector("#up-reset");
-        if (ur) ur.onclick = async () => {
-          if (!confirm("Kullanıcı profili sıfırlansın mı?")) return;
-          await api("/api/userprofile/reset", {method: "POST"});
-          renderAyarlar && renderAyarlar();
-        };
-        if (V.qdrant) {
-          const sb = p.querySelector("#int-search");
-          if (sb) sb.style.display = "";
-        }
-        if (L.litellm) {
-          const xb = p.querySelector("#int-ext");
-          if (xb) xb.style.display = "";
-          const xgo = p.querySelector("#int-ext-go");
-          if (xgo && !xgo.dataset.bound) {
-            xgo.dataset.bound = "1";
-            xgo.onclick = async () => {
-              const model = (p.querySelector("#int-ext-model") || {}).value || "";
-              const prompt = (p.querySelector("#int-ext-prompt") || {}).value || "";
-              const base = (p.querySelector("#int-ext-base") || {}).value || "";
-              const res = p.querySelector("#int-ext-res");
-              if (!model.trim() || !prompt.trim() || !res) return;
-              res.textContent = "…";
-              try {
-                const r = await api("/api/extllm/complete", {
-                  method: "POST",
-                  headers: {"Content-Type": "application/json"},
-                  body: JSON.stringify({
-                    model: model.trim(),
-                    api_base: base.trim() || null,
-                    messages: [{role: "user", content: prompt}]})});
-                res.textContent = r.ok ? (r.text || "(boş)")
-                                       : ("hata: " + (r.error || "?"));
-              } catch (e) { res.textContent = "hata: " + e; }
-            };
-          }
-        }
-        if (V.qdrant) {
-          const go = p.querySelector("#int-go");
-          if (go && !go.dataset.bound) {
-            go.dataset.bound = "1";
-            go.onclick = async () => {
-              const q = (p.querySelector("#int-q") || {}).value || "";
-              const res = p.querySelector("#int-res");
-              if (!q.trim() || !res) return;
-              res.innerHTML = "aranıyor…";
-              try {
-                const r = await api("/api/vectormem/search", {
-                  method: "POST",
-                  headers: {"Content-Type": "application/json"},
-                  body: JSON.stringify({query: q, k: 5})});
-                res.innerHTML = (r.results || []).length
-                  ? r.results.map(h =>
-                      `<div class="kv"><span>${h.score.toFixed(2)}</span>` +
-                      `<b style="font-weight:400">${escapeHtml((h.text || "").slice(0, 120))}</b></div>`).join("")
-                  : '<span style="color:var(--text-dim)">sonuç yok</span>';
-              } catch (e) { res.innerHTML = "hata"; }
-            };
-          }
-        }
-      }
-    } catch (e) {}
-    // TTS sesi: piper klasöründeki gerçek .onnx'leri listele
-    try {
-      const ms = await api("/api/media/status");
-      const voices = ms.tts?.voices || [];
-      const sel = p.querySelector('select[data-g="media"][data-k="tts_voice"]');
-      if (sel && voices.length) {
-        const cur = sel.value;
-        sel.innerHTML = voices.map(v =>
-          `<option value="${v}" ${v === cur ? "selected" : ""}>${v}</option>`).join("");
-      }
-    } catch (e) {}
     // sekme görünümü: çip tıklayınca yalnızca o grubu göster
     let setTab = "";
     const applySetTab = () => {
@@ -614,6 +439,181 @@ async function renderAyarlar() {
       await api(`/api/connections/${b.dataset.s}`, {method: "DELETE"});
       renderAyarlar();
     });
+    // WhatsApp köprüsü kartı — cloud/baileys durumu + QR + kontroller
+    (function waCard() {
+      const el = p.querySelector("#wa-card");
+      if (!el) return;
+      let poll = null;
+      async function draw() {
+        if (!panelAlive(g) || !el.isConnected) { clearInterval(poll); return; }
+        try {
+          const [st, qr] = await Promise.all([
+            api("/api/whatsapp/status").catch(() => null),
+            api("/api/whatsapp/bridge/qr").catch(() => null)]);
+          if (!st) { el.innerHTML = "WhatsApp durumu alınamadı"; return; }
+          const b = st.bridge || {};
+          const gw = st.gateway || "cloud";
+          let h = `<div class="kv"><span>Gateway</span><b>${gw === "baileys" ? "Kişisel numara (Baileys)" : "Meta Cloud API"}</b></div>` +
+            `<div class="kv"><span>Durum</span><b>${st.enabled ? (st.configured ? "● Hazır" : "○ Ayar eksik") : "○ Kapalı"}</b></div>`;
+          if (gw === "baileys") {
+            h += `<div class="kv"><span>Köprü</span><b>${b.connected ? "● Bağlı " + escapeHtml(b.phone || "") : b.running ? "◌ Bağlanıyor…" : "○ Kapalı"}</b></div>`;
+            if (b.last_error) h += `<div style="font-size:11px;color:var(--danger,#f7768e)">${escapeHtml(b.last_error)}</div>`;
+            if (!b.bridge_installed) h += `<div style="font-size:11px;color:var(--text-dim)">Node bağımlılıkları yok — tools/whatsapp-baileys'te <code>npm install</code></div>`;
+            if (!b.node_ok) h += `<div style="font-size:11px;color:var(--danger,#f7768e)">Node.js bulunamadı</div>`;
+            h += `<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">` +
+              `<button class="wa-bridge-btn" data-a="start" style="font-size:11px">▶ Başlat</button>` +
+              `<button class="wa-bridge-btn" data-a="stop" style="font-size:11px">■ Durdur</button>` +
+              `<button class="wa-bridge-btn" data-a="logout" style="font-size:11px" title="Oturumu sıfırla — yeniden QR gerekir">↺ QR sıfırla</button></div>`;
+            if (qr && qr.qr) {
+              h += `<div style="margin-top:8px"><img src="/api/whatsapp/bridge/qr.png?t=${Date.now()}" style="width:200px;border-radius:8px;background:#fff;padding:6px" alt="WhatsApp QR">` +
+                `<div style="font-size:10.5px;color:var(--text-dim);margin-top:4px">WhatsApp → Bağlı cihazlar → Cihaz bağla ile okut (QR ~20sn'de yenilenir)</div></div>`;
+            } else if (b.running && !b.connected) {
+              h += `<div style="font-size:11px;color:var(--text-dim);margin-top:6px">QR bekleniyor… (köprü başlatıldıysa birkaç saniye sürebilir)</div>`;
+            }
+          } else {
+            h += `<div style="font-size:11px;color:var(--text-dim);margin-top:4px">Resmi API: Ayarlar → WhatsApp alanlarını doldur + Meta dashboard'da webhook'u <code>/api/whatsapp/webhook</code> adresine bağla.</div>`;
+          }
+          el.innerHTML = h;
+          el.querySelectorAll(".wa-bridge-btn").forEach(btn => {
+            btn.onclick = async () => {
+              const a = btn.dataset.a;
+              if (a === "logout" && !confirm("WhatsApp oturumu sıfırlansın mı? Yeniden QR okutman gerekir.")) return;
+              btn.disabled = true;
+              try {
+                await api(`/api/whatsapp/bridge/${a}`, {method: "POST"});
+              } catch (e) { toast("Köprü: " + (e.message || e)); }
+              setTimeout(draw, 800);
+            };
+          });
+          // QR varken 4sn'de bir tazele (QR ~20sn'de yenilenir)
+          clearInterval(poll);
+          if (qr && qr.qr) poll = setInterval(draw, 4000);
+        } catch (e) { el.innerHTML = "WhatsApp kartı hatası"; }
+      }
+      draw();
+    })();
+    // Eklenti özeti — MCP + özel araç + skill paketleri tek satırda
+    try {
+      const [mcp, ct, sp, sk] = await Promise.all([
+        api("/api/mcp/servers"), api("/api/custom-tools"),
+        api("/api/skillpacks"), api("/api/skills")]);
+      const mcpSrv = mcp.servers || mcp.items || [];
+      const mcpBad = mcpSrv.filter(s => s.probe && s.probe.ok === false).length;
+      const tools = ct.items || [];
+      const packs = sp.packs || sp.items || [];
+      const skills = sk.skills || sk.items || [];
+      const parts = [
+        `${mcpSrv.length} MCP sunucu${mcpBad ? ` (${mcpBad} ⚠)` : ""}`,
+        `${tools.length} özel araç`,
+        `${packs.length} skill paketi`,
+        `${skills.length} skill`];
+      const el = p.querySelector("#plugins-sum");
+      if (el) el.innerHTML = parts.join(" · ") +
+        ` — yönetim: <a href="#yetenekler" style="color:var(--accent)">Yetenekler</a>`;
+    } catch (e) {}
+    // Entegrasyonlar — litellm/instructor, turkishnlp, qdrant + subagent'lar
+    try {
+      const [ist, subs, up] = await Promise.all([
+        api("/api/integrations/status").catch(() => null),
+        api("/api/subagents").catch(() => null),
+        api("/api/userprofile").catch(() => null)]);
+      const el = p.querySelector("#int-sum");
+      if (el) {
+        const mark = ok => ok ? "✅" : "⚪";
+        const L = (ist && ist.litellm_instructor) || {};
+        const T = (ist && ist.turkishnlp) || {};
+        const V = (ist && ist.vectormem) || {};
+        el.innerHTML =
+          `<div class="kv"><span>LiteLLM + Instructor</span>` +
+          `<b>${mark(L.litellm)} ${L.litellm ? "kurulu" : "yok"}` +
+          `${(L.connected || []).length ? " · bağlı: " + L.connected.join(", ") : ""}` +
+          `${!(L.connected || []).length && (L.providers || []).length ? " · " + L.providers.length + " env anahtarı" : ""}</b></div>` +
+          `<div class="kv"><span>TurkishNLP</span>` +
+          `<b>${mark(T.turkishnlp)} ${T.data_ready ? "veri hazır" : "veri yok"}</b></div>` +
+          `<div class="kv"><span>Vektör Hafıza (Qdrant)</span>` +
+          `<b>${mark(V.qdrant)} ${V.points ?? 0} kayıt · ${escapeHtml(V.collection || "")}</b></div>` +
+          `<div class="kv"><span>Subagent Profilleri</span>` +
+          `<b>${((subs && subs.profiles) || []).length} rol — /bol görevlerinde otomatik</b></div>` +
+          (up ? `<div class="kv"><span>Kullanıcı Profili</span>` +
+            `<b>${up.messages || 0} mesaj · ${up.facts || 0} tercih` +
+            ` · ${up.keywords || 0} konu` +
+            ` <button id="up-reset" style="font-size:10px;margin-left:6px">sıfırla</button></b></div>` : "") +
+          `<div style="margin-top:6px;font-size:11px;color:var(--text-dim)">` +
+          `Roller: ${((subs && subs.profiles) || []).map(x => escapeHtml(x.name)).join(", ")}</div>` +
+          (up && up.context ? `<details style="margin-top:6px;font-size:11px;color:var(--text-dim)"><summary>profil bağlamı (modele giden)</summary><pre style="white-space:pre-wrap;font-size:10.5px">${escapeHtml(up.context)}</pre></details>` : "");
+        const ur = p.querySelector("#up-reset");
+        if (ur) ur.onclick = async () => {
+          if (!confirm("Kullanıcı profili sıfırlansın mı?")) return;
+          await api("/api/userprofile/reset", {method: "POST"});
+          renderAyarlar && renderAyarlar();
+        };
+        if (V.qdrant) {
+          const sb = p.querySelector("#int-search");
+          if (sb) sb.style.display = "";
+        }
+        if (L.litellm) {
+          const xb = p.querySelector("#int-ext");
+          if (xb) xb.style.display = "";
+          const xgo = p.querySelector("#int-ext-go");
+          if (xgo && !xgo.dataset.bound) {
+            xgo.dataset.bound = "1";
+            xgo.onclick = async () => {
+              const model = (p.querySelector("#int-ext-model") || {}).value || "";
+              const prompt = (p.querySelector("#int-ext-prompt") || {}).value || "";
+              const base = (p.querySelector("#int-ext-base") || {}).value || "";
+              const res = p.querySelector("#int-ext-res");
+              if (!model.trim() || !prompt.trim() || !res) return;
+              res.textContent = "…";
+              try {
+                const r = await api("/api/extllm/complete", {
+                  method: "POST",
+                  headers: {"Content-Type": "application/json"},
+                  body: JSON.stringify({
+                    model: model.trim(),
+                    api_base: base.trim() || null,
+                    messages: [{role: "user", content: prompt}]})});
+                res.textContent = r.ok ? (r.text || "(boş)")
+                                       : ("hata: " + (r.error || "?"));
+              } catch (e) { res.textContent = "hata: " + e; }
+            };
+          }
+        }
+        if (V.qdrant) {
+          const go = p.querySelector("#int-go");
+          if (go && !go.dataset.bound) {
+            go.dataset.bound = "1";
+            go.onclick = async () => {
+              const q = (p.querySelector("#int-q") || {}).value || "";
+              const res = p.querySelector("#int-res");
+              if (!q.trim() || !res) return;
+              res.innerHTML = "aranıyor…";
+              try {
+                const r = await api("/api/vectormem/search", {
+                  method: "POST",
+                  headers: {"Content-Type": "application/json"},
+                  body: JSON.stringify({query: q, k: 5})});
+                res.innerHTML = (r.results || []).length
+                  ? r.results.map(h =>
+                      `<div class="kv"><span>${h.score.toFixed(2)}</span>` +
+                      `<b style="font-weight:400">${escapeHtml((h.text || "").slice(0, 120))}</b></div>`).join("")
+                  : '<span style="color:var(--text-dim)">sonuç yok</span>';
+              } catch (e) { res.innerHTML = "hata"; }
+            };
+          }
+        }
+      }
+    } catch (e) {}
+    // TTS sesi: piper klasöründeki gerçek .onnx'leri listele
+    try {
+      const ms = await api("/api/media/status");
+      const voices = ms.tts?.voices || [];
+      const sel = p.querySelector('select[data-g="media"][data-k="tts_voice"]');
+      if (sel && voices.length) {
+        const cur = sel.value;
+        sel.innerHTML = voices.map(v =>
+          `<option value="${v}" ${v === cur ? "selected" : ""}>${v}</option>`).join("");
+      }
+    } catch (e) {}
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Ayarlar alınamadı: " + e; }
 }
 
