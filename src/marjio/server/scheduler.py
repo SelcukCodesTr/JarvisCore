@@ -450,6 +450,11 @@ def _reminder_loop() -> None:
             _maybe_self_improve()
         except Exception:
             pass
+        try:
+            from marjio.core import dod as _dod  # noqa: PLC0415
+            _dod.tick()
+        except Exception:
+            pass
         time.sleep(30)
 
 

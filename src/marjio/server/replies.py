@@ -196,6 +196,81 @@ def _wt_fmt_result(sub: str, res: dict) -> str:
     return f"✅ {name}"
 
 
+def _dod_reply(arg: str, project_id: str | None = None):
+    """`/dod` — DoD hedefleri (Efsane+ genel koşul döngüsü).
+
+    `/dod` liste · `/dod <ad> | <koşul> | <hedef>` yeni hedef ·
+    `/dod dur <ad>` durdur · `/dod sil <ad>` sil.
+    Koşul DSL: `pytest` | `dosya <yol>` | `icerik <yol> <metin>` |
+    `komut <cmd>`.
+    """
+    from marjio.core import dod as _dod  # noqa: PLC0415
+    a = (arg or "").strip()
+    low = a.lower()
+    if low in ("", "liste", "list", "durum"):
+        goals = _dod.list_goals()
+        lines = ["🎯 DoD hedefleri:"]
+        if not goals:
+            lines.append("- (yok) — `/dod <ad> | <koşul> | <hedef>`")
+        for g in goals:
+            mark = {"active": "🟢", "done": "✅", "failed": "❌",
+                    "stopped": "⏹"}.get(g.get("status"), "?")
+            lines.append(
+                f"- `{g['id']}` {mark} {g.get('status')} — "
+                f"{g.get('goal','')[:70]}\n"
+                f"  koşul: `{g.get('cond_text','')}` · "
+                f"tur: {g.get('iters',0)}/{_dod.MAX_GOAL_ITERS}")
+        return {"reply": "\n".join(lines), "backend": "arac"}
+    first = low.split(None, 1)[0]
+    if first in ("dur", "durdur", "stop") and len(a.split()) > 1:
+        gid = a.split(None, 1)[1].split()[0].strip()
+        r = _dod.stop_goal(gid)
+        return {"reply": (f"⏹ `{gid}` durduruldu." if r.get("ok")
+                          else f"⚠️ {r.get('error')}"),
+                "backend": "arac"}
+    if first in ("sil", "delete", "kaldir") and len(a.split()) > 1:
+        gid = a.split(None, 1)[1].split()[0].strip()
+        r = _dod.stop_goal(gid, remove=True)
+        return {"reply": (f"🗑 `{gid}` silindi." if r.get("ok")
+                          else f"⚠️ {r.get('error')}"),
+                "backend": "arac"}
+    if "|" not in a:
+        return {"reply": "Kullanım: `/dod <ad> | <koşul> | <hedef>`\n"
+                         "Koşul DSL: `pytest` · `dosya <yol>` · "
+                         "`icerik <yol> <metin>` · `komut <cmd>`\n"
+                         "Ör: `/dod testler | pytest | tüm testler "
+                         "yeşil olsun`", "backend": "arac"}
+    parts = [p.strip() for p in a.split("|")]
+    if len(parts) < 2:
+        return {"reply": "En az ad + koşul gerekli: "
+                         "`/dod <ad> | <koşul> [| <hedef>]`",
+                "backend": "arac"}
+    name = parts[0]
+    cond = parts[1]
+    goal = parts[2] if len(parts) > 2 else name
+    root = "."
+    if project_id:
+        p = workspaces.get(project_id)
+        if p:
+            root = p["root_path"]
+    res = _dod.add_goal(name, cond, goal,
+                        project_id=project_id, root=root)
+    if res.get("locked"):
+        return {"reply": f"🔒 {res['error']}", "backend": "arac"}
+    if not res.get("ok"):
+        return {"reply": f"⚠️ {res['error']}", "backend": "arac"}
+    return {"reply": (f"🎯 DoD hedefi kuruldu: `{res['id']}`\n"
+                      f"- Koşul: `{cond}`\n"
+                      f"- Hedef: {goal[:120]}\n"
+                      f"- Kök: `{root}`\n"
+                      f"- Sınırlar: { _dod.MAX_GOAL_ITERS} tur / "
+                      f"{_dod.GOAL_TTL // 60} dk / "
+                      f"{_dod.PROGRESS_WINS} ilerlemesiz turda durur.\n"
+                      "Scheduler her 30 sn'de kontrol eder; koşul "
+                      "sağlanınca ✅ done olur."),
+            "backend": "arac"}
+
+
 def _weekly_digest() -> list[str]:
     """Pazartesi brifingine eklenen kompakt haftalık özet —
     profil (konular + rutinler + tercihler), 7 günlük aktivite

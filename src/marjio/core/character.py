@@ -49,7 +49,7 @@ LEVELS: list[tuple[str, int, str, list[str]]] = [
       "worktree izolasyonu (/wt)"]),
     ("Efsane", 800,
      "efsanevi ustalık; kıdemli müttefik gibi davranır, uyardığında dinlenir",
-     ["genel DoD döngüsü (koşul DSL'i — planlanan)",
+     ["genel DoD döngüsü (/dod koşul DSL'i)",
       "stack reviewer ajanları"]),
 ]
 

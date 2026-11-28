@@ -597,6 +597,7 @@ from marjio.server.replies import (  # noqa: E402
     _report_reply,
     _weekly_report,
     _wt_reply,
+    _dod_reply,
 )
 from marjio.server.scheduler import (  # noqa: E402
     _daily_claim,
