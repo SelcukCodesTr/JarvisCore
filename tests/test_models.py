@@ -47,6 +47,61 @@ class TestInventory:
         # Tarama envanteri kirletmez
         assert inventory.all() == []
 
+    def test_missing_file_is_passive_with_reason(self, inventory, tmp_path):
+        rec = inventory.add("silinen", str(tmp_path / "yok.gguf"))
+        inventory.set_enabled(rec.id, True)
+        d = inventory.get(rec.id).to_dict()
+        assert d["state"] == "missing"
+        assert "dosya bulunamadı" in d["missing_reason"]
+
+    def test_disabled_record_reports_disabled(self, inventory, tmp_path):
+        f = tmp_path / "var.gguf"
+        f.write_bytes(b"x")
+        rec = inventory.add("kapali", str(f))
+        d = rec.to_dict()
+        assert d["state"] == "disabled"
+        assert d["missing_reason"] == "devre dışı"
+
+    def test_missing_shards_detected(self, inventory, tmp_path):
+        # 3 shard'dan 2'si var — eksik parça raporlanmalı
+        for i in (1, 3):
+            (tmp_path / f"m-0000{i}-of-00003.gguf").write_bytes(b"x")
+        rec = inventory.add(
+            "m", str(tmp_path / "m-00001-of-00003.gguf"))
+        d = rec.to_dict()
+        assert d["state"] == "incomplete"
+        assert "m-00002-of-00003.gguf" in d["missing_reason"]
+
+    def test_annotate_scanned_marks_inventory_and_fit(
+            self, inventory, tmp_path):
+        f = tmp_path / "coder-next.gguf"
+        f.write_bytes(b"x" * 100)
+        rec = inventory.add("coder-next", str(f))
+        found = inventory.scan_directory(tmp_path)
+        out = inventory.annotate_scanned(
+            found, ram_gb=64, vram_gb=12, overcommit=False)
+        assert len(out) == 1
+        d = out[0]
+        assert d["in_inventory"] is True
+        assert d["inventory_id"] == rec.id
+        assert d["suggested_tasks"] == ["kod"]
+        assert d["suggested_profile"] == "derin"
+
+    def test_annotate_scanned_warns_oversized(self, inventory, tmp_path):
+        f = tmp_path / "huge.gguf"
+        f.write_bytes(b"x" * 100)
+        # scan_directory gerçek boyutu okur — küçük dosya;
+        # fit testini büyük sanal kayıtla yapamayız, o yüzden
+        # annotate'te size'ı elle şişiriyoruz
+        found = inventory.scan_directory(tmp_path)
+        found[0].size_bytes = 200 * 1024 ** 3
+        out = inventory.annotate_scanned(
+            found, ram_gb=32, vram_gb=8, overcommit=False)
+        assert "sığmaz" in out[0]["reason"]
+        out2 = inventory.annotate_scanned(
+            found, ram_gb=32, vram_gb=8, overcommit=True)
+        assert "sayfalayarak" in out2[0]["reason"]
+
 
 class TestOllamaServer:
     @pytest.fixture

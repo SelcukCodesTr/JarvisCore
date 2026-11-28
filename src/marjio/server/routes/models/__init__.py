@@ -41,17 +41,22 @@ def _invalidate_caches():
 
 @router.get("/api/models")
 def list_models(refresh: bool = False, extra: str = ""):
-    scanned = [r.to_dict() for r in
-               _srv.models.scan_roots(_srv.MODEL_ROOTS, refresh=refresh)]
+    found = _srv.models.scan_roots(_srv.MODEL_ROOTS, refresh=refresh)
     if extra:
-        scanned += [r.to_dict() for r in
-                    _srv.models.scan_directory(extra, refresh=refresh)]
+        found += _srv.models.scan_directory(extra, refresh=refresh)
     # llm/ollama status() ağ problarına gider (~2sn) — paralel sor.
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=2) as ex:
         f_llm = ex.submit(_cached_status, "llm")
         f_ol = ex.submit(_cached_status, "ollama")
-        llm_st, ol_st = f_llm.result(), f_ol.result()
+        f_hw = ex.submit(HardwareProbe.report)
+        llm_st, ol_st, hw = f_llm.result(), f_ol.result(), f_hw.result()
+    gpu = hw.get("gpu") or {}
+    scanned = _srv.models.annotate_scanned(
+        found, ram_gb=hw.get("ram_gb") or 0,
+        vram_gb=gpu.get("vram_gb") or 0,
+        overcommit=bool(_srv.settings.get(
+            "models", "allow_overcommit", False)))
     return {
         "inventory": [r.to_dict() for r in _srv.models.all()],
         "model_roots": _srv.MODEL_ROOTS,
@@ -72,9 +77,14 @@ def scan_models_path(path: str = "", refresh: bool = False):
     Sonuçlar 120sn önbelleklenir; refresh=true önbelleği atlar."""
     if not path.strip():
         raise HTTPException(400, "path gerekli")
-    return {"scanned": [r.to_dict() for r in
-                        _srv.models.scan_directory(path,
-                                                   refresh=refresh)]}
+    found = _srv.models.scan_directory(path, refresh=refresh)
+    hw = HardwareProbe.report()
+    gpu = hw.get("gpu") or {}
+    return {"scanned": _srv.models.annotate_scanned(
+        found, ram_gb=hw.get("ram_gb") or 0,
+        vram_gb=gpu.get("vram_gb") or 0,
+        overcommit=bool(_srv.settings.get(
+            "models", "allow_overcommit", False)))}
 
 
 @router.post("/api/models/ollama/start")
@@ -118,7 +128,8 @@ def add_model(body: _srv.ModelAddIn):
     rec = _srv.models.add(body.name, body.path, license=body.license,
                           tasks=body.tasks, notes=body.notes,
                           size_bytes=body.size_bytes, backend=body.backend,
-                          runtime_ref=body.runtime_ref)
+                          runtime_ref=body.runtime_ref,
+                          profile=body.profile)
     _srv.journal.append("model",
                         f"Model envantere eklendi: {body.name}",
                         data={"model_id": rec.id, "path": body.path,

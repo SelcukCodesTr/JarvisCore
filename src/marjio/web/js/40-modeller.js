@@ -13,13 +13,37 @@ const VERDICT = {
 let lastBench = JSON.parse(localStorage.getItem("jc_last_bench") || "null");
 const MCAT = {code: "kod", deep: "derin", vision: "görsel",
               light: "hafif", default: "varsayılan"};
+function mmScannedRow(s) {
+  const size = `${Math.round((s.size_bytes || 0) / 1048576)} MB`;
+  const sug = [s.suggested_profile, ...(s.suggested_tasks || [])]
+    .filter(Boolean).join(" · ");
+  let badge = "", btn = "";
+  if (s.in_inventory) {
+    badge = `<small style="color:var(--text-dim)">📋 envanterde${
+      s.inventory_id ? " (" + escapeHtml(s.inventory_id) + ")" : ""}</small>`;
+  } else if (s.state === "incomplete") {
+    badge = `<small style="color:#e0a050">⚠ eksik indirme</small>`;
+  } else {
+    btn = `<button class="mm-add" data-name="${escapeHtml(s.name)}"
+      data-path="${escapeHtml(s.path)}" data-tasks="${escapeHtml((s.suggested_tasks || []).join(","))}"
+      data-profile="${escapeHtml(s.suggested_profile || "")}" data-size="${s.size_bytes || 0}"
+      style="font-size:10.5px;margin-left:6px">+ Ekle</button>`;
+  }
+  return `<div class="kv"><span>${escapeHtml(s.name)}${sug ? `
+    <br><small style="color:var(--text-dim)">öneri: ${escapeHtml(sug)}</small>` : ""}${
+    s.reason ? `<br><small style="color:var(--text-dim)">${escapeHtml(s.reason)}</small>` : ""}</span>
+    <b>${size} ${badge} ${btn}</b></div>`;
+}
 async function mmAddModel(b) {
   b.disabled = true; b.textContent = "ekleniyor…";
   try {
     await api("/api/models/add", {method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({name: b.dataset.name, path: b.dataset.path,
-                            backend: "gguf"})});
+        backend: "gguf",
+        tasks: (b.dataset.tasks || "chat").split(",").filter(Boolean),
+        profile: b.dataset.profile || "",
+        size_bytes: parseInt(b.dataset.size || "0", 10) || null})});
     toast("➕ Envantere eklendi: " + b.dataset.name);
   } catch (e) { toast("Hata: " + e); b.disabled = false; b.textContent = "+ Ekle"; return; }
   renderModeller();
@@ -69,13 +93,16 @@ async function renderModeller() {
     }
     for (const m of items) {
       const [label, color] = VERDICT[m.verdict] || VERDICT.bilinmiyor;
+      const dead = m.state && m.state !== "ready";
       const flags = [
         m.active ? "⭐ aktif" : "", m.loaded ? "⚡ bellekte" : "",
-        m.enabled ? "" : "devre dışı", m.moe ? "MoE" : "",
+        dead ? `⛔ pasif (${m.state})` : (m.enabled ? "" : "devre dışı"),
+        m.moe ? "MoE" : "",
         m.layers ? m.layers + " katman" : ""].filter(Boolean).join(" · ");
-      html += `<div class="panel-section" style="border-left:3px solid ${color}">
+      html += `<div class="panel-section" style="border-left:3px solid ${dead ? "var(--err,#e06c75)" : color}">
         <h3 style="margin:0">${escapeHtml(m.name || m.id)}
-          <small style="color:${color};font-weight:normal"> ${label}</small></h3>
+          <small style="color:${dead ? "var(--err,#e06c75)" : color};font-weight:normal"> ${dead ? "⛔ pasif" : label}</small></h3>
+        ${dead ? `<div class="kv"><span>Neden pasif</span><b>${escapeHtml(m.missing_reason || m.reason || "—")}</b></div>` : ""}
         <div class="kv"><span>Yerleşim</span><b>${escapeHtml(m.reason || "—")}</b></div>
         ${m.model_mb ? `<div class="kv"><span>Ağırlık / KV</span><b>${gb(m.model_mb)} / ${gb(m.kv_mb || 0)}</b></div>` : ""}
         ${m.ngl != null && m.ngl >= 0 ? `<div class="kv"><span>Öneri</span><b>-ngl ${m.ngl === -1 ? "tümü" : m.ngl}${m.cpu_moe ? " + --cpu-moe" : ""}</b></div>` : ""}
@@ -92,16 +119,15 @@ async function renderModeller() {
             ${profs ? `<div class="kv"><span>BFCL profil</span><b><small>${profs}</small></b></div>` : ""}`;
         })() : ""}
         ${flags ? `<div class="kv"><span>Durum</span><b>${flags}</b></div>` : ""}
-        ${m.backend === "gguf" ? `<button class="mm-load" data-id="${m.id}" style="margin-top:6px;font-size:11.5px">⚡ Belleğe yükle</button>` : ""}
-        ${m.backend === "gguf" && m.loaded ? `<button class="mm-unload" data-id="${m.id}" style="margin-top:4px;margin-left:4px;font-size:11.5px" title="Bu modeli bellekten boşalt">⏹ Boşalt</button>` : ""}
-        ${m.backend === "gguf" && !m.active ? `<button class="mm-bench" data-id="${m.id}" style="margin-top:4px;margin-left:4px;font-size:11.5px" title="Aktif modelle karşılaştır (sırayla yükler, tok/s ölçer)">⚖ Aktifle kıyasla</button>` : ""}
+        ${!dead && m.backend === "gguf" ? `<button class="mm-load" data-id="${m.id}" style="margin-top:6px;font-size:11.5px">⚡ Belleğe yükle</button>` : ""}
+        ${!dead && m.backend === "gguf" && m.loaded ? `<button class="mm-unload" data-id="${m.id}" style="margin-top:4px;margin-left:4px;font-size:11.5px" title="Bu modeli bellekten boşalt">⏹ Boşalt</button>` : ""}
+        ${!dead && m.backend === "gguf" && !m.active ? `<button class="mm-bench" data-id="${m.id}" style="margin-top:4px;margin-left:4px;font-size:11.5px" title="Aktif modelle karşılaştır (sırayla yükler, tok/s ölçer)">⚖ Aktifle kıyasla</button>` : ""}
       </div>`;
     }
-    // Diskte olup envantere eklenmemiş GGUF'lar — yeni inen modeller
-    // burada görünür; tek tıkla envantere eklenir.
-    const invPaths = new Set((md.inventory || md.models || md.items || [])
-      .map(m => m.path));
-    const scanned = (md.scanned || []).filter(s => !invPaths.has(s.path));
+    // Akıllı tarama: backend her adayı envanterle karşılaştırıp
+    // reason + öneri (profil/görev) + fit uyarısıyla döner.
+    const scanned = md.scanned || [];
+    const newScan = scanned.filter(s => !s.in_inventory);
     html += `<div class="panel-section" style="border-left:3px solid var(--text-dim)">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <h3 style="margin:0">🔍 Diskte bulunan modeller</h3>
@@ -113,14 +139,9 @@ async function renderModeller() {
         <button id="mm-scan-go" style="font-size:11px">Tara</button>
       </div>
       <div id="mm-scan-out"></div>
-      ${scanned.length ? `<small style="color:var(--text-dim);display:block;margin-top:6px">Envantere eklenmemiş —
-        ekleyince yükleme planı ve yönlendirmede görünür.</small>
-        ${scanned.map(s => `<div class="kv"><span>${escapeHtml(s.name)}</span><b>${
-          Math.round((s.size_bytes || 0) / 1048576)} MB
-          <button class="mm-add" data-name="${escapeHtml(s.name)}"
-            data-path="${escapeHtml(s.path)}"
-            style="font-size:10.5px;margin-left:6px">+ Ekle</button></b></div>`).join("")}`
-      : `<small style="color:var(--text-dim);display:block;margin-top:6px">Tarama köklerinde eklenmemiş GGUF yok.</small>`}
+      ${scanned.length ? `<small style="color:var(--text-dim);display:block;margin-top:6px">${newScan.length} yeni · ${scanned.length - newScan.length} envanterde — her satırda öneri ve uyarılar görünür.</small>
+        ${scanned.map(mmScannedRow).join("")}`
+      : `<small style="color:var(--text-dim);display:block;margin-top:6px">Tarama köklerinde GGUF yok.</small>`}
     </div>`;
     // rol-bazlı yönlendirme tablosu
     const CAT = {code: "💻 Kod", deep: "🧠 Derin", vision: "👁 Görsel",
@@ -194,13 +215,9 @@ async function renderModeller() {
       scanGo.disabled = true;
       try {
         const r = await api("/api/models/scan?path=" + encodeURIComponent(path));
-        const list = (r.scanned || []).filter(s => !invPaths.has(s.path));
+        const list = r.scanned || [];
         out.innerHTML = list.length
-          ? list.map(s => `<div class="kv"><span>${escapeHtml(s.name)}</span><b>${
-              Math.round((s.size_bytes || 0) / 1048576)} MB
-              <button class="mm-add" data-name="${escapeHtml(s.name)}"
-                data-path="${escapeHtml(s.path)}"
-                style="font-size:10.5px;margin-left:6px">+ Ekle</button></b></div>`).join("")
+          ? list.map(mmScannedRow).join("")
           : '<small style="color:var(--text-dim)">Bu klasörde GGUF bulunamadı.</small>';
         out.querySelectorAll(".mm-add").forEach(b => b.onclick = () => mmAddModel(b));
       } catch (e) {

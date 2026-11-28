@@ -41,8 +41,44 @@ class ModelRecord:
     added_at: float = field(default_factory=time.time)
     last_benchmark: dict[str, Any] | None = None
 
+    def status_info(self) -> dict[str, Any]:
+        """Kayıt durumunu hesaplar — dosya envanterde kalsa bile
+        diskte yoksa 'pasif' sayılır; neden her zaman yazılır."""
+        if self.backend == "gguf":
+            p = Path(self.path)
+            if not p.exists():
+                return {"state": "missing",
+                        "missing_reason": f"dosya bulunamadı: {self.path}"}
+            missing_shards = self._missing_shards(p)
+            if missing_shards:
+                return {"state": "incomplete",
+                        "missing_reason":
+                            "eksik shard'lar: " + ", ".join(missing_shards)}
+        if not self.enabled:
+            return {"state": "disabled", "missing_reason": "devre dışı"}
+        return {"state": "ready", "missing_reason": ""}
+
+    @staticmethod
+    def _missing_shards(p: Path) -> list[str]:
+        """-0000N-of-0000M.gguf shard setinde eksik parçaları listeler."""
+        m = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", p.name,
+                      re.IGNORECASE)
+        if not m or m.group(1) != "00001":
+            return []
+        total = int(m.group(2))
+        prefix = p.name[:m.start()]
+        missing = []
+        for i in range(1, total + 1):
+            shard = f"{prefix}-{i:05d}-of-{total:05d}.gguf"
+            if not (p.parent / shard).exists():
+                missing.append(shard)
+        return missing
+
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        d.update(self.status_info())
+        # enabled=false + dosya yok → 'missing' öncelikli görünür
+        return d
 
 
 class ModelInventory:
@@ -90,7 +126,8 @@ class ModelInventory:
     def add(self, name: str, path: str, *, license: str = "unknown",
             tasks: list[str] | None = None, source: str = "manual",
             notes: str = "", size_bytes: int | None = None,
-            backend: str = "gguf", runtime_ref: str = "") -> ModelRecord:
+            backend: str = "gguf", runtime_ref: str = "",
+            profile: str = "") -> ModelRecord:
         p = Path(path)
         size = (p.stat().st_size if p.exists() and p.is_file()
                 else (size_bytes or 0))
@@ -102,6 +139,8 @@ class ModelInventory:
             license=license, tasks=tasks or ["chat"],
             source=source, notes=notes, backend=backend,
             runtime_ref=runtime_ref,
+            profile=profile if profile in
+            ("hizli", "dengeli", "derin", "izole") else "dengeli",
         )
         records = [r for r in self._load() if r.get("id") != rec.id]
         records.append(rec.to_dict())
@@ -186,6 +225,85 @@ class ModelInventory:
                 break
         self._scan_dir_cache[key] = (time.time(), found)
         return found
+
+    # ---------- akıllı tarama önerileri ----------
+
+    _NAME_TASKS = (
+        (("coder", "code", "coder-next"), ["kod"], "derin"),
+        (("vl", "vision", "omni", "llava"), ["görsel"], "dengeli"),
+        (("embed", "bge", "e5"), ["embedding"], "hizli"),
+    )
+
+    @staticmethod
+    def _suggest(rec_name: str, size_gb: float) -> dict[str, Any]:
+        """İsim + boyuttan görev/profil önerisi (deterministik)."""
+        low = rec_name.lower()
+        tasks: list[str] = []
+        profile = "dengeli"
+        for keys, ts, prof in ModelInventory._NAME_TASKS:
+            if any(k in low for k in keys):
+                tasks = list(ts)
+                profile = prof
+                break
+        if not tasks:
+            tasks = ["chat"]
+            if size_gb >= 70:
+                profile = "derin"
+            elif size_gb <= 6:
+                profile = "hizli"
+        return {"tasks": tasks, "profile": profile}
+
+    def annotate_scanned(self, records: list[ModelRecord], *,
+                         ram_gb: float = 0.0, vram_gb: float = 0.0,
+                         overcommit: bool = False) -> list[dict[str, Any]]:
+        """Tarama sonuçlarını envanterle karşılaştırıp zenginleştirir.
+
+        Her kayıt: in_inventory eşleşmesi, shard/fit uyarıları,
+        görev+profil önerisi ve tek satırlık 'reason' alır.
+        """
+        inv = self.all()
+        inv_by_path = {os.path.normcase(os.path.abspath(r.path)): r
+                       for r in inv if r.backend == "gguf"}
+        usable_gb = (ram_gb + vram_gb) * 0.8
+        out: list[dict[str, Any]] = []
+        for rec in records:
+            d = rec.to_dict()
+            d["state"] = "scanned"      # öneri — envanter üyesi değil
+            d["missing_reason"] = ""
+            key = os.path.normcase(os.path.abspath(rec.path))
+            hit = inv_by_path.get(key)
+            reasons: list[str] = []
+            if hit is not None:
+                d["in_inventory"] = True
+                d["inventory_id"] = hit.id
+                ist = hit.status_info()
+                if ist["state"] != "ready":
+                    reasons.append(f"envanterdeki kayıt {ist['state']}: "
+                                   f"{ist['missing_reason']}")
+                else:
+                    reasons.append("envanterde mevcut")
+            else:
+                d["in_inventory"] = False
+                st = rec.status_info()
+                if st["state"] == "incomplete":
+                    reasons.append(f"indirme eksik — {st['missing_reason']}")
+            size_gb = (rec.size_bytes or 0) / 1e9
+            if usable_gb > 0 and size_gb:
+                if size_gb > usable_gb:
+                    reasons.append(
+                        "RAM+VRAM'e sığmaz — " +
+                        ("mmap overcommit ile sayfalayarak çalışır "
+                         "(yavaş)" if overcommit else
+                         "açmak için 'Bellek aşımı serbest' gerekir"))
+                elif size_gb > usable_gb * 0.8:
+                    reasons.append("bellek sınırında — GPU offload "
+                                   "veya düşük ctx önerilir")
+            sug = self._suggest(rec.name, size_gb)
+            d["suggested_tasks"] = sug["tasks"]
+            d["suggested_profile"] = sug["profile"]
+            d["reason"] = " · ".join(reasons)
+            out.append(d)
+        return out
 
     def scan_roots(self, roots: list[str], *,
                    license: str = "unknown",

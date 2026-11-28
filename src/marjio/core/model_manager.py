@@ -159,6 +159,14 @@ def manager_report(models_all: list[ModelRecord], *,
                           "enabled": rec.enabled, "backend": rec.backend,
                           "verdict": "dis", "reason": "GGUF değil"})
             continue
+        st = rec.status_info()
+        if st["state"] != "ready":
+            items.append({"id": rec.id, "name": rec.name,
+                          "enabled": rec.enabled, "backend": "gguf",
+                          "verdict": "dis", "state": st["state"],
+                          "missing_reason": st["missing_reason"],
+                          "reason": f"pasif — {st['missing_reason']}"})
+            continue
         p = plan_model(rec.path, ctx_size=ctx_size)
         p.update({"id": rec.id, "name": rec.name,
                   "enabled": rec.enabled, "profile": rec.profile,

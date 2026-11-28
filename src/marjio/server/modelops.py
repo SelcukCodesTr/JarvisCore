@@ -108,10 +108,16 @@ def _active_model(prefer_chat: bool = False, model_id: str | None = None):
     if mid:
         rec = models.get(mid)
         if rec is not None and rec.enabled:
-            return rec
+            if rec.backend == "gguf" and not Path(rec.path).exists():
+                pass   # dosya silinmiş — pasif; fallback'e düş
+            else:
+                return rec
     enabled = models.all(enabled_only=True)
+    # Dosyası silinmiş kayıtlar envanterde 'pasif' kalır ama aktif
+    # model seçimine girmesin — yoksa ilk mesajda patlar.
     gguf = [r for r in enabled
-            if r.backend == "gguf" and r.path.lower().endswith(".gguf")]
+            if r.backend == "gguf" and r.path.lower().endswith(".gguf")
+            and Path(r.path).exists()]
     if prefer_chat and gguf:
         light = [r for r in gguf if r.profile != "derin"]
         if light:

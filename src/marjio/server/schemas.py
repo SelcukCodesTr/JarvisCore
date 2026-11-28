@@ -59,6 +59,7 @@ class ModelAddIn(BaseModel):
     size_bytes: int | None = None
     backend: str = "gguf"
     runtime_ref: str = ""
+    profile: str = ""          # boş = varsayılan 'dengeli'
 
 
 class ModelStartIn(BaseModel):
