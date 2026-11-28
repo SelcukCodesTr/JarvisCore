@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -19,6 +20,7 @@ from typing import Any
 DATA = Path(__file__).resolve().parents[3] / "data"
 STORE = DATA / "watch_folders.json"
 MAX_FILES_PER_SCAN = 5000
+_LOCK = threading.RLock()
 
 
 def _load() -> list[dict[str, Any]]:
@@ -33,8 +35,12 @@ def _load() -> list[dict[str, Any]]:
 
 def _save(items: list[dict[str, Any]]) -> None:
     STORE.parent.mkdir(parents=True, exist_ok=True)
-    STORE.write_text(json.dumps(items, ensure_ascii=False, indent=1),
-                     encoding="utf-8")
+    # Atomik yazım — scheduler thread'i ile API thread'i aynı anda
+    # yazarsa dosya yarıda kalmasın (proje standardı: tmp+replace).
+    tmp = STORE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1),
+                   encoding="utf-8")
+    tmp.replace(STORE)
 
 
 def _snapshot(root: Path, pattern: str) -> dict[str, float]:
@@ -65,15 +71,17 @@ def add(path: str, *, pattern: str = "*",
     root = Path(path)
     if not root.is_dir():
         return {"ok": False, "error": f"Klasör yok: {path}"}
-    items = _load()
-    rec = {"id": uuid.uuid4().hex[:10], "path": str(root.resolve()),
-           "pattern": pattern or "*", "recursive": bool(recursive),
-           "enabled": True, "created": time.time(),
-           "last_scan": time.time(),
-           "seen": _snapshot(root, pattern or "*") if recursive else {}}
-    items.append(rec)
-    _save(items)
-    return {"ok": True, "watch": rec}
+    with _LOCK:
+        items = _load()
+        rec = {"id": uuid.uuid4().hex[:10], "path": str(root.resolve()),
+               "pattern": pattern or "*", "recursive": bool(recursive),
+               "enabled": True, "created": time.time(),
+               "last_scan": time.time(),
+               "seen": _snapshot(root, pattern or "*")
+               if recursive else {}}
+        items.append(rec)
+        _save(items)
+        return {"ok": True, "watch": rec}
 
 
 def list_watches() -> list[dict[str, Any]]:
@@ -81,22 +89,24 @@ def list_watches() -> list[dict[str, Any]]:
 
 
 def remove(wid: str) -> bool:
-    items = _load()
-    new = [w for w in items if w.get("id") != wid]
-    if len(new) == len(items):
-        return False
-    _save(new)
-    return True
+    with _LOCK:
+        items = _load()
+        new = [w for w in items if w.get("id") != wid]
+        if len(new) == len(items):
+            return False
+        _save(new)
+        return True
 
 
 def set_enabled(wid: str, enabled: bool) -> bool:
-    items = _load()
-    for w in items:
-        if w.get("id") == wid:
-            w["enabled"] = bool(enabled)
-            _save(items)
-            return True
-    return False
+    with _LOCK:
+        items = _load()
+        for w in items:
+            if w.get("id") == wid:
+                w["enabled"] = bool(enabled)
+                _save(items)
+                return True
+        return False
 
 
 def scan() -> list[dict[str, Any]]:
@@ -105,33 +115,34 @@ def scan() -> list[dict[str, Any]]:
     Dönen öğeler: {watch_id, path, files:[{path,mtime,size}], count}
     """
     events = []
-    items = _load()
-    changed = False
-    for w in items:
-        if not w.get("enabled", True):
-            continue
-        root = Path(w["path"])
-        if not root.is_dir():
-            continue
-        now = _snapshot(root, w.get("pattern") or "*") \
-            if w.get("recursive", True) else {}
-        seen = w.get("seen") or {}
-        new_files = []
-        for rel, mt in now.items():
-            if rel not in seen or seen[rel] != mt:
-                fp = root / rel
-                try:
-                    new_files.append({"path": str(fp), "mtime": mt,
-                                      "size": fp.stat().st_size})
-                except OSError:
-                    pass
-        w["seen"] = now
-        w["last_scan"] = time.time()
-        changed = True
-        if new_files:
-            events.append({"watch_id": w["id"], "path": str(root),
-                           "files": new_files[:50],
-                           "count": len(new_files)})
-    if changed:
-        _save(items)
+    with _LOCK:
+        items = _load()
+        changed = False
+        for w in items:
+            if not w.get("enabled", True):
+                continue
+            root = Path(w.get("path") or "")
+            if not str(root) or root == Path(".") or not root.is_dir():
+                continue
+            now = _snapshot(root, w.get("pattern") or "*") \
+                if w.get("recursive", True) else {}
+            seen = w.get("seen") or {}
+            new_files = []
+            for rel, mt in now.items():
+                if rel not in seen or seen[rel] != mt:
+                    fp = root / rel
+                    try:
+                        new_files.append({"path": str(fp), "mtime": mt,
+                                          "size": fp.stat().st_size})
+                    except OSError:
+                        pass
+            w["seen"] = now
+            w["last_scan"] = time.time()
+            changed = True
+            if new_files:
+                events.append({"watch_id": w["id"], "path": str(root),
+                               "files": new_files[:50],
+                               "count": len(new_files)})
+        if changed:
+            _save(items)
     return events

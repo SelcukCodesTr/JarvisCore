@@ -95,7 +95,8 @@ class CredentialStore:
         for p, acc in self._read().items():
             out[p] = {k: v for k, v in acc.items()
                       if not k.lower().endswith(
-                          ("token", "secret", "key"))}
+                          ("token", "secret", "key", "password",
+                           "passwd", "credential"))}
         return out
 
 

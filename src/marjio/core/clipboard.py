@@ -46,9 +46,11 @@ def _load() -> None:
 def _save() -> None:
     try:
         DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
-        DATA_PATH.write_text(
+        tmp = DATA_PATH.with_suffix(".tmp")
+        tmp.write_text(
             json.dumps({"items": _state["items"]}, ensure_ascii=False,
                        indent=1), encoding="utf-8")
+        tmp.replace(DATA_PATH)
     except Exception:
         pass
 

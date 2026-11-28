@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
 import secrets
 import shutil
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -379,6 +381,9 @@ def restore_apply(name: str, body: RestoreApplyIn):
 # atar → kayıtlı prompt ajan görevine dönüşür. Token URL'nin
 # parçasıdır; data/hooks.json'da saklanır.
 
+_HOOKS_LOCK = threading.Lock()
+
+
 def _hooks_path() -> Path:
     return _srv.DATA / "hooks.json"
 
@@ -392,11 +397,22 @@ def _hooks_load() -> dict:
 
 def _hooks_save(hooks: dict) -> None:
     try:
-        _hooks_path().write_text(
-            json.dumps(hooks, ensure_ascii=False, indent=1),
-            encoding="utf-8")
+        p = _hooks_path()
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(hooks, ensure_ascii=False, indent=1),
+                       encoding="utf-8")
+        os.replace(tmp, p)
     except Exception:  # noqa: BLE001
         pass
+
+
+def _hooks_update(fn) -> dict:
+    """Kilit altında oku-değiştir-yaz — eşzamanlı create/fire kaybı yok."""
+    with _HOOKS_LOCK:
+        hooks = _hooks_load()
+        out = fn(hooks)
+        _hooks_save(hooks)
+        return out
 
 
 class HookIn(BaseModel):
@@ -423,11 +439,15 @@ def hooks_create(body: HookIn):
         raise HTTPException(400, "Prompt gerekli — '{payload}' "
                                  "yer tutucusu isteğe bağlı")
     token = secrets.token_urlsafe(24)
-    hooks = _hooks_load()
-    hooks[token] = {"name": " ".join(str(body.name or "").split())[:60],
-                    "prompt": prompt, "created": time.time(),
-                    "last_fired": None, "fires": 0}
-    _hooks_save(hooks)
+    rec = {"name": " ".join(str(body.name or "").split())[:60],
+           "prompt": prompt, "created": time.time(),
+           "last_fired": None, "fires": 0}
+
+    def _add(hooks: dict) -> dict:
+        hooks[token] = rec
+        return rec
+
+    _hooks_update(_add)
     _srv.journal.append("system", f"Webhook eklendi: {body.name or token[:8]}")
     return {"ok": True, "token": token,
             "url": f"/api/hooks/{token}/fire",
@@ -437,11 +457,14 @@ def hooks_create(body: HookIn):
 
 @router.delete("/api/hooks/{token}")
 def hooks_delete(token: str):
-    hooks = _hooks_load()
-    if token not in hooks:
+    def _del(hooks: dict) -> bool:
+        if token not in hooks:
+            return False
+        del hooks[token]
+        return True
+
+    if not _hooks_update(_del):
         raise HTTPException(404, "Webhook yok")
-    del hooks[token]
-    _hooks_save(hooks)
     return {"ok": True}
 
 
@@ -460,6 +483,12 @@ def hooks_fire(token: str, payload: object = Body(default=None)):
     else:
         prompt = f"{prompt}\n\nİstek verisi: {body_txt}"
     label = h.get("name") or token[:8]
+
+    def _bump(hooks: dict) -> None:
+        hh = hooks.get(token)
+        if hh is not None:
+            hh["last_fired"] = time.time()
+            hh["fires"] = int(hh.get("fires") or 0) + 1
 
     def _go():
         try:
@@ -485,9 +514,7 @@ def hooks_fire(token: str, payload: object = Body(default=None)):
 
     from marjio.core import jobs  # noqa: PLC0415
     jobs.start("webhook", f"Webhook: {label[:50]}", _go)
-    h["last_fired"] = time.time()
-    h["fires"] = int(h.get("fires") or 0) + 1
-    _hooks_save(hooks)
+    _hooks_update(_bump)
     return {"ok": True, "job": "started", "name": label}
 
 

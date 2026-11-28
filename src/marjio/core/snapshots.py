@@ -32,8 +32,10 @@ def _load() -> list[dict[str, Any]]:
 def _save() -> None:
     try:
         DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
-        DATA_PATH.write_text(json.dumps(_store, ensure_ascii=False,
-                                        indent=1), encoding="utf-8")
+        tmp = DATA_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_store, ensure_ascii=False, indent=1),
+                       encoding="utf-8")
+        tmp.replace(DATA_PATH)
     except Exception:
         pass
 

@@ -7,6 +7,7 @@ değerlerin şartlarını verir.
 from __future__ import annotations
 
 import re
+import time
 from typing import Any
 
 # ---------------------------------------------------------------- constants
@@ -228,5 +229,5 @@ def intent_summary(user_text: str, intent: str) -> dict[str, Any]:
         "intent": intent,
         "text": user_text,
         "norm": n,
-        "detected_at": __import__("time").time(),
+        "detected_at": time.time(),
     }

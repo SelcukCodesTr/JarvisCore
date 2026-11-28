@@ -16,6 +16,7 @@ Kesinti anındaki tam araç mesajları yine diske yazılmaz.
 from __future__ import annotations
 
 import json
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -34,7 +35,7 @@ VALID_STATUS = {"running", "done", "failed", "interrupted", "resumed"}
 class AgentRuns:
     def __init__(self, path: Path | str = RUNS_FILE) -> None:
         self.path = Path(path)
-        self._lock = __import__("threading").Lock()
+        self._lock = threading.Lock()
 
     # -- kalıcılık ---------------------------------------------------------
 

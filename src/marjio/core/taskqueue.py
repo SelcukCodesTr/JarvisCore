@@ -9,6 +9,7 @@ olarak işaretlenir (yeniden deneme kullanıcı onayıyla).
 from __future__ import annotations
 
 import json
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -24,7 +25,7 @@ VALID_STATUS = {"queued", "running", "done", "failed", "cancelled",
 class TaskQueue:
     def __init__(self, path: Path | str = QUEUE_FILE) -> None:
         self.path = Path(path)
-        self._lock = __import__("threading").Lock()
+        self._lock = threading.Lock()
 
     # -- kalıcılık ---------------------------------------------------------
 

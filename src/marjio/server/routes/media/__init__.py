@@ -73,11 +73,15 @@ async def media_upload_image(file: UploadFile):
     suffix = Path(file.filename or "gorsel.png").suffix.lower()
     if suffix not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
         raise HTTPException(400, "Desteklenen biçimler: png/jpg/webp/gif")
+    cl = int(file.headers.get("content-length") or 0)
+    if cl and cl > 20 * 1024 * 1024:
+        raise HTTPException(400, "Görsel 20 MB sınırını aşıyor")
     out_dir = Path(r"E:\JarvisCoreModels\uploads")
     out_dir.mkdir(parents=True, exist_ok=True)
     dest = out_dir / f"img_{int(time.time()*1000)}{suffix}"
     data = await file.read()
     if len(data) > 20 * 1024 * 1024:
+        dest.unlink(missing_ok=True)
         raise HTTPException(400, "Görsel 20 MB sınırını aşıyor")
     dest.write_bytes(data)
     _srv.journal.append("media", f"Görsel yüklendi: {file.filename}",
@@ -204,15 +208,26 @@ def media_video_frames(body: VideoFramesIn):
             "duration_s": dur}
 
 
+_AUDIO_UPLOAD_EXTS = (".wav", ".mp3", ".m4a", ".ogg", ".oga", ".webm",
+                      ".flac", ".opus", ".aac", ".wma")
+_AUDIO_UPLOAD_MAX = 300 * 1024 * 1024   # whisper girdisi ~birkaç saatlik ses
+
+
 @router.post("/api/media/transcribe_upload")
 async def media_transcribe_upload(file: UploadFile, language: str | None = None,
                                   model: str | None = None):
     """Yüklenen ses dosyasını (webm/wav/mp3) metne çevirir."""
-    suffix = Path(file.filename or "kayit.webm").suffix or ".webm"
+    suffix = Path(file.filename or "kayit.webm").suffix.lower() or ".webm"
+    if suffix not in _AUDIO_UPLOAD_EXTS:
+        raise HTTPException(400, "Desteklenen ses biçimleri: "
+                                 + ", ".join(_AUDIO_UPLOAD_EXTS))
     out_dir = Path(r"E:\JarvisCoreModels\audio\uploads")
     out_dir.mkdir(parents=True, exist_ok=True)
     dest = out_dir / f"up_{int(time.time()*1000)}{suffix}"
-    dest.write_bytes(await file.read())
+    data = await file.read()
+    if len(data) > _AUDIO_UPLOAD_MAX:
+        raise HTTPException(400, "Ses dosyası 300 MB sınırını aşıyor")
+    dest.write_bytes(data)
     res = _srv.media.transcribe(
         str(dest), language=language or _srv._stt_lang() or "tr",
         **({"model": model} if model else {}))
