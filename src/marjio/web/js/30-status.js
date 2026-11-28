@@ -331,6 +331,53 @@ async function refreshStatus() {
 // Karakter rozeti + kartı — #sb-char tıkla → ilerleme kartı.
 // Veri /api/character'dan (character.status()); /karakter komutu
 // aynı kaynağın metin dökümünü verir.
+// Seviye atlama kutlaması — chat meta'sındaki leveled sinyaliyle
+// çağrılır. Kart: yeni basamak + kazandığı yetenekler + bu turda
+// açılan rozetler (localStorage ile önceki rozet seti karşılaştırılır).
+async function celebrateLevelup(info) {
+  let ch = null;
+  try { ch = await api("/api/character"); } catch (_) {}
+  const lvl = (ch && ch.level) || (info && info.leveled) || "?";
+  // Bu basamağın açtığı yetenekler — ladder'da bir önceki basamağın
+  // yetenekleri düşülür.
+  let unlocks = [];
+  const ladder = (ch && ch.ladder) || [];
+  const idx = ladder.findIndex(l => l.name === lvl);
+  if (idx >= 0) {
+    const prev = new Set(idx > 0 ? (ladder[idx - 1].unlocks || []) : []);
+    unlocks = (ladder[idx].unlocks || []).filter(u => !prev.has(u));
+  }
+  // Yeni açılan rozetler — localStorage'daki bilinen setle fark
+  let newAch = [];
+  try {
+    const seen = new Set(JSON.parse(localStorage.getItem("marjio_ach") || "[]"));
+    const all = ((ch && ch.achievements) || []).filter(a => a.unlocked);
+    newAch = all.filter(a => !seen.has(a.id)).map(a => a.name);
+    localStorage.setItem("marjio_ach",
+      JSON.stringify(all.map(a => a.id)));
+  } catch (_) {}
+  let el = document.getElementById("lv-celebrate");
+  if (el) el.remove();
+  el = document.createElement("div");
+  el.id = "lv-celebrate";
+  el.className = "lv-celebrate";
+  el.innerHTML = `
+    <div class="lvc-card">
+      <div class="lvc-emoji">🎉</div>
+      <div class="lvc-title">Seviye atlandı!</div>
+      <div class="lvc-level">${escapeHtml(lvl)}</div>
+      ${unlocks.length ? `<div class="lvc-unlocks">${unlocks.map(u =>
+        `<span class="lvc-unlock">✦ ${escapeHtml(u)}</span>`).join("")}</div>` : ""}
+      ${newAch.length ? `<div class="lvc-ach">🏅 ${newAch.map(escapeHtml).join(" · ")}</div>` : ""}
+      <div class="lvc-hint">devam et — Marjio yeni gücünü kullanıyor</div>
+    </div>`;
+  el.onclick = () => el.remove();
+  document.body.appendChild(el);
+  setTimeout(() => el.classList.add("show"), 30);
+  setTimeout(() => { el.classList.remove("show");
+    setTimeout(() => el.remove(), 600); }, 9000);
+}
+
 function updateCharBadge(ch) {
   const el = $("#sb-char");
   if (!el || !ch || !ch.level) return;

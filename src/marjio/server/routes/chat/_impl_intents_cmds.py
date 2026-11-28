@@ -69,10 +69,43 @@ def _ruh_command(arg: str):
             "backend": "arac"}
 
 
+def _karakter_history(st: dict):
+    """`/karakter gecmis` — seviye atlamaları + açılan rozetlerin
+    birleşik zaman çizelgesi (yeniden eskiye)."""
+    items: list[tuple[float, str]] = []
+    for h in st.get("level_history") or []:
+        when = time.strftime("%d.%m %H:%M",
+                             time.localtime(h.get("ts") or 0))
+        items.append((float(h.get("ts") or 0),
+                      f"⬆️ {when} **{h.get('from')} → {h.get('to')}** "
+                      f"({h.get('xp')} XP)"))
+    for a in st.get("achievements") or []:
+        if a.get("unlocked") and a.get("ts"):
+            when = time.strftime("%d.%m %H:%M",
+                                 time.localtime(a["ts"]))
+            items.append((float(a["ts"]),
+                          f"🏅 {when} **{a.get('name')}** — "
+                          f"{a.get('desc') or ''}"))
+    items.sort(key=lambda kv: -kv[0])
+    lines = [f"📜 **Karakter geçmişi — {st.get('level')}**",
+             f"Toplam {st.get('xp')} XP · form %{st.get('form')}", ""]
+    if items:
+        lines += [t for _, t in items[:15]]
+    else:
+        lines.append("_Henüz kayıtlı dönüm noktası yok — "
+                     "ilk seviye atlaması burada görünecek._")
+    lines.append("\n_Tam liste: `/karakter` · "
+                 "geri dönmek için komutu argümansız yaz._")
+    return {"reply": "\n".join(lines), "backend": "arac"}
+
+
 def _karakter_command(arg: str):
-    """`/karakter` — seviye, XP, form ve 'neden bu seviyedesin' dökümü."""
+    """`/karakter` — seviye, XP, form ve 'neden bu seviyedesin' dökümü.
+    `/karakter gecmis` — dönüm noktaları zaman çizelgesi."""
     from marjio.core import character as _ch  # noqa: PLC0415
     st = _ch.status()
+    if (arg or "").strip().lower() in ("gecmis", "history", "geçmiş"):
+        return _karakter_history(st)
     nxt = (f" → sonraki: **{st['next_level']}** "
            f"({st['xp']}/{st['next_xp']} XP, %{int((st['progress'] or 0) * 100)})"
            if st.get("next_level") else " — **en üst basamak**")
@@ -105,9 +138,13 @@ def _karakter_command(arg: str):
                 deltas.append(f"form {e['form']:+d}")
             lines.append(f"- {when} {what}"
                          + (f" ({', '.join(deltas)})" if deltas else ""))
+    pens = st.get("form_penalties") or []
+    if pens:
+        lines.append("⚠️ **Form bedeli:** " + "; ".join(pens))
     lines.append("\n_Seviye ölçülebilir işlerden gelir: tur sağlığı, "
                  "yeşil testler, onaylar, prosedürler. `/ruh` tonu "
-                 "ayrı seçer; bu rütbe kazançla büyür._")
+                 "ayrı seçer; bu rütbe kazançla büyür. "
+                 "Geçmiş için `/karakter gecmis`._")
     return {"reply": "\n".join(lines), "backend": "arac"}
 
 

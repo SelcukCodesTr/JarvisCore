@@ -685,9 +685,15 @@ def _iyilestir_command(arg: str, project_id: str | None = None) -> dict:
     """
     from marjio.core import character as _ch  # noqa: PLC0415
     from marjio.core import worktree as _wt  # noqa: PLC0415
-    if int(_ch.level_info().get("level_idx") or 0) < 4:
+    _info = _ch.level_info()
+    if int(_info.get("level_idx") or 0) < 4:
         return {"reply": "🔒 Self-improve uygulaması **Efsane** "
                 "seviyesinde açılır — `/karakter` ile ilerlemeyi gör.",
+                "backend": "arac"}
+    if int(_info.get("form") or 100) < _ch.FORM_SOFT_LIMIT:
+        return {"reply": "🟡 Formun düşük — self-improve turu şimdilik "
+                "kapalı (paralel/ağır işler düşük formda durur). "
+                "Birkaç sağlıklı tur formu toparlar; `/karakter`.",
                 "backend": "arac"}
     suggestions = _self_improve_scan()
     if not suggestions:

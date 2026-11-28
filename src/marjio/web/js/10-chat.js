@@ -1702,6 +1702,7 @@ function botExtras(bot, r, replyText) {
     meta.appendChild(lv);
     toast(`🎉 Karakter seviyesi atlandı: <b>${escapeHtml(r.character.leveled)}</b> — 🎭 rozeti güncellendi`);
     refreshStatus?.();
+    celebrateLevelup?.(r.character);
   }
   // tts_auto_speak
   if (appSettings?.media?.tts_auto_speak && replyText) {

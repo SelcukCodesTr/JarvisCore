@@ -207,11 +207,15 @@ def _swarm_parallel_slots() -> int:
     İki koşul birden: karakter Mimar+ olmalı VE aktif llama-server
     /props'ta total_slots>1 bildirmeli. Tek slotlu sunucuda thread'ler
     zaten sunucu tarafında sıralanır — kazanç yok, sadece ek hata
-    yüzeyi olur.
+    yüzeyi olur. Form <40'da paralel kapalı (form bedeli — düşük
+    formda sistem sıralı/dikkatli moda düşer).
     """
     try:
         from marjio.core import character as _ch  # noqa: PLC0415
-        if int(_ch.level_info().get("level_idx") or 0) < 3:
+        _info = _ch.level_info()
+        if int(_info.get("level_idx") or 0) < 3:
+            return 1
+        if int(_info.get("form") or 100) < _ch.FORM_SOFT_LIMIT:
             return 1
         import urllib.request
         with urllib.request.urlopen(f"{llm.base_url}/props",

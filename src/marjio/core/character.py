@@ -58,6 +58,25 @@ LEVELS: list[tuple[str, int, str, list[str]]] = [
 DAY_XP_CAP = 200          # günlük XP tavanı — farming'e kapalı
 FORM_MAX = 100
 _RECENT_MAX = 30
+_LEVEL_HIST_MAX = 50
+
+# Form bedeli — düşük formun gerçek karşılığı var:
+# <40: paralel swarm ve /iyilestir kapanır (sıralı/dikkatli moda düşer)
+# <20: ayrıca "kritik form" — model direktifi yavaşlatma söyler
+FORM_SOFT_LIMIT = 40
+FORM_CRITICAL = 20
+
+
+def form_penalties(form: int | None) -> list[str]:
+    """Aktif form cezalarını insan okunur listeler — `/karakter`,
+    swarm kapısı ve `/iyilestir` aynı kaynaktan beslenir."""
+    f = int(form if form is not None else FORM_MAX)
+    out: list[str] = []
+    if f < FORM_CRITICAL:
+        out.append("kritik form — ağır işler ertelenmeli")
+    if f < FORM_SOFT_LIMIT:
+        out.append("paralel swarm ve /iyilestir kapalı")
+    return out
 
 # Olay türü → kullanıcı dostu etiket. İç kind adları (turn_ok vb.)
 # `/karakter`, `/api/character` ve UI kartında ASLA ham gösterilmez.
@@ -135,6 +154,7 @@ def _norm(d: dict) -> dict:
     d.setdefault("form", FORM_MAX)
     d.setdefault("recent", [])
     d.setdefault("achievements", {})
+    d.setdefault("level_history", [])
     if d.get("day") != _today():
         d["day"], d["day_xp"] = _today(), 0
     return d
@@ -186,6 +206,12 @@ def award(kind: str, xp: int = 0, *, label: str = "",
         _save(d)
         new_level = _level_name(int(d["xp"]))
         leveled = new_level if new_level != prev_level else None
+        if leveled:
+            lh = d["level_history"]
+            lh.append({"ts": time.time(), "from": prev_level,
+                       "to": new_level, "xp": int(d["xp"])})
+            d["level_history"] = lh[-_LEVEL_HIST_MAX:]
+            _save(d)
         return {"xp": int(d["xp"]), "level": new_level,
                 "leveled": leveled, "form": int(d["form"]),
                 "granted": granted}
@@ -223,6 +249,8 @@ def level_info() -> dict[str, Any]:
         "tone": tone, "unlocks": unlocks,
         "events": dict(d["events"]),
         "recent": list(d["recent"])[-_RECENT_MAX:],
+        "level_history": list(d.get("level_history") or [])[-_LEVEL_HIST_MAX:],
+        "form_penalties": form_penalties(d.get("form")),
     }
 
 

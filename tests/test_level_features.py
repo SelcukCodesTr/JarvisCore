@@ -172,6 +172,59 @@ def test_iyilestir_clean_when_no_patterns(tmp_path, monkeypatch):
     assert "temiz" in r["reply"]
 
 
+# ---------- form bedeli + seviye geçmişi ----------
+
+def test_form_penalties_thresholds():
+    assert ch.form_penalties(100) == []
+    assert ch.form_penalties(50) == []
+    pens = ch.form_penalties(39)
+    assert any("paralel" in p for p in pens)
+    pens = ch.form_penalties(10)
+    assert any("kritik" in p for p in pens)
+    assert any("paralel" in p for p in pens)
+
+
+def test_level_history_recorded_on_levelup():
+    r = ch.award("seed", 60)          # Toz → Çırak
+    assert r["leveled"] == "Çırak"
+    st = ch.status()
+    assert st["level_history"] and \
+        st["level_history"][-1]["to"] == "Çırak"
+    assert st["level_history"][-1]["from"] == "Toz"
+    assert "form_penalties" in st
+
+
+def test_swarm_slots_blocked_by_low_form(tmp_path, monkeypatch):
+    """Mimar+ ama form<40 → paralel yine de kapalı."""
+    _set_xp(500)                       # Mimar
+    ch._norm(ch._load())["form"] = 30
+    ch._save(ch._norm(ch._load()))
+    from marjio.server.routes.chat import _impl_team as tm
+    assert tm._swarm_parallel_slots() == 1
+
+
+def test_iyilestir_blocked_by_low_form(tmp_path, monkeypatch):
+    _set_xp(800)                       # Efsane
+    d = ch._norm(ch._load()); d["form"] = 30
+    ch._save(d)
+    from marjio.server import scheduler as sch
+    r = sch._iyilestir_command("")
+    assert "Formun düşük" in r["reply"]
+
+
+def test_karakter_gecmis_renders_timeline():
+    from marjio.server.routes.chat._impl_intents_cmds import (
+        _karakter_command)
+    ch.award("seed", 60)               # Toz → Çırak
+    ch.achieve("first_worktree", label="deneme")
+    r = _karakter_command("gecmis")
+    assert "Toz → Çırak" in r["reply"]
+    assert "İzole Usta" in r["reply"]
+    # argümansız çağrı normal dökümü verir
+    r2 = _karakter_command("")
+    assert "XP kaynakları" in r2["reply"] or "Açılan yetenekler" in r2["reply"]
+
+
 # ---------- olay türü etiketleri (kullanıcı dostu) ----------
 
 def test_kind_labels_are_turkish():
