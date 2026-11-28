@@ -10,11 +10,13 @@ orchestrator.py bu modülü facade olarak yeniden dışa aktarır.
 """
 from __future__ import annotations
 
+import json
 import re
 import time
 from typing import Any
 
 from .orc_parse import _TOOL_FENCE_RE, parse_model_tool_calls,     strip_tool_blocks
+from .toolschemas import native_to_tc, norm_native_call
 
 MAX_TOOL_ROUNDS = 5
 _FAKE_TOOL_RE = re.compile(
@@ -54,15 +56,19 @@ def _norm_model_result(res) -> dict[str, Any]:
     if isinstance(res, dict):
         text = str(res.get("text") or res.get("reply") or "")
         err = res.get("error")
+        tcs = res.get("tool_calls")
         return {"text": text,
                 "finish_reason": res.get("finish_reason"),
                 "error": str(err) if err else "",
-                "overflow": bool(res.get("overflow"))}
+                "overflow": bool(res.get("overflow")),
+                "tool_calls": ([norm_native_call(c) for c in tcs]
+                               if isinstance(tcs, list) else [])}
     return {"text": str(res or ""), "finish_reason": None,
-            "error": "", "overflow": False}
+            "error": "", "overflow": False, "tool_calls": []}
 def _call_model(model_call, messages: list[dict[str, str]],
                 on_event=None,
-                max_retries: int = _MODEL_RETRIES) -> dict[str, Any]:
+                max_retries: int = _MODEL_RETRIES,
+                tools: list | None = None) -> dict[str, Any]:
     """model_call'ı geçici hatalarda retry'li çağırır.
 
     Dönen dict: {"text", "finish_reason", "error", "overflow",
@@ -73,7 +79,8 @@ def _call_model(model_call, messages: list[dict[str, str]],
     for attempt in range(max_retries + 1):
         exc = False
         try:
-            res = model_call(messages)
+            res = (model_call(messages, tools=tools)
+                   if tools is not None else model_call(messages))
         except Exception as e:  # model_call'ın kendisi patladı —
             res = {"error": str(e)}  # transport kaynaklı olabilir,
             exc = True               # bir kez retry dene
@@ -155,6 +162,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
               max_continuations: int = _CONTINUATION_LIMIT,
               summarize_on_limit: bool = True,
               final_tools: set | None = None,
+              tool_schemas: list | None = None,
               should_stop=None) -> dict[str, Any]:
     """Çok turlu ajan döngüsü.
 
@@ -178,6 +186,13 @@ def run_agent(messages: list[dict[str, str]], model_call,
       olur ve "needs_input": True döner (ör. ask_user netleştirmesi).
     - should_stop verilirse her tur başında ve araç çalıştırılmadan önce
       sorgulanır; True dönerse döngü nazikçe durur (N3 akış iptali).
+    - tool_schemas verilirse model_call'a `tools=` kwarg'ı geçer
+      (native function calling — OpenAI tools dizisi). model_call
+      {"tool_calls": [...]} döndürürse metin ```tool``` parse'ı
+      atlanır; native_to_tc ile aynı düz tc dict'ine çevrilir.
+      Native çağrılar OpenAI protokolüne uygun şekilde assistant
+      tool_calls + role:tool mesajlarıyla geri beslenir; metin
+      protokolü her zaman fallback olarak çalışır.
     """
     rounds = 0
     exec_total = 0
@@ -189,6 +204,44 @@ def run_agent(messages: list[dict[str, str]], model_call,
     tool_names: list[str] = []
     tool_outputs: list[dict[str, str]] = []
     tool_durations: list[int] = []
+
+    def _append_tool_results(results: list[tuple[str, Any]],
+                             raw_text: str,
+                             natives: list[dict[str, Any]]) -> None:
+        """Araç sonuçlarını modele geri besle.
+
+        natives doluysa OpenAI tool protokolü: assistant mesajı
+        tool_calls taşır, her sonuç role:tool + tool_call_id ile
+        gider (içerik yine _tool_feed ile güvenilmeyen-veri
+        işaretli). Boşsa klasik 'ARAÇ SONUCU' user mesajı."""
+        if natives:
+            ids = [nc["id"] or f"call_{i}"
+                   for i, nc in enumerate(natives)]
+            wire = [{"id": cid, "type": "function",
+                     "function": {
+                         "name": nc["name"],
+                         "arguments": (nc["arguments"]
+                                       if isinstance(
+                                           nc["arguments"], str)
+                                       else json.dumps(
+                                           nc["arguments"],
+                                           ensure_ascii=False))}}
+                    for cid, nc in zip(ids, natives)]
+            messages.append({"role": "assistant",
+                             "content": raw_text, "tool_calls": wire})
+            for cid, nc, (n, o) in zip(ids, natives, results):
+                messages.append({
+                    "role": "tool", "tool_call_id": cid,
+                    "name": n or nc["name"],
+                    "content": _tool_feed(n or nc["name"], o)
+                               + "\nDevam et veya sonucu kullanıcıya "
+                                 "özetle."})
+            return
+        feed = "\n\n".join(_tool_feed(n, o) for n, o in results)
+        messages.append({"role": "assistant", "content": raw_text})
+        messages.append({"role": "user",
+                         "content": feed + "\n\n"
+                                    "Devam et veya sonucu kullanıcıya özetle."})
 
     def _perf() -> float:
         """Testler `time` modülünü taklit edebilir — güvenli süre okuma."""
@@ -206,7 +259,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
             on_event({"type": "llm", "round": rounds + 1,
                       "max_rounds": max_rounds})
         res = _call_model(model_call, messages, on_event=on_event,
-                          max_retries=max_retries)
+                          max_retries=max_retries,
+                          tools=tool_schemas)
         if res.get("overflow"):
             return {"reply": res["text"] or "Bağlam sınırı aşıldı.",
                     "tool_calls": exec_total, "final": False,
@@ -215,7 +269,18 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "tool_outputs": tool_outputs,
                     "tool_durations": tool_durations}
         raw = res["text"]
-        tcs = parse_model_tool_calls(raw)
+        # Native function calling: model tool_calls döndürdüyse metin
+        # parse'ına gerek yok — her ikisi de aynı düz tc dict'ine iner.
+        native_calls: list[dict[str, Any]] = []
+        tcs: list[dict[str, Any]] = []
+        for c in (res.get("tool_calls") or []):
+            nc = norm_native_call(c)
+            tc = native_to_tc(nc)
+            if tc is not None:
+                native_calls.append(nc)
+                tcs.append(tc)
+        if not tcs:
+            tcs = parse_model_tool_calls(raw)
         if not tcs:
             # Model araç çıktısını uydurmuş olabilir — bir kez düzelt
             if (not fake_retry and rounds == 0
@@ -344,12 +409,22 @@ def run_agent(messages: list[dict[str, str]], model_call,
             reply = (pre + "\n\n" if pre else "") + "\n\n".join(
                 str(o) for _, o in results)
             if summarize_on_limit:
-                messages.append({"role": "assistant",
-                                 "content": raw})
-                messages.append({"role": "user", "content":
-                    feed + "\n\n[SİSTEM: Araç turu limiti doldu — artık "
-                    "araç çağıramazsın. Şimdiye kadar yaptıklarını ve "
-                    "kalan işi kısa Türkçe özetle; araç bloğu üretme."})
+                if native_calls:
+                    _append_tool_results(results, raw, native_calls)
+                    messages.append({"role": "user", "content":
+                        "[SİSTEM: Araç turu limiti doldu — artık araç "
+                        "çağıramazsın. Şimdiye kadar yaptıklarını ve "
+                        "kalan işi kısa Türkçe özetle; araç çağrısı "
+                        "üretme.]"})
+                else:
+                    messages.append({"role": "assistant",
+                                     "content": raw})
+                    messages.append({"role": "user", "content":
+                        feed + "\n\n[SİSTEM: Araç turu limiti doldu — "
+                        "artık araç çağıramazsın. Şimdiye kadar "
+                        "yaptıklarını ve kalan işi kısa Türkçe özetle; "
+                        "araç bloğu üretme.]"})
+
                 sres = _call_model(model_call, messages,
                                    on_event=on_event,
                                    max_retries=max(0, max_retries - 1))
@@ -365,8 +440,4 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "tools": tool_names,
                     "tool_outputs": tool_outputs,
                     "tool_durations": tool_durations}
-        feed = "\n\n".join(_tool_feed(n, o) for n, o in results)
-        messages.append({"role": "assistant", "content": raw})
-        messages.append({"role": "user",
-                         "content": feed + "\n\n"
-                                    "Devam et veya sonucu kullanıcıya özetle."})
+        _append_tool_results(results, raw, native_calls)

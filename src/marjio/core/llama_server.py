@@ -16,6 +16,17 @@ from pathlib import Path
 from typing import Any
 
 
+def _norm_tool_call(c: dict[str, Any]) -> dict[str, Any]:
+    """OpenAI tool_call → {"id","name","arguments"} normalize.
+
+    arguments JSON string olarak korunur — parse işini tüketici
+    (toolschemas._parse_arguments) toleranslı yapar."""
+    fn = c.get("function") or {}
+    return {"id": str(c.get("id") or ""),
+            "name": str(fn.get("name") or c.get("name") or ""),
+            "arguments": fn.get("arguments", c.get("arguments", ""))}
+
+
 class LlamaCppServer:
     """llama.cpp server yaşam döngüsü yöneticisi — birincil model backend'i.
 
@@ -770,19 +781,24 @@ class LlamaCppServer:
         return _h()
 
     def chat(self, messages: list[dict[str, str]], *,
-             temperature: float = 0.7, max_tokens: int = 4096) -> dict[str, Any]:
+             temperature: float = 0.7, max_tokens: int = 4096,
+             tools: list[dict] | None = None) -> dict[str, Any]:
         self._last_used = time.time()
         self._busy += 1
         try:
-            return self._chat_inner(messages, temperature, max_tokens)
+            return self._chat_inner(messages, temperature, max_tokens,
+                                    tools=tools)
         finally:
             self._busy -= 1
 
-    def _chat_inner(self, messages, temperature, max_tokens):
-        payload = json.dumps({
-            "messages": messages, "temperature": temperature,
-            "max_tokens": max_tokens, "stream": False,
-        }).encode()
+    def _chat_inner(self, messages, temperature, max_tokens,
+                    tools=None):
+        payload = {"messages": messages, "temperature": temperature,
+                   "max_tokens": max_tokens, "stream": False}
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+        payload = json.dumps(payload).encode()
         req = urllib.request.Request(
             f"{self.base_url}/v1/chat/completions", data=payload,
             headers={"Content-Type": "application/json"})
@@ -790,35 +806,47 @@ class LlamaCppServer:
             with urllib.request.urlopen(req, timeout=900) as r:
                 data = json.loads(r.read().decode())
             msg = data["choices"][0]["message"]
-            return {"ok": True, "reply": msg.get("content") or "",
-                    "reasoning": msg.get("reasoning_content") or "",
-                    "finish_reason": data["choices"][0].get(
-                        "finish_reason"),
-                    "usage": data.get("usage", {})}
+            out = {"ok": True, "reply": msg.get("content") or "",
+                   "reasoning": msg.get("reasoning_content") or "",
+                   "finish_reason": data["choices"][0].get(
+                       "finish_reason"),
+                   "usage": data.get("usage", {})}
+            tcs = msg.get("tool_calls")
+            if tcs:
+                out["tool_calls"] = [_norm_tool_call(c)
+                                     for c in tcs]
+            return out
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
     def chat_stream(self, messages: list[dict[str, str]], *,
                     temperature: float = 0.7,
-                    max_tokens: int = 4096):
+                    max_tokens: int = 4096,
+                    tools: list[dict] | None = None):
         """SSE akışı: içerik deltalarını yield eder (server /v1/chat/completions)."""
         self._last_used = time.time()
         self._busy += 1
         try:
             yield from self._chat_stream_inner(
-                messages, temperature, max_tokens)
+                messages, temperature, max_tokens, tools=tools)
         finally:
             self._busy -= 1
 
-    def _chat_stream_inner(self, messages, temperature, max_tokens):
-        payload = json.dumps({
-            "messages": messages, "temperature": temperature,
-            "max_tokens": max_tokens, "stream": True,
-        }).encode()
+    def _chat_stream_inner(self, messages, temperature, max_tokens,
+                           tools=None):
+        payload = {"messages": messages, "temperature": temperature,
+                   "max_tokens": max_tokens, "stream": True}
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+        payload = json.dumps(payload).encode()
         req = urllib.request.Request(
             f"{self.base_url}/v1/chat/completions", data=payload,
             headers={"Content-Type": "application/json"})
         finish_reason = ""
+        # Native tool_calls deltaları index bazında birikir — SSE'de
+        # her parça ayrı delta'da gelir (id/name/arguments fragmanlı).
+        tc_acc: dict[int, dict[str, str]] = {}
         try:
             with urllib.request.urlopen(req, timeout=900) as r:
                 for raw in r:
@@ -835,6 +863,19 @@ class LlamaCppServer:
                         if fr:
                             finish_reason = str(fr)
                         delta = choice.get("delta", {})
+                        for tc in (delta.get("tool_calls") or []):
+                            idx = int(tc.get("index") or 0)
+                            acc = tc_acc.setdefault(
+                                idx, {"id": "", "name": "",
+                                      "arguments": ""})
+                            if tc.get("id"):
+                                acc["id"] = str(tc["id"])
+                            fn = tc.get("function") or {}
+                            if fn.get("name"):
+                                acc["name"] += str(fn["name"])
+                            if fn.get("arguments"):
+                                acc["arguments"] += str(
+                                    fn["arguments"])
                         # Akıl yürütme deltalarını da ilet — "Düşünce"
                         # kutusu stream yolunda da dolsun.
                         chunk = delta.get("reasoning_content") or ""
@@ -851,5 +892,12 @@ class LlamaCppServer:
             # otomatik devam ettirir.
             if finish_reason:
                 yield "\x00FINISH\x00" + finish_reason
+            if tc_acc:
+                norm = [_norm_tool_call(
+                    {"id": a["id"], "name": a["name"],
+                     "arguments": a["arguments"]})
+                    for _, a in sorted(tc_acc.items())]
+                yield "\x00TOOLS\x00" + json.dumps(
+                    norm, ensure_ascii=False)
         except Exception as e:
             yield f"\n\n[akış hatası: {e}]"

@@ -123,6 +123,12 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             label="Otomatik derin model eskalasyonu",
             help_text="Hızlı model tur limitini doldurur, hata verir veya "
                       "boş kalırsa derin profile bir kez düşer."),
+        "native_tools": SettingSpec(
+            "native_tools", type_="bool", default=True,
+            label="Native araç çağrısı (function calling)",
+            help_text="Ajan döngüsü llama.cpp'ye OpenAI tools şeması "
+                      "gönderir — yapılandırılmış tool_calls. Sunucu "
+                      "desteklemezse otomatik metin protokolüne düşer."),
         "external_chat_model": SettingSpec(
             "external_chat_model", type_="str", default="",
             label="Harici sohbet modeli (litellm)",

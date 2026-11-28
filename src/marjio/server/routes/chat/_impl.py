@@ -23,6 +23,7 @@ from pydantic import BaseModel
 
 from marjio.core import subagents, testwatch
 from marjio.core.hardware_probe import HardwareProbe
+from marjio.core.toolschemas import openai_tools
 from marjio.server import app as _srv
 
 router = APIRouter()
@@ -165,6 +166,17 @@ from ._impl_toolreply import (  # noqa: F401
     SLASH_COMMANDS, _HELP_TEXT, _run_plan, _sanitize_slash,
     _tool_reply, _why_reply,
 )
+
+
+_NATIVE_UNSUPPORTED_RE = re.compile(
+    r"tool_choice|unknown field|unrecognized|not support|"
+    r"invalid.{0,20}tool|tools.{0,20}(required|invalid|unknown)",
+    re.IGNORECASE)
+
+
+def _native_unsupported(err: str) -> bool:
+    """llama-server tools parametresini reddetti mi?"""
+    return bool(_NATIVE_UNSUPPORTED_RE.search(err or ""))
 
 
 def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
@@ -998,34 +1010,57 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                     "backend": "llama.cpp-hata"}
         _llm_label["name"] = active.name
 
-        def _llm_call(msgs):
+        # Native function calling: şemalar gönderilir; sunucu
+        # desteklemiyorsa (payload hatası) oturum boyunca metin
+        # protokolüne düşülür — TOOL_CONTRACT zaten sistemde.
+        _native_on = [bool(settings.get("models", "native_tools", True))]
+
+        def _llm_call(msgs, tools=None):
             _activity("llm", f"Model düşünüyor: {active.name}")
             _t_call = time.perf_counter()
             _call_ok = False
             try:
+                use_tools = tools if _native_on[0] else None
                 if on_delta is not None:
                     parts = []
                     finish = ""
-                    for ch in llm.chat_stream(msgs):
+                    tcs_raw: list = []
+                    for ch in llm.chat_stream(msgs, tools=use_tools):
                         if ch.startswith("\x00THINK\x00"):
                             _llm_meta["reasoning"] += ch[8:]
                             continue
                         if ch.startswith("\x00FINISH\x00"):
                             finish = ch[9:]
                             continue
+                        if ch.startswith("\x00TOOLS\x00"):
+                            try:
+                                tcs_raw = json.loads(ch[8:])
+                            except Exception:
+                                tcs_raw = []
+                            continue
                         parts.append(ch)
                         on_delta(ch)
                     _call_ok = True
                     return {"text": "".join(parts),
-                            "finish_reason": finish or None}
-                r = llm.chat(msgs)
+                            "finish_reason": finish or None,
+                            "tool_calls": tcs_raw}
+                r = llm.chat(msgs, tools=use_tools)
                 _llm_meta["reasoning"] = r.get("reasoning", "")
                 _call_ok = bool(r["ok"])
                 if r["ok"]:
                     return {"text": r["reply"],
-                            "finish_reason": r.get("finish_reason")}
-                return {"error": str(r.get("error") or "bilinmeyen hata"),
-                        "text": f"Model hatası: {r.get('error')}"}
+                            "finish_reason": r.get("finish_reason"),
+                            "tool_calls": r.get("tool_calls") or []}
+                err = str(r.get("error") or "bilinmeyen hata")
+                if use_tools and _native_unsupported(err):
+                    _native_on[0] = False
+                    journal.append(
+                        "model",
+                        "Native tools desteklenmiyor — metin "
+                        "protokolüne düşüldü")
+                    return _llm_call(msgs)   # tools'suz tek seferlik
+                return {"error": err,
+                        "text": f"Model hatası: {err}"}
             finally:
                 _activity_done("llm")
                 try:
@@ -1067,6 +1102,7 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                 ag = run_agent(messages, _llm_call, _dispatch_text,
                                max_rounds=_rounds, on_event=_agent_event,
                                final_tools={"ask_user"},
+                               tool_schemas=openai_tools(),
                                should_stop=_should_stop)
             ag["load_ms"] = load_ms
             return ag
@@ -1144,21 +1180,36 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             model_name, msgs).get("message", {}).get("content", "")
     # 4) Zaten çalışan harici llama-server varsa onu kullan
     elif st["reachable"]:
-        def _llm_call(msgs):
-            r = llm.chat(msgs)
+        _native_on2 = [bool(settings.get("models", "native_tools", True))]
+
+        def _llm_call(msgs, tools=None):
+            r = llm.chat(msgs,
+                         tools=tools if _native_on2[0] else None)
             if r["ok"]:
                 return {"text": r["reply"],
-                        "finish_reason": r.get("finish_reason")}
-            return {"error": str(r.get("error") or "bilinmeyen hata"),
-                    "text": f"Model hatası: {r.get('error')}"}
+                        "finish_reason": r.get("finish_reason"),
+                        "tool_calls": r.get("tool_calls") or []}
+            err = str(r.get("error") or "bilinmeyen hata")
+            if tools and _native_on2[0] and _native_unsupported(err):
+                _native_on2[0] = False
+                journal.append(
+                    "model",
+                    "Native tools desteklenmiyor — metin "
+                    "protokolüne düşüldü")
+                return _llm_call(msgs)
+            return {"error": err,
+                    "text": f"Model hatası: {err}"}
         with llm.hold():   # ajan döngüsü boyunca idle-unload kapalı
             agent = _overflow_retry(
                 run_agent(messages, _llm_call, _dispatch_text,
                           max_rounds=_rounds, on_event=_agent_event,
-                          final_tools={"ask_user"}, should_stop=_should_stop),
+                          final_tools={"ask_user"},
+                          tool_schemas=openai_tools(),
+                          should_stop=_should_stop),
                 lambda: run_agent(messages, _llm_call, _dispatch_text,
                                   max_rounds=_rounds, on_event=_agent_event,
                                   final_tools={"ask_user"},
+                                  tool_schemas=openai_tools(),
                                   should_stop=_should_stop))
         reply, used = agent["reply"], "llama.cpp"
         if agent.get("tool_calls"):
