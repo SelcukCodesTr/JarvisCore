@@ -976,6 +976,57 @@ function addMsg(text, who, imgPath, ts) {
     };
     return br;
   };
+  // "Buradan devam et" — yıkıcı olmayan ↻ alternatifi: seçilen user
+  // mesajından ÖNCEKİLER yeni bir dal konuşmasına kopyalanır, input'a
+  // mesaj metni ön-doldurulur → düzenleyip farklı yoldan devam
+  // edebilirsin. Orijinal sohbet dokunulmaz kalır (truncate yok).
+  const prevUserEl = () => {
+    let n = d.previousElementSibling;
+    while (n && !(n.classList?.contains("msg") &&
+                  n.classList.contains("user")))
+      n = n.previousElementSibling;
+    return n;
+  };
+  const resumeFrom = async (userEl) => {
+    if (!activeConvId || !userEl) return;
+    const aidx = userEl.dataset.aidx;
+    const text = userEl.dataset.full || "";
+    if (aidx === undefined) {
+      toast("Bu mesaj için indeks yok — sohbeti yeniden açıp deneyin");
+      return;
+    }
+    let r;
+    if (+aidx === 0) {
+      // İlk mesaj — öncesi yok; bomboş yeni sohbet yeterli
+      r = await api("/api/conversations", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({title: "↩ " + text.slice(0, 40),
+                              project_id: _convProject || null})});
+    } else {
+      // up_to = aidx → user mesajı HARİÇ önceki mesajlar kopyalanır
+      r = await api(`/api/conversations/${activeConvId}/branch`, {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({up_to: +aidx})});
+    }
+    if (!r.conversation) { toast("Dallanamadı"); return; }
+    activeConvId = r.conversation.id;
+    renderChatHead(r.conversation);
+    syncProjectLock(r.conversation);
+    await openConversation(r.conversation.id);
+    renderSohbetler();
+    $("#input").value = text;
+    draftSave?.();
+    $("#input").focus();
+    toast("↩ Yeni dal açıldı — mesajı düzenleyip farklı yönde devam et");
+  };
+  const mkResume = (userEl) => {
+    const b = document.createElement("button");
+    b.textContent = "↩";
+    b.title = "Buradan devam et — bu noktadan yeni dal, mesajı düzenleyebilirsin";
+    b.setAttribute("aria-label", "Buradan devam et");
+    b.onclick = () => resumeFrom(userEl);
+    return b;
+  };
   if (who === "bot") {
     const rg = document.createElement("button");
     rg.textContent = "↻"; rg.title = "Bu noktadan yeniden üret";
@@ -983,10 +1034,7 @@ function addMsg(text, who, imgPath, ts) {
     rg.onclick = async () => {
       // Bu bot mesajından ÖNCEKİ user mesajını bul — lastUserMsg'e
       // güvenmek eski cevapların ↻'inde yanlış soruyu tekrar ederdi.
-      let n = d.previousElementSibling;
-      while (n && !(n.classList?.contains("msg") &&
-                    n.classList.contains("user")))
-        n = n.previousElementSibling;
+      const n = prevUserEl();
       const src = n ? (n.dataset.full || "") : lastUserMsg;
       if (!src) return;
       const aidx = n?.dataset.aidx;
@@ -1023,6 +1071,8 @@ function addMsg(text, who, imgPath, ts) {
       acts.appendChild(fb);
     }
     acts.appendChild(mkBranch());
+    const pu = prevUserEl();
+    if (pu) acts.appendChild(mkResume(pu));
   } else {
     const ed = document.createElement("button");
     ed.textContent = "✎"; ed.title = "Yerinde düzenle (Enter: kaydet, Esc: vazgeç)";
@@ -1068,6 +1118,7 @@ function addMsg(text, who, imgPath, ts) {
     };
     acts.appendChild(ed);
     acts.appendChild(mkBranch());
+    acts.appendChild(mkResume(d));
   }
   d.appendChild(acts);
   if (imgPath && (appSettings?.ui?.show_thumbnails !== false)) {
