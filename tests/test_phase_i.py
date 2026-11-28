@@ -69,9 +69,12 @@ class TestI1PrematureSuccessBan:
                                                       []))
 
     def test_impl_call_site_passes_pending_tools(self):
-        impl = (Path(__file__).resolve().parents[1]
-                / "src/marjio/server/routes/chat/_impl.py")
-        src = impl.read_text(encoding="utf-8")
+        pkg = (Path(__file__).resolve().parents[1]
+               / "src/marjio/server/routes/chat")
+        # verify_claims çağrısı C6'da _impl_finish'e taşındı — paket
+        # genelinde ara (impl veya alt modüllerden biri).
+        src = "".join(f.read_text(encoding="utf-8")
+                      for f in pkg.glob("_impl*.py"))
         assert "pending_tools=list(_pending_tools)" in src
 
 
