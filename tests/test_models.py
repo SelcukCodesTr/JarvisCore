@@ -158,6 +158,28 @@ class TestLlamaCppServer:
         assert "Bellek yetersiz" in out["error"]
         assert "preflight" in out
 
+    def test_preflight_overcommit_allows_oversized_mmap(
+            self, server, tmp_path, monkeypatch):
+        """models.allow_overcommit açıkken dosya boyutu resident RAM
+        sayılmaz — yalnızca KV + çalışma seti denetlenir (büyük MoE
+        mmap senaryosu)."""
+        import marjio.server.app as srv
+        f = tmp_path / "dev.gguf"
+        f.write_bytes(b"GGUF" + b"\x00" * 200)
+        monkeypatch.setattr(server, "_free_ram_mb", lambda: 8192)
+        monkeypatch.setattr(server, "_free_vram_mb", lambda: 2048)
+        # dosya ~100GB — resident olsaydı bütçeyi aşardı
+        monkeypatch.setattr(server, "_gguf_size_bytes",
+                            lambda p: 100 * 1024 ** 3)
+        monkeypatch.setattr(srv.settings, "get",
+                            lambda g, k, d=None: (
+                                True if (g, k) == ("models",
+                                                   "allow_overcommit")
+                                else d))
+        pre = server._preflight(str(f), ctx_size=1024, n_gpu_layers=None)
+        assert pre["ok"] is True
+        assert pre["overcommit"] is True
+
     def test_preflight_passes_with_room(self, server, tmp_path, monkeypatch):
         f = tmp_path / "kucuk.gguf"
         f.write_bytes(b"GGUF" + b"\x00" * 200)

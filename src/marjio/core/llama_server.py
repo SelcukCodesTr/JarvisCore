@@ -376,6 +376,24 @@ class LlamaCppServer:
                   "need_mb": need_mb,
                   "ram_free_mb": ram_free, "vram_free_mb": vram_free}
         if avail and need_mb > avail * 0.92:
+            # mmap overcommit: llama.cpp GGUF'u mmap'ler — dosya boyutu
+            # resident RAM gerektirmez; MoE'lerde ağırlıklar diskten
+            # sayfalanarak çalışır (yavaş ama işlevsel). Açıkça
+            # izin verilmişse yalnızca KV + çalışma seti denetlenir.
+            try:
+                from marjio.server import app as _srv  # noqa: PLC0415
+                overcommit = bool(_srv.settings.get(
+                    "models", "allow_overcommit", False))
+            except Exception:
+                overcommit = False
+            if overcommit:
+                resident_mb = int(kv / (1024 * 1024)) + 6144
+                if resident_mb <= avail * 0.92:
+                    return {"ok": True, **detail,
+                            "overcommit": True,
+                            "note": ("mmap overcommit — model dosyası "
+                                     "diskten sayfalanarak yüklenir; "
+                                     "üretim hızı düşük olabilir.")}
             # 2.3.5 — teşhis: toplam havuz yanıltıcıydı (48.6GB istek vs
             # ~50GB boş ama %92 bütçesi ~46GB → red). Bütçeyi açıkça
             # göster + VRAM'i kimin tuttuğunu listele.
@@ -636,7 +654,10 @@ class LlamaCppServer:
                 time.sleep(0.5)
                 if self.status()["reachable"]:
                     self._last_used = time.time()
-                    return {"ok": True, "status": self.status()}
+                    out = {"ok": True, "status": self.status()}
+                    if pre.get("note"):
+                        out["note"] = pre["note"]
+                    return out
                 if proc.poll() is not None or self._proc is None:
                     self._model_path = None
                     if self._log_f:

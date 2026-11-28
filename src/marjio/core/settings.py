@@ -104,6 +104,15 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       "hesaplar. Kapalıyken Ayarlar'daki sabit "
                       "n_gpu_layers değeri kullanılır.",
             restart=True),
+        "allow_overcommit": SettingSpec(
+            "allow_overcommit", type_="bool", default=False,
+            label="Bellek aşımı serbest (mmap)",
+            help_text="llama.cpp GGUF'u mmap ile yükler — dosya RAM'e "
+                      "sığmasa bile sayfalayarak çalışır. Büyük MoE "
+                      "modellerde (RAM'den büyük) yavaş ama çalışır; "
+                      "açıkken ön denetim yalnızca KV + ~6GB çalışma "
+                      "setini kontrol eder. Kapalı = dosya RAM+VRAM'e "
+                      "sığmalı."),
         "auto_route": SettingSpec(
             "auto_route", type_="bool", default=False,
             label="Niyete göre model yönlendir",
