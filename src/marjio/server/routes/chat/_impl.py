@@ -263,14 +263,7 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
         _prog = ""
         try:
             _old = agentruns.runs.get(body.resume_run_id)
-            _steps = (_old or {}).get("progress") or []
-            if _steps:
-                _prog = ("\nKesintiden önce tamamlanan adımlar "
-                         "(tekrar etme — önce durumlarını kontrol et):\n"
-                         + "\n".join(
-                             f"- {_s.get('tool')}: "
-                             f"{str(_s.get('out') or '')[:120]}"
-                             for _s in _steps[-10:]))
+            _prog = agentruns.resume_note(_old)
         except Exception:
             pass
         messages.append({"role": "user", "content":
@@ -485,6 +478,14 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
                     _ck["project"] = _pr.get("name") or body.project_id
                 except Exception:  # noqa: BLE001
                     _ck["project"] = body.project_id
+            # Kaçıncı devam olduğunu UI'a taşı — rozet "2. devam"
+            # gösterebilir, kullanıcı tekrarlı kesintiyi görür.
+            try:
+                _rn = agentruns.runs.get(res.get("run_id") or "")
+                if _rn and _rn.get("resume_count"):
+                    _ck["resumes"] = int(_rn["resume_count"])
+            except Exception:  # noqa: BLE001
+                pass
             _meta["checkpoint"] = _ck
         # 2.3.5 — modelin uydurduğu slash komutlarını temizle
         if "/" in (res.get("reply") or ""):

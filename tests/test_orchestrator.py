@@ -408,6 +408,30 @@ class TestDevamNote:
                                           "content": "x",
                                           "meta": {"checkpoint": "t"}}]) == ""
 
+    def test_devam_note_includes_run_progress(self, tmp_path,
+                                              monkeypatch):
+        """run_id'li checkpoint → agentruns'taki plan+adımlar nota girer."""
+        from marjio.core import agentruns as _arm
+        from marjio.core.orchestrator import devam_note
+        store = _arm.AgentRuns(tmp_path / "agentruns.json")
+        monkeypatch.setattr(_arm, "runs", store)
+        r = store.begin("buyuk gorev")
+        store.set_plan(r["id"], ["1) tara", "2) yaz"])
+        store.progress(r["id"], tool="read_file", out="120 satir okundu")
+        msgs = [{"role": "assistant", "content": "kısmi",
+                 "meta": {"checkpoint": {"task": "buyuk gorev"},
+                          "run_id": r["id"]}}]
+        n = devam_note("devam et", msgs)
+        assert "Kayıtlı plan" in n and "1) tara" in n
+        assert "read_file" in n and "120 satir" in n
+
+    def test_devam_note_without_run_still_works(self):
+        from marjio.core.orchestrator import devam_note
+        msgs = [{"role": "assistant", "content": "kısmi",
+                 "meta": {"checkpoint": {"task": "eski gorev"}}}]
+        n = devam_note("devam et", msgs)
+        assert "eski gorev" in n
+
     def test_relative_missing_path_warns(self, tmp_path):
         from marjio.core.orchestrator import verify_claims
         w = verify_claims("Kaydettim: `yok_boyle_dosya_9x.txt`", [],

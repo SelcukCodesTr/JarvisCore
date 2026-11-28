@@ -116,3 +116,64 @@ def test_progress_capped_at_15(runs):
 
 def test_progress_unknown_run_noop(runs):
     runs.progress("yokboyle", tool="x")  # hata firlatmamali
+
+
+def test_set_plan_persists(runs):
+    r = runs.begin("planli is")
+    out = runs.set_plan(r["id"], ["1) dosya yaz", "2) test kos", "3) ozet ver"])
+    assert out["plan"] == ["1) dosya yaz", "2) test kos", "3) ozet ver"]
+    # yeniden yüklenen kayıtta da görünür
+    assert runs.get(r["id"])["plan"][0] == "1) dosya yaz"
+    # bilinmeyen run → None
+    assert runs.set_plan("yok", ["x"]) is None
+
+
+def test_resume_note_plan_and_steps(runs):
+    from marjio.core.agentruns import resume_note
+    r = runs.begin("buyuk is")
+    runs.set_plan(r["id"], ["analiz et", "uygula", "dogrula"])
+    for i in range(3):
+        runs.progress(r["id"], tool=f"tool{i}", out=f"cikti {i}",
+                      round_no=i + 1)
+    note = resume_note(runs.get(r["id"]))
+    assert "Kayıtlı plan" in note
+    assert "analiz et" in note and "dogrula" in note
+    assert "Tamamlanan adımlar" in note
+    assert "tool2" in note and "cikti 2" in note
+
+
+def test_resume_note_empty_run(runs):
+    from marjio.core.agentruns import resume_note
+    r = runs.begin("sadece sohbet")
+    assert resume_note(runs.get(r["id"])) == ""
+    assert resume_note(None) == ""
+
+
+def test_resume_note_step_cap(runs):
+    from marjio.core.agentruns import resume_note
+    r = runs.begin("is")
+    for i in range(20):
+        runs.progress(r["id"], tool=f"t{i}", out="x")
+    note = resume_note(runs.get(r["id"]), max_steps=5)
+    # progress() en fazla 15 adım tutar → son 5'i t15..t19
+    assert "t19" in note and "t15" in note
+    assert "t14" not in note
+
+
+def test_record_event_writes_plan_and_progress(runs, monkeypatch):
+    """agentruns.record_event — plan + tool_done diske işlenir."""
+    from marjio.core import agentruns as _arm
+    monkeypatch.setattr(_arm, "runs", runs)
+    r = runs.begin("is")
+    _arm.record_event(r["id"], {"type": "plan", "steps": ["a", "b"]})
+    _arm.record_event(r["id"],
+                      {"type": "tool_done", "tool": "write_file",
+                       "output": "yazildi", "round": 1,
+                       "duration_ms": 12})
+    _arm.record_event(r["id"], {"type": "llm", "round": 2})
+    _arm.record_event(None, {"type": "plan", "steps": ["x"]})
+    _arm.record_event("yok", {"type": "tool_done", "tool": "t"})
+    got = runs.get(r["id"])
+    assert got["plan"] == ["a", "b"]
+    assert got["progress"][0]["tool"] == "write_file"
+    assert got["progress"][0]["duration_ms"] == 12

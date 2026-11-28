@@ -196,4 +196,56 @@ class AgentRuns:
             return len(drop)
 
 
+def record_event(rid: str | None, ev: dict) -> None:
+    """Ajan olayını çalışma kaydına işler — plan ve tamamlanan araç
+    adımları diske yazılır; kesinti/resume bunları geri okur
+    (OpenCode step-snapshot deseninin hafif karşılığı).
+
+    `tool_done` → progress() kısa özeti; `plan` → set_plan() kayıtlı
+    plan. Diğer olay tipleri (llm/retry/continuation) yalnızca canlı
+    durum içindir, diske yazılmaz. Hata sessizce yutulur — olay
+    kaydı akışı asla bloklamaz."""
+    try:
+        if not rid:
+            return
+        if ev.get("type") == "tool_done":
+            runs.progress(
+                rid, tool=str(ev.get("tool") or ""),
+                out=str(ev.get("output") or "")[:200],
+                round_no=ev.get("round"),
+                duration_ms=int(ev.get("duration_ms") or 0),
+                started_ts=time.time())
+        elif ev.get("type") == "plan":
+            runs.set_plan(rid, ev.get("steps") or [])
+    except Exception:
+        pass
+
+
+def resume_note(run: dict | None, *, max_steps: int = 15) -> str:
+    """Çalışma kaydından resume bağlam notu üretir.
+
+    Kayıtlı plan + tamamlanan araç adımlarının kısa özeti; modelin
+    aynı adımları tekrarlamasını önler. Üç resume yolunda ortak
+    kullanılır: `resume_run_id` (buton/otomatik devam), doğal
+    "devam et" (`orc_claims.devam_note`) ve ileride plan UI'ı.
+    """
+    if not run:
+        return ""
+    parts: list[str] = []
+    plan = [str(s) for s in (run.get("plan") or []) if str(s).strip()]
+    if plan:
+        parts.append("Kayıtlı plan:\n" + "\n".join(
+            f"- {s[:120]}" for s in plan[:10]))
+    steps = [s for s in (run.get("progress") or []) if isinstance(s, dict)]
+    if steps:
+        parts.append(
+            "Tamamlanan adımlar (tekrar etme — önce durumlarını "
+            "kontrol et):\n" + "\n".join(
+                f"- {s.get('tool')}: {str(s.get('out') or '')[:120]}"
+                for s in steps[-max_steps:]))
+    if not parts:
+        return ""
+    return "\nKesintiden önceki durum:\n" + "\n\n".join(parts)
+
+
 runs = AgentRuns()

@@ -183,7 +183,11 @@ def verify_claims(reply: str, tools: list[str] | None,
 
 
 def devam_note(message: str, conv_messages: list[dict] | None) -> str:
-    """'devam et' → önceki asistan mesajında checkpoint varsa resume notu."""
+    """'devam et' → önceki asistan mesajında checkpoint varsa resume notu.
+
+    Checkpoint metasındaki run_id üzerinden agentruns kaydındaki
+    plan + tamamlanan adımlar da nota eklenir — doğal dil devamı,
+    buton/otomatik resume ile aynı kaliteyi görür."""
     low = _fold(message).strip(" .!…")
     if low not in ("devam et", "devam", "devam edin", "continue",
                    "kaldigin yerden devam et",
@@ -192,12 +196,23 @@ def devam_note(message: str, conv_messages: list[dict] | None) -> str:
     for m in reversed(conv_messages or []):
         if m.get("role") != "assistant":
             continue
-        ck = (m.get("meta") or {}).get("checkpoint")
+        meta = m.get("meta") or {}
+        ck = meta.get("checkpoint")
         if ck:
-            return ("[Sistem: Önceki görev araç turu limitinde yarım "
-                    f"kaldı — '{str(ck)[:160]}'. Kullanıcı 'devam et' "
+            task = (ck.get("task") if isinstance(ck, dict)
+                    else str(ck)) or ""
+            note = ("[Sistem: Önceki görev araç turu limitinde yarım "
+                    f"kaldı — '{str(task)[:160]}'. Kullanıcı 'devam et' "
                     "dedi; baştan başlama, eksik kalan adımları "
                     "tamamla.]")
+            rid = meta.get("run_id")
+            if rid:
+                try:
+                    from . import agentruns as _arm  # noqa: PLC0415
+                    note += _arm.resume_note(_arm.runs.get(str(rid)))
+                except Exception:  # noqa: BLE001 — ilerleme ikincil
+                    pass
+            return note
         return ""
     return ""
 

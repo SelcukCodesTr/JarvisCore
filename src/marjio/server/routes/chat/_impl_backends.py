@@ -61,6 +61,7 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
     st = ctx["st"]
 
     def _agent_event(ev):
+        agentruns.record_event((_ar or {}).get("id"), ev)
         if ev["type"] == "llm":
             _activity("llm", f"Model düşünüyor: {_llm_label['name']} "
                              f"(tur {ev['round']}/{ev['max_rounds']})")
@@ -74,19 +75,7 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
         elif ev["type"] == "plan":
             _activity("llm", f"Plan hazır: {len(ev.get('steps') or [])} "
                              "adım — uygulanıyor")
-        elif ev["type"] == "tool_done":
-            # OpenCode step-kayıt deseninin karşılığı: tamamlanan
-            # araç adımını çalışmaya yaz — kesintide resume notuna
-            # girer, model aynı adımı tekrarlamaz.
-            try:
-                agentruns.runs.progress(
-                    _ar["id"], tool=str(ev.get("tool") or ""),
-                    out=str(ev.get("output") or "")[:200],
-                    round_no=ev.get("round"),
-                    duration_ms=int(ev.get("duration_ms") or 0),
-                    started_ts=time.time())
-            except Exception:
-                pass
+
 
     def _overflow_retry(agent: dict, retry_fn) -> dict:
         """Context taşmasında ajan mesajlarını sıkıştırıp bir kez dener.
