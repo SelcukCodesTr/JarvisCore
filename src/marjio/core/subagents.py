@@ -86,6 +86,69 @@ SUBAGENT_PROFILES: dict[str, dict[str, str]] = {
     },
 }
 
+# ── Yığın (stack) bazlı inceleme ipuçları ─────────────────────────────
+# Alt görev metnindeki dosya uzantıları/teknoloji adlarından yığını
+# tahmin eder; inceleme/kod/test rollerine ek kontrol listesi verir.
+# Stack-bazlı reviewer ajanları (ROADMAP "İş akışı disiplini") —
+# genel incelemeci prompt'una yığın-özel checklist enjekte edilir.
+
+_STACK_RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("python", (".py", "python", "pytest", "fastapi", "pandas",
+                "django", "asyncio")),
+    ("javascript", (".js", ".ts", ".jsx", ".tsx", ".mjs", ".vue",
+                    "javascript", "typescript", "node", "react",
+                    "npm ", "deno")),
+    ("sql", (".sql", "sqlite", "postgres", "mysql", "mariadb",
+             "supabase", "query ")),
+    ("web", (".html", ".htm", ".css", ".scss", "html", "css ",
+             "frontend", "dom ", "tailwind")),
+    ("json", (".json", ".yaml", ".yml", ".toml", ".ini",
+              "config dosya")),
+]
+
+STACK_REVIEW_HINTS: dict[str, str] = {
+    "python": ("Python kontrol listesi: tip tutarlılığı, mutable "
+               "default argüman, except kapsamı (geniş except "
+               "yutma), thread/lock disiplini, dosya/bağlantı "
+               "kaynak sızıntısı, f-string ile SQL/komut "
+               "injection."),
+    "javascript": ("JS/TS kontrol listesi: XSS (innerHTML yerine "
+                   "textContent/escape), async hata yönetimi, "
+                   "null/undefined savunması, eval/Function "
+                   "kullanımı, event listener sızıntısı, strict "
+                   "equality."),
+    "sql": ("SQL kontrol listesi: parametreli sorgu (string "
+            "birleştirme YASAK), injection yüzeyi, N+1 sorgu, "
+            "transaction sınırları, index kullanımı."),
+    "web": ("Web kontrol listesi: inline event handler, "
+            "escape edilmeyen kullanıcı verisi, erişilebilirlik "
+            "(label/alt), inline style yerine class, form "
+            "validasyonu."),
+    "json": ("Config kontrol listesi: şema doğrulaması, secret/"
+             "token sızıntısı, geçersiz syntax (trailing comma), "
+             "opsiyonel alan varsayılanları."),
+}
+
+
+def detect_stack(text: str) -> str | None:
+    """Metindeki dosya uzantısı/teknoloji adından yığın anahtarı."""
+    low = f" {(text or '').lower()} "
+    for key, kws in _STACK_RULES:
+        for kw in kws:
+            if kw in low:
+                return key
+    return None
+
+
+def stack_hint(text: str) -> str:
+    """Yığın tespit edildiyse ek kontrol listesi metni, yoksa ''."""
+    st = detect_stack(text)
+    if not st:
+        return ""
+    return (f"\n\n[YIĞIN: {st.upper()} — özel kontrol listesi]\n"
+            f"{STACK_REVIEW_HINTS[st]}")
+
+
 # Anahtar kelime → profil (ilk eşleşen kazanır; sıraya dikkat)
 _KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
     ("guvenlik", ("güvenlik", "guvenlik", "açık", "acik", "sızıntı",

@@ -236,7 +236,8 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
                     "mode": engine.mode.value}
         body = body.model_copy(update={"message":
             f"[AJAN — {subagents.name_for(_prof)}]\n"
-            f"{subagents.prompt_for(_prof)}\n\n"
+            f"{subagents.prompt_for(_prof)}"
+            f"{subagents.stack_hint(_ap[2])}\n\n"
             f"Görev:\n{_ap[2]}\n\nBu rolü üstlen; görevi tamamla ve "
             "kısa net sonuç ver."})
 

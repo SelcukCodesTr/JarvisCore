@@ -231,7 +231,8 @@ def _swarm_execute(task: str, subs: list[str], conv_id: str,
                     else subagents.pick_profile(sub_task))
         if prof_key:
             role = subagents.name_for(prof_key)
-            role_prompt = subagents.prompt_for(prof_key)
+            role_prompt = (subagents.prompt_for(prof_key)
+                           + subagents.stack_hint(sub_task))
         else:
             role = f"Alt görev {i}/{len(subs)}"
             role_prompt = ""
