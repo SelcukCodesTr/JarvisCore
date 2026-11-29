@@ -265,15 +265,22 @@ class MCPManager:
         if changed:
             self._save(items)
 
-    def _set_tool_count(self, sid: str, n: int) -> None:
-        """Son bilinen araç sayısını kayda yazar — envanter ucu
-        (capabilities) spawn/refresh ödemeden sayıyı gösterebilsin."""
+    def _set_tool_count(self, sid: str, n: int,
+                        ts: float | None = None) -> None:
+        """Son bilinen araç sayısını + tarama zamanını kayda yazar —
+        envanter ucu (capabilities) spawn/refresh ödemeden sayıyı ve
+        'son tarama' bilgisini gösterebilsin."""
         items = self._load()
         changed = False
         for s in items:
-            if s.get("id") == sid and s.get("tool_count") != n:
-                s["tool_count"] = n
-                changed = True
+            if s.get("id") == sid:
+                if s.get("tool_count") != n:
+                    s["tool_count"] = n
+                    changed = True
+                t = ts if ts is not None else time.time()
+                if s.get("tools_ts") != t:
+                    s["tools_ts"] = t
+                    changed = True
         if changed:
             self._save(items)
 
@@ -354,7 +361,8 @@ class MCPManager:
                         self._set_fail_ts(cfg["id"], None, 0)
                         conn.fail_ts = 0.0
                         conn.fail_count = 0
-                    self._set_tool_count(cfg["id"], len(tools))
+                    self._set_tool_count(cfg["id"], len(tools),
+                                         conn.tools_ts or time.time())
             for t in tools:
                 out.append({"server": cfg["id"],
                             "server_name": cfg.get("name", cfg["id"]),
@@ -476,6 +484,7 @@ class MCPManager:
                         "connected": bool(conn and conn.alive()),
                         "tools": (len(conn.tools) if conn and conn.tools
                                   else int(cfg.get("tool_count") or 0)),
+                        "tools_ts": cfg.get("tools_ts"),
                         "probe": self._probes.get(cfg["id"])})
         return out
 

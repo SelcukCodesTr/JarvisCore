@@ -72,6 +72,24 @@ def capabilities():
     # all_tools() ölü sunucularda ~60sn/blockleyebilir — envanter
     # sayfası spawn ödemesin; son bilinen tool_count kullanılır.
     mcp_tools = _mcp.tool_count_cached()
+    # 24s günlük sağlığı — journal_stats 30sn önbellekli, ucuz.
+    try:
+        from marjio.server.routes.system import journal_stats as _js
+        health = _js(hours=24)
+        health = {"entries": health.get("entries", 0),
+                  "errors": health.get("errors", 0),
+                  "error_rate": health.get("error_rate", 0),
+                  "policy_denials": health.get("policy_denials", 0)}
+    except Exception:
+        health = None
+    # Politika override haritası — "kaç eylem tipi onay istiyor" özeti.
+    try:
+        ov = {getattr(t, "value", str(t)): bool(v)
+              for t, v in
+              (getattr(_srv.engine, "_approval_overrides", None)
+               or {}).items()}
+    except Exception:
+        ov = {}
     return {
         "tools": sorted(_srv._TOOL_MAP.keys()),
         "custom_tools": [{"id": t["id"], "name": t["name"],
@@ -95,12 +113,17 @@ def capabilities():
         "mcp": {"servers": len(mcp_servers),
                 "enabled": sum(1 for s in mcp_servers if s.get("enabled")),
                 "connected": sum(1 for s in mcp_servers if s.get("connected")),
-                "tools": mcp_tools},
+                "tools": mcp_tools,
+                "last_scan": max(
+                    (float(s.get("tools_ts") or 0)
+                     for s in mcp_servers), default=0) or None},
         "skills": {"total": len(skills), **sk_by},
         "packs": {"total": len(_sp.list_packs())},
         "candidates": {"pending": len(_td.list_candidates("pending"))},
         "policy": {"mode": _srv.engine.mode.value,
-                   "finance_block": "aktif — istisnasız"},
+                   "finance_block": "aktif — istisnasız",
+                   "approval_overrides": ov},
+        "health_24h": health,
     }
 
 from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

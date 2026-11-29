@@ -20,6 +20,12 @@ function _splitArgs(s) {
   if (cur) out.push(cur);
   return out;
 }
+// Yetenekler içi sekme atlama — Genel'deki sayaç satırları buraya
+// deep-link verir (tab butonuna programatik tıklama).
+function _ytGo(tab) {
+  const b = document.querySelector(`#panel .yt-tab[data-yt="${tab}"]`);
+  if (b) b.click();
+}
 function moreBtn(hidden, label, onClick) {
   if (!hidden) return null;
   const b = document.createElement("button");
@@ -44,6 +50,15 @@ async function renderYetenekler() {
     window._capTools = c.tools || [];
     const m = c.media || {};
     const _tools = c.tools || [];
+    // Genel sekmesi özet hesapları — sağlık rozeti + politika override
+    const _hl = c.health_24h || null;
+    const _hlRate = _hl ? (_hl.error_rate || 0) : 1;
+    const _hlIcon = !_hl ? "➖" : _hlRate < 0.02 ? "🟢"
+      : _hlRate < 0.08 ? "🟡" : "🔴";
+    const _ov = c.policy?.approval_overrides || {};
+    const _ovOn = Object.values(_ov).filter(Boolean).length;
+    const _mcpScan = c.mcp?.last_scan
+      ? ` · son tarama ${_ago(c.mcp.last_scan)}` : "";
     const _chip = t => `<span class="chip">${t}</span>`;
     const toolChips = _tools.length > 5
       ? _tools.slice(0, 5).map(_chip).join(" ")
@@ -62,20 +77,33 @@ async function renderYetenekler() {
       </div>
       <div class="yt-pane active" data-yt-pane="genel">
       <div class="panel-section"><h3>Yetenekler</h3>
-        <div class="kv"><span>Araçlar</span><b>${(c.tools||[]).length} builtin + ${(c.custom_tools||[]).length} özel</b></div>
-        <div class="kv"><span>Modeller</span><b>${c.models?.enabled ?? "?"}/${c.models?.total ?? "?"} aktif
+        <div class="kv" style="cursor:pointer" title="Son 24s günlük sağlığı — günlüğe git"
+             onclick="openSection('gunluk')"><span>24s sağlık</span><b>${_hlIcon}
+          ${_hl ? `${_hl.entries} kayıt · ${_hl.errors} hata · %${Math.round(_hlRate * 100)}`
+                : "veri yok"}</b></div>
+        <div class="kv" style="cursor:pointer" title="Araçlar sekmesi"
+             onclick="_ytGo('araclar')"><span>Araçlar</span><b>${(c.tools||[]).length} builtin + ${(c.custom_tools||[]).length} özel</b></div>
+        <div class="kv" style="cursor:pointer" title="Modeller paneli"
+             onclick="openSection('modeller')"><span>Modeller</span><b>${c.models?.enabled ?? "?"}/${c.models?.total ?? "?"} aktif
           ${c.models?.active ? "· " + escapeHtml(c.models.active) : ""}</b></div>
-        <div class="kv"><span>Politika</span><b>${c.policy?.mode ?? "?"} · finans engeli aktif</b></div>
-        <div class="kv"><span>Kuyruk</span><b>${c.tasks.running} çalışan · ${c.tasks.queued} sırada
-          ${c.tasks.interrupted ? "· ⚠ " + c.tasks.interrupted + " kesik" : ""}</b></div>
-        <div class="kv"><span>Karantina</span><b>${c.quarantine.pending} onay bekliyor / ${c.quarantine.total} toplam
+        <div class="kv" style="cursor:pointer" title="Politika ayarları"
+             onclick="openSection('ayarlar')"><span>Politika</span><b>${c.policy?.mode ?? "?"} · finans engeli aktif
+          ${Object.keys(_ov).length ? `· ${_ovOn}/${Object.keys(_ov).length} onay ayarı` : ""}</b></div>
+        <div class="kv" style="cursor:pointer" title="Canlı durum paneli"
+             onclick="openSection('durum')"><span>Kuyruk</span><b>${c.tasks?.running ?? 0} çalışan · ${c.tasks?.queued ?? 0} sırada
+          ${c.tasks?.interrupted ? `<span style="color:#e05c5c">· ⚠ ${c.tasks.interrupted} kesik</span>` : ""}</b></div>
+        <div class="kv" style="cursor:pointer" title="Karantina paneli"
+             onclick="openSection('karantina')"><span>Karantina</span><b>${c.quarantine?.pending ?? 0} onay bekliyor / ${c.quarantine?.total ?? 0} toplam
           <button id="q-manage" style="font-size:10.5px;margin-left:6px">Yönet</button></b></div>
-        <div class="kv"><span>MCP</span><b>${c.mcp?.servers ?? 0} sunucu · ${c.mcp?.tools ?? 0} araç
-          ${c.mcp?.connected ? `· 🟢${c.mcp.connected} bağlı` : ""}</b></div>
-        <div class="kv"><span>Skill'ler</span><b>${c.skills?.total ?? 0} kayıt
+        <div class="kv" style="cursor:pointer" title="MCP sekmesi"
+             onclick="_ytGo('mcp')"><span>MCP</span><b>${c.mcp?.servers ?? 0} sunucu · ${c.mcp?.tools ?? 0} araç
+          ${c.mcp?.connected ? `· 🟢${c.mcp.connected} bağlı` : ""}${_mcpScan}</b></div>
+        <div class="kv" style="cursor:pointer" title="Öğrenme sekmesi"
+             onclick="_ytGo('ogrenme')"><span>Skill'ler</span><b>${c.skills?.total ?? 0} kayıt
           ${c.skills?.candidate ? `· 🟡${c.skills.candidate} aday` : ""}
           ${c.skills?.approved ? `· ✅${c.skills.approved} aktif` : ""}</b></div>
-        <div class="kv"><span>Paketler / Adaylar</span><b>${c.packs?.total ?? 0} paket ·
+        <div class="kv" style="cursor:pointer" title="Öğrenme sekmesi"
+             onclick="_ytGo('ogrenme')"><span>Paketler / Adaylar</span><b>${c.packs?.total ?? 0} paket ·
           ${c.candidates?.pending ?? 0} araç adayı bekliyor</b></div>
       </div>
       </div>
@@ -89,12 +117,20 @@ async function renderYetenekler() {
       </div>
       <div class="yt-pane" data-yt-pane="genel">
       <div class="panel-section"><h3>Medya</h3>
-        <div class="kv"><span>STT (whisper)</span><b>${m.stt?.ready ? "✓" : "—"}</b></div>
-        <div class="kv"><span>TTS (piper)</span><b>${m.tts?.ready ? "✓" : "—"}</b></div>
-        <div class="kv"><span>Video (Wan2.2)</span><b>${m.video?.ready ? "✓" : "—"}</b></div>
+        <div class="kv" style="cursor:pointer" title="Medya paneli"
+             onclick="openSection('medya')"><span>STT (whisper)</span><b>${m.stt?.ready ? "✓" : "—"}</b></div>
+        <div class="kv" style="cursor:pointer" title="Medya paneli"
+             onclick="openSection('medya')"><span>TTS (piper)</span><b>${m.tts?.ready ? "✓" : "—"}</b></div>
+        <div class="kv" style="cursor:pointer" title="Medya paneli"
+             onclick="openSection('medya')"><span>Video (Wan2.2)</span><b>${m.video?.ready ? "✓" : "—"}</b></div>
+        <div class="kv" style="cursor:pointer" title="Medya paneli — ComfyUI"
+             onclick="openSection('medya')"><span>Görsel (ComfyUI)</span><b>${m.image?.ready ? "✓" : "—"}${m.image?.reachable === false ? " · ⚠ kapalı" : ""}</b></div>
       </div>
       <div class="panel-section"><h3>Komutlar</h3>
-        <small style="color:var(--text-dim)">${(c.slash_commands||[]).join(" ")}</small></div>
+        <div class="kv" style="cursor:pointer" title="Tüm komutlar — açıklamalı liste"
+             onclick="openCapModal('komut')"><span>Slash komutları</span><b>${(c.slash_commands||[]).length} komut
+          <button id="cmd-list" style="font-size:10.5px;margin-left:6px">listele ⤢</button></b></div>
+      </div>
       </div>
       <div class="yt-pane" data-yt-pane="araclar">
       <div class="panel-section"><h3>Özel Araçlar</h3>
@@ -195,7 +231,8 @@ async function renderYetenekler() {
   const capAll = $("#cap-all");
   if (capAll) capAll.onclick = openCapModal;
   const qm = $("#q-manage");
-  if (qm) qm.onclick = () => openSection("karantina");
+  if (qm) qm.onclick = (e) => { e.stopPropagation();
+    openSection("karantina"); };
   // özel araçlar: ilk 5 görünür, gerisi genişletilebilir
   // yerleşik araçlar: ilk 5 görünür, gerisi genişletilebilir
   const toolsMore = $("#tools-more");
@@ -871,7 +908,7 @@ async function renderCandidates() {
 }
 // ---------- yetenekler modalı ----------
 let capItems = [], capShown = 20;
-async function openCapModal() {
+async function openCapModal(preset) {
   try {
     const [c, ctr] = await Promise.all([
       api("/api/capabilities"), api("/api/custom-tools")]);
@@ -919,8 +956,8 @@ async function openCapModal() {
       capItems.push({icon: "🎬", title: lbl,
         desc: m[k]?.ready ? "hazır" : "kurulum gerekli", tag: "medya"});
     capShown = 20;
-    $("#cap-modal-q").value = "";
-    renderCapModal("");
+    $("#cap-modal-q").value = preset || "";
+    renderCapModal(preset || "");
     $("#cap-modal-ov").classList.add("open");
     $("#cap-modal-q").focus();
   } catch (e) { toast("Yetenekler alınamadı: " + e); }

@@ -814,7 +814,12 @@ setInterval(checkVersion, 60000);
                     health: "durum", error_pattern: "durum",
                     // canlı işlem şeridi ajan/araç akışını tazelesin
                     agent: "durum", tool: "durum",
-                    customtool: "yetenekler"};
+                    customtool: "yetenekler",
+                    // model olayları hem modeller hem yetenekler
+                    // sayaçlarını değiştirir (enabled/active/total)
+                    model: ["modeller", "yetenekler"]};
+  // KIND2SEC değerleri tek bölüm veya bölüm listesi olabilir.
+  const _k2s = v => Array.isArray(v) ? v : (v ? [v] : []);
   const AUTO = ["yetenekler", "karantina", "durum", "gunluk",
                 "bildirimler", "modeller", "medya", "sohbetler",
                 "projeler", "profil"];
@@ -883,8 +888,8 @@ setInterval(checkVersion, 60000);
         const secs = new Set();
         if (ev.kind === "notify") {
           secs.add("bildirimler");
-          const nd = KIND2SEC[(ev.data || {}).kind];
-          if (nd) secs.add(nd);
+          for (const s of _k2s(KIND2SEC[(ev.data || {}).kind]))
+            secs.add(s);
         } else if (ev.kind === "journal") {
           secs.add("gunluk");
           const jd = ev.data || {};
@@ -892,8 +897,8 @@ setInterval(checkVersion, 60000);
           // hedefi); yoksa kind üzerinden KIND2SEC'e bakılır.
           const dom = jd.domain;
           if (dom && AUTO.includes(dom)) secs.add(dom);
-          const jk = KIND2SEC[jd.domain || jd.kind];
-          if (jk) secs.add(jk);
+          for (const s of _k2s(KIND2SEC[jd.domain || jd.kind]))
+            secs.add(s);
         }
         for (const s of secs)
           if (activeSec === s && AUTO.includes(s)) refresh(s);
