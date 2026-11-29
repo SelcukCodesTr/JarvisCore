@@ -46,6 +46,14 @@ async function renderDurum() {
       <div class="panel-section"><h3>Donanım</h3>
         <div class="kv"><span>CPU</span><b>${s.hardware.cpu || "?"}</b></div>
       </div>
+      <div class="panel-section"><h3>⚡ Canlı İşlemler</h3>
+        <div id="dur-live" style="font-size:12px">
+          yükleniyor…</div>
+      </div>
+      <div class="panel-section"><h3>🤖 Otonomi</h3>
+        <div id="dur-auto" style="font-size:12px">
+          yükleniyor…</div>
+      </div>
       <div class="panel-section"><h3>🎯 Bugün — proaktif</h3>
         <div id="dur-pro" style="font-size:12px;color:var(--text-dim)">
           yükleniyor…</div>
@@ -75,18 +83,24 @@ async function renderDurum() {
     loadDurPro();
     loadDurHealth();
     loadDurIntents();
+    loadDurLive();
+    loadDurAuto();
   } catch (e) { p.innerHTML = "Durum alınamadı: " + e; }
 }
 
 // Canlı durum — panel zaten açıkken SSE/olay tazelemesi için hafif yol:
 // tam rebuild (7 istek + panel innerHTML) yerine yalnızca canlı
 // parçalar (grafikler + sağlık) yenilenir.
+let _dur24hAt = 0;
 async function refreshDurumLive() {
   if (!$("#dur-gpu") && !$("#dur-24h")) { renderDurum(); return; }
   _durumStamp();
-  draw24h();
+  // saatlik grafik journal'ın tamamını tarar — tool/agent akışında
+  // 30sn'de bir tazelemek yeterli
+  if (Date.now() - _dur24hAt > 30000) { _dur24hAt = Date.now(); draw24h(); }
   drawGpuHist();
   loadDurHealth();
+  loadDurLive();
 }
 
 function _durumStamp() {
@@ -162,6 +176,88 @@ async function loadDurHealth() {
   el.innerHTML = out.join("") || '<span style="color:var(--text-dim)">veri yok</span>';
 }
 
+// ⚡ Canlı işlemler — aktivite akışı + koşan ajan run'ları + arka plan
+// işleri. Ucuz uçlar; refreshDurumLive'a da dahil (panel gerçekten
+// "canlı" hissetsin).
+async function loadDurLive() {
+  const el = $("#dur-live");
+  if (!el) return;
+  const out = [];
+  try {
+    const [act, runs, jobs] = await Promise.all([
+      api("/api/activity").catch(() => null),
+      api("/api/agentruns?status=running&limit=5").catch(() => null),
+      api("/api/jobs").catch(() => null)]);
+    for (const it of ((act && act.items) || []))
+      out.push(`<div class="kv"><span>⚙</span>
+        <b style="font-weight:400">${escapeHtml(it.text)}</b></div>`);
+    const ago = ts => {
+      const s = Math.max(0, Math.round(Date.now() / 1000 - (ts || 0)));
+      return s < 60 ? s + "sn" : s < 3600 ? Math.round(s / 60) + "dk"
+        : Math.round(s / 3600) + "sa";
+    };
+    for (const r of ((runs && runs.runs) || []))
+      out.push(`<div class="kv"><span>🤖 ajan</span>
+        <b style="font-weight:400">${escapeHtml((r.message || "").slice(0, 70))}
+        <small style="color:var(--text-dim)"> · ${ago(r.created_at)}</small></b></div>`);
+    for (const j of (((jobs && jobs.jobs) || [])
+                     .filter(j => j.status === "running")))
+      out.push(`<div class="kv"><span>📦 iş</span>
+        <b style="font-weight:400">${escapeHtml(j.label || j.kind || j.id)}
+        <small style="color:var(--text-dim)"> · ${ago(j.ts_start)}</small></b></div>`);
+    if (!out.length)
+      out.push('<span style="color:var(--text-dim)">Şu an çalışan iş yok — her şey boşta.</span>');
+  } catch (_) {}
+  el.innerHTML = out.join("");
+}
+
+// 🤖 Otonomi — aktif otopilotlar (ayarlar'dan) + son otonom kararlar.
+// /api/autonomy-log tüm journal'ı tarar → yalnızca tam render'da
+// çağrılır, refreshDurumLive'a dahil değil.
+async function loadDurAuto() {
+  const el = $("#dur-auto");
+  if (!el) return;
+  const st = appSettings || {};
+  const ms = st.models || {}, md = st.media || {};
+  const out = [
+    `<div class="kv"><span>Boşta model boşaltma</span>
+     <b>${ms.idle_unload_seconds > 0
+       ? "~" + Math.round(ms.idle_unload_seconds / 60) + " dk"
+       : "kapalı"}</b></div>`,
+    `<div class="kv"><span>GPU meşguliyet freni</span>
+     <b>%85 util üstü ağır iş bekletilir (sabit)</b></div>`,
+    `<div class="kv"><span>Otomatik model yönlendirme</span>
+     <b>${ms.auto_route ? "açık" : "kapalı"}</b></div>`,
+    `<div class="kv"><span>Otomatik model yükseltme</span>
+     <b>${ms.auto_escalate !== false ? "açık" : "kapalı"}</b></div>`,
+    `<div class="kv"><span>Onay kalıbı öğrenimi</span>
+     <b>sık onaylanan yazmalar otomatik geçer</b></div>`,
+    `<div class="kv"><span>ComfyUI otomatik başlatma</span>
+     <b>${md.comfyui_autostart ? "açık" : "kapalı"}</b></div>`,
+    `<div class="kv"><span>WhatsApp otomatik cevap</span>
+     <b>${(st.whatsapp || {}).auto_reply ? "açık" : "kapalı"}</b></div>`,
+    `<div style="color:var(--text-dim);margin:8px 0 2px">Son otonom kararlar</div>`];
+  try {
+    const r = await api("/api/autonomy-log?limit=8&hours=168");
+    const rows = (r.entries || []).slice(-8).reverse();
+    if (!rows.length) {
+      out.push('<span style="color:var(--text-dim)">Son 7 günde kayıt yok.</span>');
+    }
+    const KIND = {auto_approved: "otomatik onay", health: "sağlık",
+                  error_pattern: "hata örüntüsü", autonomy: "otonomi"};
+    for (const e of rows)
+      out.push(`<div class="kv"><span>${KIND[e.kind] || e.kind} · ${
+        new Date(e.ts * 1000).toLocaleString("tr-TR",
+          {day: "2-digit", month: "2-digit", hour: "2-digit",
+           minute: "2-digit"})}</span>
+        <b style="font-weight:400;font-size:11.5px">${escapeHtml(
+          e.summary || "")}</b></div>`);
+  } catch (_) {
+    out.push('<span style="color:var(--text-dim)">günlük alınamadı</span>');
+  }
+  el.innerHTML = out.join("");
+}
+
 // J6 — journal kind dağılımı (son N kayıt)
 async function loadDurIntents() {
   const el = $("#dur-intents");
@@ -227,6 +323,7 @@ function _durHover(cv, count, fmt) {
 async function draw24h() {
   const cv = $("#dur-24h");
   if (!cv) return;
+  _dur24hAt = Date.now();
   try {
     const r = await api("/api/journal/hours?hours=24");
     const col = {sec: "#e06c75", pol: "#e0a050", act: "#6ea8fe"};

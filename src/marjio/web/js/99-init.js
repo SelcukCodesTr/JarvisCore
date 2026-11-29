@@ -752,7 +752,9 @@ setInterval(checkVersion, 60000);
                     model: "modeller", media: "medya",
                     // journal data.kind → hedef panel (günlüğe ek olarak)
                     security: "durum", policy_decision: "durum",
-                    health: "durum", error_pattern: "durum"};
+                    health: "durum", error_pattern: "durum",
+                    // canlı işlem şeridi ajan/araç akışını tazelesin
+                    agent: "durum", tool: "durum"};
   const AUTO = ["yetenekler", "karantina", "durum", "gunluk",
                 "bildirimler", "modeller", "medya", "sohbetler",
                 "projeler", "profil"];
