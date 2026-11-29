@@ -250,13 +250,21 @@ async function loadDurAuto() {
   if (!el) return;
   const st = appSettings || {};
   const ms = st.models || {}, md = st.media || {};
+  let gpuSt = null;
+  try { gpuSt = await api("/api/gpu"); } catch (_) {}
+  const brakeLive = gpuSt
+    ? (gpuSt.busy
+       ? ` · şu an <b style="color:#e06c75">meşgul</b> (%${gpuSt.util_pct ?? "?"})`
+       : ` · şu an boşta (%${gpuSt.util_pct ?? "?"})`)
+    : "";
   const out = [
     `<div class="kv"><span>Boşta model boşaltma</span>
      <b>${ms.idle_unload_seconds > 0
        ? "~" + Math.round(ms.idle_unload_seconds / 60) + " dk"
        : "kapalı"}</b></div>`,
-    `<div class="kv"><span>GPU meşguliyet freni</span>
-     <b>%85 util üstü ağır iş bekletilir (sabit)</b></div>`,
+    `<div class="kv"><span>Ağır iş freni (GPU/VRAM)</span>
+     <b>util ≥%85 veya ≥500MB VRAM yiyen dış uygulama → video/büyük
+       model bekletilir${brakeLive}</b></div>`,
     `<div class="kv"><span>Otomatik model yönlendirme</span>
      <b>${ms.auto_route ? "açık" : "kapalı"}</b></div>`,
     `<div class="kv"><span>Otomatik model yükseltme</span>
