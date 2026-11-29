@@ -488,6 +488,39 @@ def _suggestions() -> list[dict]:
     except Exception:
         pass
 
+    # 3f) Ayar dalgalanması — aynı ayar 30 günde ≥3 kez değiştiyse
+    # kullanıcıya gözden geçirme önerisi. Journal 'settings'
+    # kayıtlarındaki applied anahtarları sayar (grup, data.group
+    # veya summary'den çözülür).
+    try:
+        cutoff = time.time() - 30 * 86400
+        counts: dict[str, int] = {}
+        for e in journal.tail(8000):
+            if e.get("kind") != "settings":
+                continue
+            if float(e.get("ts") or 0) < cutoff:
+                continue
+            data = e.get("data") or {}
+            grp = str(data.get("group") or "")
+            if not grp:
+                summ = str(e.get("summary") or "")
+                grp = summ.rsplit(":", 1)[-1].strip() \
+                    if ":" in summ else ""
+            for k in (data.get("applied") or {}):
+                key = f"{grp}.{k}" if grp else str(k)
+                counts[key] = counts.get(key, 0) + 1
+        hot = sorted(((k, c) for k, c in counts.items() if c >= 3),
+                     key=lambda x: -x[1])
+        if hot:
+            k, c = hot[0]
+            items.append({"icon": "⚙️",
+                          "text": f"'{k}' ayarı son 30 günde {c} kez "
+                                  "değişti — tercihini gözden "
+                                  "geçirelim mi?",
+                          "action": "ayarlar"})
+    except Exception:
+        pass
+
     # 4) Gün/saat bazlı
     if today.weekday() == 0:
         items.append({"icon": "📊", "text": "Haftalık rapor",

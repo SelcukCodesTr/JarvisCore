@@ -235,3 +235,31 @@ class TestLevelGates:
         r2 = client.put("/api/settings/ui",
                         json={"accent_color": "#ff0000"})
         assert r2.status_code == 403
+
+
+class TestArayuzKisisellik:
+    """Arayüz & Kişilik katmanı — erişilebilirlik paketi ayarları."""
+
+    def test_new_ui_keys_defaults(self, tmp_path):
+        s = SettingsStore(tmp_path / "s.json")
+        vals = s.all()["ui"]
+        assert vals["accessibility_preset"] == "kapalı"
+        assert vals["auto_theme"] == "kapalı"
+        assert vals["font_scale"] == 1.0
+
+    def test_font_scale_continuous(self, tmp_path):
+        s = SettingsStore(tmp_path / "s.json")
+        res = s.update("ui", {"font_scale": 1.07})
+        assert res["ok"] and res["applied"]["font_scale"] == 1.07
+
+    def test_font_scale_bounds(self, tmp_path):
+        s = SettingsStore(tmp_path / "s.json")
+        assert s.update("ui", {"font_scale": 1.5})["ok"] is False
+        assert s.update("ui", {"font_scale": 0.5})["ok"] is False
+
+    def test_preset_and_auto_theme_options(self, tmp_path):
+        s = SettingsStore(tmp_path / "s.json")
+        assert s.update("ui", {"accessibility_preset": "büyük yazı"})["ok"]
+        assert s.update("ui", {"accessibility_preset": "yok"})["ok"] is False
+        assert s.update("ui", {"auto_theme": "light"})["ok"]
+        assert s.update("ui", {"auto_theme": "mor"})["ok"] is False

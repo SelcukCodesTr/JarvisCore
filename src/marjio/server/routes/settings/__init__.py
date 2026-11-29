@@ -42,7 +42,8 @@ def put_settings(group: str, body: dict):
         raise HTTPException(400, {"errors": res["errors"]})
     notes = _srv._apply_settings(group, applied) if applied else []
     _srv.journal.append("settings", f"Ayar güncellendi: {group}",
-                        data={"applied": applied, "errors": res["errors"],
+                        data={"group": group, "applied": applied,
+                              "errors": res["errors"],
                               "locked": locked})
     return {"ok": True, "applied": applied,
             "errors": res["errors"], "locked": locked,

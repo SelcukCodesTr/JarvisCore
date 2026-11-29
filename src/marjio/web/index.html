@@ -1344,6 +1344,37 @@
   .density-compact .mem-row { padding: 4px 0; }
   .density-compact .file-row { padding: 1px 0; }
   .density-compact .conn-card { padding: 7px 9px; margin: 5px 0; }
+
+  /* Görünüm araçları — tema kartları, slider, sihirbaz, tema paketleri */
+  .theme-cards { display:flex; gap:6px; flex-wrap:wrap; margin:4px 0 8px; }
+  .theme-card { width:74px; padding:0; border:1px solid var(--border);
+    border-radius:8px; overflow:hidden; cursor:pointer; background:none;
+    font-size:10.5px; color:var(--text-dim); text-align:center; }
+  .theme-card .tc-swatch { height:26px; display:flex; }
+  .theme-card .tc-swatch i { flex:1; display:block; }
+  .theme-card .tc-name { display:block; padding:3px 0 4px; }
+  .theme-card.on { outline:2px solid var(--accent); outline-offset:1px;
+    color:var(--text); }
+  .theme-card:hover { border-color:var(--accent); }
+  .fs-slider-row { display:flex; align-items:center; gap:8px;
+    margin:2px 0 8px; font-size:11.5px; color:var(--text-dim); }
+  .fs-slider-row input[type=range] { flex:1; min-width:0; accent-color:var(--accent); }
+  .fs-slider-row .fs-val { min-width:38px; text-align:right; font-variant-numeric:tabular-nums; }
+  .wiz-row { display:flex; gap:5px; flex-wrap:wrap; margin:3px 0; align-items:center; }
+  .wiz-row .wiz-q { font-size:11.5px; color:var(--text-dim); min-width:86px; }
+  .wiz-opt { font-size:11px; padding:2px 8px; border-radius:10px;
+    border:1px solid var(--border); background:var(--bg-elev);
+    color:var(--text-dim); cursor:pointer; }
+  .wiz-opt.on { border-color:var(--accent); color:var(--text);
+    background:color-mix(in srgb, var(--accent) 14%, transparent); }
+  .pack-row { display:flex; gap:5px; flex-wrap:wrap; align-items:center;
+    margin:4px 0; font-size:11.5px; }
+  .pack-chip { font-size:11px; padding:2px 9px; border-radius:10px;
+    border:1px solid var(--border); background:var(--bg-elev);
+    color:var(--text); cursor:pointer; }
+  .pack-chip.on { border-color:var(--accent); }
+  .pv-actions { display:flex; gap:6px; align-items:center; margin-top:6px; }
+  .pv-warn { font-size:11px; color:var(--accent-warm); margin-top:4px; }
 </style>
 </head>
 <body>

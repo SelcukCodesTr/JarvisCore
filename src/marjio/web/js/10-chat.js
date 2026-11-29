@@ -2312,6 +2312,7 @@ async function loadSuggestions() {
           openCockpit(s.project_id);
         return;
       }
+      if (s.action === "ayarlar") { openSection("ayarlar"); return; }
       if (s.action === "medya_prune") {
         const ok = await uiConfirm(
           "Eski medya çıktıları arşivlensin mi?\n\n" +

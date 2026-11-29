@@ -544,6 +544,13 @@ $("#theme-toggle").onclick = async () => {
 $("#theme-toggle").textContent =
   _themeIcon(appSettings?.ui?.theme || "dark");
 
+// Gece teması — uygulama açıkken 20:00/07:00 sınırı geçilirse
+// temanın kendiliğinden değişmesi için dakikada bir yeniden uygula.
+setInterval(() => {
+  const at = appSettings?.ui?.auto_theme;
+  if (at && at !== "kapalı") applyThemeAndScale();
+}, 60000);
+
 // ---------- slash komut tamamlama ----------
 let slashMeta = {};
 api("/api/capabilities").then(c => {

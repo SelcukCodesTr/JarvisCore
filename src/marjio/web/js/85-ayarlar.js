@@ -169,8 +169,15 @@ async function renderAyarlar() {
             title="Varsayılana dön">↺</button></div>`;
       }
       // S5/Q5 — persona tonu için canlı önizleme (kaydetmeden gör)
+      // + kişilik sihirbazı konteyneri (render sonrası doldurulur)
       if (grp === "persona") {
-        html += `<div class="persona-preview" id="persona-preview"></div>`;
+        html += `<div class="persona-preview" id="persona-preview"></div>` +
+          `<div id="persona-wiz"></div>`;
+      }
+      // Arayüz araçları — tema kartları, yazı boyutu kaydırıcısı,
+      // görünüm sıfırlama, tema paketleri (render sonrası doldurulur)
+      if (grp === "ui") {
+        html += `<div id="ui-tools"></div>`;
       }
       html += `</div></div>`;
     }
@@ -474,6 +481,9 @@ async function renderAyarlar() {
               r.restart_notes.join("<br>"), 10000);
           else toast("✓ Kaydedildi");
           applyThemeAndScale();
+          // Elle görünüm değişikliği erişilebilirlik ön ayarını
+          // "kullanılmış" sayar — işaret dürüst kalsın diye kapanır.
+          if (g === "ui" && APPEAR_KEYS.has(k)) markPresetDirty();
         } else {
           toast("Reddedildi: " + JSON.stringify(r.errors || r.detail || r));
           renderAyarlar();
@@ -500,6 +510,229 @@ async function renderAyarlar() {
       accentApply(e.target.value));
     p.querySelectorAll(".accent-sw").forEach(b =>
       b.onclick = () => accentApply(b.dataset.c));
+    // ---------- Arayüz & Kişilik araçları ----------
+    const ui = appSettings?.ui || {};
+    // 5) Erişilebilirlik ön ayarı — paket seçimi tek PUT ile tüm
+    // görünüm anahtarlarını ayarlar; elle yapılan sonradan
+    // değişiklikler ön ayarı "kullanılmış" sayıp kapatır.
+    const APPEAR_KEYS = new Set(["theme", "accent_color", "density",
+                                 "font_family", "font_scale"]);
+    const PRESETS = {
+      "kapalı": {},
+      "büyük yazı": {font_scale: 1.2, density: "rahat"},
+      "yüksek kontrast": {theme: "light", font_scale: 1.1,
+                          density: "kompakt", accent_color: ""},
+      "sakin": {font_scale: 0.95, density: "kompakt"},
+    };
+    const presetEl = p.querySelector(
+      '[data-g="ui"][data-k="accessibility_preset"]');
+    const markPresetDirty = () => {
+      const cur = (appSettings.ui || {}).accessibility_preset;
+      if (!cur || cur === "kapalı") return;
+      if (presetEl) presetEl.value = "kapalı";
+      if (appSettings.ui) appSettings.ui.accessibility_preset = "kapalı";
+      api("/api/settings/ui", {method: "PUT",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({accessibility_preset: "kapalı"})});
+    };
+    if (presetEl) presetEl.onchange = async () => {
+      const name = presetEl.value;
+      const body = {accessibility_preset: name,
+                    ...(PRESETS[name] || {})};
+      const r = await api("/api/settings/ui", {method: "PUT",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body)});
+      const err = apiErr(r);
+      if (err) { toast("Ön ayar uygulanamadı: " + err); return; }
+      Object.assign(appSettings.ui || (appSettings.ui = {}), body);
+      toast(name === "kapalı" ? "Ön ayar kapatıldı"
+                             : "✓ Ön ayar uygulandı: " + name);
+      renderAyarlar();
+    };
+    // 1) Tema kartları — 5 palet, tek tık uygula
+    const THEMES = [
+      {id: "dark",    name: "Gece",    bg: "#0d1117", panel: "#161b22",
+       accent: "#6ea8fe"},
+      {id: "light",   name: "Gün",     bg: "#f4f6f9", panel: "#ffffff",
+       accent: "#3b6fd4"},
+      {id: "morlak",  name: "Morlak",  bg: "#120d1c", panel: "#1b1430",
+       accent: "#b07cff"},
+      {id: "okyanus", name: "Okyanus", bg: "#07131c", panel: "#0d2130",
+       accent: "#38bdf8"},
+      {id: "sepya",   name: "Sepya",   bg: "#1b1610", panel: "#251e15",
+       accent: "#d2a56a"},
+    ];
+    const tools = p.querySelector("#ui-tools");
+    if (tools) {
+      tools.innerHTML =
+        `<div class="readonly-note" style="margin:2px 0 6px">` +
+        `Görünüm araçları — tema kartları, yazı boyutu kaydırıcısı, ` +
+        `erişilebilirlik ön ayarı (yukarıdaki select) ve tema ` +
+        `paketleri.</div>` +
+        `<div class="theme-cards">` + THEMES.map(t => `
+          <button class="theme-card${ui.theme === t.id ? " on" : ""}"
+            data-t="${t.id}" title="${t.name} teması">
+            <span class="tc-swatch">
+              <i style="background:${t.bg}"></i>
+              <i style="background:${t.panel}"></i>
+              <i style="background:${t.accent}"></i>
+            </span>
+            <span class="tc-name">${t.name}</span>
+          </button>`).join("") + `</div>` +
+        `<div class="fs-slider-row"><span>Yazı boyutu</span>` +
+        `<input type="range" id="fs-range" min="85" max="130" step="5" ` +
+        `value="${Math.round((Number(ui.font_scale) || 1) * 100)}">` +
+        `<span class="fs-val" id="fs-val">` +
+        `${Math.round((Number(ui.font_scale) || 1) * 100)}%</span>` +
+        `<button id="ui-reset-view" style="font-size:10.5px" ` +
+        `title="Tema, vurgu rengi, yoğunluk, yazı tipi/boyutu, ` +
+        `erişilebilirlik ön ayarı ve gece temasını varsayılana döndürür">` +
+        `↺ görünümü sıfırla</button></div>` +
+        `<div class="pack-row"><span style="color:var(--text-dim)">` +
+        `Tema paketleri</span><span id="pack-list"></span>` +
+        `<button id="pack-save" style="font-size:10.5px" ` +
+        `title="Mevcut görünümü isimli paket olarak sakla">＋ kaydet</button>` +
+        `<button id="pack-exp" style="font-size:10.5px" ` +
+        `title="Paketleri JSON olarak indir">⬇</button>` +
+        `<button id="pack-imp" style="font-size:10.5px" ` +
+        `title="Paket JSON'u yükle">⬆</button>` +
+        `<input type="file" id="pack-imp-file" accept=".json" ` +
+        `style="display:none"></div>`;
+      // tema kartı tıklama — accent_color korunur (özel vurgu ezebilir)
+      tools.querySelectorAll(".theme-card").forEach(b => b.onclick = async () => {
+        const t = b.dataset.t;
+        if (ui.theme === t) return;
+        const r = await api("/api/settings/ui", {method: "PUT",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({theme: t})});
+        const err = apiErr(r);
+        if (err) { toast("Tema uygulanamadı: " + err); return; }
+        if (appSettings.ui) appSettings.ui.theme = t;
+        applyThemeAndScale();
+        tools.querySelectorAll(".theme-card").forEach(x =>
+          x.classList.toggle("on", x === b));
+        markPresetDirty();
+        toast("✓ Tema: " + (THEMES.find(x => x.id === t) || {}).name);
+      });
+      // 2) font_scale kaydırıcısı — input'ta canlı zoom, change'de
+      // tek seferlik kayıt. Şema satırındaki number input gizlenir
+      // (satır arama/filtreleme için yerinde kalır).
+      const fsRow = p.querySelector(
+        '[data-g="ui"][data-k="font_scale"]')?.closest(".set-row");
+      const fsRange = tools.querySelector("#fs-range");
+      const fsVal = tools.querySelector("#fs-val");
+      if (fsRow && fsRange) {
+        const oldInp = fsRow.querySelector(
+          'input[data-g="ui"][data-k="font_scale"]');
+        if (oldInp) oldInp.style.display = "none";
+        fsRange.addEventListener("input", () => {
+          const v = Number(fsRange.value) / 100;
+          fsVal.textContent = fsRange.value + "%";
+          if (appSettings.ui) appSettings.ui.font_scale = v;
+          applyThemeAndScale();
+          markPresetDirty();
+        });
+        fsRange.addEventListener("change", async () => {
+          const v = +(Number(fsRange.value) / 100).toFixed(2);
+          const r = await api("/api/settings/ui", {method: "PUT",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({font_scale: v})});
+          const err = apiErr(r);
+          if (err) { toast("Yazı boyutu reddedildi: " + err); return; }
+          if (appSettings.ui) appSettings.ui.font_scale = v;
+          toast("✓ Yazı boyutu kaydedildi");
+        });
+      }
+      // 4) Görünüm sıfırlama — yalnızca görünüm anahtarları
+      tools.querySelector("#ui-reset-view").onclick = async () => {
+        if (!await uiConfirm(
+          "Görünüm ayarları (tema, vurgu rengi, yoğunluk, yazı tipi, " +
+          "yazı boyutu, erişilebilirlik ön ayarı, gece teması) " +
+          "varsayılana dönsün mü?", {danger: true})) return;
+        const defs = {theme: "dark", accent_color: "", density: "rahat",
+                      font_family: "system", font_scale: 1.0,
+                      accessibility_preset: "kapalı", auto_theme: "kapalı"};
+        const r = await api("/api/settings/ui", {method: "PUT",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(defs)});
+        const err = apiErr(r);
+        if (err) { toast("Sıfırlanamadı: " + err); return; }
+        renderAyarlar();
+      };
+      // 9) Tema paketleri — localStorage; tema+vurgu+yoğunluk+tip+boyut
+      const packs = () => JSON.parse(
+        localStorage.getItem("jc_theme_packs") || "{}");
+      const savePacks = pks =>
+        localStorage.setItem("jc_theme_packs", JSON.stringify(pks));
+      const packKeys = ["theme", "accent_color", "density",
+                        "font_family", "font_scale"];
+      const drawPacks = () => {
+        const box = tools.querySelector("#pack-list");
+        const pks = packs();
+        const names = Object.keys(pks);
+        const cur = JSON.stringify(Object.fromEntries(packKeys.map(
+          k => [k, (appSettings.ui || {})[k] ?? null])));
+        box.innerHTML = names.length ? names.map(n =>
+          `<button class="pack-chip${JSON.stringify(pks[n]) === cur ? " on" : ""}" ` +
+          `data-p="${escapeHtml(n)}" title="Uygula — sağ tık: sil">` +
+          `${escapeHtml(n)}</button>`).join("")
+          : '<span style="color:var(--text-dim);font-size:10.5px">paket yok</span>';
+        box.querySelectorAll(".pack-chip").forEach(b => {
+          b.onclick = async () => {
+            const pk = packs()[b.dataset.p];
+            if (!pk) return;
+            const r = await api("/api/settings/ui", {method: "PUT",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify(pk)});
+            const err = apiErr(r);
+            if (err) { toast("Paket uygulanamadı: " + err); return; }
+            Object.assign(appSettings.ui || (appSettings.ui = {}), pk);
+            markPresetDirty();
+            toast("🎨 Paket uygulandı: " + b.dataset.p);
+            renderAyarlar();
+          };
+          b.oncontextmenu = e => {
+            e.preventDefault();
+            const all = packs(); delete all[b.dataset.p];
+            savePacks(all); drawPacks();
+          };
+        });
+      };
+      drawPacks();
+      tools.querySelector("#pack-save").onclick = async () => {
+        const name = (prompt("Paket adı:", "benim-temam") || "").trim();
+        if (!name) return;
+        const all = packs();
+        all[name] = Object.fromEntries(packKeys.map(
+          k => [k, (appSettings.ui || {})[k] ?? null]));
+        savePacks(all); drawPacks();
+        toast("🎨 Tema paketi kaydedildi: " + name);
+      };
+      tools.querySelector("#pack-exp").onclick = () => {
+        const blob = new Blob([JSON.stringify(packs(), null, 2)],
+                              {type: "application/json"});
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "marjio-tema-paketleri.json";
+        a.click();
+        URL.revokeObjectURL(a.href);
+      };
+      tools.querySelector("#pack-imp").onclick = () =>
+        tools.querySelector("#pack-imp-file").click();
+      tools.querySelector("#pack-imp-file").onchange = async e => {
+        const f = e.target.files[0]; e.target.value = "";
+        if (!f) return;
+        try {
+          const inc = JSON.parse(await f.text());
+          if (!inc || typeof inc !== "object") throw new Error("geçersiz");
+          const all = packs(); Object.assign(all, inc); savePacks(all);
+          drawPacks(); toast("🎨 Paketler içe aktarıldı");
+        } catch (err) { toast("İçe aktarma hatası: " + err); }
+      };
+    }
+    // 7+3) Persona — kişilik sihirbazı butonu + sesli önizleme +
+    // çelişki uyarısı refreshPersonaPreview içinde kurulur
+    // (her persona input'ta yeniden render edilir).
     // vektör arama — Enter da çalışsın
     $("#int-q")?.addEventListener("keydown", e => {
       if (e.key === "Enter") $("#int-go")?.click();
@@ -730,18 +963,29 @@ async function renderAyarlar() {
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Ayarlar alınamadı: " + e; }
 }
 
-// S5 — persona ton ayarları için örnek yanıt önizlemesi.
-function refreshPersonaPreview() {
-  const host = document.getElementById("persona-preview");
-  if (!host) return;
-  const val = k => {
-    const el = document.querySelector(`#setgrp-persona [data-k="${k}"]`);
-    return el ? String(el.value ?? "") : "";
-  };
-  const hitap = val("hitap") === "siz" ? "siz" : "sen";
-  const emoji = val("emoji") || "orta";
-  const uzunluk = val("uzunluk") || "dengeli";
-  const ton = val("ses_tonu") || "ciddi";
+// Persona grubundaki select'in güncel (kaydedilmemiş) değerini okur.
+function personaVal(k) {
+  const el = document.querySelector(`#setgrp-persona [data-k="${k}"]`);
+  return el ? String(el.value ?? "") : "";
+}
+
+// Kişilik sihirbazının ruh-modu önerisi — persona tonlarından
+// chat.personality (kuru/normal/espri/resmi/ruh) için tutarlı eşleşme.
+function suggestPersonality(hitap, emoji, uzunluk, ton) {
+  if (emoji === "çok" && (uzunluk === "kısa" || ton === "neşeli" ||
+                          ton === "kısa")) return "espri";
+  if (emoji === "az" && uzunluk === "detaylı") return "kuru";
+  if (hitap === "siz" && emoji === "az") return "resmi";
+  return "normal";
+}
+
+// Persona ayarlarından örnek yanıt metni üretir — hem önizleme
+// balonu hem TTS için ortak kaynak (spoken emoji'siz sürüm).
+function personaSample() {
+  const hitap = personaVal("hitap") === "siz" ? "siz" : "sen";
+  const emoji = personaVal("emoji") || "orta";
+  const uzunluk = personaVal("uzunluk") || "dengeli";
+  const ton = personaVal("ses_tonu") || "ciddi";
   const marks = emoji === "çok" ? " 🎉✨🚀" : (emoji === "az" ? "" : " ✨");
   const opening = hitap === "siz"
     ? "Tamam, dosyayı sizin için güncelledim."
@@ -753,15 +997,152 @@ function refreshPersonaPreview() {
            "ardından ilgili testleri çalıştırdım — 1041 test geçti.";
   const mood = ton === "neşeli" ? "harika!" :
                (ton === "kısa" ? "bitti." : "tamamlandı.");
+  return {hitap, emoji, uzunluk, ton,
+          bubble: opening + body + " " + mood + marks,
+          spoken: opening + body + " " + mood,
+          meta: `${hitap} hitap · ${emoji} emoji · ${uzunluk} ` +
+                `uzunluk · ${ton} ton`};
+}
+
+// Persona ↔ ruh modu çelişki kontrolü — ikisi de "kişilik" yüzeyi;
+// zıt kombinasyonlar kullanıcıyı yanıltır. 'ruh' modu tam kişilik
+// istediği için çelişki sayılmaz.
+function personaConflicts(s) {
+  const pers = (appSettings?.chat || {}).personality || "normal";
+  if (pers === "ruh") return [];
+  const out = [];
+  if (pers === "resmi" && s.emoji === "çok")
+    out.push("ruh modu 'resmi' ama emoji 'çok' — biri 'az/orta' " +
+             "ya da modu 'normal'e çek");
+  if (pers === "espri" && s.ton === "ciddi")
+    out.push("ruh modu 'espri' ama ses tonu 'ciddi' — tonu " +
+             "'neşeli' ya da modu 'normal' düşünebilirsin");
+  if (pers === "kuru" && s.emoji === "çok")
+    out.push("ruh modu 'kuru' (ince mizah) ama emoji 'çok' — " +
+             "emoji'yi 'az/orta'ya çek");
+  if (pers === "resmi" && s.ton === "neşeli")
+    out.push("ruh modu 'resmi' ama ses tonu 'neşeli' — tonu " +
+             "'ciddi' ya da modu 'normal' düşünebilirsin");
+  return out;
+}
+
+// S5 — persona ton ayarları için örnek yanıt önizlemesi + sesli
+// dinleme + çelişki uyarısı.
+function refreshPersonaPreview() {
+  const host = document.getElementById("persona-preview");
+  if (!host) return;
+  const s = personaSample();
+  const warns = personaConflicts(s);
   host.innerHTML = `<div class="pv-label">Önizleme</div>` +
-    `<div class="pv-bubble">${escapeHtml(opening + body + " " + mood + marks)}</div>` +
-    `<div class="pv-meta">${escapeHtml(hitap)} hitap · ${escapeHtml(emoji)} emoji · ` +
-    `${escapeHtml(uzunluk)} uzunluk · ${escapeHtml(ton)} ton</div>`;
+    `<div class="pv-bubble">${escapeHtml(s.bubble)}</div>` +
+    `<div class="pv-meta">${escapeHtml(s.meta)}</div>` +
+    warns.map(w => `<div class="pv-warn">⚠ ${escapeHtml(w)}</div>`).join("") +
+    `<div class="pv-actions">` +
+    `<button class="pv-speak" style="font-size:11px" ` +
+    `title="Örnek metni seslendir — ses, Medya grubundaki TTS ` +
+    `persona/stil ayarlarından gelir">🔊 dinle</button>` +
+    `<button class="pv-wiz" style="font-size:11px" ` +
+    `title="3 soruda tutarlı kişilik seti + ruh modu önerisi">` +
+    `🎭 kişilik sihirbazı</button>` +
+    `<span style="font-size:10px;color:var(--text-dim)">ses: ` +
+    `Medya › TTS ayarları</span></div>`;
+  host.querySelector(".pv-speak")?.addEventListener("click", e => {
+    speakText(e.currentTarget, s.spoken);
+  });
+  host.querySelector(".pv-wiz")?.addEventListener("click",
+    renderPersonaWizard);
+}
+
+// Kişilik sihirbazı — persona grubunun 3 ton ayarını tek akışta
+// toplar; tutarlı set + chat.personality önerisi uygular.
+function renderPersonaWizard() {
+  const wizHost = document.getElementById("persona-wiz");
+  if (!wizHost) return;
+  const cur = {hitap: personaVal("hitap") || "sen",
+               emoji: personaVal("emoji") || "orta",
+               uzunluk: personaVal("uzunluk") || "dengeli"};
+  const QUESTIONS = [
+    ["hitap", "Sana nasıl hitap edeyim?",
+     [["sen", "sen"], ["siz", "siz"]]],
+    ["emoji", "Emoji kullanımı?",
+     [["az", "az"], ["orta", "orta"], ["çok", "çok"]]],
+    ["uzunluk", "Cevap uzunluğu?",
+     [["kısa", "kısa"], ["dengeli", "dengeli"], ["detaylı", "detaylı"]]]];
+  wizHost.innerHTML =
+    `<div class="readonly-note" style="margin:6px 0 4px">` +
+    `Kişilik sihirbazı — 3 hızlı seçim, tutarlı bir set uygular ` +
+    `ve uygun ruh modunu önerir.</div>` +
+    QUESTIONS.map(([k, q, opts]) =>
+      `<div class="wiz-row"><span class="wiz-q">${q}</span>` +
+      opts.map(([v, lbl]) =>
+        `<button class="wiz-opt${cur[k] === v ? " on" : ""}" ` +
+        `data-wk="${k}" data-wv="${v}">${lbl}</button>`).join("") +
+      `</div>`).join("") +
+    `<div class="wiz-row"><span class="wiz-q"></span>` +
+    `<span id="wiz-sug" style="font-size:11px;color:var(--text-dim)"></span>` +
+    `<button id="wiz-apply" class="btn-primary" ` +
+    `style="font-size:11px;margin-left:auto">Uygula</button>` +
+    `<button id="wiz-cancel" style="font-size:11px">Vazgeç</button></div>`;
+  const get = k => wizHost.querySelector(
+    `.wiz-opt.on[data-wk="${k}"]`)?.dataset.wv || cur[k];
+  const sug = () => {
+    const ton = personaVal("ses_tonu") || "ciddi";
+    const per = suggestPersonality(get("hitap"), get("emoji"),
+                                    get("uzunluk"), ton);
+    const el = wizHost.querySelector("#wiz-sug");
+    if (el) el.textContent =
+      `önerilen ruh modu: ${per}` +
+      (per === (appSettings?.chat?.personality || "normal")
+        ? " (zaten seçili)" : " — uygulanacak");
+  };
+  wizHost.querySelectorAll(".wiz-opt").forEach(b =>
+    b.onclick = () => {
+      wizHost.querySelectorAll(
+        `.wiz-opt[data-wk="${b.dataset.wk}"]`).forEach(x =>
+        x.classList.toggle("on", x === b));
+      sug();
+    });
+  sug();
+  wizHost.querySelector("#wiz-cancel").onclick = () => {
+    wizHost.innerHTML = "";
+  };
+  wizHost.querySelector("#wiz-apply").onclick = async () => {
+    const body = {hitap: get("hitap"), emoji: get("emoji"),
+                  uzunluk: get("uzunluk")};
+    const ton = personaVal("ses_tonu") || "ciddi";
+    const per = suggestPersonality(body.hitap, body.emoji,
+                                    body.uzunluk, ton);
+    const r1 = await api("/api/settings/persona", {method: "PUT",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)});
+    const err1 = apiErr(r1);
+    if (err1) { toast("Persona uygulanamadı: " + err1); return; }
+    const r2 = await api("/api/settings/chat", {method: "PUT",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({personality: per})});
+    const err2 = apiErr(r2);
+    Object.assign(appSettings.persona || (appSettings.persona = {}),
+                  body);
+    if (appSettings.chat) appSettings.chat.personality = per;
+    wizHost.innerHTML = "";
+    toast(err2 ? `Persona kaydedildi; ruh modu reddedildi: ${err2}`
+               : `✓ Kişilik uygulandı — ruh modu: ${per}`);
+    renderAyarlar();
+  };
 }
 
 function applyThemeAndScale() {
   const u = appSettings?.ui || {};
-  if (u.theme) document.documentElement.dataset.theme = u.theme;
+  // Gece teması — 20:00–07:00 arası auto_theme seçiliyse o tema
+  // uygulanır; u.theme (gündüz teması) hiç ezilmez, gece bitince
+  // kendiliğinden geri döner. Tema geçişi her iki yönde de çalışır.
+  let theme = u.theme;
+  const at = u.auto_theme;
+  if (at && at !== "kapalı") {
+    const h = new Date().getHours();
+    if (h >= 20 || h < 7) theme = at;
+  }
+  if (theme) document.documentElement.dataset.theme = theme;
   else delete document.documentElement.dataset.theme;
   // font_scale: CSS'te 186 sabit px font-size var — body'deki
   // calc(15px * var(--font-scale)) onları ezemediği için ayar

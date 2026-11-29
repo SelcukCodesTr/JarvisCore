@@ -817,3 +817,48 @@ class TestRiskyProjectChip:
         assert not any(i.get("action") == "projeler"
                        and i.get("project_id") == p["id"]
                        for i in items)
+
+
+class TestSettingsChurnChip:
+    def _reset(self):
+        import marjio.server.proactive as pro
+        pro._suggest_cache["t"] = 0
+        return pro
+
+    def test_settings_churn_chip(self, client):
+        pro = self._reset()
+        for _ in range(3):
+            srv.journal.append(
+                "settings", "Ayar güncellendi: ui",
+                data={"group": "ui",
+                      "applied": {"density": "kompakt"}})
+        items = pro._suggestions()
+        chip = next((i for i in items
+                     if i.get("action") == "ayarlar"), None)
+        assert chip, "ayar-dalgalanması öneri çipi yok"
+        assert "ui.density" in chip["text"]
+
+    def test_churn_needs_three(self, client):
+        pro = self._reset()
+        for _ in range(2):
+            srv.journal.append(
+                "settings", "Ayar güncellendi: ui",
+                data={"group": "ui",
+                      "applied": {"density": "kompakt"}})
+        items = pro._suggestions()
+        assert not any(i.get("action") == "ayarlar" for i in items)
+
+    def test_old_entries_ignored(self, client):
+        pro = self._reset()
+        old = time.time() - 40 * 86400
+        # append() ts kabul etmez — eski kayıtları ham JSONL ile yaz
+        with srv.journal.path.open("a", encoding="utf-8") as f:
+            for _ in range(4):
+                f.write(json.dumps({
+                    "ts": old, "kind": "settings", "actor": "marjio",
+                    "summary": "Ayar güncellendi: ui",
+                    "data": {"group": "ui",
+                             "applied": {"density": "kompakt"}},
+                }, ensure_ascii=False) + "\n")
+        items = pro._suggestions()
+        assert not any(i.get("action") == "ayarlar" for i in items)

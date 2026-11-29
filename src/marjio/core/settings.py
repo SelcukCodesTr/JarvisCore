@@ -389,7 +389,26 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
         "font_scale": SettingSpec(
             "font_scale", type_="float", default=1.0,
             label="Yazı boyutu",
-            options=[0.9, 1.0, 1.1, 1.25]),
+            minimum=0.85, maximum=1.3,
+            help_text="Tüm arayüzü orantılı büyütür/küçültür "
+                      "(%85–%130). Ayarlar panelindeki kaydırıcıyla "
+                      "anlık önizlenir."),
+        "accessibility_preset": SettingSpec(
+            "accessibility_preset", type_="str", default="kapalı",
+            label="Erişilebilirlik ön ayarı",
+            options=["kapalı", "büyük yazı", "yüksek kontrast", "sakin"],
+            help_text="Tek seçimde görünüm ayarlarını paketler: "
+                      "büyük_yazi=yazı %120+rahat yoğunluk, "
+                      "yüksek_kontrast=açık tema+kompakt, "
+                      "sakin=kompakt+küçük yazı. Sonradan elle "
+                      "değiştirirsen ön ayar kapanır."),
+        "auto_theme": SettingSpec(
+            "auto_theme", type_="str", default="kapalı",
+            label="Gece teması",
+            options=["kapalı", "light", "dark"],
+            help_text="20:00–07:00 arasında seçili temaya geçer; "
+                      "gündüz 'Tema' ayarındaki görünüme döner. "
+                      "Tema kaydırıcısı/geçişi gece de çalışır."),
         "notifications": SettingSpec(
             "notifications", type_="bool", default=True,
             label="Uygulama içi bildirimler",
