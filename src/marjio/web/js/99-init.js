@@ -813,7 +813,8 @@ setInterval(checkVersion, 60000);
                     security: "durum", policy_decision: "durum",
                     health: "durum", error_pattern: "durum",
                     // canlı işlem şeridi ajan/araç akışını tazelesin
-                    agent: "durum", tool: "durum"};
+                    agent: "durum", tool: "durum",
+                    customtool: "yetenekler"};
   const AUTO = ["yetenekler", "karantina", "durum", "gunluk",
                 "bildirimler", "modeller", "medya", "sohbetler",
                 "projeler", "profil"];
@@ -886,8 +887,13 @@ setInterval(checkVersion, 60000);
           if (nd) secs.add(nd);
         } else if (ev.kind === "journal") {
           secs.add("gunluk");
-          const jd = KIND2SEC[(ev.data || {}).kind];
-          if (jd) secs.add(jd);
+          const jd = ev.data || {};
+          // data.domain doğrudan bölüm id'si taşıyabilir (panel
+          // hedefi); yoksa kind üzerinden KIND2SEC'e bakılır.
+          const dom = jd.domain;
+          if (dom && AUTO.includes(dom)) secs.add(dom);
+          const jk = KIND2SEC[jd.domain || jd.kind];
+          if (jk) secs.add(jk);
         }
         for (const s of secs)
           if (activeSec === s && AUTO.includes(s)) refresh(s);

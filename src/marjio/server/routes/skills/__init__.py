@@ -29,7 +29,7 @@ def skills_set_status(sid: str, body: SkillStatusIn):
     rec = _skills.set_status(sid, body.status)
     if rec is None:
         raise HTTPException(404, "Skill bulunamadı veya geçersiz durum")
-    _srv.journal.append("system", f"Skill {body.status}: {sid}",
+    _srv.journal.append("skills", f"Skill {body.status}: {sid}",
                         data={"skill_id": sid})
     return {"ok": True, "skill": rec}
 
@@ -38,7 +38,7 @@ def skills_set_status(sid: str, body: SkillStatusIn):
 def skills_remove(sid: str):
     if not _skills.remove(sid):
         raise HTTPException(404, "Skill bulunamadı")
-    _srv.journal.append("system", f"Skill silindi: {sid}")
+    _srv.journal.append("skills", f"Skill silindi: {sid}")
     return {"ok": True}
 
 
@@ -48,7 +48,7 @@ def skills_invoke(sid: str):
     inv = _skills.invoke(sid)
     if inv is None:
         raise HTTPException(404, "Skill yok veya onaylı değil")
-    _srv.journal.append("tool", f"Skill çağrıldı: {sid}",
+    _srv.journal.append("skills", f"Skill çağrıldı: {sid}",
                         data={"skill_id": sid})
     return {"ok": True, **inv}
 
@@ -63,7 +63,7 @@ def skills_export(sid: str):
         res = skillpacks.pack_from_skill(rec)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    _srv.journal.append("system", f"Skill paketlendi: {res['name']}",
+    _srv.journal.append("skills", f"Skill paketlendi: {res['name']}",
                         data={"skill_id": sid, "pack": res["name"]})
     return res
 
@@ -97,7 +97,7 @@ def skillpacks_install(body: SkillPackInstallIn):
             res = skillpacks.install(Path(body.path), name=body.name)
     except (ValueError, OSError) as e:
         raise HTTPException(400, str(e))
-    _srv.journal.append("system", f"Skill paketi kuruldu: {res['name']}",
+    _srv.journal.append("skills", f"Skill paketi kuruldu: {res['name']}",
                         data={"pack": res["name"]})
     return res
 
@@ -118,7 +118,7 @@ def skillpacks_enable(name: str, body: SkillPackEnableIn):
     """Paketi açar/kapatır — kapalı paket bağlama enjekte edilmez."""
     if not skillpacks.set_enabled(name, body.enabled):
         raise HTTPException(404, "Paket bulunamadı")
-    _srv.journal.append("system",
+    _srv.journal.append("skills",
                         f"Skill paketi {'açıldı' if body.enabled else 'kapatıldı'}: {name}")
     return {"ok": True, "name": name, "enabled": body.enabled}
 
@@ -127,7 +127,7 @@ def skillpacks_enable(name: str, body: SkillPackEnableIn):
 def skillpacks_remove(name: str):
     if not skillpacks.remove(name):
         raise HTTPException(404, "Paket bulunamadı")
-    _srv.journal.append("system", f"Skill paketi kaldırıldı: {name}")
+    _srv.journal.append("skills", f"Skill paketi kaldırıldı: {name}")
     return {"ok": True}
 
 from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

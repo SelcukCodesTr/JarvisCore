@@ -48,8 +48,12 @@ def observe(message: str, tools: list[str]) -> dict | None:
         return None
     items = _load()
     k = _key(tools)
-    rec = next((r for r in items
-                if r["key"] == k and r.get("status") != "rejected"), None)
+    rec = next((r for r in items if r["key"] == k), None)
+    if rec is not None and rec.get("status") == "rejected":
+        # Kullanıcı bu deseni reddetti — aynı key için yeni
+        # 'watching' kaydı açma; sonsuz red→aday döngüsü kapanır.
+        # Geri almak için kayıt silinip desen yeniden gözlenir.
+        return None
     if rec is None:
         rec = {"id": uuid.uuid4().hex[:10], "key": k, "tools": tools,
                "hits": 0, "status": "watching",
@@ -58,7 +62,8 @@ def observe(message: str, tools: list[str]) -> dict | None:
         items.append(rec)
     rec["hits"] += 1
     rec["last_seen"] = time.time()
-    rec["example_message"] = (message or rec.get("example_message", ""))[:300]
+    # example_message İLK gözlemde sabitlenir — sonraki turlarda
+    # üzerine yazılmaz; invoke edilen istek kararlı kalır.
     if rec["hits"] >= MIN_HITS and rec["status"] == "watching":
         rec["status"] = "candidate"
         rec["candidate_at"] = time.time()

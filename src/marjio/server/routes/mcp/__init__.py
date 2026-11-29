@@ -47,7 +47,7 @@ def mcp_install(body: MCPInstallIn):
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     _srv.journal.append(
-        "system",
+        "mcp",
         f"MCP kataloğundan kuruldu: {res['server']['name']}",
         data={"id": body.id, "args": res["server"].get("args"),
               "pip_installed": res.get("pip_installed")})
@@ -70,11 +70,11 @@ def mcp_add_server(body: MCPServerIn):
                               args=body.args, env=body.env)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
-    _srv.journal.append("system", f"MCP sunucusu eklendi: {rec['name']}")
+    _srv.journal.append("mcp", f"MCP sunucusu eklendi: {rec['name']}")
     probe = _mcp.probe(rec["id"])
     if not probe.get("ok"):
         _srv.journal.append(
-            "system", f"MCP sağlık kontrolü başarısız: {rec['name']}",
+            "mcp", f"MCP sağlık kontrolü başarısız: {rec['name']}",
             data={"id": rec["id"], "error": probe.get("error")})
     return {"ok": True, "server": rec, "probe": probe}
 

@@ -36,13 +36,13 @@ def tools_discover(body: dict):
                 400, "Repo bulunamadı — GitHub'da yok, arşivlenmiş "
                      "veya API'ye ulaşılamıyor (owner/name biçimi)")
         _srv.journal.append("system", f"Araç adayı eklendi: {c['name']}",
-                            data={"id": c["id"], "source": "github"})
+                            data={"domain": "yetenekler", "id": c["id"], "source": "github"})
         return {"items": [c], "count": 1}
     if not q:
         raise HTTPException(400, "query veya repo gerekli")
     cands = tooldiscovery.discover(q)
     _srv.journal.append("system", f"Araç keşfi: '{q}' → {len(cands)} aday",
-                        data={"query": q})
+                        data={"domain": "yetenekler", "query": q})
     return {"items": cands, "count": len(cands)}
 
 
@@ -60,7 +60,7 @@ def tools_candidate_decide(cid: str, body: dict):
     _srv.journal.append(
         "system",
         f"Araç adayı {'onaylandı' if approve else 'reddedildi'}: {c['name']}",
-        data={"id": cid, "source": c.get("source")})
+        data={"domain": "yetenekler", "id": cid, "source": c.get("source")})
     # Onay → gerçek kurulum arka planda başlar; başarıda custom tool
     # kaydı açılır. Reddedilen sadece işaretlenir.
     if approve:
@@ -118,14 +118,14 @@ def _install_with_runtime(c: dict, runtime: str) -> None:
     _srv.journal.append("system",
                         f"{runtime} winget ile kuruluyor — "
                         f"ardından {c.get('name')} kurulacak",
-                        data={"candidate": cid, "runtime": runtime})
+                        data={"domain": "yetenekler", "candidate": cid, "runtime": runtime})
     from marjio.core import capabilitysearch
     spec = capabilitysearch.SYSTEM_TOOLS.get(runtime) or {}
     ok, tail = _winget_install(spec.get("winget", ""), runtime)
     if ok:
         _refresh_path()
         _srv.journal.append("system", f"{runtime} kuruldu",
-                            data={"runtime": runtime})
+                            data={"domain": "yetenekler", "runtime": runtime})
     else:
         tooldiscovery.patch(cid, installed=False,
                             install_log=f"{runtime} winget başarısız: "
@@ -136,7 +136,7 @@ def _install_with_runtime(c: dict, runtime: str) -> None:
             kind="tool")
         _srv.journal.append("system",
                             f"{runtime} kurulamadı: {tail[-200:]}",
-                            data={"candidate": cid})
+                            data={"domain": "yetenekler", "candidate": cid})
         return False
     return _install_candidate(c)
 
@@ -144,21 +144,21 @@ def _install_with_runtime(c: dict, runtime: str) -> None:
 def _system_install(winget_id: str, name: str) -> bool:
     """Sistem aracı (winget) kurulum işçisi — bildirimle raporlar."""
     _srv.journal.append("system", f"winget install {winget_id} başladı",
-                        data={"winget_id": winget_id})
+                        data={"domain": "yetenekler", "winget_id": winget_id})
     ok, tail = _winget_install(winget_id, name)
     if ok:
         _refresh_path()
         _srv.reminders.notify("🖥️ Araç kuruldu",
                               f"{name} winget ile kuruldu.", kind="tool")
         _srv.journal.append("system", f"Sistem aracı kuruldu: {name}",
-                            data={"winget_id": winget_id})
+                            data={"domain": "yetenekler", "winget_id": winget_id})
     else:
         _srv.reminders.notify(
             "🖥️ Araç kurulumu başarısız",
             f"{name}: {tail[-160:]}", kind="tool")
         _srv.journal.append("system",
                             f"Sistem aracı kurulamadı: {name} — "
-                            f"{tail[-200:]}", data={"winget_id": winget_id})
+                            f"{tail[-200:]}", data={"domain": "yetenekler", "winget_id": winget_id})
     return ok
 
 
@@ -179,7 +179,7 @@ def _install_candidate(c: dict) -> bool:
     def note(msg: str) -> None:
         log.append(msg)
         _srv.journal.append("system", f"Kurulum {name}: {msg}",
-                            data={"candidate": cid})
+                            data={"domain": "yetenekler", "candidate": cid})
 
     def finish(ok: bool, command: str = "", error: str = "") -> bool:
         tail = " | ".join(log[-4:])
@@ -199,14 +199,14 @@ def _install_candidate(c: dict) -> bool:
             _srv._notify.toast("Marjio", f"Araç kuruldu: {name}")
             _srv.journal.append("system",
                                 f"Araç kurulumu başarılı: {name} → {command}",
-                                data={"candidate": cid, "tool_id": tid})
+                                data={"domain": "yetenekler", "candidate": cid, "tool_id": tid})
         else:
             _srv.reminders.notify(
                 "🧰 Araç kurulumu başarısız",
                 f"{name}: {error or 'bilinmeyen'}", kind="tool")
             _srv.journal.append("system",
                                 f"Araç kurulumu başarısız: {name} — "
-                                f"{error or tail}", data={"candidate": cid})
+                                f"{error or tail}", data={"domain": "yetenekler", "candidate": cid})
         return ok
 
     try:
@@ -279,8 +279,36 @@ def _install_candidate(c: dict) -> bool:
                 else:
                     return finish(False, error="Node.js kurulamadı: "
                                      + tail[-200:])
-            command = f"npx {name} {{args}}"
-            note(f"npm paketi — npx ile çalışır: {name}")
+            # paket adını sterilize et — candidate adı keyfi metin
+            # olabilir; npx komutuna yalnızca güvenli karakterler
+            npkg = re.sub(r"[^A-Za-z0-9@/_.\-]", "", name or pkg) or pkg
+            command = f"npx {npkg} {{args}}"
+            # doğrula — pipx'teki --version kontrolünün npm karşılığı.
+            # npx .cmd shell'siz çalışmaz → node.exe + npx-cli.js.
+            verified = True      # node çözülemedi — doğrulama atlanır
+            try:
+                from marjio.core.mcp import _find_node
+                nd = _find_node()
+                if nd:
+                    verified = False
+                    for flag in ("--version", "--help"):
+                        v = subprocess.run(
+                            [nd["node"], nd["npx"], "-y", npkg, flag],
+                            capture_output=True, text=True, timeout=90,
+                            creationflags=getattr(
+                                subprocess, "CREATE_NO_WINDOW", 0))
+                        if v.returncode == 0:
+                            verified = True
+                            break
+            except Exception as e:  # noqa: BLE001
+                note(f"npm doğrulama atlandı: {e}")
+                verified = True      # doğrulama koşamadı — engelleme
+            if not verified:
+                return finish(False, command=command,
+                              error=f"npx {npkg} çalıştırılamadı — "
+                                    "paket adı geçersiz veya paket "
+                                    "yüklü değil")
+            note(f"npm paketi doğrulandı: {npkg}")
         elif "npx" in hint:
             if not _node_available():
                 note("Node.js yok — winget ile kuruluyor")
@@ -324,7 +352,7 @@ def capability_install(body: dict):
         jobs.start("system-install", f"winget: {name}",
                    _system_install, wid, name)
         _srv.journal.append("system", f"Sistem aracı kurulumu: {name}",
-                            data={"winget_id": wid})
+                            data={"domain": "yetenekler", "winget_id": wid})
         return {"ok": True, "installing": True,
                 "message": f"{name} winget ile kuruluyor — "
                            "bitince bildirim gelir."}
@@ -338,9 +366,9 @@ def capability_install(body: dict):
             res = skillpacks.install_from_github(ref)
         except (ValueError, OSError) as e:
             raise HTTPException(400, str(e))
-        _srv.journal.append("system",
+        _srv.journal.append("skills",
                             f"Skill paketi kuruldu: {res['name']}",
-                            data={"pack": res["name"]})
+                            data={"domain": "yetenekler", "pack": res["name"]})
         return {"ok": True, "installed": True,
                 "message": f"Paket kuruldu: {res['name']}",
                 "result": res}
@@ -375,10 +403,21 @@ def capability_install(body: dict):
                                   command=command, args=args)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        _srv.journal.append("system",
-                            f"MCP sunucusu eklendi: {rec['name']}")
+        _srv.journal.append("mcp",
+                            f"MCP sunucusu eklendi: {rec['name']}",
+                            data={"domain": "yetenekler"})
+        probe = _mcp.probe(rec["id"])
+        if not probe.get("ok"):
+            _srv.journal.append(
+                "mcp",
+                f"MCP sağlık kontrolü başarısız: {rec['name']}",
+                data={"domain": "yetenekler", "id": rec["id"], "error": probe.get("error")})
         return {"ok": True, "installed": True,
-                "message": f"MCP eklendi: {rec['name']}", "result": rec}
+                "message": (f"MCP eklendi: {rec['name']}"
+                            + ("" if probe.get("ok") else
+                               f" — ⚠ bağlantı testi başarısız: "
+                               f"{(probe.get('error') or '')[:80]}")),
+                "probe": probe, "result": rec}
 
     if t in ("package", "repo"):
         needs_node = (t == "package" and
@@ -412,7 +451,7 @@ def capability_install(body: dict):
                        _install_candidate, dict(c))
         _srv.journal.append("system",
                             f"Yetenek kurulumu başlatıldı: {c['name']}",
-                            data={"id": c["id"], "type": t})
+                            data={"domain": "yetenekler", "id": c["id"], "type": t})
         return {"ok": True, "installing": True,
                 "message": f"Kurulum başladı: {c['name']} — "
                            "bitince bildirim gelir."}

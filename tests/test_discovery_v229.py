@@ -258,6 +258,8 @@ class TestInstallCandidate:
 
     def test_npm_node_present(self, client, monkeypatch, disc):
         monkeypatch.setattr(disc, "_node_available", lambda: True)
+        import marjio.core.mcp as _m
+        monkeypatch.setattr(_m, "_find_node", lambda: None)
         c = {"id": "np1", "name": "npm-pkg", "source": "npm",
              "install_hint": "npm install npm-pkg"}
         assert disc._install_candidate(c) is True
@@ -269,6 +271,8 @@ class TestInstallCandidate:
             disc, "_winget_install",
             lambda wid, label: winget_calls.append(wid) or (True, "ok"))
         monkeypatch.setattr(disc, "_refresh_path", lambda: None)
+        import marjio.core.mcp as _m
+        monkeypatch.setattr(_m, "_find_node", lambda: None)
         c = {"id": "np2", "name": "npm-pkg2", "source": "npm",
              "install_hint": ""}
         assert disc._install_candidate(c) is True

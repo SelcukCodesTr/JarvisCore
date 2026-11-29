@@ -51,7 +51,8 @@ def test_invoke_requires_approved(monkeypatch, tmp_path):
     assert skills.invoke(rec["id"]) is None
     skills.set_status(rec["id"], "approved")
     inv = skills.invoke(rec["id"])
-    assert inv["message"] == "y"
+    # example_message ilk gözlemde sabitlenir — "x", "y" değil
+    assert inv["message"] == "x"
     assert "git" in inv["hint"]
 
 

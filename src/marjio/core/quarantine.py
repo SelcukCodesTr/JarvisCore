@@ -173,7 +173,8 @@ class Quarantine:
             "security",
             f"Karantina {'otomatik onay' if auto else 'bekliyor'}: "
             f"{rec['name']} ({len(findings)} bulgu)",
-            data={"id": qid, "origin": origin, "auto": auto})
+            data={"id": qid, "origin": origin, "auto": auto,
+                  "domain": "karantina"})
         return {"ok": True, "record": rec}
 
     def list(self) -> list[dict[str, Any]]:
@@ -229,7 +230,7 @@ class Quarantine:
         _meta_save(meta)
         self.journal.append("security",
                             f"Karantina kaydı silindi: {rec.get('name')}",
-                            data={"id": qid})
+                            data={"id": qid, "domain": "karantina"})
         return {"ok": True}
 
     def purge(self, *, pending: bool = False) -> dict[str, Any]:
@@ -249,7 +250,7 @@ class Quarantine:
         if doomed:
             self.journal.append(
                 "security", f"Karantina temizlendi: {len(doomed)} kayıt",
-                data={"ids": doomed[:20]})
+                data={"ids": doomed[:20], "domain": "karantina"})
         return {"ok": True, "removed": len(doomed)}
 
     def decide(self, qid: str, approve: bool) -> dict[str, Any]:
@@ -266,7 +267,7 @@ class Quarantine:
             rec["decided_at"] = time.time()
             self.journal.append("security",
                                 f"Karantina onaylandı: {rec['name']}",
-                                data={"id": qid})
+                                data={"id": qid, "domain": "karantina"})
         else:
             rec["verdict"] = "rejected"
             rec["decided_at"] = time.time()
@@ -276,7 +277,7 @@ class Quarantine:
                 pass
             self.journal.append("security",
                                 f"Karantina reddedildi: {rec['name']}",
-                                data={"id": qid})
+                                data={"id": qid, "domain": "karantina"})
         meta[qid] = rec
         _meta_save(meta)
         return {"ok": True, "record": rec}

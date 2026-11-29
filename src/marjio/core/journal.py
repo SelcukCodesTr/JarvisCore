@@ -76,7 +76,8 @@ class Journal:
                 f.write(line + "\n")
         try:
             from marjio.core import events as _ev
-            _ev.publish("journal", {"kind": kind})
+            _ev.publish("journal", {"kind": kind,
+                                    "domain": d.get("domain")})
         except Exception:
             pass
         return entry

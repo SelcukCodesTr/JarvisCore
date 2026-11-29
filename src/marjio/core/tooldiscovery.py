@@ -271,12 +271,33 @@ def discover(query: str, *, limit: int = 6) -> list[dict[str, Any]]:
     return cands
 
 
+_PENDING_TTL_S = 30 * 86400   # pending aday 30 gün sonra bayatlar
+_PENDING_MAX = 200            # pending kayıt tavanı — en eskiler budanır
+
+
+def _prune_pending(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Bekleyen aday envanterini budar: 30 günden eski pending'ler
+    ve 200'ü aşan fazlalık (en yeniden başlayarak) düşer.
+    Onaylı/reddedilmiş kayıtlar tarihçe olarak korunur."""
+    now = time.time()
+    kept = [c for c in items
+            if c.get("status") != "pending"
+            or now - float(c.get("created_at") or 0) < _PENDING_TTL_S]
+    pend = sorted((c for c in kept if c.get("status") == "pending"),
+                  key=lambda c: -float(c.get("created_at") or 0))
+    if len(pend) > _PENDING_MAX:
+        drop = {id(c) for c in pend[_PENDING_MAX:]}
+        kept = [c for c in kept if id(c) not in drop]
+    return kept
+
+
 def list_candidates(status: str | None = None) -> list[dict[str, Any]]:
     items = _load()
     # eski kayıtlarda score yoksa hesapla
     for c in items:
         if "score" not in c:
             c["score"] = _score(c)
+    items = _prune_pending(items)
     if status:
         items = [c for c in items if c.get("status") == status]
     return sorted(items, key=lambda c: (-c.get("score", 0),

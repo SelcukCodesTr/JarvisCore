@@ -67,14 +67,28 @@ def quarantine_decide(qid: str, body: dict):
     return res
 
 
+_UPLOAD_MAX = 50 * 1024 * 1024   # karantina upload tavanı (50MB)
+
+
 @router.post("/api/quarantine/upload")
 async def quarantine_upload(file: UploadFile):
     """Sürükle-bırak ile gelen dosyayı karantinaya alır (tarama + pending)."""
     suffix = Path(file.filename or "blob").suffix
     fd, tmp = tempfile.mkstemp(suffix=suffix)
     try:
+        # parçalı oku — dev dosya belleği şişirmesin
+        total = 0
         with os.fdopen(fd, "wb") as f:
-            f.write(await file.read())
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > _UPLOAD_MAX:
+                    raise HTTPException(
+                        400, f"Dosya {_UPLOAD_MAX // (1024*1024)}MB "
+                             "sınırını aşıyor")
+                f.write(chunk)
         res = quarantine.submit(tmp, name=file.filename or "upload",
                                 origin="ui-sürükle-bırak")
     finally:

@@ -6,6 +6,20 @@
 // window._<liste>All bayrağı açılınca limit kalkar; buton ilgili
 // render fonksiyonunu tekrar koşturur.
 const LIST_LIM = 10;
+// Tırnak-duyarlı argüman bölücü — `--prompt "merhaba dünya"` veya
+// boşluklu yollar tek argüman olarak korunur (split(/\s+/) bunları
+// bozuyordu).
+function _splitArgs(s) {
+  const out = []; let cur = "", q = null;
+  for (const ch of String(s || "")) {
+    if (q) { if (ch === q) q = null; else cur += ch; }
+    else if (ch === '"' || ch === "'") q = ch;
+    else if (/\s/.test(ch)) { if (cur) { out.push(cur); cur = ""; } }
+    else cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
 function moreBtn(hidden, label, onClick) {
   if (!hidden) return null;
   const b = document.createElement("button");
@@ -279,10 +293,13 @@ async function renderYetenekler() {
         mcpRender();
       });
       const toolNames = (d.tools || []).map(t => t.name).join(", ");
-      if (toolNames) el.innerHTML += `<details style="margin-top:6px">
+      // innerHTML+= YASAK — property ile bağlanan onclick'leri siler;
+      // insertAdjacentHTML mevcut düğümleri korur.
+      if (toolNames) el.insertAdjacentHTML("beforeend",
+        `<details style="margin-top:6px">
         <summary style="cursor:pointer;font-size:11px;color:var(--text-dim)">Keşfedilen araçlar (${d.tools.length})</summary>
         <code style="display:block;margin-top:4px;font-size:11px;color:var(--text-dim);
-          white-space:normal;word-break:break-all">${escapeHtml(toolNames)}</code></details>`;
+          white-space:normal;word-break:break-all">${escapeHtml(toolNames)}</code></details>`);
     } catch (e) { $("#mcp-list") && ($("#mcp-list").innerHTML = "MCP listesi alınamadı: " + e); }
   };
   const mcpRefreshBtn = $("#mcp-refresh");
@@ -373,8 +390,14 @@ async function renderYetenekler() {
   if (mcpAdd) mcpAdd.onclick = async () => {
     const name = $("#mcp-name").value.trim();
     const command = $("#mcp-cmd").value.trim();
-    const args = $("#mcp-args").value.trim().split(/\s+/).filter(Boolean);
+    const args = _splitArgs($("#mcp-args").value);
     if (!name || !command) return;
+    // dedupe — aynı isim VEYA aynı komut+argümanla ikinci kayıt açılmasın
+    const dup = Object.values(window._mcpMap || {}).some(s =>
+      s.name === name ||
+      (s.command === command &&
+       JSON.stringify(s.args || []) === JSON.stringify(args)));
+    if (dup) { toast("Bu MCP sunucusu zaten kayıtlı"); return; }
     try {
       const r = await api("/api/mcp/servers", {method: "POST",
         headers: {"Content-Type": "application/json"},
@@ -415,6 +438,7 @@ async function renderYetenekler() {
       const cands = all.filter(s => s.status === "candidate");
       const apps = all.filter(s => s.status === "approved");
       const watch = all.filter(s => s.status === "watching");
+      const rejected = all.filter(s => s.status === "rejected");
       const lim = window._skAll ? 1e9 : 5;   // panel sade: 5 + "daha fazlası"
       let hidden = 0;
       const grp = (label, arr) => {
@@ -425,9 +449,24 @@ async function renderYetenekler() {
              margin:8px 0 2px">${label} (${arr.length})</div>` +
           take.map(skillRow).join("");
       };
+      // Reddedilenler ayrı ve sönük grupta — "neyi neden reddettim"
+      // hafızası görünür; onay/red butonları gösterilmez.
+      const rejRow = s => `
+        <div class="kv" data-sk="${s.id}" style="align-items:flex-start;opacity:.55">
+          <span>🚫 <b>${escapeHtml((s.tools||[]).join(" → "))}</b>
+            <br><small style="color:var(--text-dim)">${s.hits} tekrar · ${escapeHtml((s.example_message||"").slice(0,60))}</small></span>
+          <b><button class="sk-restore" data-id="${s.id}" style="font-size:10.5px">izlemeye al</button></b>
+        </div>`;
       el.innerHTML = grp("🟡 Onay bekleyen adaylar", cands) +
         grp("✅ Onaylı skill'ler", apps) +
-        grp("👁 İzlenen tekrarlar", watch) ||
+        grp("👁 İzlenen tekrarlar", watch) +
+        (rejected.length
+          ? `<div style="font-size:11px;color:var(--text-dim);font-weight:600;
+               margin:8px 0 2px">🚫 Reddedilenler (${rejected.length})</div>` +
+            rejected.slice(0, 5).map(rejRow).join("") +
+            (rejected.length > 5
+              ? `<small style="color:var(--text-dim)">+${rejected.length - 5} daha</small>` : "")
+          : "") ||
         '<small style="color:var(--text-dim)">Henüz skill adayı yok</small>';
       const smb = moreBtn(hidden, "Skill kayıtları",
         () => { window._skAll = true; skillsRender(); });
@@ -446,6 +485,14 @@ async function renderYetenekler() {
           body: JSON.stringify({status: "rejected"})});
         const err = apiErr(r);
         if (err) toast("Reddedilemedi: " + err);
+        skillsRender();
+      });
+      el.querySelectorAll(".sk-restore").forEach(b => b.onclick = async () => {
+        const r = await api(`/api/skills/${b.dataset.id}/status`, {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({status: "watching"})});
+        const err = apiErr(r);
+        if (err) toast("Geri alınamadı: " + err);
         skillsRender();
       });
       el.querySelectorAll(".sk-run").forEach(b => b.onclick = async () => {
@@ -936,15 +983,20 @@ async function ctTest(id) {
   out.style.display = "block";
   const args = prompt("Test argümanları ({args} yerine geçer):", "") || "";
   out.textContent = "çalışıyor…";
-  const run = approved => api(`/api/custom-tools/${id}/run`, {method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({args, approved})});
+  const run = (approved, token) => api(`/api/custom-tools/${id}/run`,
+    {method: "POST", headers: {"Content-Type": "application/json"},
+     body: JSON.stringify({args, approved, approval_token: token})});
   let r = await run(false);
   let d = r.data || r;
   if (d?.pending_approval) {
     if (await uiConfirm("Onay gerekiyor:\n" + (d.reason || "") +
                 "\n\nYine de çalıştırılsın mı?")) {
-      r = await run(true); d = r.data || r;
+      // sunucu onayı — jeton al, tek kullanımlık onayla çalıştır
+      const ap = await api(`/api/custom-tools/${id}/approve`,
+        {method: "POST", headers: {"Content-Type": "application/json"},
+         body: JSON.stringify({args})});
+      const token = (ap.data || ap).approval_token;
+      r = await run(true, token); d = r.data || r;
     }
   }
   const dd = d?.data || d;
