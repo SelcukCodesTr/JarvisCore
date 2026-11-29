@@ -5,6 +5,8 @@
 let projectsCache = [];
 let pjQuery = "";
 let pjSort = localStorage.getItem("jc_pj_sort") || "updated";
+let pjShowAll = false;
+const PJ_PAGE = 5;
 
 // Son 7 gün aktivite çubukları — health.pulse dizisi (7 int)
 function _pulseBars(pulse) {
@@ -95,7 +97,14 @@ async function renderProjeler() {
         <span style="grid-column:1/-1">${_pulseBars(h.pulse)}</span>
       </div>`;
     }).join("") + `</div>` : "";
-  const list = vis.length ? vis.map(pr => {
+  // Liste 5'le sınırlı — gerisi "daha fazlasını gör" ile açılır
+  const shown = pjShowAll ? vis : vis.slice(0, PJ_PAGE);
+  const moreBtn = vis.length > PJ_PAGE ?
+    `<button id="pj-more" style="width:100%;margin-top:6px;font-size:11.5px;` +
+    `padding:6px;background:none;border:1px dashed var(--border);` +
+    `border-radius:8px;color:var(--text-dim);cursor:pointer">` +
+    `${pjShowAll ? "▲ daralt" : `▾ ${vis.length - PJ_PAGE} proje daha — göster`}</button>` : "";
+  const list = shown.length ? shown.map(pr => {
     const ntask = (pr.tasks || []).length;
     const h = pr.health;
     const hcol = h ? (h.score >= 70 ? "var(--ok,#4caf50)" : h.score >= 40 ? "var(--accent-warm,#ff9800)" : "var(--danger,#f44336)") : "";
@@ -136,7 +145,7 @@ async function renderProjeler() {
       </div>
       ${hasArch ? `<label style="font-size:11.5px;color:var(--text-dim);display:flex;gap:6px;align-items:center;margin-bottom:6px">
         <input type="checkbox" id="show-arch" ${showArch ? "checked" : ""}> arşivlileri göster</label>` : ""}
-      ${list}</div>
+      ${list}${moreBtn}</div>
     <div class="panel-section"><h3>Yeni proje</h3>
       <div class="mini-input"><input id="np-name" placeholder="Proje adı"></div>
       <div class="mini-input"><input id="np-path" placeholder="Klasör yolu (herhangi bir yer)"></div>
@@ -169,6 +178,8 @@ async function renderProjeler() {
     localStorage.setItem("jc_pj_sort", pjSort);
     renderProjeler();
   };
+  const _pm = $("#pj-more");
+  if (_pm) _pm.onclick = () => { pjShowAll = !pjShowAll; renderProjeler(); };
   $("#show-arch") && ($("#show-arch").onchange = e => {
     localStorage.setItem("jc_show_archived", e.target.checked ? "1" : "0");
     renderProjeler();
@@ -252,7 +263,7 @@ async function renderCockpit() {
       </div>`).join("") || '<small style="color:var(--text-dim)">Görev yok</small>';
 
     const files = c.files.map(f =>
-      `<div class="file-row">${f.type === "dir" ? "📁" : "📄"} ${esc(f.name)}</div>`).join("");
+      `<div class="file-row"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${f.type === "dir" ? "📁" : "📄"} ${esc(f.name)}</span></div>`).join("");
 
     const mem = c.memory.map(m =>
       `<div class="mem-row" style="display:flex;align-items:center;gap:6px">
@@ -282,16 +293,17 @@ async function renderCockpit() {
       ` <small style="color:var(--text-dim)">×${pr.uses || 1} kullanım</small>` +
       `<br><small style="color:var(--text-dim)">${esc((pr.message_sample || "").slice(0, 110))}</small></div>`).join("");
 
-    // Son aktivite akışı + 7g nabız
+    // Son aktivite akışı + 7g nabız — span'e flex:1+min-width:0
+    // şart: yoksa uzun özet flex öğesini şişirir ve kokpitten taşar
     const act = (c.activity || []).map(a =>
       `<div class="file-row" style="display:flex;gap:8px;align-items:baseline">` +
       `<small style="color:var(--text-dim);flex:none">${_ago(a.ts)}</small>` +
-      `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.summary || a.kind || "")}</span></div>`).join("")
+      `<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.summary || a.kind || "")}</span></div>`).join("")
       || '<small style="color:var(--text-dim)">Kayıt yok</small>';
 
     // Sık değişen dosyalar — journal file_change'lerinden
     const hot = (c.hot_files || []).map(f =>
-      `<div class="file-row">🔥 ${esc(f.rel)} <small style="color:var(--text-dim)">×${f.count}</small></div>`).join("");
+      `<div class="file-row"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🔥 ${esc(f.rel)}</span> <small style="color:var(--text-dim);flex:none">×${f.count}</small></div>`).join("");
 
     // Sıradaki görev çipi — composer'a hazır prompt düşer
     const nxt = c.next_task ?

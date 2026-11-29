@@ -327,7 +327,8 @@
   .task-row { display: flex; align-items: center; gap: 8px;
               padding: 7px 0; border-bottom: 1px solid var(--border);
               font-size: 13px; }
-  .task-row .t { flex: 1; }
+  .task-row .t { flex: 1; min-width: 0; overflow: hidden;
+                 text-overflow: ellipsis; white-space: nowrap; }
   .task-row.done .t { text-decoration: line-through; color: var(--text-dim); }
   .task-row select { font-size: 11px; padding: 3px 6px; }
   .mini-input { display: flex; gap: 6px; margin-top: 8px; }
