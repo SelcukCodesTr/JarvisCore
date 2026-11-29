@@ -506,6 +506,27 @@ class TestLevel4Suggestions:
                        for i in items)
 
 
+class TestBenchLastEndpoint:
+    def test_last_bench_roundtrip(self, client, tmp_path, monkeypatch):
+        import marjio.server.routes.models as mr
+        monkeypatch.setattr(mr._srv, "DATA", tmp_path)
+        (tmp_path / "last_bench.json").write_text(json.dumps(
+            {"ts": 1234.5, "results": [{"id": "m1", "ok": True,
+                                       "tok_s": 42}]}),
+            encoding="utf-8")
+        r = client.get("/api/bench/last")
+        assert r.status_code == 200
+        d = r.json()
+        assert d["ts"] == 1234.5 and d["results"][0]["tok_s"] == 42
+
+    def test_last_bench_missing_file(self, client, tmp_path, monkeypatch):
+        import marjio.server.routes.models as mr
+        monkeypatch.setattr(mr._srv, "DATA", tmp_path)
+        r = client.get("/api/bench/last")
+        assert r.status_code == 200
+        assert r.json() == {"ts": 0, "results": []}
+
+
 class TestProceduresNoteFor:
     def test_note_for_and_recall(self, tmp_path):
         from marjio.core.procedures import Procedures

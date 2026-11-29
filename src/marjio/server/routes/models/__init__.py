@@ -409,6 +409,19 @@ def _bench_run(model_ids: list[str], max_tokens: int,
     return results
 
 
+@router.get("/api/bench/last")
+def bench_last():
+    """Son kıyaslama sonucu — `data/last_bench.json` (gece
+    kıyaslaması dahil; istemci localStorage'ı bunu göremez)."""
+    try:
+        d = json.loads((_srv.DATA / "last_bench.json")
+                       .read_text(encoding="utf-8"))
+        return {"ts": float(d.get("ts") or 0),
+                "results": d.get("results") or []}
+    except Exception:  # noqa: BLE001
+        return {"ts": 0, "results": []}
+
+
 @router.post("/api/bench")
 def bench_models(body: BenchIn):
     """Senkron kıyaslama — test/geriye uyumluluk için korunur;

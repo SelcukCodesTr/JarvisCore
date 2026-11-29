@@ -85,9 +85,16 @@ async function renderModeller() {
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const [d, rt, md] = await Promise.all([
-      api("/api/models/manager"), api("/api/routing"), api("/api/models")]);
+    const [d, rt, md, srvBench] = await Promise.all([
+      api("/api/models/manager"), api("/api/routing"),
+      api("/api/models"), api("/api/bench/last").catch(() => null)]);
     if (!panelAlive(g)) return;
+    // Gece kıyaslaması sunucuya yazar, localStorage'a değil —
+    // hangisi daha yeniyse onu göster.
+    if (srvBench && (srvBench.ts || 0) > (lastBench.ts || 0)) {
+      lastBench = {ts: srvBench.ts || 0,
+                   results: srvBench.results || []};
+    }
     const gb = mb => mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : mb + " MB";
     let html = `<div class="panel-section"><h3>Model Yöneticisi</h3>
       <div class="kv"><span>Boş VRAM</span><b>${d.vram_free_mb != null ? gb(d.vram_free_mb) : "?"}</b></div>
