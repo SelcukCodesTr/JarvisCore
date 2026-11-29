@@ -336,19 +336,17 @@ _BENCH_PROMPT = [
      "birden yirmiye kadar Türkçe sayıların İngilizcesi."}]
 
 
-@router.post("/api/bench")
-def bench_models(body: BenchIn):
+def _bench_run(model_ids: list[str], max_tokens: int) -> list[dict]:
+    """Kıyaslama çekirdeği — her modeli sırayla belleğe alır,
+    sabit prompt gönderir, süre + token hızını ölçer, önceki
+    modeli geri yükler."""
     _invalidate_caches()
-    """Karşılaştırmalı model testi: her modeli sırayla belleğe alır,
-    sabit prompt gönderir, süre + token hızını ölçer."""
-    if not 1 <= len(body.model_ids) <= 4:
-        raise HTTPException(400, "1-4 model seçin")
     import time as _t
     _lm = getattr(_srv.llm, "loaded_model", None)
     prev_path = _lm() if callable(_lm) else None
     prev_active = _srv._active_model(prefer_chat=True)
     results = []
-    for mid in body.model_ids:
+    for mid in model_ids:
         rec = _srv.models.get(mid)
         if not rec or rec.backend != "gguf":
             results.append({"id": mid, "ok": False,
@@ -369,7 +367,7 @@ def bench_models(body: BenchIn):
             continue
         load_s = _t.time() - t0
         t1 = _t.time()
-        r = _srv.llm.chat(_BENCH_PROMPT, max_tokens=body.max_tokens,
+        r = _srv.llm.chat(_BENCH_PROMPT, max_tokens=max_tokens,
                           temperature=0.0)
         gen_s = _t.time() - t1
         usage = r.get("usage") or {}
@@ -391,7 +389,64 @@ def bench_models(body: BenchIn):
             pass
     if prev_active:
         _srv._set_active_id(prev_active.id)
-    return {"results": results}
+    return results
+
+
+@router.post("/api/bench")
+def bench_models(body: BenchIn):
+    """Senkron kıyaslama — test/geriye uyumluluk için korunur;
+    UI /api/bench/start + /api/bench/{jid} kullanır."""
+    if not 1 <= len(body.model_ids) <= 4:
+        raise HTTPException(400, "1-4 model seçin")
+    return {"results": _bench_run(body.model_ids, body.max_tokens)}
+
+
+# Async kıyaslama — sonuçlar son 5 iş için bellekte tutulur;
+# /api/bench/{jid} durum + sonucu döner. UI dakikalarca süren
+# senkron POST'ta takılı kalmasın diye job'a taşındı.
+_BENCH_RESULTS: dict[str, list] = {}
+_BENCH_ORDER: list[str] = []
+
+
+def _bench_worker(jid: str, model_ids: list[str],
+                  max_tokens: int) -> bool:
+    results = _bench_run(model_ids, max_tokens)
+    _BENCH_RESULTS[jid] = results
+    _BENCH_ORDER.append(jid)
+    while len(_BENCH_ORDER) > 5:
+        _BENCH_RESULTS.pop(_BENCH_ORDER.pop(0), None)
+    return True
+
+
+@router.post("/api/bench/start")
+def bench_start(body: BenchIn):
+    """Kıyaslamayı arka plan işi olarak başlatır — job kaydı
+    /api/jobs'ta da görünür (Canlı Durum 'iş' listesi)."""
+    if not 1 <= len(body.model_ids) <= 4:
+        raise HTTPException(400, "1-4 model seçin")
+    from marjio.core import jobs as _jobs
+    names = ", ".join(str(m)[:24] for m in body.model_ids[:2])
+    jid = _jobs.start("bench", f"Model kıyaslama: {names}",
+                      _bench_worker, model_ids=list(body.model_ids),
+                      max_tokens=body.max_tokens)
+    _srv.journal.append("model", f"Kıyaslama başlatıldı: {names}",
+                        data={"job_id": jid})
+    return {"job_id": jid}
+
+
+@router.get("/api/bench/{jid}")
+def bench_status(jid: str):
+    """Kıyaslama işi durumu — bitince 'results' da döner."""
+    from marjio.core import jobs as _jobs
+    job = next((j for j in _jobs.list_jobs(limit=500)
+                if j.get("id") == jid), None)
+    if not job:
+        raise HTTPException(404, "Kıyaslama işi yok")
+    out = {"job_id": jid, "status": job.get("status"),
+           "detail": job.get("detail") or ""}
+    if jid in _BENCH_RESULTS:
+        out["results"] = _BENCH_RESULTS[jid]
+    return out
 
 
 @router.get("/api/telemetry")

@@ -121,6 +121,14 @@ def start(kind: str, label: str, fn: Callable[..., Any],
         jobs.append(job)
         _save(jobs, path)
 
+    # fn `jid` parametresi kabul ediyorsa kendi iş kimliğini alsın —
+    # sonuçları iş kaydıyla eşleştiren worker'lar için (örn. bench).
+    try:
+        import inspect
+        _wants_jid = "jid" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        _wants_jid = False
+
     def _report(ok: bool, detail: str = "") -> None:
         _patch(jid, status="done" if ok else "failed",
                detail=str(detail)[:500], ts_end=time.time())
@@ -128,7 +136,10 @@ def start(kind: str, label: str, fn: Callable[..., Any],
     def _attempt() -> tuple[bool, str]:
         """Tek deneme — (ok, detail) döner; exception'ı yakalar."""
         try:
-            res = fn(*args, **kwargs)
+            kw = dict(kwargs)
+            if _wants_jid:
+                kw["jid"] = jid
+            res = fn(*args, **kw)
             if res is None:
                 return True, ""
             if isinstance(res, bool):

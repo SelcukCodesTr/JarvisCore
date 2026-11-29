@@ -178,6 +178,29 @@ class TestBench:
         res = r.json()["results"][0]
         assert res["ok"] is False and "error" in res
 
+    def test_bench_start_and_status(self, client):
+        """Async kıyaslama — job başlar, /api/bench/{jid} durumu ve
+        sonucu döner (bilinmeyen model hızlıca 'done' olur)."""
+        import time as _t
+        r = client.post("/api/bench/start",
+                        json={"model_ids": ["yok-boyle"]})
+        assert r.status_code == 200
+        jid = r.json()["job_id"]
+        body = {}
+        for _ in range(100):
+            s = client.get(f"/api/bench/{jid}")
+            assert s.status_code == 200
+            body = s.json()
+            if body.get("status") != "running":
+                break
+            _t.sleep(0.05)
+        assert body["status"] in ("done", "failed")
+        assert body.get("results")
+        assert body["results"][0]["ok"] is False
+
+    def test_bench_status_unknown_job(self, client):
+        assert client.get("/api/bench/yok-boyle").status_code == 404
+
 
 class TestTeam:
     def test_team_runs_roles_sequentially(self, client):

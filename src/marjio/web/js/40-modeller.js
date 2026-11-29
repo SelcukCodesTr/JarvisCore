@@ -10,7 +10,21 @@ const VERDICT = {
   bilinmiyor:["❓ Bilinmiyor", "var(--text-dim)"],
   dis:      ["—", "var(--text-dim)"],
 };
-let lastBench = JSON.parse(localStorage.getItem("jc_last_bench") || "null");
+// Son kıyaslama — {ts, results}; eski düz-dizi formatı da okunur.
+let _benchRaw = null;
+try { _benchRaw = JSON.parse(localStorage.getItem("jc_last_bench") || "null"); }
+catch (_) {}
+let lastBench = {ts: 0, results: []};
+if (Array.isArray(_benchRaw)) lastBench.results = _benchRaw;
+else if (_benchRaw && _benchRaw.results) lastBench = _benchRaw;
+function _benchAge(ts) {
+  if (!ts) return "";
+  const s = Math.max(0, (Date.now() - ts) / 1000);
+  if (s < 120) return "az önce";
+  if (s < 7200) return Math.round(s / 60) + " dk önce";
+  if (s < 172800) return Math.round(s / 3600) + " sa önce";
+  return Math.round(s / 86400) + " gün önce";
+}
 // Özel klasör taraması sonucu — renderModeller her yenilemede paneli
 // baştan kurar; tarama listesini burada tut ki "+ Ekle" sonrası
 // kullanıcının yolu tekrar yazıp yeniden taramasına gerek kalmasın.
@@ -63,6 +77,10 @@ async function mmAddModel(b) {
   renderModeller();
 }
 async function renderModeller() {
+  // Geç kalan aksiyonlar (model yükleme/bench bitişi) başka bölüme
+  // geçmişken bu render'ın paneli ezmesini engelle — openSection
+  // activeSec'i render'dan önce "modeller" yapar.
+  if (activeSec !== "modeller") return;
   const p = $("#panel");
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
@@ -98,11 +116,13 @@ async function renderModeller() {
         `<div class="kv"><span>${l}</span><b>${n} model</b>
          <small style="color:var(--text-dim)">${d}</small></div>`).join("")}
     </div>`;
-    if (lastBench?.length) {
+    if (lastBench.results.length) {
+      const age = _benchAge(lastBench.ts);
       html += `<div class="panel-section" style="border-left:3px solid #e0a050">
-        <h3 style="margin:0">⚖ Son Kıyaslama</h3>
-        ${lastBench.map(x => `<div class="kv"><span>${escapeHtml(x.name || x.id)}</span><b>${
-          x.ok ? `⚡ ${x.tok_s} tok/s · yükleme ${x.load_s}s` : "❌ " + escapeHtml(x.error || "?")
+        <h3 style="margin:0">⚖ Son Kıyaslama${age
+          ? ` <small style="color:var(--text-dim);font-weight:normal">— ${age}</small>` : ""}</h3>
+        ${lastBench.results.map(x => `<div class="kv"><span>${escapeHtml(x.name || x.id)}</span><b>${
+          x.ok ? `⚡ ${x.tok_s ?? "?"} tok/s · yükleme ${x.load_s}s` : "❌ " + escapeHtml(x.error || "?")
         }</b></div>`).join("")}
       </div>`;
     }
@@ -119,7 +139,7 @@ async function renderModeller() {
         dead ? `⛔ pasif (${m.state})` : (m.enabled ? "" : "devre dışı"),
         m.moe ? "MoE" : "",
         m.layers ? m.layers + " katman" : ""].filter(Boolean).join(" · ");
-      html += `<div class="panel-section mm-card" data-s="${escapeHtml((m.name || m.id || "").toLowerCase())}" style="border-left:3px solid ${dead ? "var(--err,#e06c75)" : color}">
+      html += `<div class="panel-section mm-card" data-s="${escapeHtml(((m.name || "") + " " + (m.id || "") + " " + (m.alias || "") + " " + (m.profile || "") + " " + (m.backend || "")).toLowerCase())}" style="border-left:3px solid ${dead ? "var(--err,#e06c75)" : color}">
         <h3 style="margin:0">${escapeHtml(m.name || m.id)}
           ${m.alias ? `<small style="color:var(--accent,#6ea8fe);font-weight:normal"> 🏷 ${escapeHtml(m.alias)}</small>` : ""}
           <small style="color:${dead ? "var(--err,#e06c75)" : color};font-weight:normal"> ${dead ? "⛔ pasif" : label}</small></h3>
@@ -186,9 +206,13 @@ async function renderModeller() {
       model seçer; burada sabitlerseniz kural ezer.</small>`;
     for (const c of (rt.categories || [])) {
       const cur = (rt.routes || {})[c] || "";
+      // Route listede görünmeyen bir modele işaret ediyorsa select
+      // "otomatik" gösterip yalan söylemesin — uyarı opsiyonu ekle.
+      const stale = cur && !gguf.some(m => m.id === cur);
       html += `<div class="kv"><span>${CAT[c] || c}</span><b>
         <select class="rt-sel" data-cat="${c}" style="font-size:11px">
           <option value="">otomatik</option>
+          ${stale ? `<option value="${escapeHtml(cur)}" selected>⚠ ${escapeHtml(cur)} — listede yok</option>` : ""}
           ${gguf.map(m => `<option value="${m.id}"${m.id === cur ? " selected" : ""}>${escapeHtml(m.name)}</option>`).join("")}
         </select></b></div>`;
     }
@@ -332,17 +356,48 @@ async function renderModeller() {
     p.querySelectorAll(".mm-bench").forEach(b => b.onclick = async () => {
       const active = (d.items || []).find(m => m.active);
       if (!active) { toast("Önce bir model aktif olmalı"); return; }
-      if (!await uiConfirm(`"${active.name}" ve "${b.dataset.id}" karşılaştırılsın mı?\n(Sırayla belleğe alınır — birkaç dakika sürebilir)`)) return;
-      b.disabled = true; b.textContent = "⚖ kıyaslanıyor…";
+      if (!await uiConfirm(`"${active.name}" ve "${b.dataset.id}" karşılaştırılsın mı?\n(Birkaç dakika sürebilir — bitince sonuç panelde belirir)`)) return;
+      b.disabled = true; b.textContent = "⚖ başlatılıyor…";
       try {
-        const r = await api("/api/bench", {method: "POST",
+        // Async job — senkron POST dakikalarca blokluyordu; UI
+        // /api/bench/{jid} ile ilerlemeyi izler, panel değişse bile
+        // sonuç localStorage'a düşer.
+        const r = await api("/api/bench/start", {method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({model_ids: [active.id, b.dataset.id]})});
-        toast("⚖ Kıyaslama bitti");
-        lastBench = r.results || [];
-        try { localStorage.setItem("jc_last_bench", JSON.stringify(lastBench)); } catch (_) {}
+        const jid = r.job_id;
+        if (!jid) throw new Error("kıyaslama başlatılamadı");
+        const t0 = Date.now();
+        const tick = setInterval(() => {
+          const el = Math.floor((Date.now() - t0) / 1000);
+          const bb = p.querySelector(
+            `.mm-bench[data-id="${b.dataset.id}"]`);
+          if (bb) bb.textContent =
+            `⚖ ${Math.floor(el / 60)}:${String(el % 60).padStart(2, "0")}`;
+        }, 1000);
+        let res = null;
+        for (let i = 0; i < 900; i++) {          // ~45dk tavan
+          await new Promise(r2 => setTimeout(r2, 3000));
+          const st = await api(`/api/bench/${jid}`).catch(() => null);
+          if (st && st.status && st.status !== "running") {
+            res = st; break;
+          }
+        }
+        clearInterval(tick);
+        if (!res) {
+          toast("Kıyaslama zaman aşımına uğradı — işler panelinde sürebilir");
+        } else if (res.status === "done" && res.results) {
+          toast("⚖ Kıyaslama bitti");
+          lastBench = {ts: Date.now(), results: res.results};
+          try {
+            localStorage.setItem("jc_last_bench",
+                                 JSON.stringify(lastBench));
+          } catch (_) {}
+        } else {
+          toast("Kıyaslama başarısız: " + (res.detail || "?"));
+        }
       } catch (e) { toast("Hata: " + e); }
-      renderModeller();
+      if (activeSec === "modeller") renderModeller();
     });
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Model yöneticisi alınamadı: " + e; }
 }
