@@ -209,28 +209,29 @@ async function loadDurAuto() {
   try { gpuSt = await api("/api/gpu"); } catch (_) {}
   const brakeLive = gpuSt
     ? (gpuSt.busy
-       ? ` · şu an <b style="color:#e06c75">meşgul</b> (%${gpuSt.util_pct ?? "?"})`
+       ? ` · şu an meşgul (%${gpuSt.util_pct ?? "?"})`
        : ` · şu an boşta (%${gpuSt.util_pct ?? "?"})`)
     : "";
   const out = [
-    `<div class="kv"><span>Boşta model boşaltma</span>
+    `<div class="kv"><span>Kullanılmayan modeli boşalt</span>
      <b>${ms.idle_unload_seconds > 0
-       ? "~" + Math.round(ms.idle_unload_seconds / 60) + " dk"
+       ? "~" + Math.round(ms.idle_unload_seconds / 60) + " dk boşta kalınca"
        : "kapalı"}</b></div>`,
-    `<div class="kv"><span>Ağır iş freni (GPU/VRAM)</span>
-     <b>util ≥%85 veya ≥500MB VRAM yiyen dış uygulama → video/büyük
-       model bekletilir${brakeLive}</b></div>`,
-    `<div class="kv"><span>Otomatik model yönlendirme</span>
+    `<div class="kv"><span>Ağır işleri GPU'ya göre ertele</span>
+     <b>GPU çok yoğunsa veya başka bir program ekran kartı
+       belleğini çok kullanıyorsa video/büyük model işini bekletir` +
+     `${brakeLive}</b></div>`,
+    `<div class="kv"><span>İşi uygun modele yönlendir</span>
      <b>${ms.auto_route ? "açık" : "kapalı"}</b></div>`,
-    `<div class="kv"><span>Otomatik model yükseltme</span>
+    `<div class="kv"><span>Zor işte güçlü modele geç</span>
      <b>${ms.auto_escalate !== false ? "açık" : "kapalı"}</b></div>`,
-    `<div class="kv"><span>Onay kalıbı öğrenimi</span>
-     <b>sık onaylanan yazmalar otomatik geçer</b></div>`,
-    `<div class="kv"><span>ComfyUI otomatik başlatma</span>
+    `<div class="kv"><span>Sık onayladıklarını öğren</span>
+     <b>onay kalıbına göre bazı yazmaları otomatik geçirir</b></div>`,
+    `<div class="kv"><span>Görsel için ComfyUI'ı kendisi aç</span>
      <b>${md.comfyui_autostart ? "açık" : "kapalı"}</b></div>`,
-    `<div class="kv"><span>WhatsApp otomatik cevap</span>
+    `<div class="kv"><span>WhatsApp'a kendisi cevap versin</span>
      <b>${(st.whatsapp || {}).auto_reply ? "açık" : "kapalı"}</b></div>`,
-    `<div style="color:var(--text-dim);margin:8px 0 2px">Son otonom kararlar</div>`];
+    `<div style="color:var(--text-dim);margin:8px 0 2px">Son kendi-kararları</div>`];
   try {
     const r = await api("/api/autonomy-log?limit=8&hours=168");
     const rows = (r.entries || []).slice(-8).reverse();
@@ -336,22 +337,22 @@ async function loadDurScore() {
     const vf = s?.media?.vram_free_mb ?? s?.resources?.vram_free_mb;
     if (vf == null) score += 10;
     else if (vf >= 12288) score += 20;
-    else if (vf >= 9216) { score += 14; reasons.push(`boş VRAM ${gb(vf)} GB — ağır işler yavaşlar`); }
-    else { score += 4; reasons.push(`boş VRAM ${gb(vf)} GB — kritik`); }
+    else if (vf >= 9216) { score += 14; reasons.push(`ekran kartında boş yer ${gb(vf)} GB — ağır işler yavaşlar`); }
+    else { score += 4; reasons.push(`ekran kartında boş yer ${gb(vf)} GB — kritik`); }
     // 3) Boş RAM — 15p
     const rf = s?.resources?.ram_free_mb;
     if (rf == null) score += 8;
     else if (rf >= 8192) score += 15;
-    else if (rf >= 4096) { score += 9; reasons.push(`boş RAM ${gb(rf)} GB`); }
-    else { score += 3; reasons.push(`boş RAM ${gb(rf)} GB — kritik`); }
+    else if (rf >= 4096) { score += 9; reasons.push(`sistem belleğinde boş yer ${gb(rf)} GB`); }
+    else { score += 3; reasons.push(`sistem belleğinde boş yer ${gb(rf)} GB — kritik`); }
     // 4) GPU sağlığı — 15p (son örnek)
     const hist = ((g && g.history) || []).filter(p => p.util != null);
     const last = hist[hist.length - 1];
     if (!last) score += 10;
     else {
       const t = last.temp_c, u = last.util;
-      if (t != null && t >= 85) { score += 2; reasons.push(`GPU ${t}°C — sıcak`); }
-      else if (u >= 95) { score += 5; reasons.push(`GPU %${u} util — doygun`); }
+      if (t != null && t >= 85) { score += 2; reasons.push(`GPU ${t}°C — çok sıcak`); }
+      else if (u >= 95) { score += 5; reasons.push(`GPU %${u} dolu — her şey yavaşlar`); }
       else if (t != null && t >= 78) { score += 10; reasons.push(`GPU ${t}°C`); }
       else score += 15;
     }
