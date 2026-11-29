@@ -113,10 +113,12 @@ def watch_scan_now():
 # ---------- günlük ----------
 
 @router.get("/api/journal")
-def get_journal(limit: int = 100, hours: float = 0):
+def get_journal(limit: int = 100, hours: float = 0,
+                before_ts: float = 0):
     since = time.time() - hours * 3600 if hours > 0 else None
     return {"entries": _srv.journal.tail(
-        min(limit, 20000), since=since)}
+        min(limit, 20000), since=since,
+        before=before_ts or None)}
 
 
 @router.get("/api/journal/hours")
@@ -178,6 +180,11 @@ def _journal_benign_re():
     return _JOURNAL_BENIGN_RE
 
 
+_JSTATS_CACHE: dict = {"t": 0.0, "key": None, "data": None}
+_JSTATS_TTL = 30.0    # günlük paneli her journal olayında çağırır —
+                      # tam dosya taramasını 30sn'de birle
+
+
 @router.get("/api/journal/stats")
 def journal_stats(hours: int = 168, baseline_hours: int = 0):
     """R6 — son N saatin günlük istatistikleri: hata oranı, tür
@@ -186,7 +193,13 @@ def journal_stats(hours: int = 168, baseline_hours: int = 0):
 
     baseline_hours > 0 ise aynı taramada ikinci (daha geniş) pencere
     de sayılır → 'baseline' alanı döner; anomali karşılaştırması
-    için (son 1sa vs son 24sa gibi) tek geçişte iki pencere."""
+    için (son 1sa vs son 24sa gibi) tek geçişte iki pencere.
+    Sonuç _JSTATS_TTL saniyeliğine önbelleklenir."""
+    key = (int(hours), int(baseline_hours))
+    c = _JSTATS_CACHE
+    if c["data"] is not None and c["key"] == key \
+            and time.time() - c["t"] < _JSTATS_TTL:
+        return c["data"]
     cutoff = time.time() - max(1, hours) * 3600
     base_cut = (time.time() - max(1, baseline_hours) * 3600
                 if baseline_hours else 0.0)
@@ -211,7 +224,8 @@ def journal_stats(hours: int = 168, baseline_hours: int = 0):
         if isinstance(data, dict):
             dec = data.get("decision")
             if isinstance(dec, dict) and dec.get("allowed") is False:
-                denials += in_win   # politika reddi — hata değil
+                if in_win:
+                    denials += 1      # politika reddi — hata değil
                 is_err = False
         if in_base:
             b_total += 1
@@ -224,9 +238,8 @@ def journal_stats(hours: int = 168, baseline_hours: int = 0):
             continue
         errs += 1
         tops[summary[:120]] = tops.get(summary[:120], 0) + 1
-        if len(recent) < 10:
-            recent.append({"ts": ts, "kind": kind,
-                           "summary": summary[:200]})
+        recent.append({"ts": ts, "kind": kind,
+                       "summary": summary[:200]})
     top = sorted(tops.items(), key=lambda x: -x[1])[:8]
     out = {"hours": hours, "entries": total, "errors": errs,
            "policy_denials": denials,
@@ -234,13 +247,15 @@ def journal_stats(hours: int = 168, baseline_hours: int = 0):
            "kinds": kinds,
            "top_errors": [{"summary": s, "count": c}
                           for s, c in top],
-           "recent_errors": recent}
+           # iter_all eskiden yeniye gezer — SON 10 hata
+           "recent_errors": recent[-10:]}
     if baseline_hours:
         out["baseline"] = {
             "hours": baseline_hours, "entries": b_total,
             "errors": b_errs,
             "error_rate": round(b_errs / max(b_total, 1), 3),
             "entries_per_hour": round(b_total / max(baseline_hours, 1), 2)}
+    c.update({"t": time.time(), "key": key, "data": out})
     return out
 
 

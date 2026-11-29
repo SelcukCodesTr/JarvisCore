@@ -81,25 +81,79 @@ class Journal:
             pass
         return entry
 
-    def tail(self, n: int = 100, *,
-             since: float | None = None) -> list[dict[str, Any]]:
-        entries: list[dict[str, Any]] = []
+    def _lines_reverse(self) -> Iterator[str]:
+        """JSONL dosyasını sondan başa satır satır gezer.
+
+        64KB'lık parçalar halinde geriden okur; satır ortasında
+        kesilme `carry` ile birleştirilir, UTF-8 çok baytlı
+        karakterler satır sınırında bozulmaz (\n asla çok baytlı
+        dizinin içinde yer almaz). Bellek kullanımı ~64KB + en uzun
+        satır."""
         try:
-            with self.path.open("r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if line:
-                        try:
-                            e = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        if since is not None and \
-                                float(e.get("ts") or 0) < since:
-                            continue
-                        entries.append(e)
+            size = self.path.stat().st_size
         except OSError:
-            return []
-        return entries[-n:]
+            return
+        if size <= 0:
+            return
+        chunk = 1 << 16
+        pos = size
+        carry = b""        # önceki (daha yeni) parçada başlayıp
+                          # bu tarafa taşan satır başı
+        with self.path.open("rb") as f:
+            while pos > 0:
+                step = min(chunk, pos)
+                pos -= step
+                f.seek(pos)
+                buf = f.read(step) + carry
+                carry = b""
+                lines = buf.split(b"\n")
+                if pos > 0:
+                    # ilk parça satır ortasında başlıyor olabilir —
+                    # bir önceki (erken) parça ile birleşecek
+                    carry = lines[0]
+                    body = lines[1:]
+                else:
+                    body = lines
+                for raw in reversed(body):
+                    s = raw.decode("utf-8", "replace").strip()
+                    if s:
+                        yield s
+            if carry:
+                s = carry.decode("utf-8", "replace").strip()
+                if s:
+                    yield s
+
+    def tail(self, n: int = 100, *,
+             since: float | None = None,
+             before: float | None = None) -> list[dict[str, Any]]:
+        """Son n kaydı döndürür (eskiden yeniye).
+
+        `since`: bu ts'den eski kayıtlar atlanır; eklemeli günlük
+        ts-monoton olduğundan ilk eski kayıtta tarama durur.
+        `before`: bu ts'den yeni kayıtlar atlanır (imleçli sayfalama
+        — günlük panelinin "daha eski" butonu)."""
+        entries: list[dict[str, Any]] = []
+        for line in self._lines_reverse():
+            try:
+                e = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            try:
+                ts = float(e.get("ts") or 0)
+            except (TypeError, ValueError):
+                ts = 0.0
+            if before is not None and ts >= before:
+                continue
+            if since is not None:
+                if ts <= 0:
+                    continue            # bozuk ts'li kayıt
+                if ts < since:
+                    break               # eskiler de < since
+            entries.append(e)
+            if len(entries) >= n:
+                break
+        entries.reverse()
+        return entries
 
     def prune_older_than(self, days: float) -> int:
         """`days` günden eski kayıtları aktif dosya + rotasyonlardan
