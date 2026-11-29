@@ -1076,12 +1076,15 @@ async function renderBotlar() {
           <span style="color:var(--text-dim)">${new Date((e.ts || 0) * 1000).toLocaleTimeString("tr-TR")}</span>
           ${esc(String(e.summary || "").slice(0, 90))}</div>`).join("")}
       </div>` : "";
+    const _SN_KEY_TR = {settings: "ayarlar", active_model: "model",
+      policy_mode: "politika", bots: "botlar", mcp: "mcp",
+      reminders: "hatırlatıcı", customtools: "araçlar"};
     const snapRows = (sd.snapshots || []).map(s => `
       <div class="mem-row sn-row" data-sn="${esc((s.name + " " + (s.note || "")).toLowerCase())}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         <span style="flex:1;min-width:160px">📸 ${esc(s.name)}
           ${s.note ? `<small style="color:var(--accent)">— ${esc(s.note)}</small>` : ""}
           <br><small style="color:var(--text-dim)">${new Date((s.ts || 0) * 1000).toLocaleString("tr-TR")}
-          ${(s.keys || []).map(k => `<span style="border:1px solid var(--border);border-radius:8px;padding:0 5px;font-size:10px">${esc(k)}</span>`).join(" ")}</small></span>
+          ${(s.keys || []).map(k => `<span style="border:1px solid var(--border);border-radius:8px;padding:0 5px;font-size:10px">${esc(_SN_KEY_TR[k] || k)}</span>`).join(" ")}</small></span>
         <a class="sn-exp" data-id="${s.id}" href="/api/snapshots/${s.id}/export" title="JSON olarak indir"
           style="border:1px solid var(--border);border-radius:4px;padding:2px 6px;font-size:11px;text-decoration:none;color:var(--text)">⬇</a>
         <button class="sn-res" data-id="${s.id}"

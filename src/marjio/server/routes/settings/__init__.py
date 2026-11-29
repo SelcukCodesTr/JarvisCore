@@ -77,12 +77,17 @@ def put_settings(group: str, body: dict):
                         "snapshot", "auto_bulk", 10) or 0))
             if want:
                 from marjio.server.routes import admin as _adm  # noqa: PLC0415
+                _GRP_TR = {"policy": "politika", "ui": "arayüz",
+                           "system": "sistem", "night": "gece",
+                           "media": "medya", "chat": "sohbet"}
                 _adm._snaps.create(
-                    f"oto-{group}-{time.strftime('%H:%M')}",
+                    f"oto-{_GRP_TR.get(group, group)}-"
+                    f"{time.strftime('%H:%M')}",
                     _adm._capture_state())
                 _srv.journal.append(
                     "system", "Otomatik snapshot alındı "
-                              f"({group}, {n_changed} değişiklik)",
+                              f"({_GRP_TR.get(group, group)}, "
+                              f"{n_changed} değişiklik)",
                     data={"domain": "botlar"})
     except Exception:  # noqa: BLE001
         pass

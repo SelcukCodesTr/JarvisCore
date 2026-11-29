@@ -119,6 +119,8 @@ def snaps_diff(sid: str):
     # değiştiyse diff'te görünür.
     try:
         cur_state = _capture_state()
+        _KEY_TR = {"bots": "botlar", "mcp": "MCP",
+                   "customtools": "araçlar", "reminders": "hatırlatıcı"}
         for key in ("bots", "mcp", "customtools"):
             old = data.get(key)
             if old is None:
@@ -132,11 +134,12 @@ def snaps_diff(sid: str):
                     bits.append("+" + ",".join(added))
                 if removed:
                     bits.append("-" + ",".join(removed))
-                other.append(f"{key}: {' '.join(bits)}")
+                other.append(f"{_KEY_TR.get(key, key)}: {' '.join(bits)}")
         for key in ("reminders",):
             old = data.get(key)
             if old is not None and old != cur_state.get(key):
-                other.append(f"{key}: {old} → {cur_state.get(key)}")
+                other.append(f"{_KEY_TR.get(key, key)}: "
+                             f"{old} → {cur_state.get(key)}")
     except Exception:  # noqa: BLE001
         pass
     total = sum(len(v) for v in diffs.values()) + len(other)
