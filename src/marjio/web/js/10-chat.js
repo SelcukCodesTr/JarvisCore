@@ -2321,18 +2321,37 @@ function draftClear(cid) {
 let lastUserMsg = null;
 // Öneri Motoru — /api/suggestions çipleri; prompt sohbete gider,
 // action UI'da çözülür (pending → bildirimler paneli).
+// Oturum-bazlı kapatma: tıklanan/sağ-tıkla kapatılan çip sessionStorage'da
+// kalır — backend 60sn cache'i aynı listeyi döndürse bile geri gelmez.
+let _sugItems = [];
+function _sugKey(s) { return `${s.action || "prompt"}|${s.text || ""}`; }
+function _sugDismissed() {
+  try { return new Set(JSON.parse(sessionStorage.getItem("jc_sug_dismissed") || "[]")); }
+  catch (_) { return new Set(); }
+}
+function _sugDismiss(key) {
+  const d = _sugDismissed(); d.add(key);
+  try { sessionStorage.setItem("jc_sug_dismissed", JSON.stringify([...d])); }
+  catch (_) {}
+}
 async function loadSuggestions() {
   const el = $("#suggestions");
   if (!el) return;
   try {
     const r = await api("/api/suggestions");
-    const items = r.items || [];
+    const dismissed = _sugDismissed();
+    const items = (r.items || []).filter(s => !dismissed.has(_sugKey(s)));
+    _sugItems = items;
     el.innerHTML = items.map((s, i) =>
       `<button class="suggest-chip" data-i="${i}">` +
       `${escapeHtml(s.icon || "💡")} ${escapeHtml(s.text)}</button>`
     ).join("");
     el.querySelectorAll(".suggest-chip").forEach(b => b.onclick = async () => {
       const s = items[+b.dataset.i];
+      // Tıklanan çip bu oturumda bir daha gösterilmez — backend
+      // 60sn cache'i aynı listeyi döndürse bile.
+      _sugDismiss(_sugKey(s));
+      b.remove();
       if (s.action === "pending") { openSection("bildirimler"); return; }
       if (s.action === "modeller") { openSection("modeller"); return; }
       if (s.action === "backup") {
@@ -2525,6 +2544,30 @@ async function loadSuggestions() {
         return;
       }
       if (s.prompt) { $("#input").value = s.prompt; send(); }
+    });
+    // Sağ tık menüsü — kopyala / sohbete gönder / kapat
+    el.querySelectorAll(".suggest-chip").forEach(b => {
+      b.oncontextmenu = e => {
+        e.preventDefault(); e.stopPropagation();
+        const s = items[+b.dataset.i];
+        const mi = [
+          {icon: "📋", label: "Metni kopyala",
+           fn: () => navigator.clipboard
+             ?.writeText(s.text || "").catch(() => {})},
+        ];
+        if (s.prompt) mi.push({icon: "💬", label: "Öneriyi sohbete gönder",
+          fn: () => { $("#input").value = s.prompt; send(); }});
+        mi.push({icon: "▶", label: "Eylemi çalıştır", fn: () => b.click()});
+        mi.push({sep: true});
+        mi.push({icon: "✕", label: "Öneriyi kapat", danger: true,
+          fn: () => { _sugDismiss(_sugKey(s)); b.remove(); }});
+        mi.push({icon: "🧹", label: "Tüm önerileri kapat", danger: true,
+          fn: () => {
+            _sugItems.forEach(x => _sugDismiss(_sugKey(x)));
+            el.innerHTML = "";
+          }});
+        ctxMenu(e.clientX, e.clientY, mi);
+      };
     });
   } catch (_) { /* öneri alınamazsa sessiz geç */ }
 }
