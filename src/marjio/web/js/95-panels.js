@@ -1016,9 +1016,10 @@ async function renderBotlar() {
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const [bd, sd, bkp, rds, bst] = await Promise.all([api("/api/bots"),
-      api("/api/snapshots"), api("/api/backups"), api("/api/restores"),
-      api("/api/bots/status")]);
+    const [bd, sd, bkp, rds, bst, sto, jr] = await Promise.all([
+      api("/api/bots"), api("/api/snapshots"), api("/api/backups"),
+      api("/api/restores"), api("/api/bots/status"), api("/api/storage"),
+      api("/api/journal?limit=300")]);
     if (!panelAlive(g)) return;
     const esc = escapeHtml;
     const _bstMap = {};
@@ -1067,9 +1068,18 @@ async function renderBotlar() {
         </div>
       </div>`;
     }).join("");
+    const _botEvents = (jr.entries || [])
+      .filter(e => e.kind === "bot").slice(0, 8);
+    const _botLogHtml = _botEvents.length ? `
+      <div class="readonly-note" style="margin-top:6px">Son bot olayları:
+        ${_botEvents.map(e => `<div style="font-size:11px;padding:1px 0">
+          <span style="color:var(--text-dim)">${new Date((e.ts || 0) * 1000).toLocaleTimeString("tr-TR")}</span>
+          ${esc(String(e.summary || "").slice(0, 90))}</div>`).join("")}
+      </div>` : "";
     const snapRows = (sd.snapshots || []).map(s => `
-      <div class="mem-row" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      <div class="mem-row sn-row" data-sn="${esc((s.name + " " + (s.note || "")).toLowerCase())}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         <span style="flex:1;min-width:160px">📸 ${esc(s.name)}
+          ${s.note ? `<small style="color:var(--accent)">— ${esc(s.note)}</small>` : ""}
           <br><small style="color:var(--text-dim)">${new Date((s.ts || 0) * 1000).toLocaleString("tr-TR")}
           ${(s.keys || []).map(k => `<span style="border:1px solid var(--border);border-radius:8px;padding:0 5px;font-size:10px">${esc(k)}</span>`).join(" ")}</small></span>
         <a class="sn-exp" data-id="${s.id}" href="/api/snapshots/${s.id}/export" title="JSON olarak indir"
@@ -1092,12 +1102,14 @@ async function renderBotlar() {
           <button id="bt-add" class="btn-primary">Ekle</button>
         </div>
         ${botRows || '<small style="color:var(--text-dim)">Kayıtlı bot yok.</small>'}
+        ${_botLogHtml}
       </div>
       <div class="panel-section"><h3>📸 Durum Snapshot'ları</h3>
         <div class="readonly-note">Ayarlar + aktif model + politika modu
           anlık kaydedilir; geri yükleme onay ister.</div>
         <div style="display:flex;gap:6px;margin:8px 0;flex-wrap:wrap">
-          <input id="sn-name" placeholder="snapshot adı (opsiyonel)" style="flex:1;min-width:120px">
+          <input id="sn-name" placeholder="snapshot adı (opsiyonel)" style="flex:1;min-width:110px">
+          <input id="sn-note" placeholder="not (opsiyonel)" style="flex:1;min-width:90px">
           <button id="sn-add" class="btn-primary">Şimdi Al</button>
           <button id="sn-kurt" title="Değişiklik öncesi kurtarma noktası"
             style="background:none;border:1px solid var(--border);border-radius:6px;padding:4px 8px;cursor:pointer;font-size:11px">🛡 öncesi</button>
@@ -1105,6 +1117,7 @@ async function renderBotlar() {
             style="border:1px solid var(--border);border-radius:6px;padding:4px 8px;cursor:pointer;font-size:11px">⇪ içe aktar
             <input id="sn-imp" type="file" accept=".json" style="display:none"></label>
         </div>
+        <input id="sn-q" placeholder="🔎 snapshot ara…" value="${esc(window._snQ || "")}" style="width:100%;box-sizing:border-box;margin-bottom:6px;font-size:12px">
         ${(sd.snapshots || []).length >= (sd.max || 50) ? `<div class="readonly-note" style="color:#e0a05c">⚠ En fazla ${sd.max || 50} snapshot tutulur — yenisi en eskiyi siler.</div>` : ""}
         ${snapRows || '<small style="color:var(--text-dim)">Snapshot yok.</small>'}
       </div>
@@ -1112,7 +1125,9 @@ async function renderBotlar() {
         <div class="readonly-note">Tüm kullanıcı verisi zip olarak
           <code>data/backups/</code> altına alınır. Geri yükleme mevcut
           veriye DOKUNMAZ — ayrı klasöre açar, siz taşırsınız.</div>
-        ${(bkp.backups || []).length ? `<div class="readonly-note">Son yedek: ${_agoS((bkp.backups[0].created || 0))} önce · toplam ${(bkp.backups || []).length}</div>` : ""}
+        ${(bkp.backups || []).length ? `<div class="readonly-note">Son yedek: ${_agoS((bkp.backups[0].created || 0))} · toplam ${(bkp.backups || []).length}${(sto.backup_fails || 0) >= 2 ? ` · <b style="color:#e05c5c">⚠ ${sto.backup_fails} ardışık hata</b>` : ""}</div>` : ""}
+        ${(() => { const tot = (sto.backups_mb || 0) + (sto.restores_mb || 0);
+          return tot > 0 ? `<div class="readonly-note" style="font-size:11px">Disk: 💾 ${sto.backups_mb}MB yedek · ♻️ ${sto.restores_mb}MB/${sto.restore_dirs} restore klasörü · 📸 ${sto.snapshots_kb}KB snapshot</div>` : ""; })()}
         <div style="display:flex;gap:6px;margin:8px 0">
           <button id="bk-new" class="btn-primary">Şimdi Yedekle</button>
         </div>
@@ -1122,6 +1137,8 @@ async function renderBotlar() {
               <br><small style="color:var(--text-dim)">${b.size_mb} MB · ${new Date(b.created * 1000).toLocaleString("tr-TR")}</small></span>
             <a href="/api/backups/${encodeURIComponent(b.name)}/download"
               style="border:1px solid var(--border);border-radius:4px;padding:2px 8px;font-size:11px;text-decoration:none;color:var(--text)">İndir</a>
+            <button class="bk-ver" data-name="${esc(b.name)}" title="Zip bütünlüğünü doğrula"
+              style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer;font-size:11px">🧪</button>
             <button class="bk-res" data-name="${esc(b.name)}"
               style="background:none;border:1px solid var(--accent);color:var(--accent);border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px">Geri Yükle</button>
           </div>`).join("") || '<small style="color:var(--text-dim)">Yedek yok.</small>'}
@@ -1133,7 +1150,8 @@ async function renderBotlar() {
         ${(rds.restores || []).map(r => `
           <div class="mem-row" style="display:flex;gap:6px;align-items:center">
             <span style="flex:1">📂 ${esc(r.name)}
-              <br><small style="color:var(--text-dim)">${r.files} dosya · ${new Date(r.created * 1000).toLocaleString("tr-TR")}</small></span>
+              <br><small style="color:var(--text-dim)">${r.files} dosya · ${new Date(r.created * 1000).toLocaleString("tr-TR")}${(() => { const age = Date.now() / 1000 - (r.created || 0);
+                return age > 7 * 86400 ? ` · <b style="color:#e0a05c">${Math.floor(age / 86400)}g — eski</b>` : ""; })()}</small></span>
             <button class="rs-diff" data-name="${esc(r.name)}"
               style="background:none;border:1px solid var(--accent);color:var(--accent);border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px">Karşılaştır</button>
             <button class="rs-del" data-name="${esc(r.name)}" title="Klasörü sil"
@@ -1177,10 +1195,19 @@ async function renderBotlar() {
     $("#sn-add").onclick = async () => {
       const r = await api("/api/snapshots", {method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({name: $("#sn-name").value.trim()})});
+        body: JSON.stringify({name: $("#sn-name").value.trim(),
+                              note: $("#sn-note")?.value.trim() || ""})});
       if (r.ok !== false) { toast("📸 Snapshot alındı"); renderBotlar(); }
       else toast("Hata: " + JSON.stringify(r.detail || r));
     };
+    $("#sn-q")?.addEventListener("input", e => {
+      window._snQ = e.target.value;
+      const q = e.target.value.trim().toLowerCase();
+      p.querySelectorAll(".sn-row").forEach(r => {
+        r.style.display = !q || (r.dataset.sn || "").includes(q)
+          ? "flex" : "none";
+      });
+    });
     p.querySelectorAll(".bt-del").forEach(b => b.onclick = async () => {
       await api(`/api/bots/${b.dataset.id}`, {method: "DELETE"});
       renderBotlar();
@@ -1201,8 +1228,8 @@ async function renderBotlar() {
     });
     p.querySelectorAll(".bt-test").forEach(b => b.onclick = async () => {
       b.disabled = true; b.textContent = "…";
-      const r = await api(`/api/bots/${b.dataset.id}/test`, {method: "POST"});
-      toast(r.ok ? `📨 Test gönderildi (${r.chats || "?"} sohbet)` : "Test başarısız");
+      const r = await api(`/api/bots/${b.dataset.id}/test?summary=1`, {method: "POST"});
+      toast(r.ok ? `📨 Özet gönderildi (${r.chats || "?"} sohbet)` : "Test başarısız");
       b.disabled = false; b.textContent = "📨";
     });
     p.querySelectorAll(".bt-rchat").forEach(b => b.onclick = async () => {
@@ -1258,6 +1285,14 @@ async function renderBotlar() {
       toast(r.ok ? `💾 Yedek: ${r.file} (${r.files} dosya)` : "Yedek hatası");
       renderBotlar();
     });
+    p.querySelectorAll(".bk-ver").forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = "…";
+      const r = await api(`/api/backups/${encodeURIComponent(b.dataset.name)}/verify`,
+                          {method: "POST"});
+      toast(r.ok ? `🧪 Sağlam — ${r.files} dosya, ${r.size_mb}MB`
+                 : `🧪 Sorun: ${r.error || r.bad_file || "?"}`);
+      b.disabled = false; b.textContent = "🧪";
+    });
     p.querySelectorAll(".bk-res").forEach(b => b.onclick = async () => {
       if (!await uiConfirm("Yedek ayrı klasöre açılacak (mevcut veriye dokunulmaz). Devam?")) return;
       const r = await api(`/api/backups/${encodeURIComponent(b.dataset.name)}/restore`, {method: "POST"});
@@ -1292,6 +1327,7 @@ async function restoreCompare(name) {
     <div style="display:flex;gap:8px;align-items:center">
       <button class="rs-all" style="background:none;border:1px solid var(--border);border-radius:4px;padding:3px 10px;cursor:pointer;font-size:12px">Tümünü seç</button>
       <button class="rs-none" style="background:none;border:1px solid var(--border);border-radius:4px;padding:3px 10px;cursor:pointer;font-size:12px">Hiçbirini</button>
+      <button class="rs-diff2" style="background:none;border:1px solid var(--border);border-radius:4px;padding:3px 10px;cursor:pointer;font-size:12px">Yalnız yeni+farklı</button>
       <span style="flex:1"></span>
       <button class="rs-go" class="btn-primary" style="background:var(--accent);color:#fff;border:none;border-radius:6px;padding:5px 14px;cursor:pointer;font-size:12px">Seçilenleri Uygula</button>
     </div>
@@ -1305,6 +1341,10 @@ async function restoreCompare(name) {
     ov.querySelectorAll(".rs-chk").forEach(c => c.checked = true);
   ov.querySelector(".rs-none").onclick = () =>
     ov.querySelectorAll(".rs-chk").forEach(c => c.checked = false);
+  ov.querySelector(".rs-diff2").onclick = () =>
+    ov.querySelectorAll(".rs-chk").forEach((c, i) => {
+      c.checked = files[i].status !== "aynı";
+    });
   ov.querySelector(".rs-go").onclick = async () => {
     const paths = [...ov.querySelectorAll(".rs-chk:checked")]
       .map(c => files[+c.dataset.i].path);

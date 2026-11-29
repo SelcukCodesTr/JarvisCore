@@ -25,17 +25,41 @@ router = APIRouter()
 
 class SnapIn(BaseModel):
     name: str = ""
+    note: str = ""
 
 
 def _capture_state() -> dict:
-    """Geri yüklenebilir durum: tüm ayarlar + aktif model + politika."""
+    """Geri yüklenebilir durum: tüm ayarlar + aktif model + politika.
+    Genişletilmiş kapsam (bilgi amaçlı — restore bunları UYGULAMAZ,
+    yalnızca diff'te 'ne değişti' gösterir): bot listesi (tokensız),
+    MCP sunucuları, hatırlatıcı ve custom-tool sayıları."""
     try:
         active = json.loads(_srv.ACTIVE_MODEL_FILE.read_text(
             encoding="utf-8")) if _srv.ACTIVE_MODEL_FILE.exists() else None
     except Exception:
         active = None
-    return {"settings": _srv.settings.all(), "active_model": active,
-            "policy_mode": _srv.engine.mode.value}
+    state = {"settings": _srv.settings.all(), "active_model": active,
+             "policy_mode": _srv.engine.mode.value}
+    try:  # bot adları — token asla snapshot'a girmez
+        from marjio.core import botbridge as _bb  # noqa: PLC0415
+        state["bots"] = sorted(b.get("name") or b["id"]
+                               for b in _bb._load())
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from marjio.core.mcp import mcp as _mcp  # noqa: PLC0415
+        state["mcp"] = sorted(s.get("name") or s["id"]
+                              for s in _mcp.list_servers())
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        state["reminders"] = len(_srv.reminders.list())
+        state["customtools"] = sorted(
+            t.get("name") or t.get("id")
+            for t in _srv.customtools.list_tools())
+    except Exception:  # noqa: BLE001
+        pass
+    return state
 
 
 # ---------- durum snapshot'ları ----------
@@ -48,7 +72,7 @@ def snaps_list():
 
 @router.post("/api/snapshots")
 def snaps_create(body: SnapIn):
-    res = _snaps.create(body.name, _capture_state())
+    res = _snaps.create(body.name, _capture_state(), note=body.note)
     _srv.journal.append("system",
                         f"Snapshot alındı: {res['snapshot']['name']}",
                         data={"domain": "botlar"})
@@ -90,6 +114,31 @@ def snaps_diff(sid: str):
         cur_mode = ""
     if pm and str(pm) != cur_mode:
         other.append(f"politika modu → {pm}")
+    # Genişletilmiş kapsam — bilgi amaçlı (restore uygulamaz);
+    # snapshot alındığından beri bot/MCP/hatırlatıcı envanteri
+    # değiştiyse diff'te görünür.
+    try:
+        cur_state = _capture_state()
+        for key in ("bots", "mcp", "customtools"):
+            old = data.get(key)
+            if old is None:
+                continue
+            new = cur_state.get(key) or []
+            if sorted(old) != sorted(new):
+                added = sorted(set(new) - set(old))[:4]
+                removed = sorted(set(old) - set(new))[:4]
+                bits = []
+                if added:
+                    bits.append("+" + ",".join(added))
+                if removed:
+                    bits.append("-" + ",".join(removed))
+                other.append(f"{key}: {' '.join(bits)}")
+        for key in ("reminders",):
+            old = data.get(key)
+            if old is not None and old != cur_state.get(key):
+                other.append(f"{key}: {old} → {cur_state.get(key)}")
+    except Exception:  # noqa: BLE001
+        pass
     total = sum(len(v) for v in diffs.values()) + len(other)
     return {"ok": True, "snapshot": s.get("name"),
             "settings": diffs, "other": other,
@@ -137,6 +186,7 @@ def snaps_export(sid: str):
     if not s:
         raise HTTPException(404, "Snapshot yok")
     payload = {"marjio_snapshot": 1, "name": s.get("name"),
+               "note": s.get("note") or "",
                "ts": s.get("ts"), "data": s.get("data") or {}}
     return JSONResponse(payload, headers={
         "Content-Disposition":
@@ -145,6 +195,7 @@ def snaps_export(sid: str):
 
 class SnapImportIn(BaseModel):
     name: str = ""
+    note: str = ""
     data: dict = {}
 
 
@@ -155,7 +206,8 @@ def snaps_import(body: SnapImportIn):
     data = body.data or {}
     if not isinstance(data, dict) or not data:
         raise HTTPException(400, "Geçersiz snapshot verisi")
-    res = _snaps.create(body.name or "içe aktarılan", data)
+    res = _snaps.create(body.name or "içe aktarılan", data,
+                        note=body.note)
     _srv.journal.append("system",
                         f"Snapshot içe aktarıldı: {res['snapshot']['name']}",
                         data={"domain": "botlar"})
@@ -274,12 +326,37 @@ def _prune_backups() -> None:
                 pass
 
 
+_BACKUP_FAILS = 0          # ardışık başarısız yedekleme sayısı
+
+
+def backup_health() -> dict:
+    """Proaktif çip için — ardışık başarısızlık + son yedek yaşı."""
+    last = 0.0
+    try:
+        zips = sorted(_backup_dir().glob("*.zip"),
+                      key=lambda f: f.stat().st_mtime, reverse=True)
+        if zips:
+            last = zips[0].stat().st_mtime
+    except Exception:  # noqa: BLE001
+        pass
+    return {"consecutive_fails": _BACKUP_FAILS, "last_backup_ts": last}
+
+
 @router.post("/api/backup")
 def backup_create():
     """data/ klasörünün tamamını zip olarak yedekler."""
+    global _BACKUP_FAILS
     ts = time.strftime("%Y%m%d-%H%M%S")
     target = _backup_dir() / f"marjio-{ts}.zip"
-    res = _backup_zip(target)
+    try:
+        res = _backup_zip(target)
+    except Exception as e:  # noqa: BLE001
+        _BACKUP_FAILS += 1
+        _srv.journal.append(
+            "system", f"Yedekleme BAŞARISIZ ({_BACKUP_FAILS}. kez): {e}",
+            data={"domain": "botlar", "error": str(e)[:200]})
+        raise HTTPException(500, f"Yedekleme hatası: {e}")
+    _BACKUP_FAILS = 0
     _prune_backups()
     _srv.journal.append("system", f"Yedek alındı: {res['file']}",
                         data={"files": res["files"],
@@ -341,6 +418,51 @@ def backup_download(name: str):
         raise HTTPException(404, "Yedek yok")
     return FileResponse(f, filename=safe,
                         media_type="application/zip")
+
+
+@router.post("/api/backups/{name}/verify")
+def backup_verify(name: str):
+    """Zip bütünlük kontrolü — testzip() CRC doğrular; ilk restore
+    denemesinde bozuk arşivle karşılaşmamak için."""
+    safe = Path(name).name
+    f = _backup_dir() / safe
+    if not f.is_file() or f.suffix != ".zip":
+        raise HTTPException(404, "Yedek yok")
+    try:
+        with zipfile.ZipFile(f) as z:
+            bad = z.testzip()
+            n = len(z.namelist())
+    except zipfile.BadZipFile:
+        return {"ok": False, "error": "bozuk zip — açılamıyor"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": str(e)[:200]}
+    res = {"ok": bad is None, "files": n,
+           "size_mb": round(f.stat().st_size / 1e6, 2)}
+    if bad:
+        res["bad_file"] = bad
+    return res
+
+
+@router.get("/api/storage")
+def storage_usage():
+    """Panel disk çubuğu — backups + _restore_* + snapshots toplamı."""
+    def _mb(path: Path) -> float:
+        try:
+            return round(sum(f.stat().st_size for f in path.rglob("*")
+                             if f.is_file()) / 1e6, 1)
+        except Exception:  # noqa: BLE001
+            return 0.0
+    restores = [d for d in _srv.DATA.glob("_restore_*") if d.is_dir()] \
+        if _srv.DATA.is_dir() else []
+    return {
+        "backups_mb": _mb(_backup_dir()),
+        "restores_mb": round(sum(_mb(d) for d in restores), 1),
+        "restore_dirs": len(restores),
+        "snapshots_kb": round(
+            (_srv.DATA / "snapshots.json").stat().st_size / 1e3, 1)
+        if (_srv.DATA / "snapshots.json").exists() else 0,
+        "backup_fails": _BACKUP_FAILS,
+    }
 
 
 @router.post("/api/backups/{name}/restore")

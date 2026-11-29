@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from fastapi import APIRouter, HTTPException
 
 
@@ -62,6 +64,28 @@ def put_settings(group: str, body: dict):
                         data={"group": group, "applied": applied,
                               "errors": res["errors"],
                               "locked": locked})
+    # Otomatik kurtarma noktası — snapshot.auto_* tetikleyicileri.
+    # Yalnızca applied (gerçekten değişen) anahtarlar sayılır.
+    try:
+        if applied:
+            n_changed = sum(len(v) for v in applied.values()
+                            if isinstance(v, dict)) or len(applied)
+            want = (_srv.settings.get("snapshot", "auto_policy", True)
+                    and group == "policy") or \
+                   (_srv.settings.get("snapshot", "auto_bulk", 10) > 0
+                    and n_changed >= int(_srv.settings.get(
+                        "snapshot", "auto_bulk", 10) or 0))
+            if want:
+                from marjio.server.routes import admin as _adm  # noqa: PLC0415
+                _adm._snaps.create(
+                    f"oto-{group}-{time.strftime('%H:%M')}",
+                    _adm._capture_state())
+                _srv.journal.append(
+                    "system", "Otomatik snapshot alındı "
+                              f"({group}, {n_changed} değişiklik)",
+                    data={"domain": "botlar"})
+    except Exception:  # noqa: BLE001
+        pass
     return {"ok": True, "applied": applied,
             "errors": res["errors"], "locked": locked,
             "restart_notes": notes}

@@ -1390,6 +1390,60 @@ def _night_shift(hour: int | None = None) -> None:
                                data={"probed": probed, "failed": failed})
     except Exception:  # noqa: BLE001
         pass
+    # 9) Yedek doğrulaması — en yeni zip'in CRC'si kontrol edilir;
+    #    "yedek aldım" sanıp bozuk arşivde oturmak en kötü senaryo.
+    try:
+        if settings.get("night", "backup_verify", True):
+            import zipfile as _zf
+            bdir = DATA / "backups"
+            zips = sorted(bdir.glob("*.zip"),
+                          key=lambda f: f.stat().st_mtime,
+                          reverse=True) if bdir.is_dir() else []
+            if zips:
+                z = zips[0]
+                try:
+                    with _zf.ZipFile(z) as zz:
+                        bad = zz.testzip()
+                    if bad:
+                        _night_log(f"Yedek DOĞRULAMA HATASI: {z.name} "
+                                   f"— bozuk üye: {bad}")
+                        journal.append(
+                            "system", "Gece yedek doğrulaması: BOZUK",
+                            data={"zip": z.name, "bad": bad,
+                                  "domain": "botlar"})
+                    else:
+                        _night_log(f"Yedek doğrulandı: {z.name}")
+                except Exception as e:  # noqa: BLE001
+                    _night_log(f"Yedek doğrulanamadı: {z.name} — {e}")
+                    journal.append(
+                        "system", "Gece yedek doğrulaması: okunamadı",
+                        data={"zip": z.name, "error": str(e)[:200],
+                              "domain": "botlar"})
+    except Exception:  # noqa: BLE001
+        pass
+    # 10) Gün sonu snapshot — snapshot.daily_idle açıksa ve bugün
+    #     journal aktivitesi varsa, günlük snapshot alınmadıysa
+    #     "gün sonu" kurtarma noktası düşer.
+    try:
+        if settings.get("snapshot", "daily_idle", True):
+            from marjio.core import snapshots as _snaps  # noqa: PLC0415
+            today = time.strftime("%Y-%m-%d")
+            day_start = time.mktime(
+                time.strptime(today, "%Y-%m-%d"))
+            has_today = any(
+                time.strftime("%Y-%m-%d",
+                              time.localtime(float(s.get("ts") or 0)))
+                == today for s in _snaps._load())
+            active = any(float(e.get("ts") or 0) >= day_start
+                         for e in journal.tail(400))
+            if active and not has_today:
+                from marjio.server.routes import admin as _adm  # noqa: PLC0415
+                _snaps.create(f"gün sonu {today}", _adm._capture_state())
+                _night_log(f"Gün sonu snapshot alındı ({today})")
+                journal.append("system", "Gece gün sonu snapshot",
+                               data={"domain": "botlar"})
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _iyilestir_command(arg: str, project_id: str | None = None) -> dict:

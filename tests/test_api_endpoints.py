@@ -389,6 +389,18 @@ class TestSnapshotsAPI:
         j = client.get("/api/snapshots").json()
         assert j["max"] == 50
 
+    def test_snapshot_note_and_scope(self, client):
+        """Not alanı + genişletilmiş kapsam (bot/mcp/reminders)."""
+        r = client.post("/api/snapshots",
+                        json={"name": "notlu", "note": "deneme"})
+        assert r.status_code == 200
+        sid = r.json()["snapshot"]["id"]
+        snaps = {s["id"]: s for s in
+                 client.get("/api/snapshots").json()["snapshots"]}
+        assert snaps[sid]["note"] == "deneme"
+        # kapsam anahtarları public()'te keys olarak görünür
+        assert "settings" in snaps[sid]["keys"]
+
 
 class TestBackupsAPI:
     def test_list_and_create(self, client, tmp_path):
@@ -399,6 +411,22 @@ class TestBackupsAPI:
         names = [b.get("name") for b in
                  client.get("/api/backups").json().get("backups", [])]
         assert names
+
+    def test_backup_verify_and_storage(self, client):
+        """Zip CRC doğrulaması + disk kullanım özeti."""
+        client.post("/api/backup")
+        backups = client.get("/api/backups").json()["backups"]
+        assert backups
+        r = client.post(f"/api/backups/{backups[0]['name']}/verify")
+        assert r.status_code == 200
+        assert r.json()["ok"] is True
+        s = client.get("/api/storage")
+        assert s.status_code == 200
+        j = s.json()
+        assert {"backups_mb", "restores_mb", "restore_dirs",
+                "snapshots_kb", "backup_fails"} <= set(j)
+        assert client.post("/api/backups/yok.zip/verify"
+                           ).status_code == 404
 
     def test_prune_keeps_latest(self, client, tmp_path):
         from marjio.server.routes import admin as admin_routes

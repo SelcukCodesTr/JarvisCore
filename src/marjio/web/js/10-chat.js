@@ -2506,6 +2506,12 @@ async function loadSuggestions() {
         } catch (e) { toast("Ayarlanamadı: " + e); }
         return;
       }
+      if (s.action === "botlar") { openSection("botlar"); return; }
+      if (s.action === "snapshot_kurtar") {
+        openSection("botlar");
+        setTimeout(() => $("#sn-kurt")?.click(), 400);
+        return;
+      }
       if (s.prompt) { $("#input").value = s.prompt; send(); }
     });
   } catch (_) { /* öneri alınamazsa sessiz geç */ }

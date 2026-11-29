@@ -40,10 +40,12 @@ def _save() -> None:
         pass
 
 
-def create(name: str, data: dict[str, Any]) -> dict[str, Any]:
+def create(name: str, data: dict[str, Any],
+           note: str = "") -> dict[str, Any]:
     rec = {"id": uuid.uuid4().hex[:10], "name": (name or "").strip()
            or time.strftime("snapshot %H:%M"),
-           "ts": time.time(), "data": data}
+           "ts": time.time(), "data": data,
+           "note": (note or "").strip()[:200]}
     snaps = _load()
     snaps.append(rec)
     del snaps[:-MAX_SNAPS]
@@ -54,7 +56,7 @@ def create(name: str, data: dict[str, Any]) -> dict[str, Any]:
 def public(s: dict[str, Any]) -> dict[str, Any]:
     keys = list((s.get("data") or {}).keys())
     return {"id": s["id"], "name": s["name"], "ts": s["ts"],
-            "keys": keys}
+            "note": s.get("note") or "", "keys": keys}
 
 
 def list_snaps() -> list[dict[str, Any]]:

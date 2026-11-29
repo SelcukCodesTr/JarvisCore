@@ -788,6 +788,83 @@ def _suggestions() -> list[dict]:
     except Exception:
         pass
 
+    # 3m) Bot sessizlik bekçisi — enabled bot ya hiç güncelleme
+    # almadı ya da poller hata veriyor (409 webhook çakışması dahil).
+    try:
+        from marjio.core import botbridge as _bb  # noqa: PLC0415
+        from marjio.server.routes import bots as _br  # noqa: PLC0415
+        stats = _br._BOT_STATS
+        for b in _bb.list_bots():
+            if b.get("enabled") is False:
+                continue
+            st = stats.get(b["id"]) or {}
+            err = str(st.get("last_error") or "")
+            if err and ("409" in err or "webhook" in err.lower()):
+                items.append({
+                    "icon": "🤖",
+                    "text": f"{b.get('name')}: Telegram'da webhook "
+                            "tanımlı görünüyor — bot mesaj "
+                            "almıyor olabilir",
+                    "action": "botlar"})
+                break
+            if not st.get("last_update") and st.get("updates", 0) == 0:
+                # hiç aktivite yok — bot ya yeni ya da ölü
+                if time.time() - float(b.get("created") or 0) > 86400:
+                    items.append({
+                        "icon": "🤖",
+                        "text": f"{b.get('name')} 24s+ sessiz — "
+                                "poller çalışıyor mu kontrol "
+                                "edeyim mi?",
+                        "action": "botlar"})
+                    break
+    except Exception:
+        pass
+
+    # 3n) Yedekleme sağlığı — ardışık başarısızlık veya 14g+ eski
+    # yedek → botlar paneline yönlendir.
+    try:
+        from marjio.server.routes import admin as _adm  # noqa: PLC0415
+        h = _adm.backup_health()
+        if h["consecutive_fails"] >= 2:
+            items.append({
+                "icon": "💾",
+                "text": f"Son {h['consecutive_fails']} yedekleme "
+                        "başarısız — disk/izin sorunu olabilir",
+                "action": "botlar"})
+        elif h["last_backup_ts"] and \
+                time.time() - h["last_backup_ts"] > 14 * 86400:
+            items.append({
+                "icon": "💾",
+                "text": "Son yedek 14+ gündür alınmadı — "
+                        "kurtarma noktası öneririm",
+                "action": "botlar"})
+    except Exception:
+        pass
+
+    # 3o) Akıllı kurtarma noktası — son snapshot 7g+ eskiyse ve
+    # bugün aktivite varsa, değişikliklerden önce geri dönüş
+    # noktası alınmasını öner.
+    try:
+        from marjio.core import snapshots as _snaps  # noqa: PLC0415
+        snaps = _snaps._load()
+        if snaps:
+            newest = max(float(s.get("ts") or 0) for s in snaps)
+        else:
+            newest = 0.0
+        if time.time() - newest > 7 * 86400:
+            day_ago = time.time() - 86400
+            active_today = any(
+                float(e.get("ts") or 0) >= day_ago
+                for e in journal.tail(300))
+            if active_today:
+                items.append({
+                    "icon": "🛡",
+                    "text": "Son snapshot 7+ gündür alınmadı — "
+                            "kurtarma noktası alayım mı?",
+                    "action": "snapshot_kurtar"})
+    except Exception:
+        pass
+
     # 4) Gün/saat bazlı
     if today.weekday() == 0:
         items.append({"icon": "📊", "text": "Haftalık rapor",

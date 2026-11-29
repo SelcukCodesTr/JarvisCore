@@ -193,14 +193,15 @@ def bots_remove_chat(bot_id: str, chat_id: str):
 
 
 @router.post("/api/bots/{bot_id}/test")
-def bots_test(bot_id: str):
-    """Tüm kayıtlı chat_id'lere test mesajı gönderir."""
+def bots_test(bot_id: str, summary: bool = False):
+    """Tüm kayıtlı chat_id'lere test mesajı gönderir.
+    summary=true → genel metin yerine /durum benzeri sistem özeti."""
     for b in _bots._load():
         if b["id"] == bot_id:
             ids = _bots.chats(b)
-            ok = all(_tg_send(b["token"], cid,
-                              "✅ Marjio bot köprüsü çalışıyor.")
-                     for cid in ids)
+            text = (_bot_status(b) if summary
+                    else "✅ Marjio bot köprüsü çalışıyor.")
+            ok = all(_tg_send(b["token"], cid, text) for cid in ids)
             return {"ok": ok, "chats": len(ids)}
     raise HTTPException(404, "Bot kaydı yok")
 

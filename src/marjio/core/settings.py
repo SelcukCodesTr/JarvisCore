@@ -586,6 +586,33 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             help_text="02:00–05:00 arası son 24 saatin proje "
                       "aktivitesini ve projeye bağlı yarım görevleri "
                       "sabah brifingine satır olarak ekler."),
+        "backup_verify": SettingSpec(
+            "backup_verify", type_="bool", default=True,
+            label="Gece yedek doğrulaması",
+            help_text="02:00–05:00 arası en yeni yedeğin CRC "
+                      "bütünlüğü kontrol edilir; bozuksa sabah "
+                      "brifinginde uyarı çıkar."),
+    },
+    "snapshot": {
+        "auto_policy": SettingSpec(
+            "auto_policy", type_="bool", default=True,
+            label="Politika değişiminde otomatik snapshot",
+            help_text="politika.mode veya onay ayarları değişince "
+                      "önce 'oto-…' adlı snapshot alınır — geri "
+                      "dönüş noktası unutulmaz."),
+        "auto_bulk": SettingSpec(
+            "auto_bulk", type_="int", default=10, minimum=0,
+            maximum=200,
+            label="Toplu ayar değişiminde snapshot",
+            help_text="Tek istekte bu kadar+ ayar değişirse otomatik "
+                      "snapshot alınır. 0 = kapalı."),
+        "daily_idle": SettingSpec(
+            "daily_idle", type_="bool", default=True,
+            label="Gece boşta günlük snapshot",
+            help_text="02:00–05:00 arasında o gün journal aktivitesi "
+                      "varsa ve günlük snapshot alınmadıysa 'gün "
+                      "sonu' snapshot'ı alınır (50 kayıt sınırı "
+                      "içinde en eski düşer)."),
     },
     "ekip": {
         "roles": SettingSpec(
