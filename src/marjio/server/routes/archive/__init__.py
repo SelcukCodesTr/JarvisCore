@@ -95,7 +95,7 @@ def capabilities():
         "mcp": {"servers": len(mcp_servers),
                 "enabled": sum(1 for s in mcp_servers if s.get("enabled")),
                 "connected": sum(1 for s in mcp_servers if s.get("connected")),
-                "tools": len(mcp_tools)},
+                "tools": mcp_tools},
         "skills": {"total": len(skills), **sk_by},
         "packs": {"total": len(_sp.list_packs())},
         "candidates": {"pending": len(_td.list_candidates("pending"))},

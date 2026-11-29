@@ -63,9 +63,9 @@ async function renderYetenekler() {
       <div class="yt-pane active" data-yt-pane="genel">
       <div class="panel-section"><h3>Yetenekler</h3>
         <div class="kv"><span>Araçlar</span><b>${(c.tools||[]).length} builtin + ${(c.custom_tools||[]).length} özel</b></div>
-        <div class="kv"><span>Modeller</span><b>${c.models.enabled}/${c.models.total} aktif
-          ${c.models.active ? "· " + escapeHtml(c.models.active) : ""}</b></div>
-        <div class="kv"><span>Politika</span><b>${c.policy.mode} · finans engeli aktif</b></div>
+        <div class="kv"><span>Modeller</span><b>${c.models?.enabled ?? "?"}/${c.models?.total ?? "?"} aktif
+          ${c.models?.active ? "· " + escapeHtml(c.models.active) : ""}</b></div>
+        <div class="kv"><span>Politika</span><b>${c.policy?.mode ?? "?"} · finans engeli aktif</b></div>
         <div class="kv"><span>Kuyruk</span><b>${c.tasks.running} çalışan · ${c.tasks.queued} sırada
           ${c.tasks.interrupted ? "· ⚠ " + c.tasks.interrupted + " kesik" : ""}</b></div>
         <div class="kv"><span>Karantina</span><b>${c.quarantine.pending} onay bekliyor / ${c.quarantine.total} toplam
