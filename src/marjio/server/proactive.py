@@ -10,6 +10,7 @@ yok, test monkeypatch'leri `srv.*` üzerinden çalışmaya devam eder.
 """
 from __future__ import annotations
 
+import json
 import re
 import time
 from datetime import date
@@ -20,6 +21,7 @@ from marjio.server._app_proxy import bind
 bind([
     "agentruns", "conversations", "journal", "media", "reminders",
     "_pending_tools", "_weather_now", "settings", "DATA", "llm",
+    "models",
 ], globals())
 
 
@@ -277,6 +279,27 @@ def _suggestions() -> list[dict]:
             items.append({"icon": "🧠",
                           "text": "Model sunucusu kapalı — sohbet çalışmaz",
                           "action": "modeller"})
+    except Exception:
+        pass
+
+    # 1c2) Kıyaslama tazeliği — hiç yoksa veya 7 günden eskiyse
+    try:
+        recs = [m for m in models.all(enabled_only=True)
+                if getattr(m, "backend", "gguf") == "gguf"]
+        if len(recs) >= 2:
+            ts = 0.0
+            try:
+                lb = json.loads((DATA / "last_bench.json")
+                                .read_text(encoding="utf-8"))
+                ts = float(lb.get("ts") or 0)
+            except Exception:
+                pass
+            age_d = (time.time() - ts) / 86400 if ts else None
+            if not ts or age_d >= 7:
+                txt = ("🧮 Modeller hiç kıyaslanmadı" if not ts
+                       else f"🧮 Son kıyaslama {int(age_d)} gün önce")
+                items.append({"icon": "🧮", "text": txt,
+                              "action": "modeller"})
     except Exception:
         pass
 

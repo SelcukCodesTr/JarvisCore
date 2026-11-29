@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time as _time
 from pathlib import Path
 
@@ -397,6 +398,14 @@ def _bench_run(model_ids: list[str], max_tokens: int,
             pass
     if prev_active:
         _srv._set_active_id(prev_active.id)
+    # Son kıyaslama damgası — öneri motoru tazeliği buradan okur
+    # (istemci localStorage'ı backend göremez).
+    try:
+        (_srv.DATA / "last_bench.json").write_text(json.dumps(
+            {"ts": _t.time(), "results": results},
+            ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
     return results
 
 

@@ -778,8 +778,28 @@ def _maybe_morning_brief(hour: int | None = None) -> None:
     body = "Günaydın — bugünün özeti:\n" + \
         "\n".join(f"• {l}" for l in lines)
     reminders.notify("☀️ Günaydın", body, kind="briefing")
+    _brief_card(lines)
     journal.append("system", "Sabah brifingi gönderildi",
                    data={"lines": lines})
+
+
+def _brief_card(lines: list[str]) -> None:
+    """Sabah brifingini 'Günaydın brifingleri' konuşmasında kalıcı
+    karta çevirir — bildirim geçse bile Sohbetler'de durur."""
+    try:
+        title = "☀️ Günaydın brifingleri"
+        cid = next((c.get("id") for c in conversations.list()
+                    if c.get("title") == title), None)
+        if not cid:
+            cid = (conversations.create(title) or {}).get("id")
+        if cid:
+            conversations.append(
+                cid, "assistant",
+                time.strftime("%d %b %Y") + "\n" + "\n".join(
+                    f"• {l}" for l in lines),
+                meta={"briefing": True})
+    except Exception:  # noqa: BLE001 — kart opsiyonel
+        pass
 
 
 def _maybe_nightly_routine(hour: int | None = None) -> None:
@@ -836,6 +856,20 @@ def _maybe_nightly_routine(hour: int | None = None) -> None:
                     if j.get("status") == "interrupted")
         if n_int:
             lines.append(f"{n_int} arka plan işi yarıda kaldı")
+    except Exception:  # noqa: BLE001
+        pass
+    # Bekleyen onaylar + yarım görevler — brifingin haber vereceği yük
+    try:
+        n_appr = len(_pending_tools)
+        if n_appr:
+            lines.append(f"{n_appr} onay bekliyor")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        tasks = _unfinished_checkpoints(3)
+        if tasks:
+            lines.append("Yarım görevler: " + "; ".join(
+                str(t)[:40] for t in tasks[:2]))
     except Exception:  # noqa: BLE001
         pass
     if not lines:

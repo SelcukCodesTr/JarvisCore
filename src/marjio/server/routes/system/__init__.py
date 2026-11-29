@@ -244,6 +244,56 @@ def journal_stats(hours: int = 168, baseline_hours: int = 0):
     return out
 
 
+_HEALTH_TREND_CACHE: dict = {"t": 0.0, "data": None}
+
+
+@router.get("/api/health/trend")
+def health_trend(hours: int = 24):
+    """Sağlıksız tur trendi — kind="health" journal kayıtlarının
+    (warn/bad turlar) saatlik dağılımı: sayı + ort. skor + kötü
+    sayısı. Tam journal taraması pahalı → 60sn sunucu önbelleği."""
+    hours = max(1, min(int(hours), 168))
+    now = time.time()
+    c = _HEALTH_TREND_CACHE
+    if c["data"] and now - c["t"] < 60 \
+            and c["data"].get("hours") == hours:
+        return c["data"]
+    cutoff = now - hours * 3600
+    buckets: dict[int, dict] = {}
+    for e in _srv.journal.iter_all():
+        if e.get("kind") != "health":
+            continue
+        try:
+            ts = float(e.get("ts") or 0)
+        except (TypeError, ValueError):
+            continue
+        if ts < cutoff:
+            continue
+        h = int((now - ts) // 3600)
+        if h >= hours:
+            continue
+        d = e.get("data") or {}
+        b = buckets.setdefault(h, {"n": 0, "score": 0.0, "bad": 0})
+        b["n"] += 1
+        sc = d.get("score")
+        if isinstance(sc, (int, float)):
+            b["score"] += float(sc)
+        if d.get("level") == "bad":
+            b["bad"] += 1
+    items = []
+    for h in range(hours):
+        b = buckets.get(h)
+        items.append({
+            "hour_ago": h,
+            "n": b["n"] if b else 0,
+            "avg_score": (round(b["score"] / b["n"])
+                          if b and b["n"] else None),
+            "bad": b["bad"] if b else 0})
+    out = {"hours": hours, "items": items}
+    _HEALTH_TREND_CACHE.update({"t": now, "data": out})
+    return out
+
+
 class FeedbackIn(BaseModel):
     text: str
     detail: str = ""

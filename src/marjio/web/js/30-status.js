@@ -88,12 +88,18 @@ async function renderDurum() {
         <canvas id="dur-gpu" width="300" height="72" style="width:100%"
           title="nvidia-smi util% geçmişi (30sn örnek)"></canvas>
         <small id="dur-gpu-n" style="color:var(--text-dim)"></small>
+        <div style="font-size:11px;color:var(--text-dim);margin-top:8px">
+          Sağlıksız turlar — son 24 saat</div>
+        <canvas id="dur-health" width="300" height="56" style="width:100%"
+          title="Saatlik sağlıksız (warn/bad) tur sayısı — koyu=çok kötü"></canvas>
+        <small id="dur-health-n" style="color:var(--text-dim)"></small>
       </div>`;
     _durumStamp();
     const rb = $("#dur-refresh");
     if (rb) rb.onclick = () => renderDurum();
     draw24h();
     drawGpuHist();
+    drawHealthTrend();
     loadDurHealth();
     loadDurIntents();
     loadDurLive();
@@ -114,6 +120,7 @@ async function refreshDurumLive() {
   // 30sn'de bir tazelemek yeterli
   if (Date.now() - _dur24hAt > 30000) {
     _dur24hAt = Date.now(); draw24h(); loadDurScore();
+    drawHealthTrend();
   }
   drawGpuHist();
   loadDurHealth();
@@ -537,6 +544,42 @@ async function draw24h() {
   } catch (e) {
     const n = $("#dur-24h-n");
     if (n) n.textContent = "alınamadı";
+  }
+}
+
+// Sağlıksız tur trendi — /api/health/trend (sunucuda 60sn cache;
+// kind="health" yalnızca warn/bad turları içerir, "ok" yazılmaz).
+async function drawHealthTrend() {
+  const cv = $("#dur-health");
+  if (!cv) return;
+  try {
+    const d = await api("/api/health/trend?hours=24");
+    const items = (d.items || []).slice().reverse();  // eski → yeni
+    const ctx = cv.getContext("2d");
+    const w = cv.width, h = cv.height;
+    ctx.clearRect(0, 0, w, h);
+    const total = items.reduce((a, b) => a + (b.n || 0), 0);
+    if (!total) {
+      $("#dur-health-n").textContent =
+        "son 24s sağlıksız tur yok — temiz";
+      return;
+    }
+    const max = Math.max(...items.map(i => i.n || 0), 1);
+    const bw = w / items.length;
+    items.forEach((it, i) => {
+      const n = it.n || 0;
+      if (!n) return;
+      const bh = Math.max(2, (n / max) * (h - 6));
+      const badFrac = n ? (it.bad || 0) / n : 0;
+      ctx.fillStyle = badFrac >= 0.5 ? "#e06c75"
+        : badFrac > 0 ? "#e0a050" : "#9ece6a";
+      ctx.fillRect(i * bw + 1, h - 3 - bh, Math.max(1, bw - 2), bh);
+    });
+    const badN = items.reduce((a, b) => a + (b.bad || 0), 0);
+    $("#dur-health-n").textContent =
+      `24s'de ${total} sağlıksız tur` + (badN ? ` (${badN} kötü)` : "");
+  } catch (_) {
+    $("#dur-health-n").textContent = "alınamadı";
   }
 }
 

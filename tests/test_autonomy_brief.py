@@ -25,9 +25,12 @@ class TestMorningBrief:
     def _setup(self, tmp_path, monkeypatch):
         import marjio.server.scheduler as sched
         from marjio.core import jobs
+        from marjio.core.conversations import ConversationStore
         monkeypatch.setattr(sched, "_DAILY_NOTIFY_MEM", {})
         monkeypatch.setattr(srv, "_DAILY_NOTIFY_FILE",
                             tmp_path / "daily_notify.json")
+        monkeypatch.setattr(srv, "conversations",
+                            ConversationStore(tmp_path / "convs.json"))
         fired = []
         monkeypatch.setattr(srv.reminders, "notify",
                             lambda *a, **k: fired.append((a, k)))
@@ -46,6 +49,13 @@ class TestMorningBrief:
         assert "Günaydın" in title
         assert "toplantı 14:00" in body
         assert fired[0][1].get("kind") == "briefing"
+        # brifing aynı zamanda kalıcı sohbete kart olarak düşer
+        convs = srv.conversations.list()
+        card = next((c for c in convs
+                     if "Günaydın" in (c.get("title") or "")), None)
+        assert card, "brifing sohbet kartı oluşmadı"
+        msgs = srv.conversations.get(card["id"])["messages"]
+        assert any("toplantı 14:00" in m["content"] for m in msgs)
 
     def test_outside_window_no_claim(self, client, tmp_path, monkeypatch):
         sched, fired = self._setup(tmp_path, monkeypatch)
@@ -124,9 +134,16 @@ class TestNightlyRoutine:
     def _setup(self, tmp_path, monkeypatch):
         import marjio.server.scheduler as sched
         from marjio.core import jobs
+        from marjio.core.conversations import ConversationStore
+        import marjio.core.loadwatch as lw
         monkeypatch.setattr(sched, "_DAILY_NOTIFY_MEM", {})
         monkeypatch.setattr(srv, "_DAILY_NOTIFY_FILE",
                             tmp_path / "daily_notify.json")
+        monkeypatch.setattr(srv, "conversations",
+                            ConversationStore(tmp_path / "convs.json"))
+        monkeypatch.setattr(srv, "_pending_tools", [])
+        monkeypatch.setattr(lw, "HIST_FILE",
+                            tmp_path / "gpu_history.jsonl")
         monkeypatch.setattr(jobs, "list_jobs", lambda limit=50: [])
         return sched
 
@@ -186,6 +203,15 @@ class TestNightlyRoutine:
         assert len(fired) == 1
         assert "GPU son 7 günde" in fired[0][0][1]
 
+    def test_pending_and_checkpoint_lines(self, client, tmp_path,
+                                          monkeypatch):
+        sched = self._setup(tmp_path, monkeypatch)
+        srv._pending_tools.append({"id": "p1"})
+        sched._maybe_nightly_routine(hour=3)
+        dg = json.loads((tmp_path / "nightly_digest.json")
+                        .read_text(encoding="utf-8"))
+        assert any("onay bekliyor" in l for l in dg["lines"])
+
 
 class TestLoadwatchHistory:
     def test_prune_and_hot_stats(self, tmp_path, monkeypatch):
@@ -206,6 +232,67 @@ class TestLoadwatchHistory:
         st = lw.hot_stats(7)
         assert st["samples"] == 20 and st["hot"] == 5
         assert st["hot_days"] == 1
+
+
+class TestHealthTrend:
+    def test_buckets_and_cache(self, client):
+        import marjio.server.routes.system as sysr
+        sysr._HEALTH_TREND_CACHE.update({"t": 0.0, "data": None})
+        srv.journal.append("health", "Sağlıksız tur",
+                           data={"level": "bad", "score": 40})
+        srv.journal.append("health", "Sağlıksız tur",
+                           data={"level": "warn", "score": 70})
+        srv.journal.append("system", "alakasız kayıt")
+        r = client.get("/api/health/trend?hours=24")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["hours"] == 24 and len(body["items"]) == 24
+        assert sum(i["n"] for i in body["items"]) == 2
+        assert sum(i["bad"] for i in body["items"]) == 1
+        # cache dolu — ikinci istek aynı veriyi döner
+        r2 = client.get("/api/health/trend?hours=24")
+        assert r2.json() == body
+
+
+class TestBenchFreshness:
+    def _reset(self):
+        import marjio.server.proactive as pro
+        pro._suggest_cache["t"] = 0
+        return pro
+
+    @staticmethod
+    def _inv(n=3):
+        class M:
+            backend = "gguf"
+        class Inv:
+            def all(self, enabled_only=False):
+                return [M() for _ in range(n)]
+        return Inv()
+
+    def test_never_bench_chip(self, client, monkeypatch):
+        pro = self._reset()
+        monkeypatch.setattr(srv, "models", self._inv())
+        items = pro._suggestions()
+        assert any(i.get("icon") == "🧮"
+                   and "kıyaslanmadı" in i.get("text", "")
+                   for i in items)
+
+    def test_fresh_bench_no_chip(self, client, tmp_path, monkeypatch):
+        pro = self._reset()
+        monkeypatch.setattr(srv, "models", self._inv())
+        (tmp_path / "last_bench.json").write_text(
+            json.dumps({"ts": time.time()}), encoding="utf-8")
+        items = pro._suggestions()
+        assert not any(i.get("icon") == "🧮" for i in items)
+
+    def test_stale_bench_chip(self, client, tmp_path, monkeypatch):
+        pro = self._reset()
+        monkeypatch.setattr(srv, "models", self._inv())
+        (tmp_path / "last_bench.json").write_text(json.dumps(
+            {"ts": time.time() - 10 * 86400}), encoding="utf-8")
+        items = pro._suggestions()
+        chip = next((i for i in items if i.get("icon") == "🧮"), None)
+        assert chip and "10 gün" in chip["text"]
 
 
 class TestToolHealthNote:
