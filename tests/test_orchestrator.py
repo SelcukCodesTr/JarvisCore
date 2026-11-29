@@ -358,6 +358,85 @@ class TestRunAgent:
                         lambda t: "sonuç", max_rounds=2)
         assert out["limit_reached"] and out["tool_calls"] == 3
 
+    def test_ack_only_gets_nudged_into_tool_call(self):
+        """'Tamam, analiz ediyorum' deyip araçsız bitirme → bir kez
+        düzeltme turu; model sonra gerçekten araç çağırmalı."""
+        seq = iter([
+            "Tamam, proje klasörünü analiz ediyorum.",
+            '```tool\n{"tool":"list_dir","path":"."}\n```',
+            "Analiz tamam: 5 dosya var.",
+        ])
+        seen = []
+
+        def model(msgs):
+            seen.append([m["content"] for m in msgs])
+            return next(seq)
+
+        dispatched = []
+        out = run_agent([{"role": "user",
+                          "content": "proje klasörünü analiz et"}],
+                        model, lambda t: dispatched.append(t) or "DOSYALAR")
+        assert out["final"] and out["tool_calls"] == 1
+        assert out["reply"] == "Analiz tamam: 5 dosya var."
+        assert dispatched[0]["tool"] == "list_dir"
+        # nudge mesajı ikinci turda kullanıcı rolüyle geri beslenmiş
+        assert any("SÖZ DEĞİL İŞ" in c for c in seen[1]
+                   if isinstance(c, str))
+
+    def test_ack_nudge_fires_only_once(self):
+        """Model dürtülse bile yine söz verirse tur final olur —
+        sonsuz döngü yok."""
+        n = {"i": 0}
+
+        def model(msgs):
+            n["i"] += 1
+            return "Tamam, hemen başlıyorum."
+
+        out = run_agent([{"role": "user", "content": "analiz et"}],
+                        model, lambda t: "x")
+        assert out["final"] and out["tool_calls"] == 0
+        assert n["i"] == 2          # 1 orijinal + 1 nudge turu
+        assert "başlıyorum" in out["reply"]
+
+    def test_past_tense_delivery_not_nudged(self):
+        """'Kontrol ettim, sonuç şu' gibi geçmiş-zaman teslimat
+        ack sanılıp dürtülmez."""
+        n = {"i": 0}
+
+        def model(msgs):
+            n["i"] += 1
+            return ("Tamam, kontrol ettim — klasörde 3 dosya var "
+                    "ve hepsi python.")
+
+        out = run_agent([{"role": "user", "content": "analiz et"}],
+                        model, lambda t: "x")
+        assert out["final"] and n["i"] == 1
+
+    def test_multi_paragraph_answer_not_nudged(self):
+        n = {"i": 0}
+
+        def model(msgs):
+            n["i"] += 1
+            return ("Tabii, hemen anlatıyorum.\n\n"
+                    "Önce klasörü tarıyorum: üç alt dizin var — src, "
+                    "tests ve docs. src altında 12 modül, tests "
+                    "altında 40 dosya bulunuyor. Sonuç olarak proje "
+                    "orta ölçekli ve test kapsamı iyi durumda.")
+
+        out = run_agent([{"role": "user", "content": "analiz et"}],
+                        model, lambda t: "x")
+        assert out["final"] and n["i"] == 1
+
+    def test_is_ack_only_unit(self):
+        from marjio.core.orc_agent import _is_ack_only
+        assert _is_ack_only("Tamam, proje klasörünü analiz ediyorum.")
+        assert _is_ack_only("Haklısın, hemen başlıyorum.")
+        assert _is_ack_only("Tabii, şimdi inceliyorum.")
+        assert not _is_ack_only("Klasörde 3 dosya var, biri main.py.")
+        assert not _is_ack_only("Tamam, kontrol ettim — her şey yolunda.")
+        assert not _is_ack_only("")
+        assert not _is_ack_only("Tamam. " + "x" * 300)
+
 class TestVerifyClaims:
     def test_claim_without_tools_warns(self):
         from marjio.core.orchestrator import verify_claims

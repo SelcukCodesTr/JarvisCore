@@ -192,6 +192,11 @@ birden çok ```tool``` bloğu üretebilirsin (her blok ayrı araç çağrısı,
 sırayla çalışır); hepsi bitince özetle.
 "buraya", "buna", "bu klasöre", "bu dizine", "projeye" gibi ifadeler
 seçili projenin kök klasörünü kasteder — path alanına proje kökünü yaz.
+SÖZ DEĞİL İŞ: kullanıcı net bir eylem istediyse (analiz et, incele,
+hazırla, kontrol et, listele, araştır) cevabın ASLA yalnızca "tamam /
+ediyorum / başlıyorum / hemen" gibi bir taahhüt olamaz — ilk
+```tool``` çağrısını AYNI yanıtta üret; onay, açıklama veya "başlıyorum"
+turu gerektirmez. Araç çağırmadan eylemi "yaptım" veya "yapacağım" deme.
 
 WEB ARAŞTIRMASI: Kullanıcı araştırma/inceleme istiyorsa önce web_search
 ile ilgili sayfaları bul, sonra fetch_url ile en iyi 2-3 kaynağı oku

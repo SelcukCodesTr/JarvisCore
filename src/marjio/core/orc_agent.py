@@ -51,6 +51,39 @@ def _is_overflow_error(err: str) -> bool:
 _REPEAT_NOTE = ("\n\n_⚠ Model yanıtı tekrara düştü — tekrar eden "
                 "kısım kırpıldı._")
 
+# "Söz verip turu bitirme" koruması — model eylem isteğine yalnızca
+# "tamam, ediyorum" deyip araç çağırmadan dönünce bir kez düzeltme
+# turu verilir. Geçmiş-zamanlı teslimatlar ("kontrol ettim") ve
+# çok paragraflık gerçek yanıtlar eşleşmez.
+_ACK_OPEN_RE = re.compile(
+    r"^\s*(tamam|tabi{1,2}|peki|olur|tamamdır|anlad[ıi]m|hakl[ıi]s[ıi]n|"
+    r"elbette|kesinlikle|tabi ki|buyur|tabi[,]?\s*hemen)\b", re.IGNORECASE)
+_ACK_ACT_RE = re.compile(
+    r"\b(hemen|şimdi|söz verdim|ediyorum|yap[ıi]yorum|başl[ıi]yorum|"
+    r"inceliyorum|analiz ediyorum|haz[ıi]rl[ıi]yorum|hallediyorum|"
+    r"topluyorum|derliyorum|s[ıi]rayla|ad[ıi]m ad[ıi]m|kontrol "
+    r"ediyorum|sonuçland[ıi]r[ıi]yorum|sonuclandiriyorum|getiriyorum|"
+    r"listeleyerek|tarayarak|okuyarak|araştırarak|arastirarak|"
+    r"yazarak|oluştur|olustur|yapacağım|yapacagim|edeceğim|edecegim|"
+    r"başlayacağım|baslayacagim|inceliyorum|inceliyoruz)\b",
+    re.IGNORECASE)
+_ACK_NUDGE = (
+    "[SİSTEM: Kullanıcı eylem istedi ama sen yalnızca 'yapacağım' "
+    "dedin — henüz hiçbir araç çağırmadın. SÖZ DEĞİL İŞ: aynı turda "
+    "hemen ilk adımı araç çağrısıyla başlat (native tool call veya "
+    "```tool {...}``` bloğu — örn. list_dir/read_file/web_search). "
+    "'tamam/ediyorum' yazıp turu bitirme; araç sonucu gelmeden özet "
+    "verme.]")
+
+
+def _is_ack_only(text: str) -> bool:
+    """Yanıt salt 'söz veriyorum' onayı mı? (araçsız tur kapatmaya
+    çalışan tek satırlık taahhütler)"""
+    t = (text or "").strip()
+    if not t or len(t) > 260 or "\n\n" in t:
+        return False
+    return bool(_ACK_OPEN_RE.search(t) and _ACK_ACT_RE.search(t))
+
 def _collapse_repeats(text: str) -> tuple[str, bool]:
     """Ardışık tekrar eden paragraf bloklarını kırpar.
 
@@ -235,6 +268,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
     continuations = 0
     empty_retried = False
     unparsed_retried = False
+    ack_nudged = False
     tool_names: list[str] = []
     tool_outputs: list[dict[str, str]] = []
     tool_durations: list[int] = []
@@ -378,6 +412,22 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     on_event({"type": "retry",
                               "attempt": "tool-format-retry",
                               "delay": 0, "error": "parse edilemedi"})
+                continue
+            # Araçsız turda salt-söz onayı — "tamam, analiz ediyorum"
+            # deyip bitirmek yerine bir kez gerçek işe zorla.
+            # (exec_total==0: turda zaten araç çalıştıysa sondaki
+            # özet/onay meşrudur, dürtülmez.)
+            if (not ack_nudged and exec_total == 0
+                    and _is_ack_only(raw)):
+                ack_nudged = True
+                messages.append({"role": "assistant", "content": raw})
+                messages.append({"role": "user",
+                                 "content": _ACK_NUDGE})
+                if on_event:
+                    on_event({"type": "retry",
+                              "attempt": "ack-nudge",
+                              "delay": 0,
+                              "error": "söz verip turu bitirdi"})
                 continue
             unparsed = ""
             if dropped:
