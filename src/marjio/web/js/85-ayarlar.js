@@ -763,7 +763,13 @@ function applyThemeAndScale() {
   const u = appSettings?.ui || {};
   if (u.theme) document.documentElement.dataset.theme = u.theme;
   else delete document.documentElement.dataset.theme;
-  document.body.style.setProperty("--font-scale", u.font_scale || 1);
+  // font_scale: CSS'te 186 sabit px font-size var — body'deki
+  // calc(15px * var(--font-scale)) onları ezemediği için ayar
+  // neredeyse hiçbir şeyi büyütmüyordu. zoom tüm UI'ı orantılı
+  // ölçekler; --font-scale=1'e sabitlenir ki çift ölçek olmasın.
+  const _fs = Number(u.font_scale) || 1;
+  document.documentElement.style.zoom = String(_fs);
+  document.body.style.setProperty("--font-scale", 1);
   // Q3 — canlı önizleme: yoğunluk, yazı tipi, vurgu rengi
   document.body.classList.toggle("density-compact", u.density === "kompakt");
   document.body.dataset.font = u.font_family || "system";

@@ -522,9 +522,16 @@ loadProjects().then(() => { if (activeSec === "projeler") renderProjeler(); });
 
 // ---------- canlı güncelleme bildirimi ----------
 // ui_build değişirse → sayfa yenileme yeter; code_build → uygulama restart
+// 5 temalı döngü — eskiden sadece dark↔light geziyordu; morlak/
+// okyanus/sepya seçiliyken bile light'a atlıyordu.
+const _THEMES = ["dark", "light", "morlak", "okyanus", "sepya"];
+const _THEME_ICONS = {dark: "🌙", light: "☀", morlak: "🔮",
+                      okyanus: "🌊", sepya: "📜"};
+const _themeIcon = t => _THEME_ICONS[t] || "🌙";
 $("#theme-toggle").onclick = async () => {
   const cur = document.documentElement.dataset.theme || "dark";
-  const next = cur === "light" ? "dark" : "light";
+  const idx = _THEMES.indexOf(cur);
+  const next = _THEMES[(idx < 0 ? 0 : idx + 1) % _THEMES.length];
   try {
     await api("/api/settings/ui", {method: "PUT",
       headers: {"Content-Type": "application/json"},
@@ -532,9 +539,10 @@ $("#theme-toggle").onclick = async () => {
   } catch (e) {}
   if (appSettings?.ui) appSettings.ui.theme = next;
   applyThemeAndScale();
-  $("#theme-toggle").textContent = next === "light" ? "☀" : "🌙";
+  $("#theme-toggle").textContent = _themeIcon(next);
 };
-if ((appSettings?.ui?.theme || "dark") === "light") $("#theme-toggle").textContent = "☀";
+$("#theme-toggle").textContent =
+  _themeIcon(appSettings?.ui?.theme || "dark");
 
 // ---------- slash komut tamamlama ----------
 let slashMeta = {};

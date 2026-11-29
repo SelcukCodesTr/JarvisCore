@@ -323,8 +323,10 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             "personality", type_="str", default="kuru",
             label="Ruh modu / kişilik",
             options=["kuru", "normal", "espri", "resmi", "ruh"],
-            help_text="kuru=ince mizah, normal=dengeli, espri=enerjik "
-                      "mizah, resmi=mesafeli, ruh=tam kişilik"),
+            help_text="Modelin karakteri: kuru=ince mizah, normal="
+                      "dengeli, espri=enerjik mizah, resmi=mesafeli, "
+                      "ruh=tam kişilik. Sana hitap/emoji/uzunluk "
+                      "tercihleri için Persona grubuna bak."),
         "brief_llm": SettingSpec(
             "brief_llm", type_="bool", default=False,
             label="Brifinge model yorumu",
@@ -430,7 +432,9 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
         "ses_tonu": SettingSpec(
             "ses_tonu", type_="str", default="ciddi",
             label="Ses tonu", options=["ciddi", "neşeli", "kısa"],
-            help_text="Konuşma üslubu etiketi; TTS ve metne yansır."),
+            help_text="Metin üslubuna yansır (prompt'a not olarak "
+                      "eklenir). Seslendirme için Medya grubundaki "
+                      "TTS persona/stil ayarları kullanılır."),
     },
     "system": {
         "autostart": SettingSpec(

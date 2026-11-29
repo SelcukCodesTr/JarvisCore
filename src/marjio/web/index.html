@@ -1333,6 +1333,17 @@
     --border:#4a3b28; }
   body { --pad-scale:1; }
   .density-compact { --pad-scale:.82; }
+  /* Kompakt yoğunluk — --pad-scale kullanılmadığı için ölüydü;
+     gerçek etki için hedefli ölçü azaltımları */
+  .density-compact .panel-section { padding: 8px 10px; margin-bottom: 10px; }
+  .density-compact .set-group { margin-bottom: 8px; }
+  .density-compact .set-group h4 { margin-bottom: 5px; }
+  .density-compact .set-row { padding: 4px 0; gap: 6px; }
+  .density-compact .kv { padding: 3px 0; }
+  .density-compact .task-row { padding: 4px 0; }
+  .density-compact .mem-row { padding: 4px 0; }
+  .density-compact .file-row { padding: 1px 0; }
+  .density-compact .conn-card { padding: 7px 9px; margin: 5px 0; }
 </style>
 </head>
 <body>
