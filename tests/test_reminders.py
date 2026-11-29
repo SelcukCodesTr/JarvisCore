@@ -240,3 +240,107 @@ def test_notify_quiet_suppresses_os_toast(tmp_path, monkeypatch):
     assert store.notifications()[0]["id"] == n["id"]
     store.notify("Onay", "i", kind="approval")        # muaf → toast var
     assert len(toasts) == 1
+
+
+# --- bildirimler paketi 2: susturma + oto-okundu + kaçan + saatlik ---
+
+def test_muted_patterns(tmp_path, monkeypatch):
+    import marjio.core.reminders as rem
+    store = rem.ReminderStore(tmp_path / "r.json")
+    assert store.mute_pattern("Video hazır") is True
+    assert store.mute_pattern("Video hazır") is False   # dup
+    assert store.muted_patterns() == ["Video hazır"]
+    # eşleşen bildirim akışa yazılır ama muted işaretlenir
+    n = store.notify("Video hazır — iş 12", "çıktı", kind="media",
+                     os_toast=False)
+    assert n.get("muted") == "Video hazır"
+    # aynı kalıbı içeren farklı başlık da eşleşir
+    n2 = store.notify("Video hazır — iş 99", "x", kind="media",
+                      os_toast=False)
+    assert n2.get("muted")
+    # eşleşmeyen normal kalır
+    n3 = store.notify("Tamamen farklı", "x", kind="info",
+                      os_toast=False)
+    assert "muted" not in n3
+    assert store.unmute_pattern("Video hazır") is True
+    assert store.unmute_pattern("Video hazır") is False
+    n4 = store.notify("Video hazır — iş 5", "y", kind="media",
+                      os_toast=False)
+    assert "muted" not in n4
+
+
+def test_auto_read_sweep(tmp_path, monkeypatch):
+    import time
+    import marjio.core.reminders as rem
+    store = rem.ReminderStore(tmp_path / "r.json")
+    old = time.time() - 48 * 3600
+    # notifications() öncesi doğrudan kayıt enjekte et
+    data = store._load()
+    data["notifications"] = [
+        {"id": "a", "ts": old, "title": "t", "body": "b",
+         "kind": "info", "read": False},
+        {"id": "b", "ts": old, "title": "t", "body": "b",
+         "kind": "approval", "read": False},
+        {"id": "c", "ts": time.time(), "title": "t", "body": "b",
+         "kind": "info", "read": False},
+    ]
+    store._save(data)
+    monkeypatch.setattr(rem, "_ui_setting",
+                        lambda k, d=None: 24 if k == "auto_read_hours" else d)
+    ns = store.notifications()
+    by_id = {n["id"]: n for n in ns}
+    assert by_id["a"]["read"] is True     # eski info → okundu
+    assert by_id["b"]["read"] is False    # approval asla
+    assert by_id["c"]["read"] is False    # yeni info → bekliyor
+
+
+def test_notifications_q_filter(tmp_path):
+    store = ReminderStore(tmp_path / "r.json")
+    store.notify("Toplantı hatırlatması", "depoda buluş", kind="reminder",
+                 os_toast=False)
+    store.notify("Video hazır", "çıktı: E:\out\a.mp4", kind="media",
+                 os_toast=False)
+    hits = store.notifications(q="toplantı")
+    assert len(hits) == 1 and "Toplantı" in hits[0]["title"]
+    hits2 = store.notifications(q="E:\out")
+    assert len(hits2) == 1 and hits2[0]["kind"] == "media"
+    assert store.notifications(q="yok-boyle") == []
+
+
+def test_missed_once_reminder(tmp_path):
+    import time
+    store = ReminderStore(tmp_path / "r.json")
+    past = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d")
+    r = store.add("kaçan iş", {"type": "once", "date": past,
+                             "time": "09:00"})
+    missed = store.missed()
+    assert any(m["id"] == r["id"] for m in missed)
+    # ateşlendiyse missed'den düşer
+    store.mark_fired(r["id"])
+    # last_fired >= dt → missed değil
+    assert not any(m["id"] == r["id"] for m in store.missed())
+    # gelecekteki once missed değil
+    fut = (datetime.now() + timedelta(days=2)).strftime("%Y-%m-%d")
+    r2 = store.add("gelecek", {"type": "once", "date": fut,
+                             "time": "09:00"})
+    assert not any(m["id"] == r2["id"] for m in store.missed())
+
+
+def test_notifications_hours_buckets(tmp_path):
+    import time as _t
+    store = ReminderStore(tmp_path / "r.json")
+    now = _t.time()
+    data = store._load()
+    data["notifications"] = [
+        {"id": "a", "ts": now - 100, "title": "t", "body": "b",
+         "kind": "info", "read": False},
+        {"id": "b", "ts": now - 3700, "title": "t", "body": "b",
+         "kind": "info", "read": True},
+        {"id": "c", "ts": now - 50 * 3600, "title": "t", "body": "b",
+         "kind": "info", "read": False},
+    ]
+    store._save(data)
+    h = store.notifications_hours(24)
+    assert h["total"] == 2            # 50s önceki pencere dışı
+    assert h["buckets"][0] == 1       # bu saat
+    assert h["unread"] == 1

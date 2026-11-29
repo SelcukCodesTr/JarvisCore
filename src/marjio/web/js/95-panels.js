@@ -253,6 +253,269 @@ async function renderProfil() {
     });
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Profil alınamadı: " + e; }
 }
+// ---------- bildirimler: kind haritası + satır yardımcıları ----------
+const _NT_KIND = {
+  reminder:  ["⏰", "#7aa2f7"], agent:     ["🤖", "#bb9af7"],
+  approval:  ["🔐", "#f7768e"], briefing:  ["☀️", "#e0af68"],
+  condition: ["⚙️", "#7dcfff"], checkpoint:["⏸", "#9ece6a"],
+  system:    ["🔧", "#565f89"], info:      ["🔔", "#565f89"],
+  test:      ["🧪", "#565f89"], social:    ["📣", "#73daca"],
+  video:     ["🎬", "#bb9af7"], media:     ["🎬", "#bb9af7"],
+  security:  ["🛡", "#f7768e"], watch:     ["📁", "#7dcfff"],
+};
+const _notKindMeta = k => _NT_KIND[k] || ["🔔", "#565f89"];
+// önem skoru: 2 = kritik (onay/ajan/güvenlik/hata kalıbı),
+// 1 = dikkat (aksiyon doğuran türler), 0 = ikincil
+const _notImp = n => {
+  const k = n.kind || "info";
+  const txt = `${n.title || ""} ${n.body || ""}`;
+  if (["approval", "agent", "security"].includes(k) ||
+      /hata|başarısız|failed|error|kırıldı|reddedildi/i.test(txt))
+    return 2;
+  if (["reminder", "condition", "checkpoint", "briefing",
+       "media", "video", "social"].includes(k)) return 1;
+  return 0;
+};
+// benzer-bildirim gruplama anahtarı — aynı kind + başlık kalıbı
+// (rakamlar normalize) ardışık gelirse tek satırda katlanır
+const _notStem = n => `${n.kind || "info"}|` +
+  String(n.title || "").replace(/\d+/g, "#")
+    .replace(/\s+/g, " ").trim().slice(0, 60).toLowerCase();
+// göreli zaman — "2sa 14dk sonra" / "3g önce" / "dün"
+function _notRel(iso) {
+  if (!iso) return "";
+  const diff = new Date(iso).getTime() - Date.now();
+  const abs = Math.abs(diff), fut = diff > 0;
+  const d = Math.floor(abs / 86400000);
+  const h = Math.floor((abs % 86400000) / 3600000);
+  const m = Math.floor((abs % 3600000) / 60000);
+  let s;
+  if (d >= 1) s = `${d}g${h ? ` ${h}sa` : ""}`;
+  else if (h >= 1) s = `${h}sa${m ? ` ${m}dk` : ""}`;
+  else s = `${Math.max(1, m)}dk`;
+  return fut ? `${s} sonra` : `${s} önce`;
+}
+// son 24s bildirim saatlik grafiği — journal saat grafiğiyle aynı
+// 'saat önce' bucket düzeni (index 0 = içinde bulunulan saat)
+function _notGraphHtml(h) {
+  if (!h || !h.buckets || !h.buckets.length) return "";
+  const max = Math.max(1, ...h.buckets);
+  const bars = h.buckets.slice().reverse().map((c, i) => {
+    const ago = h.buckets.length - 1 - i;
+    const hh = Math.max(c ? 3 : 1, Math.round(36 * c / max));
+    const col = ago === 0 ? "var(--accent)" : "var(--border)";
+    return `<div title="${ago === 0 ? "bu saat" : ago + "s önce"}: ${c} bildirim" ` +
+      `style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:36px">` +
+      `<div style="height:${hh}px;background:${col};border-radius:1px 1px 0 0"></div></div>`;
+  }).join("");
+  return `<div style="display:flex;gap:1px;align-items:flex-end;margin:6px 0 2px" title="Son 24 saat — soldan sağa">${bars}</div>` +
+    `<small style="color:var(--text-dim)">${h.total || 0} bildirim / 24s · ${h.unread || 0} okunmamış</small>`;
+}
+// hatırlatma satırı simgesi — eylem/tür bazlı
+const _REM_ICON = {agent: "🤖", video: "🎬", chain: "📊",
+                   content: "📰", briefing: "☀️", weather: "🌦"};
+const _remIcon = r => {
+  const s = r.schedule || {};
+  if (s.action && _REM_ICON[s.action]) return _REM_ICON[s.action];
+  if (s.briefing) return "☀️";
+  if (s.weather) return "🌦";
+  return "⏰";
+};
+// tek bildirim satırı HTML'i — gruplama ve bağlama ortak
+function _notRowHtml(n, esc) {
+  if (n.id) (window._notifMap = window._notifMap || {})[n.id] = n;
+  const [ki, kc] = _notKindMeta(n.kind);
+  const imp = _notImp(n);
+  const important = ["approval", "agent"].includes(n.kind);
+  const star = imp === 2 ? "🔴" : imp === 1 ? "★" : "";
+  return `
+  <div class="mem-row nt-row" data-nid="${n.id || ""}" data-kind="${esc(n.kind || "")}" data-imp="${imp}" style="cursor:pointer;${n.read ? "opacity:.55" : ""};border-left:3px solid ${kc};padding-left:6px${important && !n.read ? ";background:rgba(247,118,142,.06)" : ""}">
+    <b style="flex:1">${n.read ? "" : "🔵 "}${star ? star + " " : ""}${ki} ${esc(n.title || "Bildirim")}</b>
+    ${n.id ? `<button class="nt-del" data-nid="${n.id}" title="Bildirimi sil"
+      style="background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:11px">✕</button>` : ""}
+    <div class="nt-body" style="display:none;margin-top:4px">
+      <small style="color:var(--text-dim);white-space:pre-wrap">${esc(n.body || "")}</small>
+      <br><small style="color:var(--text-dim)">${new Date(n.ts*1000).toLocaleString("tr-TR")}${n.kind ? ` · ${esc(n.kind)}` : ""}${n.muted ? " · 🔕 susturulmuş" : ""}</small>
+      ${n.kind === "reminder" ? `<br><button class="nt-goto" style="margin-top:4px;font-size:11px">💬 Sohbete git</button>` : ""}
+    </div>
+  </div>`;
+}
+// ardışık aynı-kalıp bildirimleri tek satırda katla (seri iş
+// bildirim selini önler); grup açılınca üyeler kendi satırlarıyla gelir
+function _notListHtml(list, esc) {
+  const q = (window._notQ || "").toLowerCase();
+  const kf = window._notKindF || "";
+  const impf = window._notImpF || "";
+  const items = [];
+  for (const n of list) {
+    const stem = _notStem(n);
+    const last = items[items.length - 1];
+    if (last && last.grp && last.stem === stem &&
+        last.grp.length < 25) {
+      last.grp.push(n);
+    } else if (last && !last.grp && last.stem === stem) {
+      items[items.length - 1] = {stem, grp: [last.n, n]};
+    } else {
+      items.push({stem, n});
+    }
+  }
+  return items.filter(it => {
+    const ns = it.grp || [it.n];
+    return ns.some(n =>
+      (!kf || (n.kind || "info") === kf) &&
+      (!impf || String(_notImp(n)) === impf) &&
+      (!q || `${n.title || ""} ${n.body || ""}`
+        .toLowerCase().includes(q)));
+  }).map(it => {
+    if (!it.grp) return _notRowHtml(it.n, esc);
+    const first = it.grp[0];
+    const [ki, kc] = _notKindMeta(first.kind);
+    const latest = it.grp[it.grp.length - 1];
+    const members = it.grp.map(n => _notRowHtml(n, esc)).join("");
+    return `
+    <div class="mem-row nt-grp" data-stem="${esc(it.stem)}" style="border-left:3px solid ${kc};padding-left:6px;cursor:pointer">
+      <b style="flex:1">📦 ${ki} ${esc(first.title || "Bildirim")} <small style="color:var(--text-dim)">×${it.grp.length} benzer — en yeni: ${new Date(latest.ts*1000).toLocaleString("tr-TR")}</small></b>
+      <div class="nt-grp-body" style="display:none;margin-top:4px">${members}</div>
+    </div>`;
+  }).join("");
+}
+// bildirim satırlarına olay bağlama — ilk render ve sunucu
+// araması sonrası ortak (nt-row/nt-del/nt-goto/contextmenu)
+function _bindNotRows(root) {
+  root.querySelectorAll(".nt-grp").forEach(g => g.onclick = e => {
+    if (e.target.closest(".nt-del") || e.target.closest(".nt-row")) return;
+    const body = g.querySelector(".nt-grp-body");
+    if (body) body.style.display =
+      body.style.display === "none" ? "" : "none";
+  });
+  root.querySelectorAll(".nt-row").forEach(r => r.onclick = async e => {
+    if (e.target.closest(".nt-goto") || e.target.closest(".nt-del")) return;
+    const body = r.querySelector(".nt-body");
+    if (body) body.style.display =
+      body.style.display === "none" ? "" : "none";
+    const nid = r.dataset.nid;
+    const n = nid && (window._notifMap || {})[nid];
+    if (nid && n && !n.read) {
+      n.read = true;
+      r.style.opacity = ".55";
+      const b = r.querySelector("b");
+      if (b) b.innerHTML = b.innerHTML.replace("🔵 ", "");
+      api(`/api/notifications/${nid}/read?read=1`, {method: "POST"})
+        .then(updateNotifBadge).catch(() => {});
+    }
+  });
+  root.querySelectorAll(".nt-del").forEach(b => b.onclick = async e => {
+    e.stopPropagation();
+    const nid = b.dataset.nid;
+    if (!nid) return;
+    const r = await api(`/api/notifications/${encodeURIComponent(nid)}`,
+                        {method: "DELETE"});
+    const err = apiErr(r);
+    if (err) { toast("❌ " + escapeHtml(err)); return; }
+    updateNotifBadge(); renderBildirimler();
+  });
+  root.querySelectorAll(".nt-goto").forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    openSection("chat");
+  });
+  // sağ tık menüsü — kopyala/oku/yol/onay/sustur/onarım/sil
+  root.querySelectorAll(".nt-row").forEach(row =>
+    row.addEventListener("contextmenu", e => {
+      e.preventDefault();
+      const nid = row.dataset.nid;
+      const n = nid && (window._notifMap || {})[nid];
+      if (!n) return;
+      const items = [];
+      const full = `${n.title || ""}\n${n.body || ""}`;
+      items.push({icon: "📋", label: "Bildirimi kopyala",
+        fn: () => navigator.clipboard?.writeText(full).catch(() => {})});
+      items.push({icon: n.read ? "↩" : "✓",
+        label: n.read ? "Okunmadı işaretle" : "Okundu işaretle",
+        fn: async () => {
+          await api(`/api/notifications/${nid}/read?read=${n.read ? 0 : 1}`,
+                    {method: "POST"});
+          updateNotifBadge(); renderBildirimler();
+        }});
+      // hata/başarısız kalıbı → onarım kuyruğuna tek tık
+      if (/hata|başarısız|failed|error|kırıldı/i.test(full)) {
+        items.push({icon: "🛠", label: "Onarım kuyruğuna at",
+          fn: async () => {
+            if (!await uiConfirm("Bu bildirim onarım kuyruğuna eklensin mi?\n\nGece vardiyası düzeltmeyi dener; sonuç sabah brifinginde raporlanır.", {okText: "Kuyruğa ekle"})) return;
+            const r = await api("/api/repair-queue", {method: "POST",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({
+                prompt: `Bildirim kaynaklı hata: ${full.slice(0, 300)}`,
+                reason: "bildirim sağ tık"})});
+            const err = apiErr(r);
+            toast(err ? "❌ " + escapeHtml(err)
+                      : "✓ Onarım kuyruğunda — sabah brifinginde raporlar");
+          }});
+      }
+      // tür → ilgili panel derin bağlantısı
+      const _NT_SEC = {media: "medya", video: "medya",
+                       agent: "durum", system: "durum",
+                       condition: "durum", checkpoint: "durum",
+                       security: "durum", watch: "durum",
+                       social: "sosyal", briefing: "bildirimler"};
+      const sec = _NT_SEC[n.kind];
+      if (sec && sec !== "bildirimler") {
+        items.push({icon: "▸", label: `Paneli aç: ${sec}`,
+          fn: () => openSection(sec)});
+      }
+      // başlık kalıbını sustur — tekrar eden gürültülü bildirimler
+      const stem = String(n.title || "").replace(/\d+/g, "#")
+        .replace(/\s+/g, " ").trim().slice(0, 60);
+      items.push({icon: "🔕", label: "Bu başlığı sustur",
+        fn: async () => {
+          const r = await api("/api/notifications/muted",
+                              {method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({pattern: stem})});
+          toast(apiErr(r) ? "Susturulamadı: " + apiErr(r)
+                          : "🔕 Başlık kalıbı susturuldu — akışa yazılmaya devam eder");
+          renderBildirimler();
+        }});
+      // gövdedeki Windows yollarını bul → Gezgini'nde aç
+      const paths = [...new Set(
+        (full.match(/(?:[A-Za-z]:\\|\\\\)[^\s"'`<>|*?]+/g) || [])
+          .map(s => s.replace(/[.,;:)\]]+$/, "")))].slice(0, 3);
+      paths.forEach(pth => items.push({
+        icon: "📁",
+        label: `Yolu aç: …${pth.slice(-38)}`,
+        fn: async () => {
+          const r = await api("/api/fs/open", {method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({path: pth})});
+          if (r.detail) toast("Açılamadı: " + r.detail);
+        }}));
+      if (paths.length) items.push({sep: true});
+      if (n.kind === "approval") {
+        items.push({icon: "🔐", label: "Onayları göster (Sohbet)",
+          fn: () => openSection("chat")});
+        items.push({icon: "✅", label: "Tüm bekleyenleri onayla",
+          fn: async () => {
+            if (!await uiConfirm("Tüm bekleyen işlemler onaylanıp çalıştırılsın mı?")) return;
+            const r = await api("/api/approve", {method: "POST"});
+            toast(r.reply || "Onaylandı");
+            updateNotifBadge(); renderBildirimler();
+          }});
+        items.push({icon: "❌", label: "Tüm bekleyenleri reddet", danger: true,
+          fn: async () => {
+            if (!await uiConfirm("Tüm bekleyen işlemler reddedilsin mi?", {danger: true})) return;
+            const r = await api("/api/reject", {method: "POST"});
+            toast(r.reply || "Reddedildi");
+            updateNotifBadge(); renderBildirimler();
+          }});
+      }
+      items.push({sep: true},
+        {icon: "🗑", label: "Bildirimi sil", danger: true, fn: async () => {
+          await api(`/api/notifications/${nid}`, {method: "DELETE"});
+          updateNotifBadge(); renderBildirimler();
+        }});
+      ctxMenu(e.clientX, e.clientY, items);
+    }));
+}
+
 // ---------- bildirimler: hatırlatmalar + bildirim akışı ----------
 async function renderBildirimler() {
   if (activeSec !== "bildirimler") return;   // geç kalan render paneli ezmesin
@@ -261,10 +524,21 @@ async function renderBildirimler() {
   window._editRid = null;
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const [rem, notif] = await Promise.all([
-      api("/api/reminders"), api("/api/notifications")]);
+    const [rem, notif, notifHours, mutedP] = await Promise.all([
+      api("/api/reminders"), api("/api/notifications"),
+      api("/api/notifications/hours?hours=24").catch(() => null),
+      api("/api/notifications/muted").catch(() => ({patterns: []}))]);
     if (!panelAlive(g)) return;
     const esc = escapeHtml;
+    // yoklama imzası + tam liste — 60sn poll ve sunucu araması kullanır
+    window._notBase = notif.notifications || [];
+    window._bildSig = JSON.stringify([
+      notif.unread, window._notBase.length,
+      window._notBase[0]?.id,
+      (rem.reminders || []).map(x =>
+        x.id + (x.enabled === false ? "p" : "a") +
+        (x.last_fired || 0)).join(","),
+      (rem.missed_ids || []).join(",")]);
     const schDesc = r => {
       const s = r.schedule || {};
       const t = s.time || "";
@@ -283,15 +557,7 @@ async function renderBildirimler() {
     };
     window._remMap = {};
     (rem.reminders || []).forEach(r => { window._remMap[r.id] = r; });
-    const _REM_ICON = {agent: "🤖", video: "🎬", chain: "📊",
-                       content: "📰", briefing: "☀️", weather: "🌦"};
-    const _remIcon = r => {
-      const s = r.schedule || {};
-      if (s.action && _REM_ICON[s.action]) return _REM_ICON[s.action];
-      if (s.briefing) return "☀️";
-      if (s.weather) return "🌦";
-      return "⏰";
-    };
+    const _missed = new Set(rem.missed_ids || []);
     // sıradaki ateşlemeye göre sırala — en yakın üstte, pasifler sonda
     const _remSorted = [...(rem.reminders || [])].sort((a, b) => {
       const fa = a.enabled === false ? Infinity
@@ -303,36 +569,47 @@ async function renderBildirimler() {
     const remQ = (window._remQ || "").toLowerCase();
     const remRows = _remSorted.filter(r => !remQ ||
       (r.text || "").toLowerCase().includes(remQ) ||
-      schDesc(r).toLowerCase().includes(remQ)).map(r => `
-      <div class="mem-row" data-rid="${r.id}" style="display:flex;gap:6px;align-items:center">
+      schDesc(r).toLowerCase().includes(remQ)).map(r => {
+      const missed = _missed.has(r.id);
+      const neverFired = r.enabled !== false && !r.last_fired &&
+        r.created && (Date.now() / 1000 - r.created) > 7 * 86400;
+      const _onceDone = (r.schedule || {}).type === "once" &&
+        r.last_fired && !r.next_fire;
+      const nf = r.next_fire
+        ? `${new Date(r.next_fire).toLocaleString("tr-TR")}` +
+          ` <small style="color:var(--text-dim)">(${_notRel(r.next_fire)})</small>`
+        : (_onceDone ? "— <small style='color:var(--text-dim)'>ateşlendi</small>"
+                     : "—");
+      return `
+      <div class="mem-row" data-rid="${r.id}" style="display:flex;gap:6px;align-items:center${missed ? ";background:rgba(224,92,92,.07)" : ""}">
         <span style="flex:1">${r.enabled === false ? "⏸" : _remIcon(r)} ${esc(r.text)}
-          <br><small style="color:var(--text-dim)">${esc(schDesc(r))} · sonraki: ${r.next_fire ? new Date(r.next_fire).toLocaleString("tr-TR") : "—"}</small></span>
+          ${missed ? `<span title="Vakti geçti — elle çalıştırılabilir" style="color:#e05c5c">⚠</span>` : ""}
+          ${neverFired ? `<span title="7+ gündür hiç ateşlenmedi" style="color:var(--text-dim)">· hiç?</span>` : ""}
+          <br><small style="color:var(--text-dim)">${esc(schDesc(r))} · sonraki: ${nf}</small></span>
+        ${missed ? `<button class="nt-fire" data-id="${r.id}" title="Şimdi çalıştır (vakti geçmişti)"
+          style="background:none;border:1px solid #e05c5c;border-radius:4px;padding:2px 6px;cursor:pointer">⏵</button>` : ""}
         ${(r.schedule||{}).action === "agent" ? `<button class="nt-run" data-id="${r.id}" title="Şimdi çalıştır"
           style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">▶</button>` : ""}
         <button class="nt-toggle" data-id="${r.id}" data-en="${r.enabled === false ? 1 : 0}"
           style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">${r.enabled === false ? "▶" : "⏸"}</button>
         <button class="nt-del" data-id="${r.id}"
           style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button>
-      </div>`).join("");
+      </div>`;
+    }).join("");
     const notLimit = (window._notifLimit = window._notifLimit || 5);
-    // kind → ikon + vurgu rengi; approval/agent gibi "önemli" türler
-    // soluk arka plana sahip değil, kenar çizgisiyle ayrışır
-    const _NT_KIND = {
-      reminder:  ["⏰", "var(--accent,#7aa2f7)"],
-      agent:     ["🤖", "#bb9af7"],
-      approval:  ["🔐", "#f7768e"],
-      briefing:  ["☀️", "#e0af68"],
-      condition: ["⚙️", "#7dcfff"],
-      checkpoint:["⏸", "#9ece6a"],
-      system:    ["🔧", "#565f89"],
-      info:      ["🔔", "#565f89"],
-      test:      ["🧪", "#565f89"],
-      social:    ["📣", "#73daca"],
-      video:     ["🎬", "#bb9af7"],
-    };
-    const _notKind = k => _NT_KIND[k] || ["🔔", "#565f89"];
     const _notQ = (window._notQ || "").toLowerCase();
     const _notKindF = window._notKindF || "";
+    const _notImpF = window._notImpF || "";
+    // gösterilen liste: sunucu araması aktifse onun sonucu, değilse
+    // ilk `notLimit` kayıt (daha fazlası nt-more ile açılır)
+    const _notSource = window._notServer ||
+      (notif.notifications || []).slice(0, notLimit);
+    const notRows = _notListHtml(_notSource, esc) ||
+      '<small style="color:var(--text-dim)">Bu filtreye uyan bildirim yok.</small>';
+    const notTotal = (notif.notifications || []).length;
+    const _streamTs = (notif.notifications || [])[0]?.ts;
+    const _streamAge = _streamTs
+      ? `akış ${_notRel(new Date(_streamTs * 1000).toISOString())}` : "";
     const _not24 = Date.now() / 1000 - 86400;
     const _dayKinds = {};
     (notif.notifications || []).forEach(n => {
@@ -345,28 +622,28 @@ async function renderBildirimler() {
     const _daySummary = _dayTotal ?
       `son 24s: ${_dayTotal} bildirim` +
       Object.entries(_dayKinds).slice(0, 6).map(([k, c]) =>
-        ` · ${_notKind(k)[0]}${c}`).join("") : "";
-    const notRows = (notif.notifications || []).slice(0, notLimit)
-      .filter(n => (!_notKindF || (n.kind || "info") === _notKindF) &&
-        (!_notQ ||
-         `${n.title || ""} ${n.body || ""}`.toLowerCase().includes(_notQ)))
-      .map(n => {
-      if (n.id) (window._notifMap = window._notifMap || {})[n.id] = n;
-      const [ki, kc] = _notKind(n.kind);
-      const important = ["approval", "agent"].includes(n.kind);
-      return `
-      <div class="mem-row nt-row" data-nid="${n.id || ""}" data-kind="${esc(n.kind || "")}" style="cursor:pointer;${n.read ? "opacity:.55" : ""};border-left:3px solid ${kc};padding-left:6px${important && !n.read ? ";background:rgba(247,118,142,.06)" : ""}">
-        <b style="flex:1">${n.read ? "" : "🔵 "}${ki} ${esc(n.title || "Bildirim")}</b>
-        ${n.id ? `<button class="nt-del" data-nid="${n.id}" title="Bildirimi sil"
-          style="background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:11px">✕</button>` : ""}
-        <div class="nt-body" style="display:none;margin-top:4px">
-          <small style="color:var(--text-dim);white-space:pre-wrap">${esc(n.body || "")}</small>
-          <br><small style="color:var(--text-dim)">${new Date(n.ts*1000).toLocaleString("tr-TR")}${n.kind ? ` · ${esc(n.kind)}` : ""}</small>
-          ${n.kind === "reminder" ? `<br><button class="nt-goto" style="margin-top:4px;font-size:11px">💬 Sohbete git</button>` : ""}
-        </div>
-      </div>`;
-    }).join("");
-    const notTotal = (notif.notifications || []).length;
+        ` · ${_notKindMeta(k)[0]}${c}`).join("") : "";
+    // tekrar eden başlık kalıbı uyarısı — susturma sağ tıkta
+    const _stemFreq = {};
+    (notif.notifications || []).forEach(n => {
+      if ((n.ts || 0) < _not24) return;
+      const s = _notStem(n);
+      _stemFreq[s] = (_stemFreq[s] || 0) + 1;
+    });
+    const _hotStem = Object.entries(_stemFreq)
+      .filter(([, c]) => c >= 3).sort((a, b) => b[1] - a[1])[0];
+    const _repeatHint = _hotStem ?
+      `<div class="readonly-note">⚠ "${esc((_hotStem[0].split("|")[1] || "").slice(0, 50))}"
+        son 24s'de ${_hotStem[1]} kez — sağ tık → "Bu başlığı sustur"</div>` : "";
+    // saatlik akış grafiği + susturulmuş kalıplar + export
+    const _notGraph = _notGraphHtml(notifHours);
+    const _mutedHtml = (mutedP.patterns || []).length ?
+      `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px">` +
+      `<small style="color:var(--text-dim);align-self:center">🔕 susturulmuş:</small>` +
+      (mutedP.patterns || []).map(pt =>
+        `<button class="nt-unmute" data-pat="${esc(pt)}" title="Susturmayı kaldır"
+          style="font-size:11px;background:none;border:1px solid var(--border);border-radius:10px;padding:1px 8px;cursor:pointer;color:var(--text-dim)">${esc(pt.length > 28 ? pt.slice(0, 28) + "…" : pt)} ✕</button>`).join("") +
+      `</div>` : "";
     const upcoming = (rem.special_days || []).filter(e => {
       const d = new Date(e.date); const t = new Date(); t.setHours(0,0,0,0);
       const diff = (d - t) / 86400000;
@@ -383,6 +660,16 @@ async function renderBildirimler() {
           "Cuma 18:00'de hatırlat" diyebilirsin — onay butonuyla kurulur.
           Ya da: <code>/hatirlat metin | brifing 08:00</code></div>
         <div style="display:flex;gap:6px;margin:8px 0;flex-wrap:wrap">
+          <select id="nr-tpl" title="Hazır şablon — alanları doldurur"
+            style="flex:0 0 auto;max-width:150px">
+            <option value="">⚡ şablon…</option>
+            <option value="|daily|09:00|">Günlük 09:00</option>
+            <option value="|weekly|18:00|4">Haftalık Cuma 18:00</option>
+            <option value="|yearly|09:00|">Yıllık 09:00</option>
+            <option value="|once|09:00|">Tek sefer 09:00</option>
+            <option value="|briefing|08:00|">Brifing 08:00</option>
+            <option value="|weather|07:30|">Hava 07:30</option>
+          </select>
           <input id="nr-text" placeholder="Hatırlatma metni" style="flex:2;min-width:140px">
           <select id="nr-type" style="flex:1">
             <option value="daily">Her gün</option>
@@ -403,23 +690,33 @@ async function renderBildirimler() {
         ${(rem.reminders || []).length > 3 ? `<input id="nr-q" placeholder="🔎 hatırlatma ara…" value="${esc(window._remQ || "")}" style="width:100%;margin-bottom:6px;font-size:12px">` : ""}
         ${remRows || '<small style="color:var(--text-dim)">Henüz hatırlatma yok.</small>'}
       </div>
-      <div class="panel-section"><h3>🔔 Son Bildirimler <small style="color:var(--text-dim);font-weight:normal">${esc(_daySummary)}</small></h3>
+      <div class="panel-section"><h3>🔔 Son Bildirimler
+        <small style="color:var(--text-dim);font-weight:normal">${esc(_daySummary)}${_streamAge ? ` · ${esc(_streamAge)}` : ""}</small></h3>
+        ${_notGraph}
+        ${_mutedHtml}
+        ${_repeatHint}
         <div style="display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap">
           ${notif.unread ? `<button id="nr-read" style="flex:1">${notif.unread} okunmamış — tümünü okundu işaretle</button>` : ""}
           ${(notif.notifications || []).some(n => n.read) ? `<button id="nt-clear-read" style="flex:1">🧹 yalnız okunmuşları sil</button>` : ""}
           ${(notif.notifications || []).length ? `<button id="nt-clear" style="flex:1">🧹 tümünü temizle</button>` : ""}
           <button id="nt-test" title="Test bildirimi gönder" style="flex:0 0 auto">🔔 test</button>
+          <button id="nt-export" title="Tüm akışı JSON indir" style="flex:0 0 auto">⬇</button>
         </div>
-        ${(notif.notifications || []).length > 5 ? `<div style="display:flex;gap:6px;margin-bottom:6px">
-          <input id="nt-q" placeholder="🔎 bildirim ara…" value="${esc(window._notQ || "")}" style="flex:2;min-width:120px;font-size:12px">
+        <div style="display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap">
+          <input id="nt-q" placeholder="🔎 bildirim ara (sunucuda)…" value="${esc(window._notQ || "")}" style="flex:2;min-width:120px;font-size:12px">
           <select id="nt-kind" style="flex:1">
             <option value="">tüm türler</option>
             ${[...new Set((notif.notifications || []).map(n => n.kind || "info"))].sort().map(k =>
-              `<option value="${esc(k)}"${k === _notKindF ? " selected" : ""}>${_notKind(k)[0]} ${esc(k)}</option>`).join("")}
+              `<option value="${esc(k)}"${k === _notKindF ? " selected" : ""}>${_notKindMeta(k)[0]} ${esc(k)}</option>`).join("")}
           </select>
-        </div>` : ""}
-        ${notRows || '<small style="color:var(--text-dim)">Bildirim yok.</small>'}
-        ${notTotal > notLimit ? `<button id="nt-more" style="margin-top:6px;width:100%;font-size:11.5px">Daha fazlasını göster (${notTotal - notLimit})</button>` : ""}
+          <select id="nt-imp" title="Önem filtresi" style="flex:0 0 auto">
+            <option value=""${_notImpF === "" ? " selected" : ""}>tüm önem</option>
+            <option value="crit"${_notImpF === "crit" ? " selected" : ""}>🔴 kritik</option>
+          </select>
+        </div>
+        <div id="nt-list">${notRows}</div>
+        <button id="nt-back" style="margin-top:6px;width:100%;font-size:11.5px;display:${window._notServer ? "" : "none"}">↩ Tüm akışa dön</button>
+        ${!window._notServer && notTotal > notLimit && !_notQ ? `<button id="nt-more" style="margin-top:6px;width:100%;font-size:11.5px">Daha fazlasını göster (${notTotal - notLimit})</button>` : ""}
       </div>
       <div class="panel-section"><h3>📅 Önümüzdeki özel günler (60 gün)</h3>
         ${upcoming || '<small style="color:var(--text-dim)">Yaklaşan gün yok.</small>'}
@@ -476,8 +773,7 @@ async function renderBildirimler() {
       const b = $("#nr-add"); b.textContent = "Ekle"; delete b.dataset.edit;
       nrc.style.display = "none";
     };
-    // arama filtreleri — satırları yerinde gizler, yeniden çizmez
-    // (odak/imleç korunur)
+    // hatırlatma araması — satırları yerinde gizler, yeniden çizmez
     const rq = $("#nr-q");
     if (rq) rq.oninput = () => {
       window._remQ = rq.value;
@@ -487,19 +783,45 @@ async function renderBildirimler() {
           ? "" : "none";
       });
     };
-    const nq = $("#nt-q"), nk = $("#nt-kind");
-    const _filtNot = () => {
-      const q = (nq ? nq.value : "").trim().toLowerCase();
-      const k = nk ? nk.value : "";
-      window._notQ = q; window._notKindF = k;
-      p.querySelectorAll(".nt-row").forEach(row => {
-        const okK = !k || row.dataset.kind === k;
-        const okQ = !q || row.textContent.toLowerCase().includes(q);
-        row.style.display = okK && okQ ? "" : "none";
-      });
+    // bildirim listesi tazeleme — #nt-list'i yeniden kurar,
+    // arama/kind/önem filtreleri korunur; odak sadece nt-q'da
+    // kalabilir (o da debounce'lu sunucu araması yapar)
+    const _notRefresh = () => {
+      const lst = $("#nt-list"); if (!lst) return;
+      const src = window._notServer ||
+        (window._notBase || []).slice(0, window._notifLimit || 5);
+      lst.innerHTML = _notListHtml(src, escapeHtml) ||
+        '<small style="color:var(--text-dim)">Bu filtreye uyan bildirim yok.</small>';
+      _bindNotRows(lst);
     };
-    if (nq) nq.oninput = _filtNot;
+    window._notRefresh = _notRefresh;
+    // nt-q → sunucuda tam metin arama (300 kayıtlık akışın tamamı);
+    // 2 karakterden kısa sorguda istemci tarafı filtre yeterli
+    const nq = $("#nt-q"), nk = $("#nt-kind"), ni = $("#nt-imp");
+    let _ntQTimer = null;
+    if (nq) nq.oninput = () => {
+      window._notQ = nq.value;
+      clearTimeout(_ntQTimer);
+      _ntQTimer = setTimeout(async () => {
+        const q = nq.value.trim();
+        try {
+          window._notServer = q.length >= 2
+            ? ((await api(`/api/notifications?q=${encodeURIComponent(q)}&limit=300`))
+               .notifications || null)
+            : null;
+        } catch (_) { window._notServer = null; }
+        _notRefresh();
+        const bk = $("#nt-back");
+        if (bk) bk.style.display = window._notServer ? "" : "none";
+      }, 350);
+    };
+    const _filtNot = () => {
+      window._notKindF = nk ? nk.value : "";
+      window._notImpF = ni ? ni.value : "";
+      _notRefresh();
+    };
     if (nk) nk.onchange = _filtNot;
+    if (ni) ni.onchange = _filtNot;
     const rd = $("#nr-read");
     if (rd) rd.onclick = async () => {
       await api("/api/notifications/read", {method: "POST"});
@@ -531,17 +853,17 @@ async function renderBildirimler() {
     };
     // S19/F4 — hatırlatıcı ve bildirim silme aynı sınıfı kullanıyordu;
     // ikinci handler birincinin üstüne yazıyordu. Tek handler, veri
-    // özniteliğine göre doğru uca gider.
-    p.querySelectorAll(".nt-del").forEach(b => b.onclick = async e => {
+    // özniteliğine göre doğru uca gider. Bildirim satırlarındaki
+    // .nt-del _bindNotRows tarafından bağlanır (sunucu araması
+    // sonrası da çalışması için ayrı fonksiyonda).
+    p.querySelectorAll(".nt-del[data-id]").forEach(b => b.onclick = async e => {
       e.stopPropagation();
-      const nid = b.dataset.nid, rid = b.dataset.id;
-      if (!nid && !rid) return;
-      const path = nid ? `/api/notifications/${encodeURIComponent(nid)}`
-                       : `/api/reminders/${encodeURIComponent(rid)}`;
-      const r = await api(path, {method: "DELETE"});
+      const rid = b.dataset.id;
+      if (!rid) return;
+      const r = await api(`/api/reminders/${encodeURIComponent(rid)}`,
+                          {method: "DELETE"});
       const err = apiErr(r);
       if (err) { toast("❌ " + escapeHtml(err)); return; }
-      if (nid) updateNotifBadge();
       renderBildirimler();
     });
     p.querySelectorAll(".nt-toggle").forEach(b => b.onclick = async () => {
@@ -554,6 +876,15 @@ async function renderBildirimler() {
       const r = await api(`/api/routines/${b.dataset.id}/run`, {method: "POST"});
       const err = apiErr(r);
       toast(err ? "❌ " + escapeHtml(err) : "▶ Rutin başlatıldı — sonuç bildirimle düşer");
+    });
+    // kaçan hatırlatıcıyı elle ateşle
+    p.querySelectorAll(".nt-fire").forEach(b => b.onclick = async e => {
+      e.stopPropagation();
+      const r = await api(`/api/reminders/${b.dataset.id}/fire-now`,
+                          {method: "POST"});
+      const err = apiErr(r);
+      toast(err ? "❌ " + escapeHtml(err) : "⏵ Hatırlatıcı ateşlendi");
+      renderBildirimler();
     });
     // sağ tık: düzenle / aç-kapat / sil
     p.querySelectorAll(".mem-row[data-rid]").forEach(row =>
@@ -578,87 +909,49 @@ async function renderBildirimler() {
           }},
         ]);
       }));
-    // bildirim satırı: tıkla → okunmamışsa okundu + içerik açılır/kapanır
-    p.querySelectorAll(".nt-row").forEach(r => r.onclick = async e => {
-      if (e.target.closest(".nt-goto") || e.target.closest(".nt-del")) return;
-      const body = r.querySelector(".nt-body");
-      if (body) body.style.display =
-        body.style.display === "none" ? "" : "none";
-      const nid = r.dataset.nid;
-      const n = nid && (window._notifMap || {})[nid];
-      if (nid && n && !n.read) {
-        n.read = true;
-        r.style.opacity = ".55";
-        const b = r.querySelector("b");
-        if (b) b.innerHTML = b.innerHTML.replace("🔵 ", "");
-        api(`/api/notifications/${nid}/read?read=1`, {method: "POST"})
-          .then(updateNotifBadge).catch(() => {});
-      }
+    // bildirim satırları — tıkla/sağ tık/sil bağlama ortak fonksiyonda
+    // (sunucu araması #nt-list'i yeniden kurunca da çalışır)
+    _bindNotRows(p);
+    // akış export — 300 kayıtlık tamamı JSON
+    const nxe = $("#nt-export");
+    if (nxe) nxe.onclick = async () => {
+      try {
+        const d = await api("/api/notifications/export");
+        const blob = new Blob([JSON.stringify(d, null, 2)],
+                              {type: "application/json"});
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "marjio-bildirimler-" +
+          new Date().toISOString().slice(0, 10) + ".json";
+        a.click();
+        URL.revokeObjectURL(a.href);
+        toast("Bildirim akışı indirildi");
+      } catch (e) { toast("Dışa aktarılamadı: " + e); }
+    };
+    // susturulmuş kalıp çipleri — tıkla kaldır
+    p.querySelectorAll(".nt-unmute").forEach(b => b.onclick = async () => {
+      await api(`/api/notifications/muted/${encodeURIComponent(b.dataset.pat)}`,
+                {method: "DELETE"});
+      renderBildirimler();
     });
-    // J4 — bildirimden bağlama git: hatırlatma → sohbet
-    p.querySelectorAll(".nt-goto").forEach(b => b.onclick = e => {
-      e.stopPropagation();
-      openSection("chat");
-    });
-    // bildirim sağ tık menüsü: kopyala / okundu / yol aç / onaylar / sil
-    p.querySelectorAll(".nt-row").forEach(row =>
-      row.addEventListener("contextmenu", e => {
-        e.preventDefault();
-        const nid = row.dataset.nid;
-        const n = nid && (window._notifMap || {})[nid];
-        if (!n) return;
-        const items = [];
-        const full = `${n.title || ""}\n${n.body || ""}`;
-        items.push({icon: "📋", label: "Bildirimi kopyala",
-          fn: () => navigator.clipboard?.writeText(full).catch(() => {})});
-        items.push({icon: n.read ? "↩" : "✓",
-          label: n.read ? "Okunmadı işaretle" : "Okundu işaretle",
-          fn: async () => {
-            await api(`/api/notifications/${nid}/read?read=${n.read ? 0 : 1}`,
-                      {method: "POST"});
-            updateNotifBadge(); renderBildirimler();
-          }});
-        // gövdedeki Windows yollarını bul → Gezgini'nde aç
-        const paths = [...new Set(
-          (full.match(/(?:[A-Za-z]:\\|\\\\)[^\s"'`<>|*?]+/g) || [])
-            .map(s => s.replace(/[.,;:)\]]+$/, "")))].slice(0, 3);
-        paths.forEach(pth => items.push({
-          icon: "📁",
-          label: `Yolu aç: …${pth.slice(-38)}`,
-          fn: async () => {
-            const r = await api("/api/fs/open", {method: "POST",
-              headers: {"Content-Type": "application/json"},
-              body: JSON.stringify({path: pth})});
-            if (r.detail) toast("Açılamadı: " + r.detail);
-          }}));
-        if (paths.length) items.push({sep: true});
-        if (n.kind === "approval") {
-          items.push({icon: "🔐", label: "Onayları göster (Sohbet)",
-            fn: () => openSection("chat")});
-          // Onay tipli bildirimden doğrudan onay/red — tüm bekleyenleri
-          // etkiler, o yüzden önce onay dialogu.
-          items.push({icon: "✅", label: "Tüm bekleyenleri onayla",
-            fn: async () => {
-              if (!await uiConfirm("Tüm bekleyen işlemler onaylanıp çalıştırılsın mı?")) return;
-              const r = await api("/api/approve", {method: "POST"});
-              toast(r.reply || "Onaylandı");
-              updateNotifBadge(); renderBildirimler();
-            }});
-          items.push({icon: "❌", label: "Tüm bekleyenleri reddet", danger: true,
-            fn: async () => {
-              if (!await uiConfirm("Tüm bekleyen işlemler reddedilsin mi?", {danger: true})) return;
-              const r = await api("/api/reject", {method: "POST"});
-              toast(r.reply || "Reddedildi");
-              updateNotifBadge(); renderBildirimler();
-            }});
-        }
-        items.push({sep: true},
-          {icon: "🗑", label: "Bildirimi sil", danger: true, fn: async () => {
-            await api(`/api/notifications/${nid}`, {method: "DELETE"});
-            updateNotifBadge(); renderBildirimler();
-          }});
-        ctxMenu(e.clientX, e.clientY, items);
-      }));
+    // sunucu aramasından tüm akışa dön
+    const nbk = $("#nt-back");
+    if (nbk) nbk.onclick = () => {
+      window._notServer = null; window._notQ = "";
+      renderBildirimler();
+    };
+    // hazır şablon — formu doldurur (metin kullanıcıya kalır)
+    const ntpl = $("#nr-tpl");
+    if (ntpl) ntpl.onchange = () => {
+      const v = ntpl.value;
+      if (!v) return;
+      const [type, time, extra] = v.slice(1).split("|");
+      $("#nr-type").value = type;
+      $("#nr-time").value = time;
+      $("#nr-extra").value = extra || "";
+      ntpl.value = "";
+      $("#nr-text").focus();
+    };
     const nm = $("#nt-more");
     if (nm) nm.onclick = () => {
       window._notifLimit = notTotal;
@@ -1144,6 +1437,31 @@ async function renderSosyal() {
     });
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Sosyal medya alınamadı: " + e; }
 }
+
+// 60sn hafif yoklama — okunma/silme başka sekmeden veya bot
+// köprüsünden gelirse panel bayat kalırdı; imza değişmediyse
+// dokunmaz, formda yazı varken erteler (yetenekler deseni).
+if (!window._bildPollTimer) window._bildPollTimer = setInterval(async () => {
+  if (activeSec !== "bildirimler") return;
+  const ae = document.activeElement;
+  if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) &&
+      document.getElementById("panel")?.contains(ae)) return;
+  try {
+    const [n, r] = await Promise.all([
+      api("/api/notifications?limit=100"), api("/api/reminders")]);
+    const sig = JSON.stringify([
+      n.unread, (n.notifications || []).length,
+      (n.notifications || [])[0]?.id,
+      (r.reminders || []).map(x =>
+        x.id + (x.enabled === false ? "p" : "a") +
+        (x.last_fired || 0)).join(","),
+      (r.missed_ids || []).join(",")]);
+    if (sig !== window._bildSig) {
+      window._bildSig = sig;
+      renderBildirimler();
+    }
+  } catch (_) {}
+}, 60000);
 
 async function updateNotifBadge() {
   try {

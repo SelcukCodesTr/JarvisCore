@@ -452,6 +452,15 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       "gösterilmez (onay bildirimleri hariç); "
                       "uygulama içi bildirim akışı normal çalışır. "
                       "Boş = kapalı."),
+        "auto_read_hours": SettingSpec(
+            "auto_read_hours", type_="float", default=0,
+            label="Otomatik okundu (saat)",
+            minimum=0, maximum=168,
+            help_text="0 = kapalı. >0 ise info/sistem/test türü "
+                      "bildirimler bu süreden eskiyse otomatik "
+                      "okunmuş sayılır — rozet şişmez. Onay, "
+                      "hatırlatma ve ajan bildirimleri asla "
+                      "otomatik okunmaz."),
         "reminder_voice": SettingSpec(
             "reminder_voice", type_="bool", default=True,
             label="Sesli hatırlatıcı",
@@ -609,7 +618,9 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       'gpu_temp, vram_used_gb, vram_used_pct, '
                       'ram_used_pct, ram_free_gb, disk_free_gb; '
                       'op: >,>=,<,<=,==. Sağlanınca bildirim gider '
-                      '(60sn kontrol); enabled:false kuralı duraklatır.'),
+                      '(60sn kontrol); enabled:false kuralı duraklatır; '
+                      'bildir:false bildirimi susturur (journal yine '
+                      'yazar — gürültülü metrikler için).'),
     },
     "paths": {
         "model_roots": SettingSpec(

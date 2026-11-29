@@ -722,6 +722,72 @@ def _suggestions() -> list[dict]:
     except Exception:
         pass
 
+    # 3k) Akıllı sessiz saatler — son 14 günün sohbet aktivite
+    # histogramından en uzun sessiz pencere ≥4 saatteyse öner.
+    # quiet_hours boşsa tek seferlik önerir; kullanıcı ayarladıysa
+    # karışmaz.
+    try:
+        if not str(settings.get("ui", "quiet_hours", "")
+                   or "").strip():
+            cutoff = time.time() - 14 * 86400
+            hist = [0] * 24
+            for e in journal.tail(8000):
+                if e.get("kind") != "chat":
+                    continue
+                ts = float(e.get("ts") or 0)
+                if ts < cutoff:
+                    continue
+                hist[time.localtime(ts).tm_hour] += 1
+            if sum(hist) >= 10:   # yeterli veri yoksa önerme
+                # dairesel en uzun sıfır dilimi
+                dbl = hist + hist
+                best_s = best_l = cur_s = 0
+                cur_l = 0
+                for i in range(48):
+                    if dbl[i] == 0:
+                        if cur_l == 0:
+                            cur_s = i
+                        cur_l += 1
+                        if cur_l > best_l and cur_l < 24:
+                            best_l, best_s = cur_l, cur_s
+                    else:
+                        cur_l = 0
+                if best_l >= 4:
+                    frm = best_s % 24
+                    to = (best_s + best_l) % 24
+                    quiet = f"{frm:02d}:00-{to:02d}:00"
+                    items.append({
+                        "icon": "🌙",
+                        "text": f"Genelde {quiet} arası aktif "
+                                "değilsin — sessiz saat olarak "
+                                "ayarlayayım mı?",
+                        "action": "sessiz_saat", "quiet": quiet})
+    except Exception:
+        pass
+
+    # 3l) Hatırlatma sağlığı — vakti 30dk'dan fazla geçip hiç
+    # ateşlenmemiş 'once' kayıtları + 7+ gündür sıfır ateşleme.
+    try:
+        missed = reminders.missed()
+        never = [r for r in reminders.list(enabled_only=True)
+                 if not r.get("last_fired")
+                 and time.time() - float(r.get("created") or 0)
+                 > 7 * 86400]
+        if missed:
+            items.append({
+                "icon": "⏰",
+                "text": f"{len(missed)} hatırlatmanın vakti geçti "
+                        "— elle çalıştırabilir veya düzenleyebilirsin",
+                "action": "bildirimler"})
+        elif never:
+            items.append({
+                "icon": "⏰",
+                "text": f"{len(never)} hatırlatma 7+ gündür hiç "
+                        "ateşlenmedi — hâlâ gerekli mi?",
+                "action": "bildirimler"})
+    except Exception:
+        pass
+
     # 4) Gün/saat bazlı
     if today.weekday() == 0:
         items.append({"icon": "📊", "text": "Haftalık rapor",

@@ -75,8 +75,23 @@ def list_reminders():
     for r in _srv.reminders.list():
         nf = _srv.reminders.next_fire(r)
         out.append({**r, "next_fire": nf.isoformat() if nf else None})
+    missed_ids = {r["id"] for r in _srv.reminders.missed()}
     return {"reminders": out,
+            "missed_ids": sorted(missed_ids),
             "special_days": special_days(time.localtime().tm_year)}
+
+
+@router.post("/api/reminders/{rid}/fire-now")
+def fire_reminder_now(rid: str):
+    """Hatırlatıcıyı zamanlamasından bağımsız elle ateşler —
+    kaçan/özel kayıtlar için manuel çalıştırma."""
+    rem = next((x for x in _srv.reminders.list() if x.get("id") == rid),
+               None)
+    if rem is None:
+        raise HTTPException(404, "Hatırlatma yok")
+    from marjio.server import scheduler as _sch  # noqa: PLC0415
+    _sch._fire_reminder(rem)
+    return {"ok": True}
 
 
 @router.post("/api/reminders")
@@ -124,11 +139,52 @@ def toggle_reminder(rid: str, enabled: bool = True):
 
 
 @router.get("/api/notifications")
-def list_notifications(unread: bool = False):
+def list_notifications(unread: bool = False, limit: int = 100,
+                       q: str = ""):
+    limit = max(1, min(int(limit), 300))
     return {"notifications":
-            _srv.reminders.notifications(unread_only=unread),
+            _srv.reminders.notifications(unread_only=unread,
+                                         limit=limit, q=q),
             "unread":
             len(_srv.reminders.notifications(unread_only=True))}
+
+
+@router.get("/api/notifications/hours")
+def notifications_hours(hours: float = 24):
+    """Son N saatin saatlik bildirim sayıları — panel zaman
+    çizelgesi grafiği (journal/hours ile aynı bucket düzeni)."""
+    return _srv.reminders.notifications_hours(hours)
+
+
+@router.get("/api/notifications/export")
+def notifications_export():
+    """Tüm bildirim akışını (son 300) JSON olarak verir — panel
+    istemcide blob'a çevirip indirir."""
+    return {"exported_at": time.time(),
+            "notifications": _srv.reminders.notifications(limit=300)}
+
+
+@router.get("/api/notifications/muted")
+def muted_patterns():
+    return {"patterns": _srv.reminders.muted_patterns()}
+
+
+class MuteIn(BaseModel):
+    pattern: str
+
+
+@router.post("/api/notifications/muted")
+def mute_pattern(body: MuteIn):
+    if not _srv.reminders.mute_pattern(body.pattern):
+        raise HTTPException(400, "Geçersiz veya zaten var")
+    return {"ok": True}
+
+
+@router.delete("/api/notifications/muted/{pattern}")
+def unmute_pattern(pattern: str):
+    if not _srv.reminders.unmute_pattern(pattern):
+        raise HTTPException(404, "Kalıp yok")
+    return {"ok": True}
 
 
 @router.post("/api/notifications/read")

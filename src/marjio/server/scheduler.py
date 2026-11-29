@@ -611,7 +611,10 @@ def _eval_condition_rules() -> None:
         if hit and not was:
             msg = str(rule.get("mesaj") or
                       f"{rule.get('metrik')} {op} {target} (şu an {val:g})")
-            reminders.notify("⚙️ Koşul", msg, kind="condition")
+            # bildir:false — kural tetiklenir/journal'a düşer ama
+            # bildirim akışını şişirmez (gürültülü metrikler için)
+            if rule.get("bildir", True):
+                reminders.notify("⚙️ Koşul", msg, kind="condition")
             journal.append("system", f"Condition: {msg}",
                            data={"rule": rule})
             _CONDITION_LAST[key] = time.time()
@@ -960,6 +963,24 @@ def _maybe_morning_brief(hour: int | None = None) -> None:
                     if j.get("status") == "interrupted")
         if n_int:
             lines.append(f"⏸ {n_int} arka plan işi yarıda kaldı")
+    except Exception:  # noqa: BLE001
+        pass
+    # Son 24s bildirim özeti — "dün gece ne oldu" tek satırda
+    try:
+        day_ago = time.time() - 86400
+        kinds: dict[str, int] = {}
+        n_all = 0
+        for n in reminders.notifications(limit=300):
+            if float(n.get("ts") or 0) < day_ago:
+                break
+            k = str(n.get("kind") or "info")
+            kinds[k] = kinds.get(k, 0) + 1
+            n_all += 1
+        if n_all:
+            top = " ".join(f"{k}×{c}" for k, c in
+                           sorted(kinds.items(),
+                                  key=lambda x: -x[1])[:4])
+            lines.append(f"📬 Son 24s: {n_all} bildirim ({top})")
     except Exception:  # noqa: BLE001
         pass
     if not lines:

@@ -110,6 +110,29 @@ def _quiet_now(now: time.struct_time | None = None,
     return a <= cur <= b if a <= b else (cur >= a or cur <= b)
 
 
+def _ui_setting(key: str, default: Any = None) -> Any:
+    """settings.json `ui` grubundan tek anahtar — core modülün
+    server app'e bağımlılığı olmadan (dosya doğrudan okunur, anlık
+    güncel)."""
+    try:
+        p = Path(__file__).resolve().parents[3] / "data" / "settings.json"
+        return json.loads(p.read_text(encoding="utf-8")) \
+            .get("ui", {}).get(key, default)
+    except Exception:
+        return default
+
+
+def _muted_match(title: str, patterns: list) -> str | None:
+    """Başlık susturulmuş kalıplardan biriyle eşleşiyor mu?
+    Normalize edilmiş substring eşleşmesi (TR katlamalı)."""
+    t = _norm_reminder_text(title)
+    for pat in patterns or []:
+        p = _norm_reminder_text(str(pat))
+        if p and p in t:
+            return str(pat)
+    return None
+
+
 class ReminderStore:
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
@@ -449,15 +472,19 @@ class ReminderStore:
                os_toast: bool = True) -> dict:
         with self._xlock():
             data = self._load()
+            muted_pat = _muted_match(title, data.get("muted"))
             n = {"id": uuid.uuid4().hex[:10], "ts": time.time(),
                  "title": title[:200], "body": body[:800],
                  "kind": kind, "read": False}
+            if muted_pat:
+                n["muted"] = muted_pat   # akışa yazılır, popup susar
             data.setdefault("notifications", []).append(n)
             data["notifications"] = data["notifications"][-300:]
             self._save(data)
-        if os_toast and kind != "approval" and _quiet_now():
+        if os_toast and not muted_pat and kind != "approval" \
+                and _quiet_now():
             os_toast = False   # sessiz saatler: akışa yazılır, toast susar
-        if os_toast:
+        if os_toast and not muted_pat:
             try:
                 from marjio.core import notify as _n
                 _n.toast(title, body, action_label="Marjio'u Aç")
@@ -466,18 +493,134 @@ class ReminderStore:
         try:
             from marjio.core import events as _ev
             _ev.publish("notify", {"kind": kind, "title": title,
-                                   "body": body})
+                                   "body": body,
+                                   "muted": bool(muted_pat)})
         except Exception:
             pass
         return n
 
     def notifications(self, *, unread_only: bool = False,
-                      limit: int = 100) -> list[dict]:
+                      limit: int = 100, q: str = "") -> list[dict]:
+        self._auto_read_sweep()
         data = self._load()
         ns = data.get("notifications", [])
         if unread_only:
             ns = [n for n in ns if not n.get("read")]
+        if q:
+            nq = _norm_reminder_text(q)
+            ns = [n for n in ns
+                  if nq in _norm_reminder_text(
+                      f"{n.get('title','')} {n.get('body','')}")]
         return list(reversed(ns))[:limit]
+
+    def _auto_read_sweep(self) -> None:
+        """`ui.auto_read_hours` > 0 ise info/system/test türü
+        bildirimleri o süreden eskiyse okundu işaretler (approval/
+        reminder/agent asla — onlar aksiyon bekler). Lazy: liste
+        okumasında çalışır, ayrı thread gerekmez."""
+        try:
+            hours = float(_ui_setting("auto_read_hours", 0) or 0)
+        except (TypeError, ValueError):
+            return
+        if hours <= 0:
+            return
+        cutoff = time.time() - hours * 3600
+        kinds = {"info", "system", "test"}
+        with self._xlock():
+            data = self._load()
+            ns = data.get("notifications", [])
+            n = 0
+            for note in ns:
+                if not note.get("read") \
+                        and note.get("kind") in kinds \
+                        and float(note.get("ts") or 0) < cutoff:
+                    note["read"] = True
+                    n += 1
+            if n:
+                self._save(data)
+
+    # -- susturulmuş başlık kalıpları -------------------------------------
+
+    def muted_patterns(self) -> list[str]:
+        return list(self._load().get("muted") or [])
+
+    def mute_pattern(self, pattern: str) -> bool:
+        """Başlık kalıbını sustur — eşleşen bildirimler akışa yazılır
+        ama toast/SSE popup'ı çıkmaz (n.muted işaretlenir)."""
+        pat = str(pattern or "").strip()[:120]
+        if not pat:
+            return False
+        with self._xlock():
+            data = self._load()
+            muted = data.setdefault("muted", [])
+            if pat in muted:
+                return False
+            muted.append(pat)
+            data["muted"] = muted[-50:]
+            self._save(data)
+        return True
+
+    def unmute_pattern(self, pattern: str) -> bool:
+        with self._xlock():
+            data = self._load()
+            muted = data.get("muted") or []
+            kept = [m for m in muted if m != pattern]
+            if len(kept) == len(muted):
+                return False
+            data["muted"] = kept
+            self._save(data)
+        return True
+
+    # -- kaçan hatırlatmalar + saatlik akış --------------------------------
+
+    def missed(self) -> list[dict]:
+        """Vadesi 30dk'dan fazla geçmiş, hâlâ ateşlenmemiş 'once'
+        hatırlatıcıları — due() penceresi dışı kaldıkları için
+        sessizce atlanırlardı; panelde görünür kılınır."""
+        now = datetime.now()
+        out = []
+        for r in self.list(enabled_only=True):
+            s = r.get("schedule") or {}
+            if s.get("type") != "once" or not s.get("date"):
+                continue
+            try:
+                dt = datetime.fromisoformat(
+                    f"{s['date']}T{s.get('time') or '09:00'}")
+            except (ValueError, TypeError):
+                continue
+            if dt >= now - timedelta(seconds=1800):
+                continue
+            last = r.get("last_fired")
+            if last and last >= dt.timestamp():
+                continue
+            out.append(r)
+        return out
+
+    def notifications_hours(self, hours: float = 24) -> dict:
+        """Son N saatin saatlik bildirim sayıları — journal/hours
+        ile aynı 'saat önce' bucket düzeni (index 0 = içinde
+        bulunulan saat; grafik eskiden yeniye çizer)."""
+        hours = max(1.0, min(float(hours), 168.0))
+        n = int(hours)
+        now = time.time()
+        cutoff = now - hours * 3600
+        buckets = [0] * n
+        unread = 0
+        for note in self._load().get("notifications", []):
+            try:
+                ts = float(note.get("ts") or 0)
+            except (TypeError, ValueError):
+                continue
+            if ts < cutoff:
+                continue
+            h = int((now - ts) // 3600)
+            if h >= n:
+                continue
+            buckets[h] += 1
+            if not note.get("read"):
+                unread += 1
+        return {"buckets": buckets, "hours": hours,
+                "total": sum(buckets), "unread": unread}
 
     def mark_all_read(self) -> int:
         with self._xlock():

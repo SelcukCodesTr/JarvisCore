@@ -2484,6 +2484,28 @@ async function loadSuggestions() {
         } catch (e) { toast("Kurulamadı: " + e); }
         return;
       }
+      if (s.action === "sessiz_saat" && s.quiet) {
+        const ok = await uiConfirm(
+          `Sessiz saatler ayarlansın mı?\n\n${s.quiet}\n\n` +
+          "Bu aralıkta Windows + uygulama içi bildirim toast'ları " +
+          "gösterilmez; onay bildirimleri her zaman geçer. " +
+          "Akışa yazılmaya devam eder. (Ayarlar → arayüzden " +
+          "değiştirilebilir)",
+          {okText: "Sessiz saati ayarla"});
+        if (!ok) return;
+        try {
+          const res = await api("/api/settings/ui", {
+            method: "PUT",
+            body: JSON.stringify({quiet_hours: s.quiet})});
+          const err = apiErr(res) ||
+            (res.errors && Object.keys(res.errors).length
+             ? JSON.stringify(res.errors) : null);
+          toast(err ? "Ayarlanamadı: " + err
+                    : `✓ Sessiz saatler: ${s.quiet}`);
+          loadSuggestions?.();
+        } catch (e) { toast("Ayarlanamadı: " + e); }
+        return;
+      }
       if (s.prompt) { $("#input").value = s.prompt; send(); }
     });
   } catch (_) { /* öneri alınamazsa sessiz geç */ }
