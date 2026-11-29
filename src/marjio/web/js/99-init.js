@@ -849,3 +849,19 @@ setInterval(pollJobs, 20000);
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
+
+// Son oturumda panel AÇIK kapanmışsa aynı bölümü geri aç.
+// Değer SAYFA YÜKLENİRKEN alınır — openSection jc_last_sec'i canlı
+// güncellediği için sonradan okumak kullanıcının yeni tıklamasını
+// yakalayıp toggle'ı tersine çevirebilirdi (E2E'de yakalandı).
+const _bootLastSec = (() => {
+  try { return JSON.parse(localStorage.getItem("jc_last_sec") || "null"); }
+  catch (_) { return null; }
+})();
+setTimeout(() => {
+  try {
+    // kullanıcı bu arada bir bölüme zaten girdiyse dokunma
+    if (activeSec || $("#landing")?.classList.contains("show")) return;
+    if (_bootLastSec?.open && _bootLastSec.sec) openSection(_bootLastSec.sec);
+  } catch (_) {}
+}, 700);

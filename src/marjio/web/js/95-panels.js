@@ -899,6 +899,12 @@ async function pollNotify() {
     const b = $("#notify-count");
     b.style.display = notifyItems.length ? "" : "none";
     b.textContent = notifyItems.length;
+    // rail rozeti — karar bekleyen iş sayısı (karantina + araç adayı)
+    const rb = $("#rail-pend");
+    if (rb) {
+      rb.style.display = notifyItems.length ? "" : "none";
+      rb.textContent = notifyItems.length;
+    }
   } catch (e) {}
 }
 function renderNotifyMenu() {
@@ -931,8 +937,15 @@ async function palOpen() {
   $("#palette-ov").classList.add("open");
   const q = $("#palette-q");
   q.value = ""; q.focus();
+  // Bölümler kullanım sıklığına göre sıralanır (jc_sec_usage) —
+  // kararlı sıralama: eşitlikte özgün PAL_SECTIONS sırası korunur.
+  let _usage = {};
+  try { _usage = JSON.parse(localStorage.getItem("jc_sec_usage") || "{}"); }
+  catch (_) {}
   palItems = PAL_SECTIONS.map(([sec, label]) =>
-    ({label, hint: "bölüm", run: () => openSection(sec)}));
+    ({label, hint: "bölüm", u: _usage[sec] || 0,
+      run: () => openSection(sec)}))
+    .sort((a, b) => b.u - a.u);
   // Gizlenen bölümler rail'de yok — paletten ulaşılabilir kalır.
   try {
     const hidden = JSON.parse(localStorage.getItem("jc_rail_hidden") || "[]");

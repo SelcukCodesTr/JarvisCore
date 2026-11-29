@@ -620,6 +620,24 @@ function uxPaletteActions() {
     }},
     {title: "⌨️ Kısayollar", hint: "kısayol", run: openShortcuts},
     {title: "🆕 Yenilikler", hint: "sürüm", run: () => $("#version-badge")?.click()},
+    {title: "🧠 Rail'i kullanıma göre sırala", hint: "nav", run: () => {
+      // jc_sec_usage sayacına göre en çok açılan bölümler üste;
+      // jc_rail_order'a yazılır → sürükle-bırak düzeni de korunur.
+      let usage = {};
+      try { usage = JSON.parse(localStorage.getItem("jc_sec_usage") || "{}"); }
+      catch (_) {}
+      const rail = $("#rail");
+      if (!rail) return;
+      const btns = [...rail.querySelectorAll(".rail-btn[data-sec]")];
+      btns.sort((a, b) =>
+        (usage[b.dataset.sec] || 0) - (usage[a.dataset.sec] || 0));
+      btns.forEach(b =>
+        rail.insertBefore(b, rail.querySelector(".rail-spacer")));
+      localStorage.setItem("jc_rail_order",
+        JSON.stringify(btns.map(b => b.dataset.sec)));
+      refreshRailHints();
+      toast("🧠 Rail kullanım sıklığına göre sıralandı");
+    }},
   ];
 }
 

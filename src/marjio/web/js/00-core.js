@@ -119,6 +119,15 @@ function openSection(name) {
   if (activeSec === name) { closePanel(); return true; }
   activeSec = name;
   _lastSec = name;
+  // kullanım sıklığı + son-bölüm kalıcılığı (palet sıralaması ve
+  // açılışta kaldığı yerden devam için)
+  try {
+    const u = JSON.parse(localStorage.getItem("jc_sec_usage") || "{}");
+    u[name] = (u[name] || 0) + 1;
+    localStorage.setItem("jc_sec_usage", JSON.stringify(u));
+    localStorage.setItem("jc_last_sec",
+      JSON.stringify({sec: name, open: true}));
+  } catch (_) {}
   _panelGid++;   // bekleyen render'ları geçersiz kıl
   $$(".rail-btn[data-sec]").forEach(b =>
     b.classList.toggle("active", b.dataset.sec === name));
@@ -133,6 +142,14 @@ function openSection(name) {
 function closePanel() {
   activeSec = null;
   _panelGid++;
+  // panel kapandı — açılışta geri açılmasın
+  try {
+    const ls = JSON.parse(localStorage.getItem("jc_last_sec") || "null");
+    if (ls && ls.sec === _lastSec) {
+      ls.open = false;
+      localStorage.setItem("jc_last_sec", JSON.stringify(ls));
+    }
+  } catch (_) {}
   $$(".rail-btn[data-sec]").forEach(b => b.classList.remove("active"));
   $("#panel").classList.remove("open");
 }
