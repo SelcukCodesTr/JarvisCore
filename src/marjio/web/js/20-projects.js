@@ -13,7 +13,7 @@ function _pulseBars(pulse) {
   const arr = Array.isArray(pulse) ? pulse : [];
   if (!arr.some(v => v > 0)) return "";
   const mx = Math.max(1, ...arr);
-  return `<span title="Son 7 gün aktivite" style="display:inline-flex;` +
+  return `<span title="Son 7 gün aktivite" style="display:inline-flex;flex:none;` +
     `align-items:flex-end;gap:1px;height:12px;vertical-align:middle">` +
     arr.map(v => `<i style="width:3px;height:${Math.max(1, Math.round(v / mx * 12))}px;` +
       `background:var(--accent,#4fc3f7);border-radius:1px;display:inline-block"></i>`).join("") +
@@ -127,7 +127,7 @@ async function renderProjeler() {
        <small title="${escapeHtml(pr.root_path || "")}" style="grid-column:1/-1;
          display:flex;align-items:center;gap:8px;max-width:100%;
          overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-         font-size:11px"><span style="overflow:hidden;text-overflow:ellipsis">${escapeHtml(pr.root_path || "yol yok")}${ntask ? ` · ${ntask} görev` : ""}</span>${h ? _pulseBars(h.pulse) : ""}</small>
+         font-size:11px"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(pr.root_path || "yol yok")}${ntask ? ` · ${ntask} görev` : ""}</span>${h ? _pulseBars(h.pulse) : ""}</small>
      </div>`;}).join("")
     : `<div style="text-align:center;color:var(--text-dim);padding:20px 0">📁<br><small>${showArch ? "Proje yok" : "Henüz proje yok — aşağıdan oluştur"}</small></div>`;
   if (!panelAlive(g)) return;
@@ -136,7 +136,7 @@ async function renderProjeler() {
     <div class="panel-section"><h3>Projeler</h3>
       <div class="mini-input" style="display:flex;gap:6px;margin-bottom:6px">
         <input id="pj-search" placeholder="Ara: ad / yol…" value="${escapeHtml(pjQuery)}" style="flex:1">
-        <select id="pj-sort" style="font-size:11.5px">
+        <select id="pj-sort" style="font-size:11.5px;max-width:44%">
           <option value="updated" ${pjSort === "updated" ? "selected" : ""}>son aktivite</option>
           <option value="health" ${pjSort === "health" ? "selected" : ""}>sağlık</option>
           <option value="activity" ${pjSort === "activity" ? "selected" : ""}>7g aktivite</option>

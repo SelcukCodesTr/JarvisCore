@@ -333,9 +333,10 @@
   .task-row select { font-size: 11px; padding: 3px 6px; }
   .mini-input { display: flex; gap: 6px; margin-top: 8px; }
   .mini-input input {
-    flex: 1; background: var(--bg-elev); border: 1px solid var(--border);
+    flex: 1; min-width: 0; background: var(--bg-elev); border: 1px solid var(--border);
     border-radius: 8px; padding: 8px 10px; color: var(--text); font-size: 12.5px;
   }
+  .mini-input select { flex: none; min-width: 0; max-width: 48%; }
   .file-row { font-size: 12px; color: var(--text-dim); padding: 2px 0;
               display: flex; gap: 6px; cursor: pointer; }
   .file-row:hover { color: var(--text); }
