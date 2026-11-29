@@ -478,7 +478,7 @@ def _apply_settings(group: str, applied: dict) -> list[str]:
                              "geçerli (sunucu yeniden başlar)")
             except Exception as e:
                 notes.append(f"embed_ngl uygulanamadı: {e}")
-        for k in ("ctx_size", "n_gpu_layers", "auto_load_on_start"):
+        for k in ("ctx_size", "n_gpu_layers"):
             if k in applied:
                 notes.append(f"{k}: sonraki model yüklemesinde geçerli")
     elif group == "media":
@@ -490,10 +490,22 @@ def _apply_settings(group: str, applied: dict) -> list[str]:
         media.vram_min_mb = int(mv.get("vram_min_mb", 9216))
         media.image_vram_min_mb = int(mv.get("image_vram_min_mb", 6144))
         media.ram_min_mb = int(mv.get("ram_min_mb", 12288))
+        # comfyui_url/port ayrışmasını önle: kullanıcı yalnızca birini
+        # elle ayarladıysa öteki ondan türetilir; ikisi de elle
+        # ayarlıysa (veya hiçbiri ayarlı değilse) değerler aynen geçer.
+        stored_mv = settings.stored("media")
+        c_url, c_port = mv.get("comfyui_url"), int(
+            mv.get("comfyui_port", 8188) or 8188)
+        if "comfyui_url" not in stored_mv and "comfyui_port" in stored_mv:
+            c_url = f"http://127.0.0.1:{c_port}"
+        elif "comfyui_port" not in stored_mv and "comfyui_url" in stored_mv:
+            m = re.search(r":(\d+)(?:/|$)", str(c_url or ""))
+            if m:
+                c_port = int(m.group(1))
         media.comfyui_configure(
             autostart=mv.get("comfyui_autostart", True),
-            url=mv.get("comfyui_url"),
-            port=mv.get("comfyui_port", 8188),
+            url=c_url,
+            port=c_port,
             extra_args=mv.get("comfyui_extra_args", ""))
     elif group == "policy":
         if "mode" in applied:

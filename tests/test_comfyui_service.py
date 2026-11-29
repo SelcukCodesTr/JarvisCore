@@ -218,6 +218,65 @@ def test_apply_settings_wires_comfyui_config(monkeypatch):
     assert srv.media.comfyui_extra_args == "--normalvram"
 
 
+def test_apply_settings_derives_url_from_port(monkeypatch):
+    """Yalnızca comfyui_port elle ayarlıysa URL ondan türetilir —
+    aksi halde spawn yeni portta açılır ama sağlık kontrolü eski
+    URL'i yoklar (120 sn timeout → failed)."""
+    import marjio.server.app as srv
+    fake_all = {"media": {
+        "comfyui_autostart": True,
+        "comfyui_url": "http://127.0.0.1:8188",   # varsayılan, yazılmadı
+        "comfyui_port": 8288,
+        "comfyui_extra_args": "",
+    }}
+    fake_stored = {"media": {"comfyui_port": 8288}}
+    monkeypatch.setattr(srv.settings, "all", lambda: fake_all)
+    monkeypatch.setattr(srv.settings, "stored",
+                        lambda g: fake_stored.get(g, {}))
+    srv._apply_settings("media", {})
+    assert srv.media.comfyui_port == 8288
+    assert srv.media.comfyui_url == "http://127.0.0.1:8288"
+
+
+def test_apply_settings_derives_port_from_url(monkeypatch):
+    """Ters yön: yalnızca comfyui_url elle ayarlıysa port URL'den
+    türetilir (spawn --port argümanı tutarlı kalsın)."""
+    import marjio.server.app as srv
+    fake_all = {"media": {
+        "comfyui_autostart": True,
+        "comfyui_url": "http://127.0.0.1:9999",
+        "comfyui_port": 8188,                     # varsayılan, yazılmadı
+        "comfyui_extra_args": "",
+    }}
+    fake_stored = {"media": {"comfyui_url": "http://127.0.0.1:9999"}}
+    monkeypatch.setattr(srv.settings, "all", lambda: fake_all)
+    monkeypatch.setattr(srv.settings, "stored",
+                        lambda g: fake_stored.get(g, {}))
+    srv._apply_settings("media", {})
+    assert srv.media.comfyui_url == "http://127.0.0.1:9999"
+    assert srv.media.comfyui_port == 9999
+
+
+def test_apply_settings_keeps_both_when_both_stored(monkeypatch):
+    """İkisi de elle ayarlıysa değerler aynen geçer — uzak URL +
+    yerel spawn portu bilinçli kombinasyon olabilir."""
+    import marjio.server.app as srv
+    fake_all = {"media": {
+        "comfyui_autostart": True,
+        "comfyui_url": "http://192.168.1.50:8188",
+        "comfyui_port": 8288,
+        "comfyui_extra_args": "",
+    }}
+    fake_stored = {"media": {"comfyui_url": "http://192.168.1.50:8188",
+                             "comfyui_port": 8288}}
+    monkeypatch.setattr(srv.settings, "all", lambda: fake_all)
+    monkeypatch.setattr(srv.settings, "stored",
+                        lambda g: fake_stored.get(g, {}))
+    srv._apply_settings("media", {})
+    assert srv.media.comfyui_url == "http://192.168.1.50:8188"
+    assert srv.media.comfyui_port == 8288
+
+
 # (e) import sırasında süreç doğmamalı -----------------------------------
 
 def test_importing_app_does_not_spawn_comfyui():

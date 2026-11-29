@@ -43,7 +43,8 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
         "idle_unload_seconds": SettingSpec(
             "idle_unload_seconds", type_="int", default=600,
             label="Boşta kalma süresi",
-            help_text="Model bu süre kullanılmayınca bellekten atılır.",
+            help_text="Model bu süre kullanılmayınca bellekten atılır. "
+                      "0 = asla atma (model hep yüklü kalır).",
             options=[0, 300, 600, 1800, 3600]),
         "auto_load_on_start": SettingSpec(
             "auto_load_on_start", type_="bool", default=False,
@@ -164,15 +165,18 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                      "haber spikeri", "film anlatıcısı", "dedektif",
                      "büyükanne", "robot/android", "neşeli çocuk",
                      "kıdemli profesör", "enerjik sunucu"],
-            help_text="Yanıtların karakteri ve üslubu — TTS aynı "
-                      "metni okuduğu için sesli tonda da hissedilir."),
+            help_text="Yanıtların karakteri ve üslubu — seslendirmede "
+                      "aynı metin okunduğu için tona dolaylı yansır; "
+                      "sesin kendisini değiştirmek için TTS sesi "
+                      "ayarını kullan."),
         "tts_style": SettingSpec(
             "tts_style", type_="str", default="dogal ve sıcak",
-            label="Ses tonu / tarz",
+            label="Yanıt tonu / tarz",
             options=["dogal ve sıcak", "resmi", "enerjik", "sakin",
                      "oyuncu", "fısıltı", "derin ve tok", "neşeli",
                      "dram", "hızlı tempo", "ağırbaşlı"],
-            help_text="Sesin duygusal tonu."),
+            help_text="Yanıt metninin duygu tonu — Piper sesini "
+                      "değiştirmez; yalnızca üslubu etkiler."),
         "tts_auto_speak": SettingSpec(
             "tts_auto_speak", type_="bool", default=False,
             label="Yanıtları seslendir",
@@ -180,7 +184,9 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
         "stt_language": SettingSpec(
             "stt_language", type_="str", default="tr",
             label="STT dili", options=["tr", "en", "de", "fr", "auto"],
-            help_text="auto = Whisper dili kendisi belirler."),
+            help_text="auto = Whisper dili kendisi belirler. tr "
+                      "sabitliyken İngilizce vb. konuşma yanlış "
+                      "tanınabilir — emin değilsen auto seç."),
         "video_frames": SettingSpec(
             "video_frames", type_="int", default=49,
             label="Video kare sayısı",
@@ -256,11 +262,15 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             label="ComfyUI sunucu adresi",
             help_text="Sağlık kontrolü ve istekler için tam taban URL. "
                       "Uzak bir ComfyUI örneğine bağlanmak için "
-                      "değiştirin."),
+                      "değiştirin. Elle değiştirilmediyse port "
+                      "ayarına otomatik eşitlenir."),
         "comfyui_port": SettingSpec(
             "comfyui_port", type_="int", default=8188,
             label="ComfyUI portu",
-            help_text="Yerel sunucu başlatılacağında kullanılır.",
+            help_text="Yalnızca ComfyUI'yi biz başlatırsak kullanılır "
+                      "(sunucu --port argümanı). URL'i elle "
+                      "değiştirdiysen port onu ezmez — ikisini de "
+                      "tutarlı tut.",
             minimum=1, maximum=65535),
         "comfyui_extra_args": SettingSpec(
             "comfyui_extra_args", type_="str", default="",
