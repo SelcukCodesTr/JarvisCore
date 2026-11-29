@@ -440,8 +440,8 @@ from marjio.server.modelops import (  # noqa: E402,F401
     _list_models_reply, _load_args, _model_fit_warning, _offload_args,
     _ollama_model_name, _on_startup_comfyui, _proactive_context,
     _proactive_items, _set_active_id, _set_autostart, _stt_lang,
-    _suggestions, _switch_model, _temporal_recall, _tts_voice,
-    _unfinished_checkpoints,
+    _suggestions, _switch_model, _temporal_recall, _tool_health_note,
+    _tts_voice, _unfinished_checkpoints,
     _vision_args, startup_comfyui,
 )
 

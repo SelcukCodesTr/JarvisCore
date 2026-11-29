@@ -475,6 +475,10 @@ def _reminder_loop() -> None:
         except Exception:
             pass
         try:
+            _maybe_nightly_routine()
+        except Exception:
+            pass
+        try:
             from marjio.core import dod as _dod  # noqa: PLC0415
             _dod.tick()
         except Exception:
@@ -754,6 +758,14 @@ def _maybe_morning_brief(hour: int | None = None) -> None:
                      for i in (_proactive_context() or [])][:6]
     except Exception:  # noqa: BLE001
         lines = []
+    # Gece bakımı özeti — aynı gün 02-05 arası yazıldıysa öne al
+    try:
+        dg = json.loads((DATA / "nightly_digest.json").read_text(
+            encoding="utf-8"))
+        if dg.get("date") == date.today().isoformat():
+            lines = [str(l) for l in (dg.get("lines") or [])][:4] + lines
+    except Exception:  # noqa: BLE001
+        pass
     try:
         n_int = sum(1 for j in jobs.list_jobs(limit=50)
                     if j.get("status") == "interrupted")
@@ -767,6 +779,74 @@ def _maybe_morning_brief(hour: int | None = None) -> None:
         "\n".join(f"• {l}" for l in lines)
     reminders.notify("☀️ Günaydın", body, kind="briefing")
     journal.append("system", "Sabah brifingi gönderildi",
+                   data={"lines": lines})
+
+
+def _maybe_nightly_routine(hour: int | None = None) -> None:
+    """Gece bakımı — 02:00–05:00 ilk tick'te günde bir kez:
+
+    GPU örnek geçmişini budar, 7 günlük doygunluk + sık tetiklenen
+    koşullar + yarım işleri `data/nightly_digest.json`'a yazar;
+    sabah brifingi bu dosyayı okur. Öneri üretir, uygulamaz."""
+    if hour is None:
+        hour = time.localtime().tm_hour
+    if not (2 <= hour < 5):
+        return
+    if not _daily_claim("nightly"):
+        return
+    lines: list[str] = []
+    # GPU doygunluğu — kalıcı 7 günlük örnekler (loadwatch yazar)
+    try:
+        from marjio.core import loadwatch as _lw  # noqa: PLC0415
+        _lw.prune_history(7)
+        st = _lw.hot_stats(7)
+        if st["samples"] >= 100 and st["hot_days"] >= 2 and \
+                st["hot"] / st["samples"] >= 0.15:
+            pct = round(100 * st["hot"] / st["samples"])
+            lines.append(
+                f"GPU son 7 günde sık doygundu ({st['hot_days']} gün, "
+                f"örneklerin %{pct}'i ≥%85) — `gpu_util > 85` koşul "
+                "kuralı ekleyeyim mi?")
+    except Exception:  # noqa: BLE001
+        pass
+    # Sık tetiklenen koşullar — journal'daki Condition: kayıtları
+    try:
+        week_ago = time.time() - 7 * 86400
+        fires: dict[str, int] = {}
+        for e in journal.tail(8000):
+            if float(e.get("ts") or 0) < week_ago:
+                continue
+            if e.get("kind") != "system":
+                continue
+            s = str(e.get("summary") or "")
+            if s.startswith("Condition:"):
+                key = s[10:70]
+                fires[key] = fires.get(key, 0) + 1
+        for msg, n in sorted(fires.items(), key=lambda x: -x[1]):
+            if n >= 3:
+                lines.append(
+                    f"Koşul '{msg[:60]}' son 7 günde {n} kez "
+                    "tetiklendi — eşiği gevşetmek ister misin?")
+                break
+    except Exception:  # noqa: BLE001
+        pass
+    # Yarım kalan arka plan işleri
+    try:
+        n_int = sum(1 for j in jobs.list_jobs(limit=50)
+                    if j.get("status") == "interrupted")
+        if n_int:
+            lines.append(f"{n_int} arka plan işi yarıda kaldı")
+    except Exception:  # noqa: BLE001
+        pass
+    if not lines:
+        return
+    try:
+        (DATA / "nightly_digest.json").write_text(json.dumps(
+            {"date": date.today().isoformat(), "lines": lines},
+            ensure_ascii=False), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+    journal.append("system", "Gece bakımı tamamlandı",
                    data={"lines": lines})
 
 

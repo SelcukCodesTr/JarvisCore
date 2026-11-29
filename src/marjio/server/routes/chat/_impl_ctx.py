@@ -24,6 +24,7 @@ from marjio.server._app_proxy import ImplObjectProxy as _ImplObjectProxy
 # monkeypatch'leri). Import-anı kopyası YOK — proxy'ler geç bağlanır.
 for _n in ('_compress_history', '_eff_ctx_limit', '_est_tokens',
            '_load_session_history', '_mcp', '_proactive_context',
+           '_tool_health_note',
            '_project_rules', '_resolve_conv_id', 'conversations',
            'counterpredict', 'customtools', 'devam_note', 'engine',
            'intent_graph', 'journal', 'memory', 'model_messages',
@@ -380,6 +381,14 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
             body.message, getattr(body, "project_id", None))
         if _rnote:
             rt_lines.append("- " + _rnote)
+    except Exception:
+        pass
+    # Meta-öğrenme — son ajan turlarında sık hata veren araçlar
+    # (5 dk önbellekli; model hatalı aracı tekrar denemesin diye)
+    try:
+        _thnote = _tool_health_note()
+        if _thnote:
+            rt_lines.append("- " + _thnote)
     except Exception:
         pass
     # PLAN-3.0 Faz 2.3 — son otomatik test koşusu sonucu (30 dk taze)

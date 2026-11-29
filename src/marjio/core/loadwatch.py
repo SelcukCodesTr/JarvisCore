@@ -7,18 +7,25 @@ util ≥ eşik ise `is_busy()` True döner — ağır medya işleri (video
 
 from __future__ import annotations
 
+import json
 import subprocess
 import threading
 import time
 from collections import deque
+from pathlib import Path
 from typing import Any
 
 DEFAULT_THRESHOLD = 85  # util %
 HISTORY_MAX = 120       # ~1 saat @30sn
+DATA = Path(__file__).resolve().parents[3] / "data"
+HIST_FILE = DATA / "gpu_history.jsonl"
+HIST_KEEP_DAYS = 7      # kalıcı örnekleme penceresi
+HIST_PRUNE_BYTES = 400 * 1024
 _state: dict[str, Any] = {"busy": False, "util": 0, "mem_used": 0,
                           "mem_total": 0, "ts": 0.0, "error": None}
 _history: deque[dict[str, Any]] = deque(maxlen=HISTORY_MAX)
 _lock = threading.Lock()
+_persist_n = 0
 
 
 def sample() -> dict[str, Any] | None:
@@ -111,8 +118,79 @@ def update(threshold: int = DEFAULT_THRESHOLD) -> dict[str, Any]:
             _state["heavy_external"] = heavy
             _state["error"] = None
             _history.append({"ts": time.time(), **s})
+            _persist(s)
         _state["ts"] = time.time()
         return dict(_state)
+
+
+def _persist(s: dict[str, Any]) -> None:
+    """Örneği data/gpu_history.jsonl'e ekler — gece bakımı ve kural
+    danışmanının 7 günlük doygunluk geçmişi. ~60B/satır; 400KB'ta
+    veya 240 örneklemde bir otomatik budama."""
+    global _persist_n
+    try:
+        DATA.mkdir(parents=True, exist_ok=True)
+        rec = {"ts": time.time(), "util": s.get("util"),
+               "temp_c": s.get("temp_c")}
+        with HIST_FILE.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, separators=(",", ":")) + "\n")
+        _persist_n += 1
+        if _persist_n % 240 == 0 or \
+                HIST_FILE.stat().st_size > HIST_PRUNE_BYTES:
+            prune_history()
+    except OSError:
+        pass
+
+
+def prune_history(days: int = HIST_KEEP_DAYS) -> int:
+    """`days` günden eski satırları atar; tutulan satır sayısını döner."""
+    try:
+        if not HIST_FILE.exists():
+            return 0
+        cut = time.time() - days * 86400
+        kept: list[str] = []
+        with HIST_FILE.open(encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if float(r.get("ts") or 0) >= cut:
+                    kept.append(line if line.endswith("\n")
+                                else line + "\n")
+        tmp = HIST_FILE.with_suffix(".tmp")
+        tmp.write_text("".join(kept), encoding="utf-8")
+        tmp.replace(HIST_FILE)
+        return len(kept)
+    except OSError:
+        return 0
+
+
+def hot_stats(days: int = HIST_KEEP_DAYS) -> dict[str, int]:
+    """Son `days` gündeki doygunluk özeti — kural danışmanı için.
+    Döner: {"samples", "hot" (util≥eşik), "hot_days" (farklı gün)}."""
+    try:
+        cut = time.time() - days * 86400
+        total = hot = 0
+        hot_days: set[str] = set()
+        with HIST_FILE.open(encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                ts = float(r.get("ts") or 0)
+                u = r.get("util")
+                if ts < cut or u is None:
+                    continue
+                total += 1
+                if int(u) >= DEFAULT_THRESHOLD:
+                    hot += 1
+                    hot_days.add(time.strftime(
+                        "%Y-%m-%d", time.localtime(ts)))
+        return {"samples": total, "hot": hot, "hot_days": len(hot_days)}
+    except OSError:
+        return {"samples": 0, "hot": 0, "hot_days": 0}
 
 
 def is_busy() -> bool:

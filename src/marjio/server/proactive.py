@@ -211,6 +211,32 @@ def _tool_health(top: int = 1) -> list[tuple[str, int, int]]:
     return sorted(out, key=lambda x: -x[1])[:top]
 
 
+_tool_health_cache: dict[str, Any] = {"t": 0.0, "note": ""}
+
+
+def _tool_health_note() -> str:
+    """runtime_ctx'e eklenen tek satırlık araç-sağlığı uyarısı.
+
+    _tool_health agentruns ilerleme kayıtlarını tarar — her turda
+    çağrılacağı için 5 dk önbellekli."""
+    now = time.time()
+    if now - float(_tool_health_cache.get("t") or 0) < 300:
+        return str(_tool_health_cache.get("note") or "")
+    note = ""
+    try:
+        bad = _tool_health(3)
+        if bad:
+            parts = ", ".join(f"{t} {e}/{n} hata" for t, e, n in bad)
+            note = ("⚠ Son ajan turlarında sık hata veren araçlar: "
+                    + parts + " — kullanmadan önce hata çıktısını oku, "
+                    "gerekirse alternatif yol dene.")
+    except Exception:
+        note = ""
+    _tool_health_cache["t"] = now
+    _tool_health_cache["note"] = note
+    return note
+
+
 def _suggestions() -> list[dict]:
     """Öneri listesi — en fazla 5 öğe, öncelik sırasıyla."""
     now = time.time()

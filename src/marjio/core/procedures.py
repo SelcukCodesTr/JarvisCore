@@ -209,11 +209,15 @@ class Procedures:
         p = hit["procedure"]
         steps = p.get("steps") or p.get("plan") or []
         step_txt = "; ".join(steps[:5])
-        return (f"Prosedürel bellek: '{p['title']}' adlı benzer iş "
+        note = (f"Prosedürel bellek: '{p['title']}' adlı benzer iş "
                 f"{int(p.get('uses') or 0)} kez başarılı tamamlandı"
                 + (f" — adımlar: {step_txt}" if step_txt else "")
                 + ". Kullanıcıya 'geçen sefer şöyle yapmıştık' diye "
                   "kısaca değinebilirsin; aynı yolu izlemeni öner.")
+        if hit["score"] >= 0.9 and int(p.get("uses") or 0) >= 3:
+            note += (" Eşleşme güçlü — emin değilsen kullanıcıya "
+                     "'aynı yolu uygulayayım mı?' diye sor.")
+        return note
 
 
 def _award_proc(xp: int, label: str) -> None:

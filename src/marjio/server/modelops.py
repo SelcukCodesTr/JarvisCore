@@ -424,7 +424,8 @@ def _ask_model(arg: str) -> dict:
 from .proactive import (  # noqa: F401
     _DAYS_TR, _RECALL_TRIGGERS, _SUGGEST_TTL, _proactive_context,
     _proactive_items, _suggestions, _temporal_recall,
-    _today_routine, _tool_health, _unfinished_checkpoints,
+    _today_routine, _tool_health, _tool_health_note,
+    _unfinished_checkpoints,
 )
 
 
