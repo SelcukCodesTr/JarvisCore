@@ -54,16 +54,18 @@ async function renderDurum() {
           <b>%${gLive.util} · ${gLive.temp_c ?? "?"}°C${gLive.busy ? " · meşgul" : ""}</b></div>` : ""}
         ${fl.length ? `<div class="readonly-note">⚠ ${fl.length} yabancı llama süreci ` +
           `(~${Math.round(flMem)} MB RAM) — bizim başlatmadığımız, VRAM/RAM yiyebilir.</div>` : ""}
-      </div>
-      <div class="panel-section"><h3>Donanım</h3>
         <div class="kv"><span>CPU</span><b>${s.hardware.cpu || "?"}</b></div>
       </div>
       <div class="panel-section"><h3>⚡ Canlı İşlemler</h3>
         <div id="dur-live" style="font-size:12px">
           yükleniyor…</div>
       </div>
-      <div class="panel-section"><h3>🤖 Otonomi</h3>
+      <div class="panel-section"><h3>🤖 Otonomi &amp; sağlık</h3>
         <div id="dur-auto" style="font-size:12px">
+          yükleniyor…</div>
+        <div style="color:var(--text-dim);font-size:11px;margin:10px 0 2px">
+          Sağlık detayı — model &amp; hatırlatıcı</div>
+        <div id="dur-health" style="font-size:12px">
           yükleniyor…</div>
       </div>
       <div class="panel-section"><h3>⚙ Koşul Kuralları</h3>
@@ -72,23 +74,16 @@ async function renderDurum() {
         <div style="font-size:10.5px;color:var(--text-dim);margin-top:4px">
           eşikler Ayarlar → Koşullar'da · ☐ kuralı duraklatır</div>
       </div>
-      <div class="panel-section"><h3>🎯 Bugün — proaktif</h3>
-        <div id="dur-pro" style="font-size:12px;color:var(--text-dim)">
-          yükleniyor…</div>
-      </div>
-      <div class="panel-section"><h3>Sağlık — model &amp; hatırlatıcı</h3>
-        <div id="dur-health" style="font-size:12px">
-          yükleniyor…</div>
-      </div>
-      <div class="panel-section"><h3>Kayıt türü dağılımı — son 200</h3>
+      <div class="panel-section"><h3>📊 Grafikler</h3>
+        <div style="font-size:11px;color:var(--text-dim)">Kayıt türü — son 200</div>
         <div id="dur-intents" style="font-size:12px"></div>
-      </div>
-      <div class="panel-section"><h3>Son 24 saat — olaylar</h3>
+        <div style="font-size:11px;color:var(--text-dim);margin-top:8px">
+          Olaylar — son 24 saat</div>
         <canvas id="dur-24h" width="300" height="64" style="width:100%"
           title="Saatlik günlük kayıt sayısı"></canvas>
         <small id="dur-24h-n" style="color:var(--text-dim)"></small>
-      </div>
-      <div class="panel-section"><h3>GPU yükü — son örnekler</h3>
+        <div style="font-size:11px;color:var(--text-dim);margin-top:8px">
+          GPU yükü — son örnekler</div>
         <canvas id="dur-gpu" width="300" height="72" style="width:100%"
           title="nvidia-smi util% geçmişi (30sn örnek)"></canvas>
         <small id="dur-gpu-n" style="color:var(--text-dim)"></small>
@@ -98,7 +93,6 @@ async function renderDurum() {
     if (rb) rb.onclick = () => renderDurum();
     draw24h();
     drawGpuHist();
-    loadDurPro();
     loadDurHealth();
     loadDurIntents();
     loadDurLive();
@@ -129,45 +123,6 @@ function _durumStamp() {
   const el = $("#dur-updated");
   if (el) el.textContent =
     new Date().toLocaleTimeString("tr-TR", {hour: "2-digit", minute: "2-digit"});
-}
-
-async function loadDurPro() {
-  const el = $("#dur-pro");
-  if (!el) return;
-  try {
-    const r = await api("/api/proactive");
-    const items = r.items || (r.lines || []).map(t => ({text: t}));
-    el.innerHTML = items.length
-      ? items.map((it, i) => `
-          <div class="pro-item" data-i="${i}" title="${it.action === "pending" ? "Tüm onayları onayla" : it.action === "resume" ? "Yarım görevler — Sohbetler paneli" : it.action === "modeller" ? "Modeller paneli" : it.action === "backup" ? "Şimdi yedek al" : "Tam brifing (/ozet)"}"
-            style="padding:3px 0;cursor:pointer;border-radius:4px">
-            ${escapeHtml(it.text)}
-            ${it.action ? `<span style="color:var(--accent);font-size:10px"> →</span>` : ""}
-          </div>`).join("")
-      : '<span style="color:var(--text-dim)">Şu an proaktif not yok.</span>';
-    el.querySelectorAll(".pro-item").forEach(d => d.onclick = async () => {
-      const it = items[+d.dataset.i];
-      if (it.action === "pending") {
-        if (await uiConfirm("Tüm bekleyen işlemler onaylansın mı?"))
-          api("/api/approve", {method: "POST"}).then(loadDurPro);
-      } else if (it.action === "resume") {
-        openSection("sohbetler");
-      } else if (it.action === "modeller") {
-        openSection("modeller");
-      } else if (it.action === "backup") {
-        toast("Yedek alınıyor…");
-        const res = await api("/api/backup", {method: "POST"});
-        const err = apiErr(res);
-        toast(err ? "Yedek hatası: " + err
-          : `✓ Yedek: ${res.file} (${res.size_mb} MB)`);
-        loadDurPro();
-      } else {
-        $("#input").value = "/ozet"; send();
-      }
-    });
-  } catch (_) {
-    el.textContent = "proaktif bağlam alınamadı";
-  }
 }
 
 // J6 — model latency/sağlık + hatırlatıcı sağlığı
