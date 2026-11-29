@@ -406,3 +406,62 @@ class TestUnparsedToolBlock:
                         lambda t: "x")
         assert "```tool" not in out["reply"]
         assert "anlaşılamadı" in out["reply"]
+
+
+class TestDegenerateRepetition:
+    """Model dejenerasyonu — aynı paragraf bloğu ardışık 3+ kez
+    üretirse yanıt ilk tekrardan önce kırpılır (Qwen3VL vakası)."""
+
+    def _rep_text(self, unit: str, n: int = 6) -> str:
+        head = ("Güzel bir başlangıç paragrafı —Tulay için şarkı "
+                "önerileri hazırlıyorum ve birkaç detay daha ekleyeceğim "
+                "ki cevap yeterince dolu olsun.\n\n")
+        return head + "\n\n".join([unit] * n)
+
+    def test_repeated_paragraph_collapsed(self):
+        unit = ("📲 İşte ne yapabilirim?\n\n'Tulay sadece şarkı dinlemek "
+                "istiyor' — YouTube'da arama yapıp sana birkaç "
+                "öneri listeleyeceğim şimdi.")
+        out = run_agent([{"role": "user", "content": "x"}],
+                        lambda m: {"text": self._rep_text(unit),
+                                   "finish_reason": "stop"},
+                        lambda t: "x")
+        assert out["final"]
+        assert "tekrara düştü" in out["reply"]
+        assert out["reply"].count("İşte ne yapabilirim") == 1
+
+    def test_multi_paragraph_unit_collapsed(self):
+        unit = ("Paragraf bir: Tulay için sakin bir akşam playlisti "
+                "hazırladım ve birkaç şarkı daha ekledim detaylı "
+                "açıklamalarla birlikte.\n\n"
+                "Paragraf iki: Bu şarkılar hafif, dinleyici ve "
+                "rahatlatıcı olacak şekilde seçildi özellikle gece "
+                "dinlemek için idealdir.")
+        out = run_agent([{"role": "user", "content": "x"}],
+                        lambda m: {"text": self._rep_text(unit),
+                                   "finish_reason": "stop"},
+                        lambda t: "x")
+        assert "tekrara düştü" in out["reply"]
+        assert out["reply"].count("Paragraf bir") == 1
+
+    def test_normal_reply_untouched(self):
+        text = ("Kısa cevap.\n\n" +
+                "Farklı bir paragraf daha var burada — liste değil, "
+                "düz anlatım.\n\n" +
+                "Son paragraf: hepsi bu kadar.")
+        out = run_agent([{"role": "user", "content": "x"}],
+                        lambda m: {"text": text, "finish_reason": "stop"},
+                        lambda t: "x")
+        assert out["reply"] == text
+        assert "tekrara" not in out["reply"]
+
+    def test_event_emitted_on_collapse(self):
+        unit = ("Tekrarlayan blok içeriği — yeterince uzun olması "
+                "gerekiyor ki kırpma mantığı devreye girsin.\n\n"
+                "İkinci satır da var bu blokta detay için.")
+        events = []
+        run_agent([{"role": "user", "content": "x"}],
+                  lambda m: {"text": self._rep_text(unit),
+                             "finish_reason": "stop"},
+                  lambda t: "x", on_event=events.append)
+        assert any(e.get("type") == "degenerate" for e in events)

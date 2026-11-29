@@ -321,6 +321,16 @@ def _switch_model(query: str) -> dict:
                          "backend": rec.backend})
     warn = _model_fit_warning(rec)
     warn_txt = f"\n\n⚠ {warn}" if warn else ""
+    # Görüntü modeli uyarısı — VL serisi Türkçe sohbet için zayıf;
+    # dejenerasyon (tekrarlayan paragraf) vakası görüldü.
+    _tasks = [str(t) for t in (getattr(rec, "tasks", None) or [])]
+    if ("görsel" in _tasks and "chat" not in _tasks
+            and "kod" not in _tasks):
+        warn_txt += ("\n\n💡 Not: Bu bir **görüntü modeli** — Türkçe "
+                     "sohbet için sohbet/kod modellerine göre zayıf "
+                     "kalabilir (tekrar veya halüsinasyon riski). "
+                     "`/modeller` listesinden bir sohbet modeli "
+                     "seçmek daha iyi sonuç verir.")
     prefix = ("Başka model istedin — en hafif uygun model seçildi: "
               if via_next else "")
     return {"reply": (prefix + f"✅ Aktif model: **{rec.name}** "

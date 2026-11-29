@@ -17,8 +17,35 @@ import re
 import time
 from typing import Any
 
+from marjio.core.orc_agent import _collapse_repeats
 from marjio.core.toolschemas import openai_tools
 from marjio.server._app_proxy import ImplObjectProxy as _ImplObjectProxy
+
+
+def _stream_degenerate(buf: str) -> bool:
+    """Akış sırasında dejenerasyon — metnin kuyruğu aynı paragraf
+    bloğunun 3+ tekrarından oluşuyorsa True.
+
+    Tam metin beklenmeden erken kesme için kullanılır; orc_agent'taki
+    _collapse_repeats ise nihai yanıtı kırpar (akışta gönderilen
+    deltalar geri alınamaz, ama kalan ~yüz saniye ve token'lar
+    kurtarılır)."""
+    if len(buf) < 1200:
+        return False
+    tail = buf[-3000:]
+    blocks = [re.sub(r"\s+", " ", b).strip().lower()
+              for b in re.split(r"\n\s*\n", tail) if b.strip()]
+    # Kuyruk ortadan bölünmüş olabilir — ilk bloğu at
+    if len(blocks) > 6:
+        blocks = blocks[1:]
+    for k in (1, 2, 3):
+        if len(blocks) < 3 * k:
+            continue
+        u = blocks[-k:]
+        if (u == blocks[-2 * k:-k] == blocks[-3 * k:-2 * k]
+                and sum(len(x) for x in u) >= 120):
+            return True
+    return False
 
 for _n in ('_activity', '_activity_done', '_dispatch_intent',
            '_escalation_target', '_load_args', '_model_fit_warning',
@@ -76,6 +103,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
         elif ev["type"] == "plan":
             _activity("llm", f"Plan hazır: {len(ev.get('steps') or [])} "
                              "adım — uygulanıyor")
+        elif ev["type"] == "degenerate":
+            _activity("llm", "Model tekrara düştü — yanıt kırpıldı")
 
 
     def _overflow_retry(agent: dict, retry_fn) -> dict:
@@ -228,8 +257,11 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                 use_tools = tools if _native_on[0] else None
                 if on_delta is not None:
                     parts = []
+                    buf = ""
                     finish = ""
                     tcs_raw: list = []
+                    _degen = False
+                    _next_chk = 3000
                     for ch in llm.chat_stream(msgs, tools=use_tools):
                         if ch.startswith("\x00THINK\x00"):
                             _llm_meta["reasoning"] += ch[8:]
@@ -244,9 +276,25 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                                 tcs_raw = []
                             continue
                         parts.append(ch)
+                        buf += ch
                         on_delta(ch)
+                        # Dejenerasyon bekçisi — kuyruk 3+ özdeş
+                        # paragraf bloğundan oluşuyorsa akışı erken
+                        # kes (model token limitine dek tekrar
+                        # üretebilir; ~100sn boşa giderdi).
+                        if len(buf) >= _next_chk:
+                            _next_chk += 1500
+                            if _stream_degenerate(buf):
+                                _degen = True
+                                break
                     _call_ok = True
-                    return {"text": "".join(parts),
+                    text = "".join(parts)
+                    if _degen:
+                        text, _ = _collapse_repeats(text)
+                        text += ("\n\n_⚠ Model tekrara düştü — "
+                                 "akış erken durduruldu._")
+                        finish = finish or "stop"
+                    return {"text": text,
                             "finish_reason": finish or None,
                             "tool_calls": tcs_raw}
                 r = llm.chat(msgs, tools=use_tools)

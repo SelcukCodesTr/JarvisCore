@@ -46,6 +46,39 @@ def _is_transient_error(err: str) -> bool:
     return bool(_TRANSIENT_ERR_RE.search(err or ""))
 def _is_overflow_error(err: str) -> bool:
     return bool(_OVERFLOW_ERR_RE.search(err or ""))
+
+_REPEAT_NOTE = ("\n\n_⚠ Model yanıtı tekrara düştü — tekrar eden "
+                "kısım kırpıldı._")
+
+def _collapse_repeats(text: str) -> tuple[str, bool]:
+    """Ardışık tekrar eden paragraf bloklarını kırpar.
+
+    Bazı modeller (örn. VL serisi sohbet için zayıfken) aynı bloğu
+    onlarca kez üretip token limitine dek akar; dejenerasyon burada
+    kesilir. Yalnızca BİTİŞİK 3+ özdeş blok yakalanır — meşru
+    yinelemeler (liste, tablo satırı) etkilenmez."""
+    if not text or len(text) < 600:
+        return text, False
+    blocks = re.split(r"\n[ \t]*\n", text)
+    if len(blocks) < 5:
+        return text, False
+    norm = [re.sub(r"\s+", " ", b).strip().lower() for b in blocks]
+    # Tekrarlayan birim 1-4 paragraflık olabilir (dejenerasyonda
+    # model aynı çok-paragraflık bloğu baştan sona kopyalar).
+    for k in (1, 2, 3, 4):
+        n = len(norm)
+        for i in range(0, n - 3 * k + 1):
+            u = "\n".join(norm[i:i + k])
+            if len(u) < 60:
+                continue
+            if ("\n".join(norm[i + k:i + 2 * k]) == u
+                    and "\n".join(norm[i + 2 * k:i + 3 * k]) == u):
+                # İlk oluşum korunur — yalnızca 2.+ tekrarlar düşer.
+                head = "\n\n".join(blocks[:i + k]).rstrip()
+                if len(head) < 80:
+                    return text, False
+                return head + _REPEAT_NOTE, True
+    return text, False
 def _norm_model_result(res) -> dict[str, Any]:
     """model_call dönüşünü tek biçime indirger.
 
@@ -355,7 +388,12 @@ def run_agent(messages: list[dict[str, str]], model_call,
                               "tanınmayan bir formatta yanıtladı; "
                               "mesajı tekrar gönder veya farklı model "
                               "dene.")
-            return {"reply": reply_text if dropped else raw,
+            final_reply = reply_text if dropped else raw
+            final_reply, _rep = _collapse_repeats(final_reply)
+            if _rep and on_event:
+                on_event({"type": "degenerate",
+                          "detail": "tekrarlayan blok kırpıldı"})
+            return {"reply": final_reply,
                     "unparsed_tool": unparsed or None,
                     "unparsed_tool_blocks": dropped,
                     "tool_calls": exec_total,
@@ -435,6 +473,10 @@ def run_agent(messages: list[dict[str, str]], model_call,
                                if stc else sraw)
                     if summary:
                         reply = summary
+            reply, _rep2 = _collapse_repeats(reply)
+            if _rep2 and on_event:
+                on_event({"type": "degenerate",
+                          "detail": "tekrarlayan blok kırpıldı"})
             return {"reply": reply, "tool_calls": exec_total,
                     "final": False, "limit_reached": True,
                     "tools": tool_names,
