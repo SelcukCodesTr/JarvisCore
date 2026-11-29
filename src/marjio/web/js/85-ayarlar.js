@@ -10,6 +10,27 @@ const GROUP_LABELS = {
   night: "Gece vardiyası",
 };
 
+// Bölüm navigasyonu — tek select'te mantıksal sıra. Önce günlük
+// kullanım (arayüz/sohbet/modeller), sonra niş gruplar, en sonda
+// yardımcı kartlar. Bilinmeyen gruplar listenin sonuna düşer.
+const NAV_ORDER = [
+  "ui", "chat", "models", "media", "swarm", "ekip", "persona",
+  "takvim", "kosullar", "night", "whatsapp", "whatsapp-card",
+  "system", "paths", "policy",
+  "connections", "plugins", "integrations", "history", "profiles",
+];
+const NAV_LABELS = {
+  "ui": "Arayüz", "chat": "Sohbet", "models": "Modeller",
+  "media": "Medya", "swarm": "Sürü", "ekip": "Ekip",
+  "persona": "Persona", "takvim": "Takvim", "kosullar": "Koşullar",
+  "night": "Gece vardiyası", "whatsapp": "WhatsApp",
+  "whatsapp-card": "WhatsApp Köprüsü", "system": "Sistem",
+  "paths": "Yollar", "policy": "Güvenlik & Politika",
+  "connections": "🔗 Hesap Bağlantıları", "plugins": "Eklentiler",
+  "integrations": "Entegrasyonlar", "history": "Değişiklik Geçmişi",
+  "profiles": "Profil Setleri",
+};
+
 async function renderAyarlar() {
   if (activeSec !== "ayarlar") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
@@ -22,16 +43,18 @@ async function renderAyarlar() {
     const ch = await api("/api/character").catch(() => null);
     const charGates = {};
     for (const gt of (ch?.gates || [])) charGates[gt.key] = gt;
+    // Bölüm seçici — şema grupları + özel kartlar, NAV_ORDER'a göre.
+    // history yalnızca kayıt varsa listelenir (aşağıda option silinir).
+    const navOpts = NAV_ORDER
+      .filter(k => s.schema[k] ||
+        ["connections", "plugins", "integrations", "whatsapp-card",
+         "history", "profiles"].includes(k))
+      .map(k => `<option value="${k}">${NAV_LABELS[k] || GROUP_LABELS[k] || k}</option>`)
+      .join("");
     let html = '<input id="set-q" placeholder="Ayarda ara…" ' +
       'style="width:100%;margin-bottom:8px;font-size:13px">' +
-      '<div id="set-chips" style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px">' +
-      `<button class="set-chip set-chip-on" data-g="" style="font-size:11px;padding:2px 10px;border-radius:10px">Tümü</button>` +
-      Object.keys(s.schema).map(g =>
-        `<button class="set-chip" data-g="${g}" style="font-size:11px;padding:2px 10px;border-radius:10px">${GROUP_LABELS[g] || g}</button>`).join("") +
-      `<button class="set-chip" data-g="history" style="font-size:11px;padding:2px 10px;border-radius:10px">Geçmiş</button>` +
-      `<button class="set-chip" data-g="profiles" style="font-size:11px;padding:2px 10px;border-radius:10px">Profiller</button>` +
-      `<button class="set-chip" data-g="integrations" style="font-size:11px;padding:2px 10px;border-radius:10px">Entegrasyonlar</button>` +
-      '</div>' +
+      '<select id="set-nav" style="width:100%;margin-bottom:10px;font-size:12.5px">' +
+      '<option value="">Tüm bölümler</option>' + navOpts + '</select>' +
       '<div class="readonly-note">⚠ Finansal sistem engeli bu listede ' +
       'yoktur — değiştirilemez. Tehlikeli ayarlar anında uygulanır ve günlüğe yazılır.</div>' +
       '<div class="set-group" id="setgrp-plugins"><h4>Eklentiler</h4>' +
@@ -210,23 +233,30 @@ async function renderAyarlar() {
       yükleme tüm grupları değiştirir ve günlüğe yazılır.</small></div>`;
     if (!panelAlive(g)) return;
     p.innerHTML = html;
-    // geçmiş kaydı yoksa çipi gizle — boş panele götürmesin
+    // Bölüm sıralaması — DOM'da şema/ekleme sırasıyla dizilmiş
+    // set-group'ları NAV_ORDER'a göre yeniden dizer; listedeki her
+    // öğe #setgrp-<key> id'siyle eşleşir. Bilinmeyenler sona.
+    const _ordIdx = k => {
+      const i = NAV_ORDER.indexOf(k);
+      return i < 0 ? NAV_ORDER.length : i;
+    };
+    [...p.querySelectorAll(".set-group")].sort((a, b) =>
+      _ordIdx(a.id.replace("setgrp-", "")) -
+      _ordIdx(b.id.replace("setgrp-", ""))
+    ).forEach(el => p.appendChild(el));
+    // geçmiş kaydı yoksa seçenekte de gizle — boş panele götürmesin
     if (!histCount)
-      p.querySelector('.set-chip[data-g="history"]')?.remove();
+      p.querySelector('#set-nav option[value="history"]')?.remove();
     applyThemeAndScale();
-    // sekme görünümü: çip tıklayınca yalnızca o grubu göster
+    // sekme görünümü: seçicide bölüm seçilince yalnızca o grup görünür
     let setTab = "";
     const applySetTab = () => {
       $$(".set-group").forEach(g => {
         g.style.display = (!setTab || g.id === "setgrp-" + setTab) ? "" : "none";
       });
     };
-    $$("#set-chips .set-chip").forEach(b => b.onclick = () => {
-      setTab = b.dataset.g;
-      $$("#set-chips .set-chip").forEach(x =>
-        x.classList.toggle("set-chip-on", x === b));
-      applySetTab();
-    });
+    const _nav = $("#set-nav");
+    if (_nav) _nav.onchange = () => { setTab = _nav.value; applySetTab(); };
     // grup katlama — durum localStorage'da kalıcı
     $$(".set-grp-h").forEach(h => h.onclick = e => {
       if (e.target.closest(".set-grp-reset")) return;
