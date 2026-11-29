@@ -592,14 +592,11 @@ async function renderBildirimler() {
           ${missed ? `<span title="Vakti geçti — elle çalıştırılabilir" style="color:#e05c5c">⚠</span>` : ""}
           ${neverFired ? `<span title="7+ gündür hiç ateşlenmedi" style="color:var(--text-dim)">· hiç?</span>` : ""}
           <br><small style="color:var(--text-dim)">${esc(schDesc(r))} · sonraki: ${nf}</small></span>
-        ${missed ? `<button class="nt-fire" data-id="${r.id}" title="Şimdi çalıştır (vakti geçmişti)"
-          style="background:none;border:1px solid #e05c5c;border-radius:4px;padding:2px 6px;cursor:pointer">⏵</button>` : ""}
-        ${(r.schedule||{}).action === "agent" ? `<button class="nt-run" data-id="${r.id}" title="Şimdi çalıştır"
-          style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">▶</button>` : ""}
-        <button class="nt-toggle" data-id="${r.id}" data-en="${r.enabled === false ? 1 : 0}"
-          style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">${r.enabled === false ? "▶" : "⏸"}</button>
-        <button class="nt-del" data-id="${r.id}"
-          style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button>
+        ${missed ? `<button class="nr-btn nr-fire nt-fire" data-id="${r.id}" title="Şimdi çalıştır (vakti geçmişti)">⏵</button>` : ""}
+        ${(r.schedule||{}).action === "agent" ? `<button class="nr-btn nt-run" data-id="${r.id}" title="Şimdi çalıştır">▶</button>` : ""}
+        <button class="nr-btn nt-toggle" data-id="${r.id}" data-en="${r.enabled === false ? 1 : 0}"
+          title="${r.enabled === false ? "Aç" : "Kapat"}">${r.enabled === false ? "▶" : "⏸"}</button>
+        <button class="nr-btn nr-del nt-del" data-id="${r.id}" title="Sil">✕</button>
       </div>`;
     }).join("");
     const notLimit = (window._notifLimit = window._notifLimit || 5);

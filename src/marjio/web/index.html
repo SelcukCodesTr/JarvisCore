@@ -355,6 +355,16 @@
   .nt-grp { display: flex; flex-wrap: wrap; align-items: flex-start;
             column-gap: 6px; }
   .nt-grp > b { flex: 1; min-width: 0; }
+  /* Hatırlatma satırı eylem butonları — tek tip boyut/hiza */
+  .nr-btn { flex: none; width: 24px; height: 22px; padding: 0;
+            display: inline-flex; align-items: center;
+            justify-content: center; font-size: 11px;
+            background: none; border: 1px solid var(--border);
+            border-radius: 5px; color: var(--text-dim);
+            cursor: pointer; line-height: 1; }
+  .nr-btn:hover { color: var(--text); border-color: var(--accent); }
+  .nr-btn.nr-del { border: none; width: auto; padding: 0 4px; }
+  .nr-btn.nr-fire { border-color: #e05c5c; color: #e05c5c; }
   /* M1: 320px panelde etiket 0 genişliğe çökmesin — kontrol alt satıra iner,
      metin sütunu min-width:0 ile taşmadan kısalır. */
   .kv { display: flex; flex-wrap: wrap; justify-content: space-between;
