@@ -18,6 +18,7 @@ class ChatIn(BaseModel):
     conversation_id: str | None = None  # sohbet oturumu
     no_plan: bool = False             # plan modu içinde çağrıldı (özyineleme koruması)
     resume_run_id: str | None = None  # agentruns kaydı — kesinti sonrası otomatik devam
+    run_kind: str | None = None       # agentruns.kind — chat/routine/team
 
 
 class ProjectIn(BaseModel):

@@ -110,10 +110,15 @@ def _overlay_flags(rid: str, steps: list[dict]) -> list[dict]:
 
 
 @router.get("/api/agentruns")
-def agentruns_list(status: str | None = None, limit: int = 50):
-    """Çalışma kayıtlarını listeler (en yeni önce)."""
+def agentruns_list(status: str | None = None, limit: int = 50,
+                   kind: str | None = None):
+    """Çalışma kayıtlarını listeler (en yeni önce).
+    kind: chat | routine | team | swarm — kaynak filtresi."""
     limit = max(1, min(int(limit), 200))
     runs = get_store().list(status=status or None, limit=limit)
+    if kind:
+        runs = [r for r in (runs or [])
+                if str(r.get("kind") or "chat") == kind]
     return {"runs": list(runs or [])}
 
 
@@ -123,6 +128,7 @@ def agentruns_stats():
     from collections import Counter
     runs = list(get_store().list(limit=500) or [])
     by_status: Counter = Counter()
+    by_kind: Counter = Counter()
     tools: Counter = Counter()
     errors: Counter = Counter()
     durs = []
@@ -130,6 +136,7 @@ def agentruns_stats():
     for r in runs:
         st = str(r.get("status") or "?")
         by_status[st] += 1
+        by_kind[str(r.get("kind") or "chat")] += 1
         c = r.get("created_at")
         e = r.get("ended_at")
         if c and e and e > c:
@@ -150,6 +157,7 @@ def agentruns_stats():
     return {
         "total": len(runs),
         "by_status": dict(by_status),
+        "by_kind": dict(by_kind),
         "running": by_status.get("running", 0),
         "success_rate": (round(by_status.get("done", 0) / closed * 100)
                          if closed else None),
@@ -171,7 +179,46 @@ def agentruns_detail(rid: str):
     timeline = build_timeline(run, events)
     timeline["steps"] = _overlay_flags(rid, timeline["steps"])
     report = build_result_report(events, stats=run.get("report_stats"))
-    return {**run, "timeline": timeline, "report": report}
+
+    # Maliyet/token tahmini — mesaj + adım çıktıları üzerinden kaba
+    # sayım (~3 karakter/token); fiyat routing.PRICE_USD önekiyle.
+    prog = run.get("progress") or []
+    est_tokens = (len(str(run.get("message") or ""))
+                  + sum(len(str(s.get("out") or ""))
+                        for s in prog if isinstance(s, dict))) // 3
+    est_cost = 0.0
+    try:
+        from marjio.core.routing import ROUTING as _rt
+        per_m = _rt.model_cost(str(run.get("model") or ""),
+                               default=0.0)
+        est_cost = round(est_tokens / 1e6 * per_m, 4)
+    except Exception:  # noqa: BLE001
+        pass
+
+    # Deneme zinciri — resume_of bağıyla önceki/sonraki kayıtlar
+    chain_prev = run.get("resume_of") or None
+    chain_next = [str(r.get("id"))
+                  for r in (get_store().list(limit=200) or [])
+                  if r.get("resume_of") == rid]
+
+    # Run öncesi en yakın snapshot — "geri dönüş noktası" bağı
+    nearest_snap = None
+    try:
+        from marjio.core import snapshots as _snaps  # noqa: PLC0415
+        created = float(run.get("created_at") or 0)
+        before = [s for s in (_snaps._load() or [])
+                  if float(s.get("ts") or 0) <= created]
+        if before:
+            s = max(before, key=lambda x: float(x.get("ts") or 0))
+            nearest_snap = {"name": s.get("name"), "ts": s.get("ts"),
+                            "id": s.get("id")}
+    except Exception:  # noqa: BLE001
+        pass
+
+    return {**run, "timeline": timeline, "report": report,
+            "est": {"tokens": est_tokens, "cost_usd": est_cost},
+            "chain": {"prev": chain_prev, "next": chain_next},
+            "nearest_snapshot": nearest_snap}
 
 
 @router.delete("/api/agentruns/{rid}")

@@ -356,7 +356,8 @@ def _chat_impl_inner(body: ChatIn, on_delta=None, cancel=None):
     _ar = agentruns.runs.begin(
         body.message, project_id=body.project_id,
         conversation_id=body.conversation_id, model=body.model,
-        resume_of=getattr(body, "resume_run_id", None))
+        resume_of=getattr(body, "resume_run_id", None),
+        kind=getattr(body, "run_kind", None) or "chat")
 
     def _ar_finish(ok: bool = True) -> None:
         try:

@@ -2129,6 +2129,7 @@ const RUN_ICON = {running: "🔄", done: "✅", failed: "❌",
 
 // Çalışma listesi filtreleri + canlı run yoklamaları modül durumunda.
 let _IR_STATUS_F = "";
+let _IR_KIND_F = "";
 let _IR_Q = "";
 const _IR_POLL = {};
 
@@ -2139,7 +2140,7 @@ async function renderIsler() {
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   // Otonomi özeti + çalışma istatistikleri + run listesi — istekler
   // bağımsız; biri patlarsa bölüm kısmi çizilir.
-  const [autonomyD, patternsD, testsD, traceD, statsD, runsD] =
+  const [autonomyD, patternsD, testsD, traceD, statsD, runsD, procsD] =
     await Promise.allSettled([
       api("/api/autonomy-log?limit=12"),
       api("/api/approval-patterns"),
@@ -2147,6 +2148,7 @@ async function renderIsler() {
       api("/api/trace-stats"),
       api("/api/agentruns/stats"),
       api("/api/agentruns?limit=200"),
+      api("/api/procedures?limit=30"),
     ]);
   if (!panelAlive(g)) return;
   const esc = escapeHtml;
@@ -2156,6 +2158,8 @@ async function renderIsler() {
   const trace = traceD.status === "fulfilled" ? traceD.value : null;
   const stats = statsD.status === "fulfilled" ? statsD.value : null;
   const runsPayload = runsD.status === "fulfilled" ? runsD.value : null;
+  const procs = procsD.status === "fulfilled"
+    ? (procsD.value.items || []) : [];
   let autHtml = "";
   if (autonomy || patterns || tests || trace || stats) {
     const patLines = [];
@@ -2208,10 +2212,17 @@ async function renderIsler() {
   const fmtDur = ms => ms == null ? "" :
     ms >= 60000 ? `${(ms / 60000).toFixed(1)} dk` : `${(ms / 1000).toFixed(0)} sn`;
   const allRuns = (runsPayload && runsPayload.runs) || [];
-  // İstemci filtreleri — durum + mesaj araması
+  // İstemci filtreleri — durum + kaynak türü + mesaj araması
   const q = (_IR_Q || "").toLowerCase();
+  const KIND_LABEL = {chat: "sohbet", routine: "rutin",
+                      team: "ekip", swarm: "sürü"};
+  // Aynı mesajla birden çok run = deneme serisi — satırda ×N rozeti
+  const msgCount = {};
+  for (const r of allRuns)
+    msgCount[r.message || ""] = (msgCount[r.message || ""] || 0) + 1;
   const filtered = allRuns.filter(r =>
     (!_IR_STATUS_F || r.status === _IR_STATUS_F) &&
+    (!_IR_KIND_F || (r.kind || "chat") === _IR_KIND_F) &&
     (!q || (r.message || "").toLowerCase().includes(q)));
   const lim = window._runsAll ? filtered.length : 25;
   const shown = filtered.slice(0, lim);
@@ -2223,11 +2234,15 @@ async function renderIsler() {
           {day: "2-digit", month: "2-digit", hour: "2-digit",
            minute: "2-digit"}) : "";
     const rc = r.resume_count ? ` <span title="${r.resume_count} kez otomatik devam">↻${r.resume_count}</span>` : "";
+    const kd = r.kind && r.kind !== "chat"
+      ? ` <span style="color:var(--accent,#6ea8fe)" title="kaynak: ${KIND_LABEL[r.kind] || r.kind}">[${KIND_LABEL[r.kind] || r.kind}]</span>` : "";
+    const tries = (msgCount[r.message || ""] || 0) > 1
+      ? ` <span title="aynı istek ${msgCount[r.message]} kez çalıştırıldı">×${msgCount[r.message]}</span>` : "";
     const err = (r.status === "failed" && r.error)
       ? `<br><small style="color:var(--danger,#e05555)">⚠ ${esc(r.error.slice(0, 80))}</small>` : "";
     return `
       <div class="mem-row ir-row" data-rid="${esc(r.id)}" style="cursor:pointer">
-        <span style="flex:1">${RUN_ICON[r.status] || "•"} ${esc((r.message || "").slice(0, 90))}${rc}
+        <span style="flex:1">${RUN_ICON[r.status] || "•"} ${esc((r.message || "").slice(0, 90))}${kd}${rc}${tries}
           <br><small style="color:var(--text-dim)">${esc(r.model || "")}
           ${dur ? " · " + dur : ""} · ${when}
           ${(r.progress || []).length ? " · " + r.progress.length + " adım" : ""}${err}</small></span>
@@ -2240,20 +2255,42 @@ async function renderIsler() {
     ["done", "✅ bitti"], ["failed", "❌ hata"],
     ["interrupted", "⏸ kesildi"], ["resumed", "↻ sürdürüldü"]]
     .map(([v, l]) => `<option value="${v}" ${_IR_STATUS_F === v ? "selected" : ""}>${l}</option>`).join("");
+  const kindOpts = [["", "tüm kaynaklar"], ["chat", "sohbet"],
+    ["routine", "rutin"], ["team", "ekip"], ["swarm", "sürü"]]
+    .map(([v, l]) => `<option value="${v}" ${_IR_KIND_F === v ? "selected" : ""}>${l}</option>`).join("");
+  const procRows = procs.slice(0, 8).map(p2 => {
+    const rate = p2.uses ? Math.round((p2.successes || 0) / p2.uses * 100) : 0;
+    return `<div class="mem-row" style="cursor:default">
+      <span style="flex:1">🧩 ${esc((p2.title || "?").slice(0, 70))}
+        <br><small style="color:var(--text-dim)">${p2.uses || 0} kullanım · %${rate} başarı
+        ${(p2.tools || []).length ? " · " + p2.tools.slice(0, 4).map(esc).join("→") : ""}</small></span>
+      <button class="ir-proc-del" data-pid="${esc(p2.id)}" style="font-size:11px">✕</button>
+    </div>`;
+  }).join("");
+  const procHtml = procs.length ? `
+    <div class="panel-section"><h3>🧩 Prosedür Şablonları</h3>
+      <div class="readonly-note">Başarılı çalışmaların öğrenilmiş
+        kalıpları — aynı tür istek gelince modele ipucu olur.</div>
+      ${procRows}
+      ${procs.length > 8 ? `<small style="color:var(--text-dim)">+${procs.length - 8} şablon daha</small>` : ""}
+    </div>` : "";
   p.innerHTML = autHtml + `
     <div class="panel-section"><h3>🧭 Ajan Çalışmaları</h3>
       <div class="readonly-note">Her ajan turunun adım zaman
         çizelgesi — hangi araç ne kadar sürdü. Satıra tıkla.</div>
       <div style="display:flex;gap:6px;margin:6px 0;flex-wrap:wrap">
         <select id="ir-status" style="font-size:11.5px;padding:2px 6px">${statusOpts}</select>
+        <select id="ir-kind" style="font-size:11.5px;padding:2px 6px">${kindOpts}</select>
         <input id="ir-q" value="${esc(_IR_Q)}" placeholder="mesajda ara…"
           style="flex:1;min-width:120px;font-size:11.5px;padding:2px 8px">
         <button id="ir-clean" style="font-size:11.5px" title="Tamamlanmış/kesilmiş/eski kayıtları temizle">🧹 temizle</button>
       </div>
       ${rows || '<small style="color:var(--text-dim)">Kayıt yok.</small>'}
       ${runsMoreHtml}
-    </div>`;
+    </div>` + procHtml;
   $("#ir-status").onchange = e => { _IR_STATUS_F = e.target.value; renderIsler(); };
+  const irk = $("#ir-kind");
+  if (irk) irk.onchange = e => { _IR_KIND_F = e.target.value; renderIsler(); };
   let _irqT;
   $("#ir-q").oninput = e => {
     clearTimeout(_irqT);
@@ -2272,6 +2309,14 @@ async function renderIsler() {
   if (irm) irm.onclick = () => { window._runsAll = true; renderIsler(); };
   p.querySelectorAll(".ir-row").forEach(el =>
     el.onclick = () => islerDetail(el.dataset.rid));
+  p.querySelectorAll(".ir-proc-del").forEach(b =>
+    b.onclick = async e => {
+      e.stopPropagation();
+      if (!await uiConfirm("Şablon silinsin mi?", {danger: true})) return;
+      await api(`/api/procedures/${encodeURIComponent(b.dataset.pid)}`,
+                {method: "DELETE"});
+      renderIsler();
+    });
 }
 
 // Detay modalının yeniden çizimi — canlı yoklama bitişte çağırır.
@@ -2282,6 +2327,11 @@ async function _islerDetailHtml(rid) {
   const maxMs = Math.max(1, ...steps.map(s => s.duration_ms || 0));
   const esc = escapeHtml;
   const isRunning = d.status === "running";
+  // En yavaş 3 adım — 🐢 rozeti bottleneck'i görünür kılar
+  const slowIdx = new Set(
+    steps.map((s, i) => [s.duration_ms || 0, i])
+         .sort((a, b) => b[0] - a[0]).slice(0, 3)
+         .filter(x => x[0] > 0).map(x => x[1]));
   const statusTxt = {done: "✅ bitti", failed: "❌ hata",
                      running: "🔄 sürüyor", interrupted: "⏸ kesildi",
                      resumed: "↻ sürdürüldü"}[d.status] || d.status;
@@ -2302,14 +2352,14 @@ async function _islerDetailHtml(rid) {
     const stIcon = {skipped: "⏭", cancelled: "⏹"}[s.status] || "";
     return `<div style="margin:5px 0">
       <div style="display:flex;gap:6px;font-size:12px">
-        <span style="flex:1">${esc(s.label || s.tool || "adım")}
+        <span style="flex:1">${slowIdx.has(i) ? "🐢 " : ""}${esc(s.label || s.tool || "adım")}
           <small style="color:var(--text-dim)">${esc(s.tool || "")}</small>${stIcon}${stepCtrl(s, i)}</span>
         <span style="color:var(--text-dim)">${fmtMs(s.duration_ms)}</span>
       </div>
       <div style="background:var(--bg-input,#1a1a1a);border-radius:3px;height:6px;margin-top:2px">
         <div style="width:${w}%;background:${stColor};height:100%;border-radius:3px"></div>
       </div>
-      ${s.detail ? `<div style="font-size:11px;color:var(--text-dim);margin-top:1px">${esc(String(s.detail).slice(0, 160))}</div>` : ""}
+      ${s.detail ? `<details style="margin-top:1px"><summary style="font-size:10.5px;color:var(--text-dim);cursor:pointer">çıktı</summary><div style="font-size:11px;color:var(--text-dim);white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto">${esc(String(s.detail))}</div></details>` : ""}
     </div>`;
   }).join("");
   // Sonuç raporu — build_result_report çıktısı
@@ -2319,10 +2369,29 @@ async function _islerDetailHtml(rid) {
       <b>📋 Sonuç</b> — ${esc(rep.text || "")}
       ${(rep.changed_files || []).length ? `<div style="color:var(--text-dim);margin-top:3px">📝 ${rep.changed_files.slice(0, 6).map(esc).join(", ")}${rep.changed_files.length > 6 ? "…" : ""}</div>` : ""}
     </div>` : "";
+  // Deneme zinciri — önceki/sonraki resume bağlantıları tıklanabilir
+  const ch = d.chain || {};
+  const chainHtml = [
+    ch.prev ? `<a href="#" class="ir-chain" data-rid="${esc(ch.prev)}" style="color:var(--accent,#6ea8fe)">← önceki deneme</a>` : "",
+    (ch.next || []).length ? `<a href="#" class="ir-chain" data-rid="${esc(ch.next[0])}" style="color:var(--accent,#6ea8fe)">sonraki deneme →</a>` : "",
+  ].filter(Boolean).join(" · ");
+  const est = d.est || {};
+  const estHtml = est.tokens
+    ? `≈${est.tokens >= 1000 ? (est.tokens / 1000).toFixed(1) + "k" : est.tokens} token` +
+      (est.cost_usd ? ` · ~$${est.cost_usd < 0.01 ? est.cost_usd.toFixed(4) : est.cost_usd.toFixed(3)}` : "")
+    : "";
+  const snap = d.nearest_snapshot;
+  const snapHtml = snap
+    ? `📸 <span title="${esc(new Date((snap.ts || 0) * 1000).toLocaleString("tr-TR"))}">önceki kurtarma noktası: ${esc((snap.name || "?").slice(0, 40))}</span>` : "";
+  const kd2 = d.kind && d.kind !== "chat" ? `[${{team:"ekip",swarm:"sürü",routine:"rutin"}[d.kind] || d.kind}] ` : "";
   const meta = [
+    kd2 ? `<span style="color:var(--accent,#6ea8fe)">${kd2.trim()}</span>` : "",
     d.project_id ? `proje: ${esc(d.project_id)}` : "",
     d.conversation_id ? `<a href="#" class="ir-conv" data-cid="${esc(d.conversation_id)}" style="color:var(--accent,#6ea8fe)">💬 sohbeti aç</a>` : "",
     d.resume_count ? `↻${d.resume_count} devam` : "",
+    estHtml,
+    snapHtml,
+    chainHtml,
     steps.length >= 15 ? `<span title="progress son 15 adımı tutar">(son ${steps.length} adım)</span>` : "",
   ].filter(Boolean).join(" · ");
   return `<div data-ird="${esc(rid)}">
@@ -2405,6 +2474,14 @@ async function islerDetail(rid) {
       openSection("sohbetler");
       setTimeout(() => openConversation(cv.dataset.cid), 300);
     };
+    root.querySelectorAll(".ir-chain").forEach(a =>
+      a.onclick = async e => {
+        e.preventDefault();
+        const nid = a.dataset.rid;
+        if (!nid) return;
+        ov.remove();
+        await islerDetail(nid);
+      });
   };
   wire();
   // Çalışan run — 3sn'de bir adım durumunu yokla; bitince tazele

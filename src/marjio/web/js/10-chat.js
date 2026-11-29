@@ -2507,6 +2507,18 @@ async function loadSuggestions() {
         return;
       }
       if (s.action === "botlar") { openSection("botlar"); return; }
+      if (s.action === "isler") {
+        openSection("isler");
+        if (s.run_id && typeof islerDetail === "function")
+          setTimeout(() => islerDetail(s.run_id), 600);
+        return;
+      }
+      if (s.action === "run_resume" && s.run_id) {
+        pendingResumeRunId = s.run_id;
+        if (s.prompt) { $("#input").value = s.prompt; send(); }
+        else toast("Çalışma kuyruğa alındı — 'devam et' yaz");
+        return;
+      }
       if (s.action === "snapshot_kurtar") {
         openSection("botlar");
         setTimeout(() => $("#sn-kurt")?.click(), 400);

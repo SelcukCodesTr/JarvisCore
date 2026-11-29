@@ -149,7 +149,8 @@ def _fire_agent_action(rem: dict, sched: dict) -> None:
 
     def _go():
         try:
-            _body = ChatIn(message=f"[Zamanlanmış görev] {prompt}")
+            _body = ChatIn(message=f"[Zamanlanmış görev] {prompt}",
+                           run_kind="routine")
             res = _persist_chat(_body, _chat_impl(_body))
             reply = (res.get("reply") or "(boş yanıt)")[:800]
             reminders.notify("🤖 Zamanlanmış ajan", reply, kind="agent")
@@ -1227,7 +1228,8 @@ def _night_shift(hour: int | None = None) -> None:
             if item:
                 def _repair_bg(it: dict = item) -> None:
                     try:
-                        body = ChatIn(message=it["prompt"])
+                        body = ChatIn(message=it["prompt"],
+                                      run_kind="routine")
                         out = _chat_impl(body)
                         ok = True
                         note = str(out.get("reply") or "")[:200]
@@ -1442,6 +1444,40 @@ def _night_shift(hour: int | None = None) -> None:
                 _night_log(f"Gün sonu snapshot alındı ({today})")
                 journal.append("system", "Gece gün sonu snapshot",
                                data={"domain": "botlar"})
+    except Exception:  # noqa: BLE001
+        pass
+    # 11) Ajan çalışması özeti — dünkü run'ların durum/süre/araç
+    #     dağılımı sabah brifingine "🧭" satırı olarak düşer.
+    try:
+        from marjio.core import agentruns as _ar  # noqa: PLC0415
+        day_start = time.mktime(time.strptime(
+            time.strftime("%Y-%m-%d", time.localtime(time.time()
+                                                   - 86400)),
+            "%Y-%m-%d"))
+        day_end = day_start + 86400
+        runs = [r for r in _ar.runs.list(limit=500)
+                if day_start <= float(r.get("created_at") or 0)
+                < day_end]
+        if runs:
+            from collections import Counter as _C
+            st = _C(str(r.get("status") or "?") for r in runs)
+            durs = [float(r["ended_at"]) - float(r["created_at"])
+                    for r in runs
+                    if r.get("ended_at") and r.get("created_at")
+                    and float(r["ended_at"]) > float(r["created_at"])]
+            tools = _C(str(s.get("tool") or "")
+                       for r in runs
+                       for s in (r.get("progress") or [])
+                       if isinstance(s, dict) and s.get("tool"))
+            parts = [f"{n} {k}" for k, n in st.most_common()]
+            line = (f"Dün {len(runs)} ajan çalışması: "
+                    + " · ".join(parts))
+            if durs:
+                line += f" · ort. {sum(durs)/len(durs):.0f}sn"
+            if tools:
+                line += (" · araçlar: " + ", ".join(
+                    f"{t}×{n}" for t, n in tools.most_common(3)))
+            _night_log("🧭 " + line)
     except Exception:  # noqa: BLE001
         pass
 

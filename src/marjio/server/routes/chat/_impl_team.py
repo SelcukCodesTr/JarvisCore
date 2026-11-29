@@ -89,7 +89,7 @@ def _run_swarm(task: str, project_id: str | None = None,
         if role:
             _emit({"type": "pass", "role": role})
         sub = ChatIn(message=msg, project_id=project_id,
-                     conversation_id=conv_id)
+                     conversation_id=conv_id, run_kind="team")
         return _srv._chat_impl(sub)
 
     # 1) Planlayıcı: görevi bağımsız alt görevlere böl
@@ -173,7 +173,8 @@ def _swarm_revise(feedback: str) -> dict:
 
     def _run(msg: str):
         sub = ChatIn(message=msg, project_id=p.get("project_id"),
-                     conversation_id=p.get("conv_id"))
+                     conversation_id=p.get("conv_id"),
+                     run_kind="team")
         return _srv._chat_impl(sub)
 
     plan_res = _run(
@@ -269,7 +270,8 @@ def _swarm_execute_parallel(task: str, subs: list[str], conv_id: str,
                 f"{role_prompt}\n{sub_task}\n\n"
                 "Bu alt görevi tamamla; gereken araçları kullan. Kısa ve "
                 "net sonuç ver."),
-                project_id=project_id, conversation_id=conv_id)
+                project_id=project_id, conversation_id=conv_id,
+                run_kind="swarm")
             res = _srv._chat_impl(sub)
             out = (res.get("reply") or "(boş yanıt)")[:4000]
             tools_used = res.get("tools") or []
@@ -298,7 +300,8 @@ def _swarm_execute_parallel(task: str, subs: list[str], conv_id: str,
                  "dökme, ham liste basma — okunabilir özet ver.\n\n"
                  "Orijinal görev:\n" + task + "\n\n"
                  "Alt görev sonuçları:\n" + ctx[-6000:]),
-        project_id=project_id, conversation_id=conv_id))
+        project_id=project_id, conversation_id=conv_id,
+        run_kind="swarm"))
     final = syn_res.get("reply") or "(sentez boş döndü)"
     journal.append("agent",
                    f"Swarm görevi (paralel): {task[:80]}",
@@ -337,7 +340,7 @@ def _swarm_execute(task: str, subs: list[str], conv_id: str,
         if role:
             _emit({"type": "pass", "role": role})
         sub = ChatIn(message=msg, project_id=project_id,
-                     conversation_id=conv_id)
+                     conversation_id=conv_id, run_kind="swarm")
         return _srv._chat_impl(sub)
 
     # Alt görev metnine göre rol profili seçilir (subagents.py) —
@@ -448,7 +451,7 @@ def _run_team(body: TeamIn, on_event=None) -> dict:
             msg = (f"[EKİP TURU {i + 1}/{len(roles)} — {name}]\n"
                    f"{directive}\n\nOrtak görev:\n{task}{prev}")
             sub = ChatIn(message=msg, project_id=body.project_id,
-                         conversation_id=conv_id)
+                         conversation_id=conv_id, run_kind="team")
 
             def _delta(ch, _n=name):
                 if on_event:

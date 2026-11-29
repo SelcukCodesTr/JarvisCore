@@ -59,9 +59,11 @@ class AgentRuns:
     def begin(self, message: str, *, project_id: str | None = None,
               conversation_id: str | None = None,
               model: str | None = None,
-              resume_of: str | None = None) -> dict:
+              resume_of: str | None = None,
+              kind: str = "chat") -> dict:
         """Yeni çalışma kaydı açar. resume_of verilirse eski kayıt
-        'resumed' olur ve resume_count devredilir."""
+        'resumed' olur ve resume_count devredilir.
+        kind: chat | routine | team | swarm — kaynağı ayırt eder."""
         with self._lock:
             data = self._load()
             runs = data["runs"]
@@ -77,7 +79,9 @@ class AgentRuns:
                 "project_id": project_id,
                 "conversation_id": conversation_id,
                 "model": model, "status": "running",
+                "kind": str(kind or "chat")[:20],
                 "resume_count": resume_count,
+                "resume_of": resume_of,
                 "created_at": time.time(), "started_at": time.time(),
                 "ended_at": None, "error": None,
             }

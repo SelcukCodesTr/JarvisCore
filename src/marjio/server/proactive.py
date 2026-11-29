@@ -865,6 +865,76 @@ def _suggestions() -> list[dict]:
     except Exception:
         pass
 
+    # 3p) Ajan çalışması sağlığı — takılan run, devam hakkı olan
+    # kesilmiş run ve tekrarlayan hata deseni. runs deposu bellekte
+    # ucuz; liste çağrısı tek sefer yapılır.
+    try:
+        from marjio.core import agentruns as _ar  # noqa: PLC0415
+        _now = time.time()
+        _runs = _ar.runs.list(limit=100) or []
+        # Takılan run — 'running' ama son adım/başlangıç 15 dk+
+        # sessiz (meşru uzun işler nadiren bu kadar sessiz kalır).
+        _stuck = None
+        for _r in _runs:
+            if _r.get("status") != "running":
+                continue
+            _steps = [s for s in (_r.get("progress") or [])
+                      if isinstance(s, dict)]
+            _last = max(
+                [float(s.get("ts") or 0) for s in _steps]
+                + [float(_r.get("created_at") or 0)])
+            if _now - _last > 900:
+                _stuck = (_r, int((_now - _last) / 60))
+                break
+        if _stuck:
+            _r, _mins = _stuck
+            items.append({
+                "icon": "🧭",
+                "text": f"Çalışma {_mins} dk'dır sessiz — "
+                        f"'{str(_r.get('message') or '')[:40]}' "
+                        "kontrol edeyim mi?",
+                "action": "isler", "run_id": _r.get("id")})
+        # Kesilmiş + devam hakkı kalan run — tek tıkla resume.
+        _intr = next((r for r in _runs
+                      if r.get("status") == "interrupted"
+                      and int(r.get("resume_count") or 0) < 2), None)
+        if _intr:
+            items.append({
+                "icon": "▶️",
+                "text": "Kesilen çalışma devam ettirilebilir: "
+                        f"'{str(_intr.get('message') or '')[:40]}'",
+                "action": "run_resume",
+                "run_id": _intr.get("id"),
+                "prompt": str(_intr.get("message") or "")[:300]})
+        # Desen bazlı hata — son 7 günde aynı hata metni 3+ failed
+        # run'da tekrar ettiyse onarım kuyruğuna öner.
+        _errs: dict[str, int] = {}
+        _week = _now - 7 * 86400
+        for _r in _runs:
+            if _r.get("status") != "failed":
+                continue
+            if float(_r.get("created_at") or 0) < _week:
+                continue
+            _e = str(_r.get("error") or "").strip()[:80]
+            if len(_e) >= 8:
+                _errs[_e] = _errs.get(_e, 0) + 1
+        _top = max(_errs.items(), key=lambda kv: kv[1],
+                   default=(None, 0))
+        if _top[1] >= 3:
+            items.append({
+                "icon": "🛠",
+                "text": f"Aynı hata {_top[1]} çalışmada tekrar etti "
+                        f"({_top[0][:50]}) — onarım kuyruğuna "
+                        "alalım mı?",
+                "action": "onarim_kuyrugu",
+                "repair_prompt":
+                    "Tekrarlayan ajan hatasını incele: "
+                    f"'{_top[0]}' — kök nedeni bul, minimal güvenli "
+                    "düzeltmeyi uygula; test varsa çalıştırıp "
+                    "doğrula. Değişiklikleri açıkla."})
+    except Exception:
+        pass
+
     # 4) Gün/saat bazlı
     if today.weekday() == 0:
         items.append({"icon": "📊", "text": "Haftalık rapor",

@@ -216,3 +216,42 @@ class TestStats:
         assert s["success_rate"] == 50
         assert s["top_tools"][0][0] in ("file_read", "cmd")
         assert isinstance(s["recent_failures"], list)
+
+    def test_stats_by_kind(self, client):
+        client.store._data["runs"]["r2"]["kind"] = "team"
+        client.store._data["runs"]["r3"]["kind"] = "swarm"
+        s = client.get("/api/agentruns/stats").json()
+        assert s["by_kind"] == {"chat": 1, "team": 1, "swarm": 1}
+
+
+class TestKindFilter:
+    def test_kind_filter(self, client):
+        client.store._data["runs"]["r2"]["kind"] = "team"
+        data = client.get("/api/agentruns",
+                          params={"kind": "team"}).json()
+        assert [r["id"] for r in data["runs"]] == ["r2"]
+        # kind'siz kayıtlar "chat" sayılır
+        data = client.get("/api/agentruns",
+                          params={"kind": "chat"}).json()
+        assert {r["id"] for r in data["runs"]} == {"r1", "r3"}
+
+
+class TestDetailExtras:
+    def test_est_chain_and_snapshot(self, client):
+        client.store._data["runs"]["r2"]["resume_of"] = "r3"
+        client.store._data["runs"]["r2"]["created_at"] = 50
+        client.store._data["runs"]["r2"]["message"] = "merhaba dunya"
+        client.store._data["runs"]["r2"]["model"] = "local-model.gguf"
+        r = client.get("/api/agentruns/r2")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["est"]["tokens"] > 0
+        assert body["est"]["cost_usd"] >= 0
+        assert body["chain"]["prev"] == "r3"
+        assert body["nearest_snapshot"] is None or \
+            "name" in body["nearest_snapshot"]
+
+    def test_chain_next(self, client):
+        client.store._data["runs"]["r2"]["resume_of"] = "r3"
+        body = client.get("/api/agentruns/r3").json()
+        assert body["chain"]["next"] == ["r2"]
