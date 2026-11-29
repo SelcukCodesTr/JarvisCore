@@ -484,6 +484,12 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             help_text="02:00–05:00 arası 'Medya arşiv yaşı' ayarındaki "
                       "günden eski çıktılar <kök>/_arsiv/ altına taşınır "
                       "(silinmez). Sonuç sabah brifingine düşer."),
+        "project_digest": SettingSpec(
+            "project_digest", type_="bool", default=True,
+            label="Gece proje özeti",
+            help_text="02:00–05:00 arası son 24 saatin proje "
+                      "aktivitesini ve projeye bağlı yarım görevleri "
+                      "sabah brifingine satır olarak ekler."),
     },
     "ekip": {
         "roles": SettingSpec(

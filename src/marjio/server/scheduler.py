@@ -1129,6 +1129,44 @@ def _night_shift(hour: int | None = None) -> None:
             media.comfyui_free()   # /free — kapalıysa sessizce hata döner
     except Exception:  # noqa: BLE001
         pass
+    # 5) Proje özeti — son 24s proje kapsamlı journal olayları +
+    #    projeye bağlı yarım checkpoint görevleri sabah brifingine
+    try:
+        if settings.get("night", "project_digest", True):
+            day_ago = time.time() - 86400
+            counts: dict[str, int] = {}
+            errs: dict[str, int] = {}
+            for e in journal.tail(8000):
+                pid = (e.get("data") or {}).get("project_id")
+                if not pid or float(e.get("ts") or 0) < day_ago:
+                    continue
+                counts[pid] = counts.get(pid, 0) + 1
+                ssum = str(e.get("summary") or "").lower()
+                if "hata" in ssum or "başarısız" in ssum \
+                        or "reddedildi" in ssum:
+                    errs[pid] = errs.get(pid, 0) + 1
+            names = {p["id"]: p.get("name") or p["id"]
+                     for p in workspaces.list_projects()}
+            if counts:
+                top = sorted(counts.items(), key=lambda x: -x[1])[:3]
+                parts = [
+                    f"{names.get(pid, pid)}: {n} olay"
+                    + (f" ({errs[pid]} hata)" if errs.get(pid) else "")
+                    for pid, n in top]
+                _night_log("Projeler — dün: " + " · ".join(parts))
+                journal.append("system", "Gece proje özeti",
+                               data={"projects": dict(top)})
+            # Yarım görev avcısı — checkpoint meta'sındaki [Proje]
+            # etiketiyle gruplanır (proje adına göre, id değil).
+            per: dict[str, list[str]] = {}
+            for t in _unfinished_checkpoints(6):
+                m = re.search(r"\[([^\]]+)\]\s*$", t)
+                if m:
+                    per.setdefault(m.group(1), []).append(t)
+            for pj, ts_ in list(per.items())[:3]:
+                _night_log(f"{pj}: yarım görev — {ts_[0][:60]}")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _iyilestir_command(arg: str, project_id: str | None = None) -> dict:

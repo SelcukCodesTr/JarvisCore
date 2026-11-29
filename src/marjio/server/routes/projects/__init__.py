@@ -14,20 +14,39 @@ from marjio.server.schemas import ProjectIn  # noqa: F401 — C16: app import'u 
 router = APIRouter()
 
 
+def _day_key(ts: float) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(ts))
+
+
+def _last7_days() -> list[str]:
+    out = []
+    for i in range(6, -1, -1):
+        t = time.localtime(time.time() - i * 86400)
+        out.append(time.strftime("%Y-%m-%d", t))
+    return out
+
+
 def _projects_health() -> dict[str, dict]:
     """Proje sağlık skoru — journal aktivitesi + görev tamamlama +
-    hata oranından 0-100 puan. Tek taramada tüm projeler için."""
+    hata oranından 0-100 puan. Tek taramada tüm projeler için.
+    `pulse` son 7 günün günlük olay sayısı (listede mini çubuklar)."""
     week_ago = time.time() - 7 * 86400
+    days7 = _last7_days()
     stats: dict[str, dict] = {}
     for e in _srv.journal.tail(30000):
         pid = (e.get("data") or {}).get("project_id")
         if not pid:
             continue
         s = stats.setdefault(pid, {"events": 0, "recent": 0,
-                                   "errors": 0, "files": 0})
+                                   "errors": 0, "files": 0,
+                                   "days": {}})
         s["events"] += 1
-        if e.get("ts", 0) > week_ago:
+        ts = float(e.get("ts") or 0)
+        if ts > week_ago:
             s["recent"] += 1
+            dk = _day_key(ts)
+            if dk in days7:
+                s["days"][dk] = s["days"].get(dk, 0) + 1
         summary = str(e.get("summary", "")).lower()
         if "hata" in summary or "başarısız" in summary \
                 or "reddedildi" in summary:
@@ -39,7 +58,7 @@ def _projects_health() -> dict[str, dict]:
     for p in _srv.workspaces.list_projects():
         pid = p["id"]
         s = stats.get(pid, {"events": 0, "recent": 0, "errors": 0,
-                            "files": 0})
+                            "files": 0, "days": {}})
         tasks = _srv.workspaces.list_tasks(pid)
         done = sum(1 for t in tasks
                    if t.get("status") in ("tamamlandi", "done",
@@ -58,7 +77,8 @@ def _projects_health() -> dict[str, dict]:
         out[pid] = {"score": score, "level": level,
                     "activity_7d": s["recent"], "files": s["files"],
                     "errors": s["errors"],
-                    "tasks_done": done, "tasks_total": total}
+                    "tasks_done": done, "tasks_total": total,
+                    "pulse": [s["days"].get(d, 0) for d in days7]}
     return out
 
 
@@ -198,6 +218,37 @@ def project_cockpit(pid: str):
     recent = [e for e in _srv.journal.tail(300)
               if pid in _json.dumps(e, ensure_ascii=False)]
 
+    # Proje kapsamlı journal taraması — aktivite akışı, 7g nabız,
+    # sıcak dosyalar tek geçişte çıkar (project_id contextvar'ı
+    # chat turlarında dosya/araç kayıtlarına da etiketler).
+    week_ago = time.time() - 7 * 86400
+    days7 = _last7_days()
+    pj_entries = [e for e in _srv.journal.tail(6000)
+                  if (e.get("data") or {}).get("project_id") == pid]
+    activity = [{"ts": e.get("ts"), "kind": e.get("kind"),
+                 "summary": e.get("summary", "")}
+                for e in reversed(pj_entries[-12:])]
+    pulse_map: dict[str, int] = {}
+    hot: dict[str, int] = {}
+    for e in pj_entries:
+        ts = float(e.get("ts") or 0)
+        if ts >= week_ago:
+            dk = _day_key(ts)
+            if dk in days7:
+                pulse_map[dk] = pulse_map.get(dk, 0) + 1
+        if e.get("kind") == "file_change":
+            fp = str((e.get("data") or {}).get("path") or "")
+            if fp:
+                hot[fp] = hot.get(fp, 0) + 1
+    pulse = [pulse_map.get(d, 0) for d in days7]
+    root_l = str(p.get("root_path") or "").lower().rstrip("\\/")
+    hot_files = []
+    for fp, n in sorted(hot.items(), key=lambda x: -x[1])[:5]:
+        rel = fp
+        if root_l and fp.lower().startswith(root_l):
+            rel = fp[len(root_l):].lstrip("\\/") or fp
+        hot_files.append({"path": fp, "rel": rel, "count": n})
+
     listing = _srv.tools.list_dir(p["root_path"])
     all_entries = listing.data.get("entries", []) if listing.ok else []
     files = all_entries[:50]
@@ -205,18 +256,51 @@ def project_cockpit(pid: str):
     from marjio.policy.locations import classify_location
     loc_cls, loc_rule = classify_location(p["root_path"])
 
+    # Sıradaki görev — açıklar arasında 'suruyor' önce, sonra öncelik
+    # + en eski. UI'da "başlayalım mı?" çipi olur.
+    _PRIO = {"yuksek": 0, "high": 0, "oncelikli": 0,
+             "normal": 1, "dusuk": 2, "low": 2}
+    open_tasks = [t for t in tasks
+                  if t.get("status") in ("acik", "suruyor")]
+    open_tasks.sort(key=lambda t: (
+        0 if t.get("status") == "suruyor" else 1,
+        _PRIO.get(str(t.get("priority") or "normal").lower(), 1),
+        float(t.get("created_at") or 0)))
+    next_task = open_tasks[0] if open_tasks else None
+
+    # Konum riski — kök yol sistem/başka projeye yakınsa not.
+    risk_note = None
+    try:
+        risk_note = _srv.counterpredict.risk_note(
+            p["root_path"], pid)
+    except Exception:  # noqa: BLE001
+        pass
+
+    # Prosedürel bellek — bu projede daha önce başarılı olmuş kalıplar.
+    procs = []
+    try:
+        procs = _srv.procedures.list(project_id=pid, limit=5)
+    except Exception:  # noqa: BLE001
+        pass
+
     return {
         "project": p,
-        "location": {"class": loc_cls.value, "rule": loc_rule},
+        "location": {"class": loc_cls.value, "rule": loc_rule,
+                     "risk_note": risk_note},
         "tasks": {
             "items": tasks,
             "open": sum(1 for t in tasks if t["status"] in ("acik", "suruyor")),
             "done": sum(1 for t in tasks if t["status"] == "tamamlandi"),
         },
+        "next_task": next_task,
         "memory": mem,
         "files": files,
         "files_total": len(all_entries),
         "journal": recent[-30:],
+        "activity": activity,
+        "pulse": pulse,
+        "hot_files": hot_files,
+        "procedures": procs,
         "stats": {
             "total_tasks": len(tasks),
             "memory_entries": len(_srv.memory.recall(pid, limit=500)),

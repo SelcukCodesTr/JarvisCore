@@ -113,3 +113,69 @@ class TestCockpit:
         r = client.patch(f"/api/projects/{pid}",
                          json={"color": "#a1b2c3"})
         assert r.status_code == 200
+
+
+class TestCockpitSmart:
+    def test_activity_pulse_hotfiles_next_task(self, client, project,
+                                               tmp_path):
+        import marjio.server.app as srv
+        pid = project["id"]
+        fpath = str(tmp_path / "proje" / "app.py")
+        srv.journal.append("file_change", "Dosya yazıldı: app.py",
+                           data={"project_id": pid, "path": fpath})
+        srv.journal.append("file_change", "Dosya yazıldı: app.py",
+                           data={"project_id": pid, "path": fpath})
+        srv.journal.append("system", "Proje güncellendi",
+                           data={"project_id": pid})
+        c = client.get(f"/api/projects/{pid}/cockpit").json()
+        assert c["activity"], "aktivite akışı boş"
+        assert c["activity"][0]["summary"]
+        assert sum(c["pulse"]) >= 3
+        hot = next((h for h in c["hot_files"]
+                    if h["count"] == 2 and h["rel"].endswith("app.py")),
+                   None)
+        assert hot, f"hot_files'da app.py yok: {c['hot_files']}"
+        assert c["next_task"] is not None
+        assert c["next_task"]["status"] in ("acik", "suruyor")
+        assert isinstance(c["procedures"], list)
+        assert "risk_note" in c["location"]
+
+    def test_next_task_prefers_suruyor(self, client, project):
+        pid = project["id"]
+        tasks = client.get(f"/api/projects/{pid}/tasks").json()["tasks"]
+        t = tasks[0]
+        client.post(f"/api/projects/{pid}/tasks/{t['id']}/status",
+                    json={"status": "suruyor"})
+        c = client.get(f"/api/projects/{pid}/cockpit").json()
+        assert c["next_task"]["id"] == t["id"]
+
+    def test_next_task_none_when_all_done(self, client, project):
+        pid = project["id"]
+        for t in client.get(f"/api/projects/{pid}/tasks").json()["tasks"]:
+            client.post(f"/api/projects/{pid}/tasks/{t['id']}/status",
+                        json={"status": "tamamlandi"})
+        c = client.get(f"/api/projects/{pid}/cockpit").json()
+        assert c["next_task"] is None
+
+    def test_health_pulse_field(self, client, project):
+        projs = client.get("/api/projects").json()["projects"]
+        h = next(p["health"] for p in projs if p["id"] == project["id"])
+        assert isinstance(h.get("pulse"), list)
+        assert len(h["pulse"]) == 7
+        assert all(isinstance(v, int) for v in h["pulse"])
+
+
+class TestProjectScope:
+    def test_journal_injects_project_id(self, tmp_path):
+        from marjio.core.journal import Journal, project_scope
+        j = Journal(tmp_path / "j.jsonl")
+        with project_scope("pid123"):
+            j.append("tool", "araç çağrıldı")
+            j.append("file_change", "yazıldı",
+                     data={"path": "x", "project_id": "baska"})
+        entries = j.tail(2)
+        assert entries[0]["data"]["project_id"] == "pid123"
+        # çağıran açık project_id verdiyse ezilmez
+        assert entries[1]["data"]["project_id"] == "baska"
+        j.append("tool", "kapsam dışı")
+        assert "project_id" not in j.tail(1)[0]["data"]

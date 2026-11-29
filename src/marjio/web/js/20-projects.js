@@ -3,6 +3,29 @@
 // arasinda global kapsamda paylasilir; yukleme sirasi onemli.
 
 let projectsCache = [];
+let pjQuery = "";
+let pjSort = localStorage.getItem("jc_pj_sort") || "updated";
+
+// Son 7 gün aktivite çubukları — health.pulse dizisi (7 int)
+function _pulseBars(pulse) {
+  const arr = Array.isArray(pulse) ? pulse : [];
+  if (!arr.some(v => v > 0)) return "";
+  const mx = Math.max(1, ...arr);
+  return `<span title="Son 7 gün aktivite" style="display:inline-flex;` +
+    `align-items:flex-end;gap:1px;height:12px;vertical-align:middle">` +
+    arr.map(v => `<i style="width:3px;height:${Math.max(1, Math.round(v / mx * 12))}px;` +
+      `background:var(--accent,#4fc3f7);border-radius:1px;display:inline-block"></i>`).join("") +
+    `</span>`;
+}
+
+function _ago(ts) {
+  if (!ts) return "";
+  const d = Date.now() / 1000 - Number(ts);
+  if (d < 60) return "az önce";
+  if (d < 3600) return Math.floor(d / 60) + "dk";
+  if (d < 86400) return Math.floor(d / 3600) + "s";
+  return Math.floor(d / 86400) + "g";
+}
 
 async function loadProjects() {
   try {
@@ -33,9 +56,45 @@ async function renderProjeler() {
   const g = panelStart();
   const showArch = localStorage.getItem("jc_show_archived") === "1";
   const hasArch = projectsCache.some(pr => pr.archived);
-  const vis = projectsCache.filter(pr => showArch || !pr.archived)
-    .sort((a, b) => (b.updated_at || b.created_at || 0) -
-                    (a.updated_at || a.created_at || 0));
+  const q = (pjQuery || "").toLowerCase();
+  let vis = projectsCache.filter(pr => showArch || !pr.archived);
+  if (q) vis = vis.filter(pr =>
+    (pr.name || "").toLowerCase().includes(q) ||
+    (pr.root_path || "").toLowerCase().includes(q) ||
+    (pr.id || "").toLowerCase().includes(q));
+  const _score = pr => (pr.health && typeof pr.health.score === "number")
+    ? pr.health.score : null;
+  if (pjSort === "name")
+    vis.sort((a, b) => (a.name || "").localeCompare(b.name || "", "tr"));
+  else if (pjSort === "health")
+    vis.sort((a, b) => (_score(a) ?? 101) - (_score(b) ?? 101));
+  else if (pjSort === "activity")
+    vis.sort((a, b) =>
+      ((b.health && b.health.activity_7d) || 0) -
+      ((a.health && a.health.activity_7d) || 0));
+  else
+    vis.sort((a, b) => (b.updated_at || b.created_at || 0) -
+                       (a.updated_at || a.created_at || 0));
+  // Karşılaştırma — sağlık skoruna göre (en riskli üstte), en çok 6.
+  const cmp = vis.filter(pr => pr.health)
+    .sort((a, b) => a.health.score - b.health.score).slice(0, 6);
+  const cmpHtml = cmp.length >= 2 ? `<div class="panel-section"><h3>Karşılaştırma</h3>` +
+    cmp.map(pr => {
+      const h = pr.health;
+      const hcol = h.score >= 70 ? "var(--ok,#4caf50)"
+        : h.score >= 40 ? "var(--accent-warm,#ff9800)"
+        : "var(--danger,#f44336)";
+      return `<div class="pj-cmp" data-id="${pr.id}" title="Kokpiti aç"
+        style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;
+          padding:4px 2px;border-bottom:1px solid var(--border,#333);cursor:pointer">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+          ${escapeHtml(pr.name)}</span>
+        <span style="font-size:11px;color:${hcol};white-space:nowrap">
+          ${h.score} · ${h.activity_7d} olay · ${h.errors} hata ·
+          ${h.tasks_done}/${h.tasks_total} görev</span>
+        <span style="grid-column:1/-1">${_pulseBars(h.pulse)}</span>
+      </div>`;
+    }).join("") + `</div>` : "";
   const list = vis.length ? vis.map(pr => {
     const ntask = (pr.tasks || []).length;
     const h = pr.health;
@@ -57,13 +116,24 @@ async function renderProjeler() {
            style="background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:12px">🗑</button>
        </span>
        <small title="${escapeHtml(pr.root_path || "")}" style="grid-column:1/-1;
-         max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-         font-size:11px">${escapeHtml(pr.root_path || "yol yok")}${ntask ? ` · ${ntask} görev` : ""}</small>
+         display:flex;align-items:center;gap:8px;max-width:100%;
+         overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+         font-size:11px"><span style="overflow:hidden;text-overflow:ellipsis">${escapeHtml(pr.root_path || "yol yok")}${ntask ? ` · ${ntask} görev` : ""}</span>${h ? _pulseBars(h.pulse) : ""}</small>
      </div>`;}).join("")
     : `<div style="text-align:center;color:var(--text-dim);padding:20px 0">📁<br><small>${showArch ? "Proje yok" : "Henüz proje yok — aşağıdan oluştur"}</small></div>`;
   if (!panelAlive(g)) return;
   p.innerHTML = `
+    ${cmpHtml}
     <div class="panel-section"><h3>Projeler</h3>
+      <div class="mini-input" style="display:flex;gap:6px;margin-bottom:6px">
+        <input id="pj-search" placeholder="Ara: ad / yol…" value="${escapeHtml(pjQuery)}" style="flex:1">
+        <select id="pj-sort" style="font-size:11.5px">
+          <option value="updated" ${pjSort === "updated" ? "selected" : ""}>son aktivite</option>
+          <option value="health" ${pjSort === "health" ? "selected" : ""}>sağlık</option>
+          <option value="activity" ${pjSort === "activity" ? "selected" : ""}>7g aktivite</option>
+          <option value="name" ${pjSort === "name" ? "selected" : ""}>isim</option>
+        </select>
+      </div>
       ${hasArch ? `<label style="font-size:11.5px;color:var(--text-dim);display:flex;gap:6px;align-items:center;margin-bottom:6px">
         <input type="checkbox" id="show-arch" ${showArch ? "checked" : ""}> arşivlileri göster</label>` : ""}
       ${list}</div>
@@ -80,6 +150,25 @@ async function renderProjeler() {
       if (ev.target.closest(".pj-arch,.pj-del")) return;
       closePanel(); openCockpit(el.dataset.id);
     });
+  p.querySelectorAll(".pj-cmp").forEach(el =>
+    el.onclick = () => { closePanel(); openCockpit(el.dataset.id); });
+  const _ps = $("#pj-search");
+  if (_ps) _ps.oninput = e => {
+    pjQuery = e.target.value;
+    // DOM'u yeniden kurmadan listeyi filtrele — renderProjeler
+    // tüm paneli yeniden çizer; arama sırasında scroll zıplamasın
+    // diye hafif yaklaşım: state güncellenir, re-render debounce'suz
+    // ama input korumalı (value'yu koruyoruz).
+    renderProjeler();
+    const el2 = $("#pj-search");
+    if (el2) { el2.focus(); el2.setSelectionRange(el2.value.length, el2.value.length); }
+  };
+  const _po = $("#pj-sort");
+  if (_po) _po.onchange = e => {
+    pjSort = e.target.value;
+    localStorage.setItem("jc_pj_sort", pjSort);
+    renderProjeler();
+  };
   $("#show-arch") && ($("#show-arch").onchange = e => {
     localStorage.setItem("jc_show_archived", e.target.checked ? "1" : "0");
     renderProjeler();
@@ -187,7 +276,37 @@ async function renderCockpit() {
       }
     } catch (e) { /* vektör katmanı opsiyonel */ }
 
+    // Prosedürel bellek — bu projede işe yaramış ajan kalıpları
+    const procs = (c.procedures || []).map(pr =>
+      `<div class="mem-row"><b>${esc(pr.title || pr.id)}</b>` +
+      ` <small style="color:var(--text-dim)">×${pr.uses || 1} kullanım</small>` +
+      `<br><small style="color:var(--text-dim)">${esc((pr.message_sample || "").slice(0, 110))}</small></div>`).join("");
+
+    // Son aktivite akışı + 7g nabız
+    const act = (c.activity || []).map(a =>
+      `<div class="file-row" style="display:flex;gap:8px;align-items:baseline">` +
+      `<small style="color:var(--text-dim);flex:none">${_ago(a.ts)}</small>` +
+      `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.summary || a.kind || "")}</span></div>`).join("")
+      || '<small style="color:var(--text-dim)">Kayıt yok</small>';
+
+    // Sık değişen dosyalar — journal file_change'lerinden
+    const hot = (c.hot_files || []).map(f =>
+      `<div class="file-row">🔥 ${esc(f.rel)} <small style="color:var(--text-dim)">×${f.count}</small></div>`).join("");
+
+    // Sıradaki görev çipi — composer'a hazır prompt düşer
+    const nxt = c.next_task ?
+      `<div id="ck-next" style="display:flex;align-items:center;gap:8px;` +
+      `background:var(--accent-dim,rgba(79,195,247,.08));border:1px solid var(--accent,#4fc3f7);` +
+      `border-radius:8px;padding:7px 10px;margin-bottom:8px;font-size:12.5px">` +
+      `<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">` +
+      `🎯 Sıradaki: <b>${esc(c.next_task.title)}</b></span>` +
+      `<button id="ck-next-go" style="flex:none;font-size:11.5px;padding:4px 10px">Başlayalım</button></div>` : "";
+
+    const risk = (c.location && c.location.risk_note) ?
+      `<div class="kv"><span>⚠</span><b style="color:var(--accent-warm,#ff9800);font-size:11px;font-weight:400">${esc(c.location.risk_note)}</b></div>` : "";
+
     body.innerHTML = `
+      ${nxt}
       <h4>Görevler (${c.tasks.open} açık / ${c.tasks.done} tamam)</h4>
       ${tasks}
       <div class="mini-input">
@@ -195,15 +314,19 @@ async function renderCockpit() {
         <button id="ck-task-add" style="padding:6px 12px; font-size:12px">Ekle</button>
       </div>
       <h4>Dosyalar (${c.files_total ?? c.files.length}${(c.files_total ?? 0) > c.files.length ? "+" : ""})</h4>${files}
+      ${hot ? `<h4>Sık değişen dosyalar</h4>${hot}` : ""}
+      <h4 style="display:flex;align-items:center;gap:8px">Aktivite ${_pulseBars(c.pulse)}</h4>${act}
       <h4>Hafıza</h4>${mem}
       <div class="mini-input" style="margin-top:6px">
         <input id="ck-mem-input" placeholder="Projeye not ekle…">
         <button id="ck-mem-add" style="padding:6px 12px; font-size:12px">Ekle</button>
       </div>
       ${vmem}
+      ${procs ? `<h4>Prosedürler</h4>${procs}` : ""}
       <h4>Konum</h4>
       <div class="kv"><span>Sınıf</span><b>${c.location.class}</b></div>
-      <div class="kv"><span>Kural</span><b style="font-size:11px">${esc(c.location.rule)}</b></div>`;
+      <div class="kv"><span>Kural</span><b style="font-size:11px">${esc(c.location.rule)}</b></div>
+      ${risk}`;
 
     body.querySelectorAll(".mem-del").forEach(btn =>
       btn.onclick = async () => {
@@ -248,6 +371,15 @@ async function renderCockpit() {
         body: JSON.stringify({title: v}),
       });
       renderCockpit();
+    };
+    const _ng = $("#ck-next-go");
+    if (_ng && c.next_task) _ng.onclick = () => {
+      const inp = $("#input");
+      if (inp) {
+        inp.value = `“${c.next_task.title}” görevine devam edelim`;
+        inp.focus();
+      }
+      closePanel();
     };
   } catch (e) {
     body.innerHTML = "Kokpit yüklenemedi: " + e;

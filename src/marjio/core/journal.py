@@ -6,13 +6,30 @@ yazılır. Kayıtlar silinmez; düzeltme yeni kayıtla yapılır.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
+
+# Aktif proje kapsamı — chat turu project_id ile açıldığında aynı
+# thread'deki tüm journal.append çağrılarına data.project_id enjekte
+# edilir (proje sağlık skoru/pulse/sıcak dosya bunları sayar).
+ACTIVE_PROJECT: contextvars.ContextVar = contextvars.ContextVar(
+    "marjio_active_project", default=None)
+
+
+@contextmanager
+def project_scope(project_id: str | None):
+    tok = ACTIVE_PROJECT.set(project_id)
+    try:
+        yield
+    finally:
+        ACTIVE_PROJECT.reset(tok)
 
 
 @dataclass
@@ -44,9 +61,13 @@ class Journal:
     def append(self, kind: str, summary: str = "", *,
                actor: str = "marjio", data: dict[str, Any] | None = None) -> JournalEntry:
         from marjio.core.redact import mask, mask_obj
+        d = dict(data or {})
+        pid = ACTIVE_PROJECT.get()
+        if pid and "project_id" not in d:
+            d["project_id"] = pid
         entry = JournalEntry(ts=time.time(), kind=kind, actor=actor,
                              summary=mask(summary),
-                             data=mask_obj(data or {}))
+                             data=mask_obj(d))
         line = json.dumps(entry.to_dict(), ensure_ascii=False)
         with self._lock:
             from marjio.core.rotate import rotate_if_big

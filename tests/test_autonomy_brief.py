@@ -728,3 +728,92 @@ class TestVoiceQuietHours:
         # bozuk spec → güvenli taraf: çalmaya izin ver
         srv.settings.update("media", {"voice_quiet": "gece"})
         assert sched._voice_quiet_now(st(3, 0)) is False
+
+
+class TestProjectDigest:
+    def _setup(self, tmp_path, monkeypatch):
+        import marjio.server.scheduler as sched
+        from marjio.core import jobs
+        from marjio.core.conversations import ConversationStore
+        from marjio.core.workspace import WorkspaceRegistry
+        monkeypatch.setattr(sched, "_DAILY_NOTIFY_MEM", {})
+        monkeypatch.setattr(srv, "_DAILY_NOTIFY_FILE",
+                            tmp_path / "daily_notify.json")
+        monkeypatch.setattr(srv, "conversations",
+                            ConversationStore(tmp_path / "convs.json"))
+        monkeypatch.setattr(srv, "workspaces",
+                            WorkspaceRegistry(tmp_path / "ws.json"))
+        monkeypatch.setattr(jobs, "list_jobs", lambda limit=50: [])
+        srv.settings.update("night", {
+            "memory_consolidate": False, "bench_refresh": False,
+            "media_prune": False, "repair_queue": False,
+            "project_digest": True})
+        return sched
+
+    def test_night_project_lines(self, client, tmp_path, monkeypatch):
+        sched = self._setup(tmp_path, monkeypatch)
+        p = srv.workspaces.create_project("GeceProje",
+                                          str(tmp_path / "gp"))
+        for _ in range(3):
+            srv.journal.append("file_change", "Dosya yazıldı",
+                               data={"project_id": p["id"]})
+        # yarım görev avcısı — checkpoint meta'sındaki [Proje] etiketi
+        monkeypatch.setattr(
+            sched, "_unfinished_checkpoints",
+            lambda limit=4: ["api refactor [GeceProje]"])
+        sched._night_shift(hour=3)
+        log = (tmp_path / "night_shift.jsonl").read_text(
+            encoding="utf-8")
+        assert "GeceProje" in log and "olay" in log
+        assert "yarım görev" in log
+
+    def test_digest_disabled(self, client, tmp_path, monkeypatch):
+        sched = self._setup(tmp_path, monkeypatch)
+        srv.settings.update("night", {"project_digest": False})
+        p = srv.workspaces.create_project("Sessiz", str(tmp_path / "s"))
+        for _ in range(3):
+            srv.journal.append("system", "kayıt",
+                               data={"project_id": p["id"]})
+        sched._night_shift(hour=3)
+        logp = tmp_path / "night_shift.jsonl"
+        log = logp.read_text(encoding="utf-8") if logp.exists() else ""
+        assert "Sessiz" not in log
+
+
+class TestRiskyProjectChip:
+    def _reset(self):
+        import marjio.server.proactive as pro
+        pro._suggest_cache["t"] = 0
+        return pro
+
+    def test_risky_project_chip(self, client, tmp_path, monkeypatch):
+        pro = self._reset()
+        from marjio.core.workspace import WorkspaceRegistry
+        ws = WorkspaceRegistry(tmp_path / "ws.json")
+        monkeypatch.setattr(srv, "workspaces", ws)
+        p = ws.create_project("Riskli", str(tmp_path / "r"))
+        # 8 hata → skor ~24 (<40) + aktivite >0
+        for _ in range(8):
+            srv.journal.append("system", "bir hata oluştu",
+                               data={"project_id": p["id"]})
+        items = pro._suggestions()
+        chip = next((i for i in items
+                     if i.get("action") == "projeler"), None)
+        assert chip, "riskli proje çipi yok"
+        assert chip.get("project_id") == p["id"]
+        assert "Riskli" in chip["text"]
+
+    def test_healthy_project_no_chip(self, client, tmp_path, monkeypatch):
+        pro = self._reset()
+        from marjio.core.workspace import WorkspaceRegistry
+        ws = WorkspaceRegistry(tmp_path / "ws.json")
+        monkeypatch.setattr(srv, "workspaces", ws)
+        p = ws.create_project("Saglikli", str(tmp_path / "s"))
+        for _ in range(20):
+            srv.journal.append("file_change", "Dosya yazıldı",
+                               data={"project_id": p["id"],
+                                     "path": "x.py"})
+        items = pro._suggestions()
+        assert not any(i.get("action") == "projeler"
+                       and i.get("project_id") == p["id"]
+                       for i in items)

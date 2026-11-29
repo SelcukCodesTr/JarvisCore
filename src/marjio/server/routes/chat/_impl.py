@@ -209,7 +209,7 @@ def _plan_first_needed(text: str) -> bool:
     return len(clauses) >= 3
 
 
-def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
+def _chat_impl_inner(body: ChatIn, on_delta=None, cancel=None):
     """Sohbet akışı: model sunucusu çalışıyorsa ona iletir, değilse
     politika-farkında kural tabanlı yanıt verir.
 
@@ -603,6 +603,14 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
     except Exception:
         pass
     return res
+
+def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
+    """Proje kapsamı — tur boyunca journal.append çağrılarına
+    data.project_id enjekte edilir (sağlık skoru/pulse/sıcak dosya
+    bunları sayar)."""
+    from marjio.core.journal import project_scope as _ps
+    with _ps(getattr(body, "project_id", None)):
+        return _chat_impl_inner(body, on_delta=on_delta, cancel=cancel)
 
 def _honest_error(e: Exception) -> dict:
     """P4 — hata mesajında neden + kullanıcının yapabileceği şey."""

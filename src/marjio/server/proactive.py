@@ -21,7 +21,7 @@ from marjio.server._app_proxy import bind
 bind([
     "agentruns", "conversations", "journal", "media", "reminders",
     "_pending_tools", "_weather_now", "settings", "DATA", "llm",
-    "models",
+    "models", "workspaces",
 ], globals())
 
 
@@ -363,6 +363,31 @@ def _suggestions() -> list[dict]:
                               "mesaj": "GPU %85 üstü — ağır işleri "
                                        "düşün",
                               "enabled": True}})
+    except Exception:
+        pass
+
+    # 1c5) Riskli proje — sağlık skoru düşük + son 7 günde aktivitesi
+    # olan proje için tek çip (en kötüsü). _projects_health journal'ı
+    # zaten tek taramada okur; 60sn öneri önbelleği maliyeti sınırlar.
+    try:
+        from marjio.server.routes.projects import _projects_health
+        projs = {p["id"]: p for p in workspaces.list_projects()
+                 if not p.get("archived")}
+        worst = None
+        for pid, h in _projects_health().items():
+            if pid not in projs:
+                continue
+            if (h.get("score") or 100) < 40 and \
+                    (h.get("activity_7d") or 0) > 0 and \
+                    (worst is None or h["score"] < worst[1]["score"]):
+                worst = (pid, h)
+        if worst:
+            pid, h = worst
+            items.append({
+                "icon": "📁",
+                "text": f"'{projs[pid].get('name') or pid}' projesi "
+                        f"riskli (skor {h['score']}) — bakalım mı?",
+                "action": "projeler", "project_id": pid})
     except Exception:
         pass
 
