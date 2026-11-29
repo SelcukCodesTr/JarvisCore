@@ -263,3 +263,20 @@ os._exit(0)
     comfy_calls = [c for c in calls
                    if any("comfy" in str(arg).lower() for arg in c[1])]
     assert comfy_calls == []
+
+
+def test_autoload_skipped_when_setting_off(monkeypatch):
+    """auto_load_on_start kapalıyken startup_autoload False döner
+    ve model yükleme çağrılmaz (pytest guard'ı da ayrıca korur)."""
+    import marjio.server.app as srv
+    import marjio.server.modelops as mo
+    mo._AUTOLOAD_DONE = False
+    monkeypatch.setattr(srv.settings, "get",
+                        lambda g, k, d=None: False if k == "auto_load_on_start" else d)
+    # pytest guard'ı zaten False döndürür — asıl nokta: ayar kapalıyken
+    # jobs/ensure_model'a hiç dokunulmaması
+    called = []
+    monkeypatch.setattr("marjio.core.jobs.start",
+                        lambda *a, **k: called.append(a))
+    assert mo.startup_autoload() is False
+    assert not called

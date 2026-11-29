@@ -56,6 +56,9 @@ async function renderAyarlar() {
     const ch = await api("/api/character").catch(() => null);
     const charGates = {};
     for (const gt of (ch?.gates || [])) charGates[gt.key] = gt;
+    // TTS sesi listesi — media.tts_voice şemada serbest str (optionsuz);
+    // kurulu .onnx sesleri buradan select olarak çizilir.
+    const _mediaSt = await api("/api/media/status").catch(() => null);
     // Süper grup seçici — 5 büyük grup; seçim üye chip'lerini açar.
     // history yalnızca kayıt varsa listelenir (aşağıda option silinir).
     const _present = new Set(Object.keys(s.schema));
@@ -112,7 +115,19 @@ async function renderAyarlar() {
         const restart = sp.restart ? ' <span class="set-badge">↻ restart</span>' : "";
         const gate = charGates[`${grp}.${sp.key}`];
         let ctrl = "";
-        if (sp.type === "bool") {
+        if (grp === "media" && sp.key === "tts_voice") {
+          // Kurulu piper sesleri — optionsuz serbest str ayarı;
+          // kayıtlı değer listede yoksa (örn. ses silinmiş) korunur.
+          const voices = (_mediaSt?.tts?.voices) || [];
+          const opts = voices.map(String);
+          if (v != null && v !== "" && !opts.includes(String(v)))
+            opts.push(String(v));
+          if (!opts.length) opts.push(String(v ?? ""));
+          ctrl = `<select data-g="media" data-k="tts_voice">` +
+            opts.map(o => `<option value="${escapeHtml(o)}" ` +
+              `${String(o) === String(v ?? "") ? "selected" : ""}>` +
+              `${escapeHtml(o)}</option>`).join("") + `</select>`;
+        } else if (sp.type === "bool") {
           ctrl = `<input type="checkbox" data-g="${grp}" data-k="${sp.key}" ${v ? "checked" : ""}>`;
         } else if (sp.options) {
           // Mevcut değer listede yoksa (eski/özel değer) sona ekle —
@@ -263,6 +278,18 @@ async function renderAyarlar() {
     // NOT: geçmiş kaydı yoksa setgrp-history zaten render edilmez;
     // üye chip'leri de var olmayan #setgrp-<k>'ları eler — ek iş yok.
     applyThemeAndScale();
+    // n_gpu_layers notu — auto_offload açıkken (varsayılan) bu ayar
+    // plan_model tarafından ezilir; kullanıcı nerede olduğunu görsün.
+    const _nglRow = p.querySelector(
+      '[data-g="models"][data-k="n_gpu_layers"]')?.closest(".set-row");
+    if (_nglRow && appSettings?.models?.auto_offload) {
+      const _sm = document.createElement("small");
+      _sm.style.cssText = "color:var(--text-dim);display:block";
+      _sm.textContent = "auto_offload açıkken plan_model karar " +
+        "verir — bu ayar yalnızca 'Akıllı katman dağıtımı' " +
+        "kapalıyken geçerli";
+      _nglRow.querySelector(".sl")?.appendChild(_sm);
+    }
     // sekme görünümü: setView "" (tümü) | süper grup id | üye id
     let setView = "";
     const applySetTab = () => {
@@ -949,17 +976,8 @@ async function renderAyarlar() {
         }
       }
     } catch (e) {}
-    // TTS sesi: piper klasöründeki gerçek .onnx'leri listele
-    try {
-      const ms = await api("/api/media/status");
-      const voices = ms.tts?.voices || [];
-      const sel = p.querySelector('select[data-g="media"][data-k="tts_voice"]');
-      if (sel && voices.length) {
-        const cur = sel.value;
-        sel.innerHTML = voices.map(v =>
-          `<option value="${v}" ${v === cur ? "selected" : ""}>${v}</option>`).join("");
-      }
-    } catch (e) {}
+    // TTS sesi: piper sesleri render başında (_mediaSt) select'e
+    // işlendi — burada tekrar listeleme gerekmiyor.
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Ayarlar alınamadı: " + e; }
 }
 

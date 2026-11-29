@@ -263,3 +263,38 @@ class TestArayuzKisisellik:
         assert s.update("ui", {"accessibility_preset": "yok"})["ok"] is False
         assert s.update("ui", {"auto_theme": "light"})["ok"]
         assert s.update("ui", {"auto_theme": "mor"})["ok"] is False
+
+
+class TestZekaUretim:
+    """Zeka & Üretim katmanı — medya eşiği + TTS sesi düzeltmeleri."""
+
+    def test_image_vram_default_and_update(self, tmp_path):
+        s = SettingsStore(tmp_path / "s.json")
+        assert s.get("media", "image_vram_min_mb") == 6144
+        res = s.update("media", {"image_vram_min_mb": 8192})
+        assert res["ok"] and res["applied"]["image_vram_min_mb"] == 8192
+        assert s.update("media", {"image_vram_min_mb": 99999})["ok"] is False
+
+    def test_tts_voice_free_value(self, tmp_path):
+        """tts_voice optionsuz — ikinci piper ses kurulduğunda
+        PUT'un options'a takılmaması gerekir (regresyon)."""
+        s = SettingsStore(tmp_path / "s.json")
+        res = s.update("media", {"tts_voice": "tr_TR-piper-low"})
+        assert res["ok"] and res["applied"]["tts_voice"] == \
+            "tr_TR-piper-low"
+
+    def test_apply_settings_wires_image_vram(self, monkeypatch):
+        import marjio.server.app as srv
+        fake = {"media": {"image_vram_min_mb": 8192,
+                          "vram_min_mb": 9216,
+                          "ram_min_mb": 12288}}
+        monkeypatch.setattr(srv.settings, "all", lambda: fake)
+        srv._apply_settings("media", {})
+        assert srv.media.image_vram_min_mb == 8192
+
+    def test_autoload_guard_under_pytest(self):
+        """startup_autoload pytest'te süreç başlatmaz — guard
+        davranışı belgelenir (model spawn yalnızca gerçek açılışta)."""
+        import marjio.server.modelops as mo
+        mo._AUTOLOAD_DONE = False
+        assert mo.startup_autoload(background=False) is False

@@ -488,6 +488,7 @@ def _apply_settings(group: str, applied: dict) -> list[str]:
                            "video_width", "video_guidance",
                            "image_prompt_suffix", "video_prompt_suffix")}
         media.vram_min_mb = int(mv.get("vram_min_mb", 9216))
+        media.image_vram_min_mb = int(mv.get("image_vram_min_mb", 6144))
         media.ram_min_mb = int(mv.get("ram_min_mb", 12288))
         media.comfyui_configure(
             autostart=mv.get("comfyui_autostart", True),
@@ -560,6 +561,73 @@ def startup_comfyui(*, background: bool = True) -> bool:
 def _on_startup_comfyui() -> None:
     """Uvicorn/desktop gerçek açılışında ComfyUI'yi hazırla (non-blocking)."""
     startup_comfyui()
+
+_AUTOLOAD_DONE = False
+
+def startup_autoload(*, background: bool = True) -> bool:
+    """models.auto_load_on_start açıksa aktif modeli arka planda yükler.
+
+    Ayar daha önce hiçbir tüketicisi olmayan ölü bir anahtardı —
+    'Açılışta modeli yükle' vaadi gerçekleşmiyordu. Süreç başına
+    bir kez çalışır; pytest'te ve MARJIO_SKIP_COMFY_START=1'de
+    (test ortamında model spawn etme) atlanır. Ollama kayıtları
+    ensure_running+warmup ile, GGUF'ler _load_args+ensure_model ile.
+    """
+    global _AUTOLOAD_DONE
+    if _AUTOLOAD_DONE:
+        return False
+    _AUTOLOAD_DONE = True
+    if (os.environ.get("MARJIO_SKIP_COMFY_START") == "1"
+            or "pytest" in sys.modules):
+        return False
+    if not bool(settings.get("models", "auto_load_on_start", False)):
+        return False
+
+    def _go() -> None:
+        try:
+            rec = _active_model(prefer_chat=True)
+            if rec is None or not rec.enabled:
+                return
+            if rec.backend == "ollama":
+                st = ollama.ensure_running(wait=30.0)
+                if st.get("ok"):
+                    ollama.warmup(_ollama_model_name(rec))
+                journal.append("model",
+                               f"Açılışta model ısıtıldı: {rec.name}",
+                               data={"model_id": rec.id,
+                                     "backend": "ollama",
+                                     "ok": bool(st.get("ok"))})
+                return
+            if rec.backend != "gguf" or not Path(rec.path).exists():
+                return
+            la = _load_args(rec.path,
+                            ctx_override=getattr(rec, "ctx_size", 0)
+                            or None)
+            res = llm.ensure_model(rec.path,
+                                   n_gpu_layers=la["n_gpu_layers"],
+                                   ctx_size=la["ctx_size"],
+                                   extra_args=la["extra_args"])
+            journal.append("model",
+                           f"Açılışta model yüklendi: {rec.name}",
+                           data={"model_id": rec.id, "backend": "gguf",
+                                 "ok": bool(res.get("ok")),
+                                 "error": res.get("error")})
+        except Exception as e:  # noqa: BLE001 — açılış engellenmemeli
+            journal.append("system",
+                           f"Otomatik model yükleme hatası: {e}")
+
+    if background:
+        from marjio.core import jobs
+        jobs.start("model-autoload", "Açılışta model yükleme", _go)
+    else:
+        _go()
+    return True
+
+
+@app.on_event("startup")
+def _on_startup_autoload() -> None:
+    """Gerçek açılışta auto_load_on_start açıksa modeli hazırla."""
+    startup_autoload()
 
 def _list_models_reply() -> dict:
     rows = []

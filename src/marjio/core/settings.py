@@ -68,7 +68,10 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
         "n_gpu_layers": SettingSpec(
             "n_gpu_layers", type_="int", default=-1,
             label="GPU katman sayısı",
-            help_text="Otomatik = tüm katmanlar GPU'ya.",
+            help_text="Otomatik = tüm katmanlar GPU'ya. Yalnızca "
+                      "'Akıllı katman dağıtımı' (auto_offload) "
+                      "KAPALIYKEN geçerli — açıkken plan_model "
+                      "kendi hesaplar.",
             options=[-1, 0, 20, 40, 999]),
         "gpu_offload": SettingSpec(
             "gpu_offload", type_="str", default="auto",
@@ -150,8 +153,9 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
         "tts_voice": SettingSpec(
             "tts_voice", type_="str", default="tr_TR-dfki-medium",
             label="TTS sesi",
-            options=["tr_TR-dfki-medium"],
-            help_text="Kurulu sesler E:\\JarvisCoreModels\\audio\\piper altında."),
+            help_text="Kurulu sesler E:\\JarvisCoreModels\\audio\\piper "
+                      "altındaki .onnx dosyaları — listeden seçilir; "
+                      "yenisini klasöre ekleyince listede belirir."),
         "tts_persona": SettingSpec(
             "tts_persona", type_="str", default="asistan",
             label="Sesli asistan personası",
@@ -200,14 +204,19 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             options=[3.0, 5.0, 7.5, 10.0]),
         "vram_min_mb": SettingSpec(
             "vram_min_mb", type_="int", default=9216,
-            label="Min. boş VRAM",
+            label="Min. boş VRAM (video)",
             help_text="Bunun altındaysa video üretimi başlatılmaz.",
             options=[4096, 6144, 9216, 12288]),
+        "image_vram_min_mb": SettingSpec(
+            "image_vram_min_mb", type_="int", default=6144,
+            label="Min. boş VRAM (görsel)",
+            help_text="Bunun altındaysa görsel üretimi başlatılmaz.",
+            options=[4096, 6144, 8192, 10240]),
         "ram_min_mb": SettingSpec(
             "ram_min_mb", type_="int", default=12288,
             label="Min. boş RAM (medya)",
-            help_text="Wan2.2 CPU offload ile ~10-12GB RAM yer; "
-                      "bunun altındaysa video başlatılmaz.",
+            help_text="Video ve görsel üretiminde ortak RAM eşiği — "
+                      "bunun altındaysa üretim başlatılmaz.",
             options=[8192, 10240, 12288, 16384]),
         "image_prompt_suffix": SettingSpec(
             "image_prompt_suffix", type_="str", default="",
