@@ -25,6 +25,7 @@ async function renderDurum() {
               <div id="dur-score-fill" style="height:100%;width:0%;transition:width .4s"></div>
             </div>
             <div id="dur-score-why" style="font-size:11px;color:var(--text-dim);margin-top:4px"></div>
+            <div id="dur-anomaly" style="font-size:11px;margin-top:3px"></div>
           </div>
         </div>
       </div>
@@ -65,6 +66,12 @@ async function renderDurum() {
         <div id="dur-auto" style="font-size:12px">
           yükleniyor…</div>
       </div>
+      <div class="panel-section"><h3>⚙ Koşul Kuralları</h3>
+        <div id="dur-cond" style="font-size:12px">
+          yükleniyor…</div>
+        <div style="font-size:10.5px;color:var(--text-dim);margin-top:4px">
+          eşikler Ayarlar → Koşullar'da · ☐ kuralı duraklatır</div>
+      </div>
       <div class="panel-section"><h3>🎯 Bugün — proaktif</h3>
         <div id="dur-pro" style="font-size:12px;color:var(--text-dim)">
           yükleniyor…</div>
@@ -97,6 +104,7 @@ async function renderDurum() {
     loadDurLive();
     loadDurAuto();
     loadDurScore();
+    loadDurConditions();
   } catch (e) { p.innerHTML = "Durum alınamadı: " + e; }
 }
 
@@ -131,7 +139,7 @@ async function loadDurPro() {
     const items = r.items || (r.lines || []).map(t => ({text: t}));
     el.innerHTML = items.length
       ? items.map((it, i) => `
-          <div class="pro-item" data-i="${i}" title="${it.action === "pending" ? "Tüm onayları onayla" : it.action === "resume" ? "Yarım görevler — Sohbetler paneli" : "Tam brifing (/ozet)"}"
+          <div class="pro-item" data-i="${i}" title="${it.action === "pending" ? "Tüm onayları onayla" : it.action === "resume" ? "Yarım görevler — Sohbetler paneli" : it.action === "modeller" ? "Modeller paneli" : it.action === "backup" ? "Şimdi yedek al" : "Tam brifing (/ozet)"}"
             style="padding:3px 0;cursor:pointer;border-radius:4px">
             ${escapeHtml(it.text)}
             ${it.action ? `<span style="color:var(--accent);font-size:10px"> →</span>` : ""}
@@ -144,6 +152,15 @@ async function loadDurPro() {
           api("/api/approve", {method: "POST"}).then(loadDurPro);
       } else if (it.action === "resume") {
         openSection("sohbetler");
+      } else if (it.action === "modeller") {
+        openSection("modeller");
+      } else if (it.action === "backup") {
+        toast("Yedek alınıyor…");
+        const res = await api("/api/backup", {method: "POST"});
+        const err = apiErr(res);
+        toast(err ? "Yedek hatası: " + err
+          : `✓ Yedek: ${res.file} (${res.size_mb} MB)`);
+        loadDurPro();
       } else {
         $("#input").value = "/ozet"; send();
       }
@@ -272,6 +289,67 @@ async function loadDurAuto() {
   el.innerHTML = out.join("");
 }
 
+// ⚙ Koşul kuralları — kontrol merkezi: her kuralın güncel metrik
+// değeri, tetik durumu, son ateşlenme ve ☐ duraklatma. Değişiklik
+// PUT /api/settings/kosullar ile tüm listeyi geri yazar.
+async function loadDurConditions() {
+  const el = $("#dur-cond");
+  if (!el) return;
+  try {
+    const r = await api("/api/conditions");
+    const items = r.items || [];
+    if (!items.length) {
+      el.innerHTML = '<span style="color:var(--text-dim)">Kural yok — ' +
+        'Ayarlar → Koşullar\'dan ekleyebilirsin.</span>';
+      return;
+    }
+    const UNIT = {gpu_temp: "°C", vram_used_gb: " GB", ram_free_gb: " GB"};
+    const unit = m => UNIT[m] || (String(m).endsWith("_pct") ? "%" : "");
+    el.innerHTML = items.map(c => {
+      const val = c.value == null ? "—" : c.value + unit(c.metrik);
+      const st = !c.enabled
+        ? '<span style="color:var(--text-dim)">⏸</span>'
+        : c.hit ? '<span style="color:#e06c75">● aktif</span>'
+        : '<span style="color:#9ece6a">○</span>';
+      const lf = c.last_fire
+        ? new Date(c.last_fire * 1000).toLocaleString("tr-TR",
+            {day: "2-digit", month: "2-digit", hour: "2-digit",
+             minute: "2-digit"})
+        : "—";
+      return `<div class="kv" style="align-items:flex-start">
+        <span style="flex:1;min-width:0">
+          <label style="display:flex;gap:6px;align-items:center;
+            cursor:pointer">
+            <input type="checkbox" class="cond-en" data-i="${c.i}"
+              ${c.enabled ? "checked" : ""}>
+            <b>${escapeHtml(c.metrik)} ${escapeHtml(c.op)} ` +
+            `${escapeHtml(String(c.deger))}${unit(c.metrik)}</b>
+          </label>
+          <small style="color:var(--text-dim);display:block;
+            margin-left:22px">${c.mesaj ? escapeHtml(c.mesaj) + " · " : ""}` +
+          `şu an ${val} · son tetik: ${lf}</small>
+        </span><b>${st}</b></div>`;
+    }).join("");
+    el.querySelectorAll(".cond-en").forEach(cb => cb.onchange = async () => {
+      const i = +cb.dataset.i;
+      const rules = (r.rules || []).map((rule, idx) =>
+        idx === i ? {...rule, enabled: cb.checked} : rule);
+      cb.disabled = true;
+      try {
+        const res = await api("/api/settings/kosullar", {
+          method: "PUT", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({rules})});
+        const err = apiErr(res);
+        if (err) { toast("Ayar kaydedilemedi: " + err); cb.disabled = false; return; }
+        toast(cb.checked ? "Kural etkinleştirildi" : "Kural duraklatıldı");
+        loadDurConditions();
+      } catch (e) { toast("Ayar kaydedilemedi: " + e); cb.disabled = false; }
+    });
+  } catch (_) {
+    el.innerHTML = '<span style="color:var(--text-dim)">koşullar alınamadı</span>';
+  }
+}
+
 // Sağlık skoru — 6 bileşenin ağırlıklı toplamı (100 üzerinden) +
 // her düşüşün "neden"i. journal/stats tüm dosyayı tarar → live
 // refresh'te draw24h ile aynı 30sn throttle'a bağlı.
@@ -283,7 +361,7 @@ async function loadDurScore() {
     const [s, g, js, pd] = await Promise.all([
       api("/api/status").catch(() => null),
       api("/api/gpu").catch(() => null),
-      api("/api/journal/stats?hours=1").catch(() => null),
+      api("/api/journal/stats?hours=1&baseline_hours=24").catch(() => null),
       api("/api/pending").catch(() => null)]);
     let score = 0;
     const reasons = [];
@@ -339,6 +417,24 @@ async function loadDurScore() {
       ? reasons.slice(0, 4).map(escapeHtml).join(" · ")
       : '<span style="color:#9ece6a">her şey yolunda</span>';
     why.title = reasons.join("\n");
+    // Anomali bandı — son 1sa, 24sa baseline'ına göre sapma
+    const an = $("#dur-anomaly");
+    if (an) {
+      const bl = js && js.baseline, notes = [];
+      if (bl && bl.entries_per_hour >= 5) {
+        if (js.entries === 0)
+          notes.push("son 1 saatte neredeyse hiç kayıt yok — sistem sessiz");
+        else if (js.entries < bl.entries_per_hour * 0.15)
+          notes.push(`aktivite normalin çok altında ` +
+            `(${js.entries}/sa, baz ~${bl.entries_per_hour}/sa)`);
+      }
+      if (js && js.errors >= 3 && bl &&
+          (js.error_rate || 0) >= Math.max((bl.error_rate || 0) * 3, 0.03))
+        notes.push(`hata sıklığı yükseliyor (${js.errors} hata/sa)`);
+      an.innerHTML = notes.length
+        ? '⚠ ' + notes.map(escapeHtml).join(" · ") : "";
+      an.style.color = notes.length ? "#e0a050" : "";
+    }
   } catch (_) { num.textContent = "—"; }
 }
 

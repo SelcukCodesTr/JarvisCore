@@ -235,6 +235,13 @@ def suggestions():
     return {"items": _srv._suggestions()}
 
 
+@router.get("/api/conditions")
+def conditions():
+    """Koşul kuralları — güncel metrik değeri + tetik durumu +
+    son ateşlenme. Canlı Durum panelindeki kontrol merkezi."""
+    return _srv.conditions_status()
+
+
 @router.get("/api/procedures")
 def procedures_list(project_id: str | None = None, limit: int = 50):
     """Prosedürel bellek — başarılı ajan çalışması şablonları."""

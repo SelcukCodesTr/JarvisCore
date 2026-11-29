@@ -19,7 +19,7 @@ from marjio.server._app_proxy import bind
 
 bind([
     "agentruns", "conversations", "journal", "media", "reminders",
-    "_pending_tools", "_weather_now",
+    "_pending_tools", "_weather_now", "settings", "DATA",
 ], globals())
 
 
@@ -259,6 +259,41 @@ def _suggestions() -> list[dict]:
                               + ", ".join(rpts),
                       "prompt": f"{rpts[0]} ile ilgili bugün "
                                 "nerede kaldık?"})
+
+    # 3b) Boş VRAM fırsatı — ağır model/deneme önerisi
+    try:
+        from marjio.core.llama_server import LlamaCppServer as _LCS
+        vf = _LCS._free_vram_mb()
+        if vf and vf >= 11264:   # ~11 GB boş — büyük model rahat
+            items.append({"icon": "🧠",
+                          "text": f"Boş VRAM {vf / 1024:.0f} GB — "
+                                  "büyük model deneyebilirsin",
+                          "action": "modeller"})
+    except Exception:
+        pass
+
+    # 3c) Yedek eskidi — system.backup_interval_days açıksa
+    try:
+        days = int(settings.get("system", "backup_interval_days", 0)
+                   or 0)
+        if days > 0:
+            bdir = DATA / "backups"
+            zips = list(bdir.glob("*.zip")) if bdir.is_dir() else []
+            newest = max((p.stat().st_mtime for p in zips), default=0)
+            if newest:
+                age_d = int((time.time() - newest) / 86400)
+                if age_d >= days:
+                    items.append({"icon": "💾",
+                                  "text": f"Yedek {age_d} gün önce — "
+                                          "yeni yedek alalım mı?",
+                                  "action": "backup"})
+            else:
+                items.append({"icon": "💾",
+                              "text": "Hiç yedek yok — ilk yedeği "
+                                      "alalım mı?",
+                              "action": "backup"})
+    except Exception:
+        pass
 
     # 4) Gün/saat bazlı
     if today.weekday() == 0:

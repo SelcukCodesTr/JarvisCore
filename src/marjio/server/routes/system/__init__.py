@@ -179,24 +179,31 @@ def _journal_benign_re():
 
 
 @router.get("/api/journal/stats")
-def journal_stats(hours: int = 168):
+def journal_stats(hours: int = 168, baseline_hours: int = 0):
     """R6 — son N saatin günlük istatistikleri: hata oranı, tür
     dağılımı, en sık hatalar, son hatalar. 'Kullanıcı patlattıkça
-    öğrenen' görünürlük katmanı."""
+    öğrenen' görünürlük katmanı.
+
+    baseline_hours > 0 ise aynı taramada ikinci (daha geniş) pencere
+    de sayılır → 'baseline' alanı döner; anomali karşılaştırması
+    için (son 1sa vs son 24sa gibi) tek geçişte iki pencere."""
     cutoff = time.time() - max(1, hours) * 3600
+    base_cut = (time.time() - max(1, baseline_hours) * 3600
+                if baseline_hours else 0.0)
     err_re = _journal_err_re()
     benign_re = _journal_benign_re()
     total = errs = denials = 0
+    b_total = b_errs = 0
     kinds: dict[str, int] = {}
     tops: dict[str, int] = {}
     recent: list[dict] = []
     for e in _srv.journal.iter_all():
         ts = float(e.get("ts") or 0)
-        if ts < cutoff:
+        in_win = ts >= cutoff
+        in_base = bool(base_cut) and ts >= base_cut
+        if not in_win and not in_base:
             continue
-        total += 1
         kind = str(e.get("kind") or "?")
-        kinds[kind] = kinds.get(kind, 0) + 1
         summary = str(e.get("summary") or "")
         is_err = bool(err_re.search(summary)) \
             and not benign_re.search(summary)
@@ -204,8 +211,15 @@ def journal_stats(hours: int = 168):
         if isinstance(data, dict):
             dec = data.get("decision")
             if isinstance(dec, dict) and dec.get("allowed") is False:
-                denials += 1   # politika reddi — hata değil, tasarım
+                denials += in_win   # politika reddi — hata değil
                 is_err = False
+        if in_base:
+            b_total += 1
+            b_errs += 1 if is_err else 0
+        if not in_win:
+            continue
+        total += 1
+        kinds[kind] = kinds.get(kind, 0) + 1
         if not is_err:
             continue
         errs += 1
@@ -214,13 +228,20 @@ def journal_stats(hours: int = 168):
             recent.append({"ts": ts, "kind": kind,
                            "summary": summary[:200]})
     top = sorted(tops.items(), key=lambda x: -x[1])[:8]
-    return {"hours": hours, "entries": total, "errors": errs,
-            "policy_denials": denials,
-            "error_rate": round(errs / max(total, 1), 3),
-            "kinds": kinds,
-            "top_errors": [{"summary": s, "count": c}
-                           for s, c in top],
-            "recent_errors": recent}
+    out = {"hours": hours, "entries": total, "errors": errs,
+           "policy_denials": denials,
+           "error_rate": round(errs / max(total, 1), 3),
+           "kinds": kinds,
+           "top_errors": [{"summary": s, "count": c}
+                          for s, c in top],
+           "recent_errors": recent}
+    if baseline_hours:
+        out["baseline"] = {
+            "hours": baseline_hours, "entries": b_total,
+            "errors": b_errs,
+            "error_rate": round(b_errs / max(b_total, 1), 3),
+            "entries_per_hour": round(b_total / max(baseline_hours, 1), 2)}
+    return out
 
 
 class FeedbackIn(BaseModel):

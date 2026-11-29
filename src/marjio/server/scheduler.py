@@ -479,6 +479,15 @@ def _reminder_loop() -> None:
 
 
 _CONDITION_STATE: dict[str, bool] = {}
+_CONDITION_LAST: dict[str, float] = {}   # key → son tetiklenme ts
+
+
+def _condition_key(i: int, rule: dict) -> str:
+    try:
+        target = float(rule.get("deger"))
+    except (TypeError, ValueError):
+        target = rule.get("deger")
+    return (f"{i}:{rule.get('metrik')}:{str(rule.get('op') or '>')}:{target}")
 
 
 def _rule_metric_value(metric: str, snap: dict) -> float | None:
@@ -509,12 +518,21 @@ def _eval_condition_rules() -> None:
     rules = settings.get("kosullar", "rules", []) or []
     if not rules:
         _CONDITION_STATE.clear()
+        _CONDITION_LAST.clear()
         return
     from marjio.core.telemetry import snapshot as _snap
     st = llm.status()
     snap = _snap(llm.base_url if st.get("reachable") else None, st)
+    seen: set[str] = set()
     for i, rule in enumerate(rules):
         if not isinstance(rule, dict):
+            continue
+        key = _condition_key(i, rule)
+        seen.add(key)
+        if rule.get("enabled") is False:
+            # Duraklatılan kural: durum sıfırlanır ki yeniden
+            # etkinleşince eşik hâlâ aşılıyorsa tekrar bildirsin.
+            _CONDITION_STATE[key] = False
             continue
         val = _rule_metric_value(str(rule.get("metrik") or ""), snap)
         if val is None:
@@ -527,7 +545,6 @@ def _eval_condition_rules() -> None:
         hit = {">": val > target, ">=": val >= target,
                "<": val < target, "<=": val <= target,
                "==": val == target}.get(op, val > target)
-        key = f"{i}:{rule.get('metrik')}:{op}:{target}"
         was = _CONDITION_STATE.get(key, False)
         if hit and not was:
             msg = str(rule.get("mesaj") or
@@ -535,7 +552,50 @@ def _eval_condition_rules() -> None:
             reminders.notify("⚙️ Koşul", msg, kind="condition")
             journal.append("system", f"Condition: {msg}",
                            data={"rule": rule})
+            _CONDITION_LAST[key] = time.time()
         _CONDITION_STATE[key] = hit
+    # Kural listesi değiştiyse (silme/sıra) bayat anahtarları temizle
+    for k in [k for k in _CONDITION_STATE if k not in seen]:
+        _CONDITION_STATE.pop(k, None)
+        _CONDITION_LAST.pop(k, None)
+
+
+def conditions_status() -> dict:
+    """Koşul kuralları + güncel metrik değeri + tetik durumu —
+    Canlı Durum panelindeki kontrol merkezi beslemesi."""
+    rules = settings.get("kosullar", "rules", []) or []
+    snap: dict = {}
+    if rules:
+        try:
+            from marjio.core.telemetry import snapshot as _snap
+            st = llm.status()
+            snap = _snap(llm.base_url if st.get("reachable") else None, st)
+        except Exception:
+            snap = {}
+    items = []
+    for i, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            continue
+        metric = str(rule.get("metrik") or "")
+        op = str(rule.get("op") or ">")
+        try:
+            target = float(rule.get("deger"))
+        except (TypeError, ValueError):
+            target = None
+        val = _rule_metric_value(metric, snap) if snap else None
+        hit = False
+        if val is not None and target is not None:
+            hit = {">": val > target, ">=": val >= target,
+                   "<": val < target, "<=": val <= target,
+                   "==": val == target}.get(op, val > target)
+        items.append({
+            "i": i, "metrik": metric, "op": op,
+            "deger": rule.get("deger"),
+            "mesaj": rule.get("mesaj") or "",
+            "enabled": rule.get("enabled") is not False,
+            "value": val, "hit": hit,
+            "last_fire": _CONDITION_LAST.get(_condition_key(i, rule))})
+    return {"rules": rules, "items": items}
 
 
 def _maybe_auto_backup() -> None:

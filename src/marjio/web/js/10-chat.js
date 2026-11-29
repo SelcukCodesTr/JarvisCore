@@ -2215,9 +2215,19 @@ async function loadSuggestions() {
       `<button class="suggest-chip" data-i="${i}">` +
       `${escapeHtml(s.icon || "💡")} ${escapeHtml(s.text)}</button>`
     ).join("");
-    el.querySelectorAll(".suggest-chip").forEach(b => b.onclick = () => {
+    el.querySelectorAll(".suggest-chip").forEach(b => b.onclick = async () => {
       const s = items[+b.dataset.i];
       if (s.action === "pending") { openSection("bildirimler"); return; }
+      if (s.action === "modeller") { openSection("modeller"); return; }
+      if (s.action === "backup") {
+        toast("Yedek alınıyor…");
+        const res = await api("/api/backup", {method: "POST"});
+        const err = apiErr(res);
+        toast(err ? "Yedek hatası: " + err
+          : `✓ Yedek: ${res.file} (${res.size_mb} MB)`);
+        loadSuggestions?.();
+        return;
+      }
       if (s.prompt) { $("#input").value = s.prompt; send(); }
     });
   } catch (_) { /* öneri alınamazsa sessiz geç */ }
