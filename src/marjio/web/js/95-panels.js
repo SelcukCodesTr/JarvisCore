@@ -699,15 +699,15 @@ async function renderBildirimler() {
         ${_mutedHtml}
         ${_repeatHint}
         <div style="display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap">
-          ${notif.unread ? `<button id="nr-read" style="flex:1">${notif.unread} okunmamış — tümünü okundu işaretle</button>` : ""}
-          ${(notif.notifications || []).some(n => n.read) ? `<button id="nt-clear-read" style="flex:1">🧹 yalnız okunmuşları sil</button>` : ""}
-          ${(notif.notifications || []).length ? `<button id="nt-clear" style="flex:1">🧹 tümünü temizle</button>` : ""}
+          ${notif.unread ? `<button id="nr-read" style="flex:1 1 150px">${notif.unread} okunmamış — tümünü okundu işaretle</button>` : ""}
+          ${(notif.notifications || []).some(n => n.read) ? `<button id="nt-clear-read" style="flex:1 1 150px">🧹 yalnız okunmuşları sil</button>` : ""}
+          ${(notif.notifications || []).length ? `<button id="nt-clear" style="flex:1 1 150px">🧹 tümünü temizle</button>` : ""}
           <button id="nt-test" title="Test bildirimi gönder" style="flex:0 0 auto">🔔 test</button>
           <button id="nt-export" title="Tüm akışı JSON indir" style="flex:0 0 auto">⬇</button>
         </div>
         <div style="display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap">
-          <input id="nt-q" placeholder="🔎 bildirim ara (sunucuda)…" value="${esc(window._notQ || "")}" style="flex:2;min-width:120px;font-size:12px">
-          <select id="nt-kind" style="flex:1">
+          <input id="nt-q" placeholder="🔎 bildirim ara (sunucuda)…" value="${esc(window._notQ || "")}" style="flex:2 1 140px;min-width:120px;font-size:12px">
+          <select id="nt-kind" style="flex:1 1 120px;min-width:110px">
             <option value="">tüm türler</option>
             ${[...new Set((notif.notifications || []).map(n => n.kind || "info"))].sort().map(k =>
               `<option value="${esc(k)}"${k === _notKindF ? " selected" : ""}>${_notKindMeta(k)[0]} ${esc(k)}</option>`).join("")}
