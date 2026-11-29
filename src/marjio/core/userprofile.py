@@ -300,11 +300,22 @@ def weekly_trend(top: int = 3) -> list[tuple[str, int, int]]:
 
 def status() -> dict:
     p = _load()
+    style = p.get("style") or {}
+    n = max(int(p.get("messages") or 0), 1)
     return {
         "messages": int(p.get("messages") or 0),
         "keywords": len(p.get("keywords") or {}),
+        "top_keywords": sorted((p.get("keywords") or {}).items(),
+                               key=lambda kv: -kv[1])[:10],
         "facts": len(p.get("facts") or []),
         "routines": routines(),
+        # üslup özeti — sayaçlar "_" önekli iç alanları dışarı vermez
+        "style_votes": {k: int(v) for k, v in style.items()
+                        if not k.startswith("_")},
+        "style_avg": {
+            "len": round(int(style.get("_len_sum") or 0) / n),
+            "emoji": round(int(style.get("_emoji_sum") or 0) / n, 1),
+            "questions": round(int(style.get("_q_sum") or 0) / n, 1)},
         "updated_at": int(p.get("updated_at") or 0),
         "context_chars": len(profile_context()),
     }

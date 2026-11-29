@@ -2,15 +2,25 @@
 // Klasik script: ust seviye let/const/fonksiyonlar dosyalar
 // arasinda global kapsamda paylasilir; yukleme sirasi onemli.
 
+// kind → ikon/renk (öğrenilen kayıt rozetleri)
+const _PF_KIND = {
+  ad: ["👤", "#8ab4f8"], rol: ["💼", "#8ab4f8"],
+  fact: ["🧠", "#a8d8a8"], tercih: ["⭐", "#e8c07a"],
+  duzeltme: ["✏️", "#e0a050"], not: ["📝", "#a8d8a8"],
+  tool_used: ["🔧", "#9aa0a6"], difficulty: ["⚠️", "#e0a050"],
+  url: ["🔗", "#9aa0a6"], default: ["•", "#9aa0a6"]};
+
 async function renderProfil() {
   if (activeSec !== "profil") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const [d, pr] = await Promise.all([
+    const [d, pr, ch, ups] = await Promise.all([
       api("/api/persona"),
-      api("/api/procedures").catch(() => ({items: []}))]);
+      api("/api/procedures").catch(() => ({items: []})),
+      api("/api/character").catch(() => null),
+      api("/api/userprofile").catch(() => null)]);
     if (!panelAlive(g)) return;
     const j = d.marjio || {};
     const up = j.uptime_seconds != null
@@ -18,31 +28,98 @@ async function renderProfil() {
           ? `${Math.floor(j.uptime_seconds / 3600)}sa ${Math.floor(j.uptime_seconds % 3600 / 60)}dk`
           : `${Math.floor(j.uptime_seconds / 60)}dk`)
       : "?";
-    const first = j.first_activity_ts
-      ? new Date(j.first_activity_ts * 1000).toLocaleDateString("tr-TR") : "?";
+    const first = (j.first_activity_ts || j.born_ts)
+      ? new Date((j.first_activity_ts || j.born_ts) * 1000)
+          .toLocaleDateString("tr-TR") : "?";
     const t = j.tests || {};
     const fmtDur = ts => ts ? new Date(ts * 1000).toLocaleDateString("tr-TR") : "—";
-    const entryRow = e => `<div class="mem-row" style="display:flex;gap:6px;align-items:flex-start">
-      <span style="flex:1">${escapeHtml(e.text)}
+    const entryRow = e => {
+      const [ic, col] = _PF_KIND[e.kind] || _PF_KIND.default;
+      const dim = (e.confidence || 0) < 0.5 ? "opacity:.55;" : "";
+      return `<div class="mem-row" data-eid="${e.id}" style="display:flex;gap:6px;align-items:flex-start;${dim}">
+      <span style="flex:1"><span style="color:${col}">${ic}</span> ${escapeHtml(e.text)}
         <br><small style="color:var(--text-dim)">${e.kind} · ${fmtDur(e.ts)} · güven %${Math.round((e.confidence||0)*100)}${e.seen>1?` · ×${e.seen}`:""}</small></span>
+      <button class="pf-edit" data-id="${e.id}" title="Düzelt"
+        style="background:none;border:none;color:var(--text-dim);cursor:pointer">✎</button>
       <button class="pf-del" data-id="${e.id}" title="Unut"
         style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button></div>`;
-    const marjioLearned = (d.learned || []).filter(e => e.scope !== "user");
+    };
+    // scope filtresi — world kayıtları yalnızca Dünya bölümünde (A1)
+    const marjioLearned = (d.learned || []).filter(e => e.scope === "marjio");
     const userEntries = (d.user?.entries || []);
     const worldEntries = (d.learned || []).filter(e => e.scope === "world");
+    const upf = d.userprofile || ups || {};
     const lim = window._pfAll ? 9999 : 15;
+    const plim = window._pfProcAll ? 9999 : 15;
+    const hiddenN = total => total - Math.min(total, lim);
     const moreBtn = (total, label) => total > lim
       ? `<button class="pf-more" data-n="${total}"
-          style="margin-top:6px;width:100%;font-size:11.5px">${label} — tümünü göster (${total})</button>` : "";
+          style="margin-top:6px;width:100%;font-size:11.5px">${label} — tümünü göster (+${hiddenN(total)})</button>` : "";
+    // kind'a göre grupla — "Senin hakkında" düz duvar değil
+    const KIND_ORDER = ["ad", "rol", "fact", "tercih", "not", "duzeltme"];
+    const KIND_LBL = {ad: "Kimlik", rol: "Rol", fact: "Olgu",
+                      tercih: "Tercih", not: "Not", duzeltme: "Düzeltme"};
+    const byKind = {};
+    userEntries.forEach(e => { (byKind[e.kind] = byKind[e.kind] || []).push(e); });
+    let userShown = 0;
+    const userHtml = KIND_ORDER.filter(k => byKind[k]?.length)
+      .map(k => {
+        const arr = byKind[k];
+        const take = arr.slice(0, Math.max(0, lim - userShown));
+        userShown += take.length;
+        const rest = arr.length - take.length;
+        return `<div style="font-size:11px;color:var(--text-dim);font-weight:600;
+          margin:8px 0 2px">${KIND_LBL[k] || k} (${arr.length})</div>` +
+          take.map(entryRow).join("") +
+          (rest > 0 ? `<small style="color:var(--text-dim)">+${rest} daha — tümünü göster ile açılır</small>` : "");
+      }).join("") +
+      Object.keys(byKind).filter(k => !KIND_ORDER.includes(k))
+        .map(k => {
+          const rest = Math.max(0, lim - userShown);
+          userShown += Math.min(byKind[k].length, rest);
+          return byKind[k].slice(0, rest).map(entryRow).join("");
+        })
+        .join("");
+    // Karakter kartı — seviye/XP/form (B6)
+    const chCard = ch ? (() => {
+      const pct = Math.round((ch.progress ?? 0) * 100);
+      const formCol = ch.form >= 70 ? "#4c4" : ch.form >= 40 ? "#e0a050" : "#e05c5c";
+      const gates = (ch.gates || []).filter(x => x.locked).length;
+      return `<div class="kv"><span>Karakter</span><b>${escapeHtml(ch.level || "?")}
+        · ${ch.xp ?? 0} XP${ch.next_level ? ` → ${escapeHtml(ch.next_level)} ${ch.next_xp ?? ""}` : " · maks"}</b></div>
+        <div style="height:5px;background:var(--bg-2);border-radius:3px;margin:3px 0 6px;overflow:hidden">
+          <div style="width:${pct}%;height:100%;background:var(--accent)"></div></div>
+        <div class="kv"><span>Form</span><b style="color:${formCol}">${ch.form ?? "?"}/100
+          ${ch.day_xp != null ? ` · bugün ${ch.day_xp}/${ch.day_cap ?? "?"} XP` : ""}</b></div>
+        ${gates ? `<div class="kv"><span>Seviye kilitleri</span><b>${gates} özellik henüz kapalı</b></div>` : ""}
+        ${(ch.achievements || []).length ? `<div class="kv"><span>Başarımlar</span><b>${ch.achievements.length} rozet</b></div>` : ""}`;
+    })() : "";
+    // Kullanıcı profili özeti — ilgi alanları + üslup (B7)
+    const upCard = upf.messages ? `
+      <div class="kv"><span>İzlenen mesaj</span><b>${upf.messages}</b></div>
+      ${(upf.top_keywords || []).length ? `<div class="kv" style="align-items:flex-start"><span>Yoğun konular</span>
+        <b style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end">${upf.top_keywords.slice(0, 8).map(([w, c]) =>
+          `<span class="chip" title="${c} kez">${escapeHtml(w)}</span>`).join("")}</b></div>` : ""}
+      ${upf.style_votes && Object.keys(upf.style_votes).length ? `<div class="kv" style="align-items:flex-start"><span>Üslup eğilimleri</span>
+        <b>${Object.entries(upf.style_votes).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v]) =>
+          `${escapeHtml(k)} ×${v}`).join(" · ")}</b></div>` : ""}
+      ${upf.style_avg ? `<div class="kv"><span>Ortalama üslup</span><b>~${upf.style_avg.len} kr · ${upf.style_avg.emoji} emoji · ${upf.style_avg.questions} soru/mesaj</b></div>` : ""}
+      ${(upf.routines || []).length ? `<div class="kv" style="align-items:flex-start"><span>Rutin konular</span>
+        <b style="font-size:11px">${upf.routines.slice(0, 3).map(escapeHtml).join("<br>")}</b></div>` : ""}
+      <div style="margin-top:6px"><button id="up-reset" style="font-size:11px">🗑 Öğrenilen kullanıcı profilini sıfırla</button></div>` : "";
+    const procItems = pr.items || [];
+    const procHidden = Math.max(0, procItems.length - Math.min(procItems.length, plim));
     p.innerHTML = `
       <div class="panel-section"><input id="pf-q" placeholder="Öğrenilenlerde ara…"
         style="width:100%;margin-bottom:8px;font-size:12.5px"></div>
       <div class="panel-section"><h3>🤖 Marjio</h3>
+        <div class="kv"><span>Sürüm</span><b>${escapeHtml(j.version || "?")} · ${escapeHtml(j.active_model || "model yok")}</b></div>
         <div class="kv"><span>Çalışma süresi</span><b>${up}</b></div>
         <div class="kv"><span>İlk aktivite</span><b>${first}</b></div>
         <div class="kv"><span>Kod tabanı</span><b>${(j.loc || 0).toLocaleString("tr-TR")} satır${j.loc_peak && j.loc_peak > j.loc ? ` · zirve ${(j.loc_peak).toLocaleString("tr-TR")}` : ""}</b></div>
         <div class="kv"><span>Kod üretimi</span><b>+${(j.code_stats?.added || 0).toLocaleString("tr-TR")} yazılan · −${(j.code_stats?.removed || 0).toLocaleString("tr-TR")} silinen</b></div>
         <div class="kv"><span>Testler</span><b>${t.runs ? `${t.passed}/${t.total} ✓ (${t.failed}✗, ${t.runs} koşu)` : "kayıt yok"}</b></div>
+        ${chCard}
         <div class="kv"><span>Öğrendikleri</span><b>${d.counts?.marjio || 0} kayit</b></div>
         <div class="kv"><span>Dünya bilgisi</span><b>${d.counts?.world || 0} kaynak</b></div>
       </div>
@@ -53,14 +130,16 @@ async function renderProfil() {
           '<small style="color:var(--text-dim)">Henüz kayıt yok — sohbet ettikçe dolar.</small>'}
         </div>${moreBtn(marjioLearned.length, "Marjio'in öğrendikleri")}</details>
       </div>
-      <div class="panel-section"><details class="pf-fold">
+      <div class="panel-section"><details class="pf-fold" open>
         <summary><h3 style="display:inline">👤 Senin hakkında</h3></summary>
+        ${upCard}
         <div class="pf-list">
-        ${userEntries.slice(0, lim).map(entryRow).join("") ||
+        ${userHtml ||
           '<small style="color:var(--text-dim)">Henüz profil yok — "bunu hatırla …" yaz veya tercihlerini belirt.</small>'}
         </div>${moreBtn(userEntries.length, "Senin hakkında")}
         <div class="readonly-note">Düzeltmelerin ("yanlış", "olmaz") da
-          öğrenme sinyali olarak kaydedilir.</div></details>
+          öğrenme sinyali olarak kaydedilir; ✎ ile metni elle de
+          düzeltebilirsin.</div></details>
       </div>
       <div class="panel-section"><details class="pf-fold">
         <summary><h3 style="display:inline">🌍 Dünya bilgisi</h3></summary>
@@ -71,9 +150,9 @@ async function renderProfil() {
       </div>
       <div class="panel-section"><details class="pf-fold">
         <summary><h3 style="display:inline">🧬 Prosedürel bellek</h3>
-          <small style="color:var(--text-dim)"> — başarılı iş şablonları (${(pr.items || []).length})</small></summary>
+          <small style="color:var(--text-dim)"> — başarılı iş şablonları (${procItems.length})</small></summary>
         <div class="pf-list">
-        ${(pr.items || []).slice(0, lim).map(pc => {
+        ${procItems.slice(0, plim).map(pc => {
           const steps = (pc.steps || pc.plan || []).slice(0, 4)
             .map(s => escapeHtml(String(s).slice(0, 60))).join(" → ");
           return `<div class="mem-row" style="display:flex;gap:6px;align-items:flex-start">
@@ -83,8 +162,13 @@ async function renderProfil() {
               style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button></div>`;
         }).join("") ||
           '<small style="color:var(--text-dim)">Henüz şablon yok — çok adımlı başarılı işler birikince burada görünür.</small>'}
-        </div></details>
-      </div>`;
+        </div>${procHidden ? `<button class="pf-proc-more"
+          style="margin-top:6px;width:100%;font-size:11.5px">Tümünü göster (+${procHidden})</button>` : ""}</details>
+      </div>
+      <div class="panel-section"><button id="pf-export" style="font-size:12px">
+        ⬇ Profil yedeği (JSON)</button>
+        <small style="color:var(--text-dim);display:block;margin-top:4px">
+        Öğrenilenler + kullanıcı profili + karakter durumu tek dosya.</small></div>`;
     p.querySelectorAll(".pf-del").forEach(b => b.onclick = async () => {
       const row = b.closest(".mem-row");
       const txt = (row?.querySelector("span")?.textContent || "").slice(0, 60);
@@ -92,9 +176,32 @@ async function renderProfil() {
       await api(`/api/persona/${b.dataset.id}`, {method: "DELETE"});
       renderProfil();
     });
-    // arama — öğrenilen satırlarını istemcide filtreler
+    // ✎ düzeltme — öğrenilen kaydın metnini düzenle (C9)
+    p.querySelectorAll(".pf-edit").forEach(b => b.onclick = async () => {
+      const row = b.closest(".mem-row");
+      const cur = (row?.querySelector("span")?.childNodes[1]?.textContent
+                   || "").trim();
+      const v = prompt("Kaydı düzelt:", cur);
+      if (v === null || !v.trim() || v.trim() === cur) return;
+      const r = await api(`/api/persona/${b.dataset.id}`, {method: "PUT",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({text: v.trim()})});
+      const err = apiErr(r);
+      if (err) toast("Düzeltilemedi: " + err);
+      renderProfil();
+    });
+    // arama — ilk karakterde tüm listeyi aç, sonra istemcide filtrele (A3)
     $("#pf-q").oninput = e => {
       const q = e.target.value.trim().toLowerCase();
+      if (q && !window._pfAll) {
+        window._pfAll = true; window._pfProcAll = true;
+        renderProfil().then(() => {
+          const el = $("#pf-q");
+          if (el) { el.value = q; el.focus();
+            el.dispatchEvent(new Event("input")); }
+        });
+        return;
+      }
       p.querySelectorAll(".pf-list .mem-row").forEach(r => {
         r.style.display = !q || r.textContent.toLowerCase().includes(q)
           ? "" : "none";
@@ -104,6 +211,40 @@ async function renderProfil() {
       window._pfAll = true;
       renderProfil();
     });
+    const ppm = p.querySelector(".pf-proc-more");
+    if (ppm) ppm.onclick = () => {
+      window._pfProcAll = true;
+      renderProfil();
+    };
+    // userprofile sıfırlama (C kontrolü)
+    const urs = $("#up-reset");
+    if (urs) urs.onclick = async () => {
+      if (!await uiConfirm("Öğrenilen kullanıcı profili (ilgi alanları, " +
+          "tercihler, üslup istatistikleri) sıfırlansın mı?",
+          {danger: true})) return;
+      const r = await api("/api/userprofile/reset", {method: "POST"});
+      const err = apiErr(r);
+      if (err) toast("Sıfırlanamadı: " + err);
+      else toast("Kullanıcı profili sıfırlandı");
+      renderProfil();
+    };
+    // profil yedeği — öğrenilenler + userprofile + karakter (C10)
+    const pfe = $("#pf-export");
+    if (pfe) pfe.onclick = async () => {
+      try {
+        const blob = new Blob([JSON.stringify({
+          exported_at: new Date().toISOString(),
+          persona: d, userprofile: upf, character: ch,
+        }, null, 2)], {type: "application/json"});
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "marjio-profil-" +
+          new Date().toISOString().slice(0, 10) + ".json";
+        a.click();
+        URL.revokeObjectURL(a.href);
+        toast("Profil yedeği indirildi");
+      } catch (e) { toast("Dışa aktarılamadı: " + e); }
+    };
     p.querySelectorAll(".pf-proc-del").forEach(b => b.onclick = async () => {
       if (!await uiConfirm("Bu prosedür şablonu silinsin mi?",
                            {danger: true})) return;

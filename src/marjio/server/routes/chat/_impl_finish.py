@@ -337,7 +337,8 @@ def finish_turn(*, body, active, messages, reply, used, review_call,
         if _char_leveled:
             journal.append("system",
                            f"Karakter seviyesi atlandı: {_char_leveled}",
-                           data={"xp": _cw.get("xp")})
+                           data={"xp": _cw.get("xp"),
+                                 "domain": "profil"})
     except Exception:  # noqa: BLE001 — karakter katmanı opsiyonel
         pass
     # PLAN-3.0 Faz 4.1 — tur karar izi: rota/niyet/bağlam/araçlar/sağlık

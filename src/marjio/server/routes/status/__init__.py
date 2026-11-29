@@ -201,20 +201,46 @@ def get_persona(scope: str | None = None):
     marjio["loc"] = _srv._loc_count()
     marjio["loc_peak"] = _srv.persona.note_loc(marjio["loc"])
     marjio["name"] = "Marjio"
+    try:
+        from marjio import __version__ as _ver  # noqa: PLC0415
+        marjio["version"] = _ver
+    except Exception:
+        pass
+    try:
+        _act = _srv._active_model(prefer_chat=True)
+        marjio["active_model"] = _act.name if _act else None
+    except Exception:
+        pass
     learned = _srv.persona.entries(scope, limit=300)
+    from marjio.core import userprofile as _up  # noqa: PLC0415
     return {"marjio": marjio,
             "user": _srv.persona.user_profile(),
+            "userprofile": _up.status(),
             "learned": learned,
             "counts": {"marjio": len(_srv.persona.entries("marjio")),
                        "user": len(_srv.persona.entries("user")),
                        "world": len(_srv.persona.entries("world"))}}
 
 
+@router.put("/api/persona/{entry_id}")
+def persona_update(entry_id: str, body: dict):
+    """Öğrenilen kaydın metnini düzeltir — yanlış 'hatırla' için
+    sil+yeniden öğretmek yerine düzenleme."""
+    e = _srv.persona.update(entry_id, str((body or {}).get("text", "")))
+    if not e:
+        raise HTTPException(404, "Kayıt bulunamadı veya metin boş")
+    _srv.journal.append("system",
+                        f"Persona kaydı düzeltildi: {entry_id}",
+                        data={"domain": "profil"})
+    return {"ok": True, "entry": e}
+
+
 @router.delete("/api/persona/{entry_id}")
 def persona_forget(entry_id: str):
     if not _srv.persona.forget(entry_id):
         raise HTTPException(404, "Kayıt bulunamadı")
-    _srv.journal.append("system", f"Persona kaydı silindi: {entry_id}")
+    _srv.journal.append("system", f"Persona kaydı silindi: {entry_id}",
+                        data={"domain": "profil"})
     return {"ok": True}
 
 
@@ -254,7 +280,8 @@ def procedures_delete(pid: str):
     """Prosedürel bellek şablonunu siler."""
     if not _srv.procedures.delete(pid):
         raise HTTPException(404, "Prosedür yok")
-    _srv.journal.append("system", f"Prosedür silindi: {pid[:40]}")
+    _srv.journal.append("system", f"Prosedür silindi: {pid[:40]}",
+                        data={"domain": "profil"})
     return {"ok": True}
 
 
@@ -511,6 +538,8 @@ def userprofile_status():
 def userprofile_reset():
     from marjio.core import userprofile  # noqa: PLC0415
     userprofile.reset()
+    _srv.journal.append("system", "Kullanıcı profili sıfırlandı",
+                        data={"domain": "profil"})
     return {"ok": True}
 
 

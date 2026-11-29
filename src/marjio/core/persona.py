@@ -72,6 +72,21 @@ class PersonaStore:
                if scope is None or e["scope"] == scope]
         return sorted(out, key=lambda e: -e["ts"])[:limit]
 
+    def update(self, entry_id: str, text: str) -> dict | None:
+        """Öğrenilen kaydın metnini düzeltir (kullanıcı 'yanlış'
+        demeden önce manuel düzeltme yolu)."""
+        text = " ".join(str(text).split())[:400]
+        if not text:
+            return None
+        data = self._load()
+        for e in data["entries"]:
+            if e["id"] == entry_id:
+                e["text"] = text
+                e["ts"] = time.time()
+                self._save(data)
+                return e
+        return None
+
     def forget(self, entry_id: str) -> bool:
         data = self._load()
         before = len(data["entries"])
