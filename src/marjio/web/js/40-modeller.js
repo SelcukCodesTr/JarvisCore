@@ -107,14 +107,15 @@ async function renderModeller() {
       const col = usedPct > 90 ? "#e06c75" : usedPct > 70 ? "#e0a050"
         : "var(--ok,#4caf50)";
       vramBar = `<div class="kv"><span>VRAM doluluk</span><b>
-        <span style="display:inline-block;width:110px;height:8px;
+        <span id="vram-bar" data-total-mb="${totVramMb}"
+          style="display:inline-block;width:110px;height:8px;
           background:var(--border);border-radius:4px;vertical-align:middle">
-          <span style="display:block;height:100%;width:${usedPct}%;
+          <span id="vram-fill" style="display:block;height:100%;width:${usedPct}%;
             background:${col};border-radius:4px"></span></span>
-        %${usedPct} dolu · ${gb(freeVram)} boş</b></div>`;
+        <span id="vram-txt">%${usedPct} dolu · ${gb(freeVram)} boş</span></b></div>`;
     }
     let html = `<div class="panel-section"><h3>Model Yöneticisi</h3>
-      <div class="kv"><span>Boş VRAM</span><b>${d.vram_free_mb != null ? gb(d.vram_free_mb) : "?"}</b></div>
+      <div class="kv"><span>Boş VRAM</span><b id="vram-free-txt">${d.vram_free_mb != null ? gb(d.vram_free_mb) : "?"}</b></div>
       ${vramBar}
       <div class="kv"><span>Boş RAM</span><b>${d.ram_free_mb != null ? gb(d.ram_free_mb) : "?"}</b></div>
       <div class="kv"><span>Bağlam</span><b>${d.ctx_size} token</b></div>

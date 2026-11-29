@@ -658,10 +658,33 @@ async function refreshStatus() {
     // durum çubuğu
     $("#sb-model").textContent = "model: " + (s.active_model || "yok");
     $("#sb-mode").textContent = "mod: " + s.mode;
-    const vf = s.media?.vram_free_mb;
+    const vf = s.media?.vram_free_mb ?? s.resources?.vram_free_mb;
     $("#sb-vram").textContent = vf != null
       ? `VRAM boş: ${Math.round(vf / 1024 * 10) / 10} GB` : "";
     $("#sb-vram").style.color = vf != null && vf < 9216 ? "var(--accent-warm)" : "";
+    // Model Yöneticisi açıkken VRAM doluluk çubuğunu yerinde tazele —
+    // tam panel rebuild'i yerine sadece dolgu genişliği + metin
+    // (15sn'de bir koşan bu fetch ekstra istek üretmez).
+    const vb = $("#vram-bar");
+    if (activeSec === "modeller" && vb && vf != null) {
+      const ft = $("#vram-free-txt");
+      if (ft) ft.textContent = vf >= 1024
+        ? (vf / 1024).toFixed(1) + " GB" : vf + " MB";
+      const tot = parseFloat(vb.dataset.totalMb) || 0;
+      if (tot > 0) {
+        const pct = Math.max(0, Math.min(100,
+          Math.round(100 * (tot - vf) / tot)));
+        const f = $("#vram-fill"), t = $("#vram-txt");
+        if (f) {
+          f.style.width = pct + "%";
+          f.style.background = pct > 90 ? "#e06c75"
+            : pct > 70 ? "#e0a050" : "var(--ok,#4caf50)";
+        }
+        if (t) t.textContent =
+          `%${pct} dolu · ${vf >= 1024
+            ? (vf / 1024).toFixed(1) + " GB" : vf + " MB"} boş`;
+      }
+    }
     loadSuggestions?.();   // Öneri Motoru — 60sn backend cache'li
     // Karakter rozeti — /karakter ile aynı kaynak, ucuz JSON
     try {
