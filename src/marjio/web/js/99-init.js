@@ -32,9 +32,34 @@ $("#sources-x").onclick = () => $("#sources-panel").classList.remove("open");
 
 $("#attach").onclick = () => $("#file-input").click();
 $("#file-input").onchange = async e => {
-  for (const f of [...e.target.files]) await uploadImageFile(f);
+  // Paralel yükleme — çoklu seçimde sırayla beklemek yavaştı.
+  await Promise.all([...e.target.files].map(uploadImageFile));
   e.target.value = "";
 };
+// Ctrl+V — panodaki görseli ek olarak al; metin dosyası
+// (kind=file) beyaz listedeyse içeriğini ekle. Düz metin
+// yapıştırma varsayılan davranışına bırakılır.
+$("#input").addEventListener("paste", e => {
+  const items = [...(e.clipboardData?.items || [])];
+  const img = items.find(i => i.kind === "file" &&
+    i.type.startsWith("image/"));
+  if (img) {
+    e.preventDefault();
+    const f = img.getAsFile();
+    if (f) uploadImageFile(f);
+    return;
+  }
+  const file = items.find(i => i.kind === "file");
+  if (file) {
+    const f = file.getAsFile();
+    if (f && _FILE_EXT_OK(f.name)) {
+      e.preventDefault();
+      const rd = new FileReader();
+      rd.onload = () => _pushTextFile(f.name, String(rd.result));
+      rd.readAsText(f);
+    }
+  }
+});
 // sürükle-bırak: görseli chat alanına bırak
 ["dragenter", "dragover"].forEach(ev =>
   chatCol.addEventListener(ev, e => { e.preventDefault(); chatCol.classList.add("drop-hint"); }));
@@ -45,12 +70,13 @@ chatCol.addEventListener("drop", e => {
   const imgs = files.filter(x => x.type.startsWith("image/"));
   if (imgs.length) { imgs.forEach(uploadImageFile); return; }
   files.forEach(f => {
+    // binary/tanınmayan türler mojibake olarak modele gitmesin
+    if (!_FILE_EXT_OK(f.name)) {
+      toast(`${f.name}: desteklenmeyen dosya türü`); return;
+    }
     if (f.size > 256 * 1024) { toast(`${f.name}: 256KB üstü — eklenemedi`); return; }
     const rd = new FileReader();
-    rd.onload = () => {
-      pendingFiles.push({name: f.name, content: String(rd.result).slice(0, 20000)});
-      renderPendingFiles();
-    };
+    rd.onload = () => _pushTextFile(f.name, String(rd.result));
     rd.readAsText(f);
   });
 });
@@ -259,6 +285,18 @@ $("#send").onclick = send;
 $("#project-select").addEventListener("change", updateProjChip);
 updateProjChip();
 
+// STT dil parametresi — media.stt_language ayarı "auto"/boşsa
+// parametre hiç gönderilmez, backend ayara göre karar verir
+// (backend tarafında da 'auto' → Whisper kendisi algılar).
+function _sttQuery(sttModel) {
+  const q = new URLSearchParams();
+  const lv = String(appSettings?.media?.stt_language || "").trim();
+  if (lv && lv !== "auto") q.set("language", lv);
+  if (sttModel) q.set("model", sttModel);
+  const s = q.toString();
+  return s ? "?" + s : "";
+}
+
 // Sesli komut: mikrofon → Whisper STT → input'a yaz
 $("#mic").onclick = async () => {
   const btn = $("#mic");
@@ -279,9 +317,8 @@ $("#mic").onclick = async () => {
       fd.append("file", blob, "kayit.webm");
       try {
         const sttModel = localStorage.getItem("jc_stt_model");
-        const r = await fetch("/api/media/transcribe_upload?language=tr" +
-          (sttModel ? `&model=${encodeURIComponent(sttModel)}` : ""),
-                              {method: "POST", body: fd});
+        const r = await fetch("/api/media/transcribe_upload" +
+          _sttQuery(sttModel), {method: "POST", body: fd});
         const j = await r.json();
         if (j.ok && j.text) {
           $("#input").value = j.text;
@@ -349,15 +386,20 @@ async function voiceTranscribe(blob) {
   const sttModel = localStorage.getItem("jc_stt_model");
   const fd = new FormData();
   fd.append("file", blob, "ses.webm");
-  const r = await fetch("/api/media/transcribe_upload?language=tr" +
-    (sttModel ? `&model=${encodeURIComponent(sttModel)}` : ""),
-    {method: "POST", body: fd});
+  const r = await fetch("/api/media/transcribe_upload" +
+    _sttQuery(sttModel), {method: "POST", body: fd});
   const j = await r.json();
   return j.ok ? (j.text || "") : "";
 }
 
 async function voiceLoopStep() {
   if (!voiceMode) return;
+  // Yanıt akarken kayıt başlatma — gönderim kuyrukta beklerken
+  // beklenmedik takip mesajları çıkmasın.
+  if (typeof _sendBusy !== "undefined" && _sendBusy) {
+    setTimeout(voiceLoopStep, 2500);
+    return;
+  }
   try {
     const blob = await voiceRecordOnce();
     const text = await voiceTranscribe(blob);
@@ -478,6 +520,8 @@ function bpSetWidth(pct) {
 })();
 
 $("#input").addEventListener("keydown", e => {
+  // IME kompozisyonu (CJK/emoji) sırasında Enter erken gönderim yapmasın
+  if (e.isComposing) return;
   const menuOpen = $("#slash-menu").classList.contains("open") && slashShown.length;
   if (menuOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
     e.preventDefault();

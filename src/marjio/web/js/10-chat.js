@@ -1252,18 +1252,23 @@ function renderPendingImages() {
     x.onclick = () => {
       pendingImages.splice(i, 1);
       renderPendingImages();
-      if (!pendingImages.length) {
-        el.classList.remove("show");
-        $("#attach").textContent = "📎";
-      }
+      if (!pendingImages.length) el.classList.remove("show");
     };
     chip.append(img, x);
     el.appendChild(chip);
   });
   el.classList.toggle("show", pendingImages.length > 0);
-  if (pendingImages.length) $("#attach").textContent = "🖼️";
+  _syncAttachIcon(); _syncPendClear();
 }
+const IMG_MAX_BYTES = 20 * 1024 * 1024;   // istemci ön-kontrolü
+const IMG_MAX_COUNT = 8;                   // vision batch tavanı
 async function uploadImageFile(f) {
+  if (pendingImages.length >= IMG_MAX_COUNT) {
+    toast(`En fazla ${IMG_MAX_COUNT} görsel eklenebilir`); return;
+  }
+  if (f.size > IMG_MAX_BYTES) {
+    toast(`${f.name}: 20MB üstü — eklenemedi`); return;
+  }
   const fd = new FormData();
   fd.append("file", f);
   $("#attach").textContent = "⏳";
@@ -1275,15 +1280,77 @@ async function uploadImageFile(f) {
       renderPendingImages();
     } else {
       addMsg("Görsel yüklenemedi: " + (j.detail || "?"), "bot");
-      $("#attach").textContent = "📎";
+      _syncAttachIcon();
     }
   } catch (err) {
     addMsg("Yükleme hatası: " + err, "bot");
-    $("#attach").textContent = "📎";
+    _syncAttachIcon();
   }
 }
 const chatCol = $("#chat-col");
 let pendingFiles = [];
+// Metin dosyası ekleri — kod/belge uzantıları beyaz listesi;
+// binary dosyalar (zip/exe/pdf) mojibake olarak modele gitmez.
+const _FILE_EXTS = new Set(["txt", "md", "markdown", "py", "js", "ts",
+  "tsx", "jsx", "json", "jsonl", "csv", "tsv", "log", "xml", "yaml",
+  "yml", "html", "htm", "css", "scss", "less", "sql", "sh", "bash",
+  "ps1", "bat", "cmd", "ini", "cfg", "conf", "toml", "env",
+  "gitignore", "dockerfile", "makefile", "readme", "license",
+  "c", "h", "cpp", "hpp", "cs", "java", "go", "rs", "rb", "php",
+  "lua", "swift", "kt", "scala", "clj", "ex", "exs", "erl", "hs",
+  "dart", "vue", "svelte", "tex", "rst", "adoc", "diff", "patch"]);
+const _FILE_EXT_OK = n => {
+  const base = String(n || "").toLowerCase();
+  const ext = base.includes(".") ? base.split(".").pop() : base;
+  return _FILE_EXTS.has(ext);
+};
+const _FILE_MAX_CHARS = 20000;    // dosya başına
+const _FILES_MAX_COUNT = 10;      // toplam dosya
+const _FILES_MAX_TOTAL = 100000;  // toplam karakter
+function _filesTotalChars() {
+  return pendingFiles.reduce((s, f) => s + (f.content || "").length, 0);
+}
+function _pushTextFile(name, content) {
+  content = String(content || "");
+  if (pendingFiles.length >= _FILES_MAX_COUNT) {
+    toast(`En fazla ${_FILES_MAX_COUNT} dosya eklenebilir`); return false;
+  }
+  if (_filesTotalChars() + content.length > _FILES_MAX_TOTAL) {
+    toast("Ekler toplam 100K karakteri aşıyor — bazılarını çıkar");
+    return false;
+  }
+  pendingFiles.push({name, content: content.slice(0, _FILE_MAX_CHARS)});
+  renderPendingFiles();
+  return true;
+}
+function _syncAttachIcon() {
+  const b = $("#attach");
+  if (b) b.textContent = pendingImages.length ? "🖼️"
+    : pendingFiles.length ? "📎📄" : "📎";
+}
+function _syncPendClear() {
+  const host = $("#pending-files");
+  if (!host) return;
+  let c = $("#pend-clear");
+  if (!pendingImages.length && !pendingFiles.length) {
+    if (c) c.remove();
+    return;
+  }
+  if (!c) {
+    c = document.createElement("button");
+    c.id = "pend-clear"; c.type = "button";
+    c.textContent = "✕ tümü";
+    c.title = "Tüm ekleri kaldır";
+    c.style.cssText = "font-size:10px;color:var(--text-dim);" +
+      "background:none;border:1px solid var(--border);border-radius:6px;" +
+      "padding:0 6px;cursor:pointer;align-self:center";
+    c.onclick = () => {
+      pendingImages = []; pendingFiles = [];
+      renderPendingImages(); renderPendingFiles();
+    };
+    host.appendChild(c);
+  }
+}
 function renderPendingFiles() {
   const el = $("#pending-files");
   el.innerHTML = pendingFiles.map((f, i) =>
@@ -1292,6 +1359,7 @@ function renderPendingFiles() {
   el.querySelectorAll(".file-x").forEach(b => b.onclick = () => {
     pendingFiles.splice(+b.dataset.i, 1); renderPendingFiles();
   });
+  _syncAttachIcon(); _syncPendClear();
 }
 // pending-img-x kaldırıldı — chip'lerin kendi ✕'i var
 
@@ -1454,9 +1522,11 @@ async function fpList() {
           const rr = await api("/api/media/video_frames", {
             method: "POST", headers: {"Content-Type": "application/json"},
             body: JSON.stringify({path: full, count: 4})});
-          const fr = rr.frames || [];
+          const fr = (rr.frames || []).slice(0, IMG_MAX_COUNT);
           if (!fr.length) { toast("Kare üretilemedi"); return; }
-          fr.forEach(p => pendingImages.push({path: p, name: name + " karesi"}));
+          const room = IMG_MAX_COUNT - pendingImages.length;
+          fr.slice(0, Math.max(0, room)).forEach(
+            p => pendingImages.push({path: p, name: name + " karesi"}));
           renderPendingImages();
           $("#fp-ov").classList.remove("open");
           toast(`🎬 ${fr.length} kare eklendi — gönderince vision model analiz eder`);
@@ -1465,6 +1535,9 @@ async function fpList() {
       }
       // görsel → doğrudan görsel eki olarak ekle
       if (/\.(png|jpe?g|webp|gif)$/i.test(name)) {
+        if (pendingImages.length >= IMG_MAX_COUNT) {
+          toast(`En fazla ${IMG_MAX_COUNT} görsel eklenebilir`); return;
+        }
         pendingImages.push({path: full, name});
         renderPendingImages();
         $("#fp-ov").classList.remove("open");
@@ -1478,8 +1551,10 @@ async function fpList() {
         if (content.length > 256 * 1024) {
           toast("Dosya 256KB üstü — eklenemedi"); return;
         }
-        pendingFiles.push({name, content: String(content).slice(0, 20000)});
-        renderPendingFiles();
+        if (!_FILE_EXT_OK(name)) {
+          toast(`${name}: desteklenmeyen dosya türü`); return;
+        }
+        if (!_pushTextFile(name, String(content))) return;
         $("#fp-ov").classList.remove("open");
         toast("📄 " + name + " eklendi");
       } catch (e) { toast("Okunamadı: " + e); }
@@ -2227,7 +2302,15 @@ function draftSave() {
   } catch (_) {}
 }
 function draftLoad(cid) {
-  try { $("#input").value = localStorage.getItem(_dk(cid)) || ""; } catch (_) {}
+  try { $("#input").value = localStorage.getItem(_dk(cid)) || ""; }
+  catch (_) {}
+  // Yüklenen taslağa göre yüksekliği yeniden hesapla — önceki
+  // sohbetin px height'ı taşma/boşluk bırakmasın.
+  const i = $("#input");
+  if (i) {
+    i.style.height = "auto";
+    i.style.height = Math.min(i.scrollHeight, 160) + "px";
+  }
 }
 function draftClear(cid) {
   try { localStorage.removeItem(_dk(cid === undefined ? activeConvId : cid)); }
@@ -2472,7 +2555,7 @@ async function _sendNow() {
   addMsg(lastUserMsg, "user", imgs[0]?.path);
   stickBottom = true;   // kendi mesajını gönderince dibe dön
   renderPendingImages();
-  if (!pendingImages.length) $("#attach").textContent = "📎";
+  _syncAttachIcon();
   const teamM = text.match(/^\/(ekip|tartisma)\s+([\s\S]+)/i);
   if (teamM) {
     const preset = teamM[1].toLowerCase() === "tartisma" ? "debate" : null;
@@ -2480,16 +2563,22 @@ async function _sendNow() {
     const bot = addMsg("", "bot");
     const node = bot.firstChild;
     node.textContent = preset ? "⚖ Tartışma başlıyor…" : "👥 Ekip çalışıyor…";
-    let streamed = false, disp = "", cur = "", final = null;
+    let streamed = false, streamStarted = false,
+        disp = "", cur = "", final = null;
+    // ⏹ durdurma — aktifStream'e kaydedilir; abort istemci tarafını
+    // keser, sunucu run'ı arka planda sürebilir (çift POST yok).
+    const abort = new AbortController();
+    activeStream = {abort, stream_id: ""};
+    $("#stream-stop")?.classList.add("on");
     const teamBody = () => JSON.stringify({task: taskTxt, preset,
       project_id: $("#project-select").value || null,
       conversation_id: activeConvId || null});
     try {
       const resp = await fetch("/api/team/stream", {
         method: "POST", headers: {"Content-Type": "application/json"},
-        body: teamBody()});
+        body: teamBody(), signal: abort.signal});
       if (resp.ok && resp.body) {
-        streamed = true;
+        streamed = true; streamStarted = true;
         const reader = resp.body.getReader(), dec = new TextDecoder();
         let buf = "";
         const render = () => {
@@ -2526,7 +2615,15 @@ async function _sendNow() {
           }
         }
       }
-    } catch (e) { streamed = false; }
+    } catch (e) {
+      // Abort → kısmi metin gösterilir; ASLA tekrar POST yok —
+      // sunucu tarafı run'ı zaten başlatmış olabilir.
+      if (!streamStarted && e.name !== "AbortError") streamed = false;
+      else streamed = true;
+    } finally {
+      activeStream = null;
+      $("#stream-stop")?.classList.remove("on");
+    }
     if (!streamed) {
       try {
         const r = await api("/api/team", {
@@ -2562,7 +2659,7 @@ async function _sendNow() {
     const bot = addMsg("", "bot");
     const node = bot.firstChild;
     node.textContent = "🧩 Swarm başlıyor…";
-    let streamed = false, final = null;
+    let streamed = false, streamStarted = false, final = null;
     const statusEl = document.createElement("div");
     statusEl.className = "swarm-status";
     statusEl.style.cssText = "font-size:11px;color:var(--text-dim);margin:4px 0;white-space:pre-wrap";
@@ -2574,14 +2671,20 @@ async function _sendNow() {
         ? timeline.join("\n")
         : "⏳ Swarm çalışıyor…";
     };
+    // ⏹ durdurma — team akışıyla aynı koruma: abort sonrası
+    // ASLA tekrar POST yok (sunucu run'ı sürüyor olabilir).
+    const abort = new AbortController();
+    activeStream = {abort, stream_id: ""};
+    $("#stream-stop")?.classList.add("on");
     try {
       const resp = await fetch("/api/swarm/stream", {
         method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({task: taskTxt,
           project_id: $("#project-select").value || null,
-          conversation_id: activeConvId || null})});
+          conversation_id: activeConvId || null}),
+        signal: abort.signal});
       if (resp.ok && resp.body) {
-        streamed = true;
+        streamed = true; streamStarted = true;
         const reader = resp.body.getReader(), dec = new TextDecoder();
         let buf = "";
         while (true) {
@@ -2612,7 +2715,13 @@ async function _sendNow() {
           }
         }
       }
-    } catch (e) { streamed = false; }
+    } catch (e) {
+      if (!streamStarted && e.name !== "AbortError") streamed = false;
+      else streamed = true;
+    } finally {
+      activeStream = null;
+      $("#stream-stop")?.classList.remove("on");
+    }
     if (!streamed) {
       try {
         const r = await api("/api/swarm", {
@@ -2817,6 +2926,7 @@ function slashUpdate() {
 }
 function slashPick(cmd) {
   $("#input").value = cmd + " ";
+  draftSave?.();
   $("#input").focus();
   $("#slash-menu").classList.remove("open");
 }

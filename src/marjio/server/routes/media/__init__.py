@@ -245,7 +245,7 @@ async def media_transcribe_upload(file: UploadFile, language: str | None = None,
         raise HTTPException(400, "Ses dosyası 300 MB sınırını aşıyor")
     dest.write_bytes(data)
     res = _srv.media.transcribe(
-        str(dest), language=language or _srv._stt_lang() or "tr",
+        str(dest), language=language or _srv._stt_lang(),
         **({"model": model} if model else {}))
     _srv.journal.append("media", f"STT yükleme: {file.filename}",
                         data={"ok": res.get("ok"),
