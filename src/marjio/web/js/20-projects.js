@@ -11,7 +11,7 @@ async function loadProjects() {
     const sel = $("#project-select");
     const cur = sel.value;
     sel.innerHTML = '<option value="">Proje yok</option>' +
-      r.projects.map(p => `<option value="${p.id}">${p.name}</option>`).join("");
+      r.projects.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
     if (cur) sel.value = cur;
     // Aktif sohbetin projesi listede yoksa (silinmiş/arşivli) bile
     // seçim korunur — sohbetin proje bağı sessizce kaybolmasın.
@@ -123,7 +123,8 @@ async function renderProjeler() {
       await loadProjects(); renderProjeler();
       openCockpit(r.id);
     } else {
-      alert(r.detail || JSON.stringify(r));
+      toast("Proje oluşturulamadı: " +
+            (apiErr(r) || JSON.stringify(r)));
     }
   };
 }
@@ -137,7 +138,10 @@ async function openCockpit(pid) {
   await renderCockpit();
 }
 async function renderCockpit() {
-  if (activeSec !== "projeler") return;
+  // Kokpit panel değil, overlay — activeSec'e bağlı değil. Proje
+  // satırına tıklayınca closePanel() activeSec'i null yapar; guard
+  // olsaydı "Yükleniyor…"da takılırdı (gerçek bug).
+  if (!cockpitPid) return;
   const body = $("#ck-body");
   body.innerHTML = "Yükleniyor…";
   try {
@@ -190,7 +194,7 @@ async function renderCockpit() {
         <input id="ck-task-input" placeholder="Yeni görev…">
         <button id="ck-task-add" style="padding:6px 12px; font-size:12px">Ekle</button>
       </div>
-      <h4>Dosyalar (${c.files.length})</h4>${files}
+      <h4>Dosyalar (${c.files_total ?? c.files.length}${(c.files_total ?? 0) > c.files.length ? "+" : ""})</h4>${files}
       <h4>Hafıza</h4>${mem}
       <div class="mini-input" style="margin-top:6px">
         <input id="ck-mem-input" placeholder="Projeye not ekle…">

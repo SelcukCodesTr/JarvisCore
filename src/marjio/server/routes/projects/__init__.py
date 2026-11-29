@@ -42,7 +42,8 @@ def _projects_health() -> dict[str, dict]:
                             "files": 0})
         tasks = _srv.workspaces.list_tasks(pid)
         done = sum(1 for t in tasks
-                   if t.get("status") in ("done", "completed", "tamam"))
+                   if t.get("status") in ("tamamlandi", "done",
+                                          "completed", "tamam"))
         total = len(tasks)
 
         score = 50
@@ -126,6 +127,10 @@ def project_patch(pid: str, body: ProjectPatchIn):
     fields = {k: v for k, v in body.model_dump().items() if v is not None}
     if "trust" in fields and fields["trust"] not in _TRUST_LEVELS:
         raise HTTPException(400, "trust low|medium|high olmalı")
+    if "color" in fields and fields["color"] is not None:
+        import re as _re
+        if not _re.fullmatch(r"#[0-9a-fA-F]{6}", str(fields["color"])):
+            raise HTTPException(400, "color #rrggbb biçiminde olmalı")
     p = _srv.workspaces.update_project(pid, **fields)
     _srv.journal.append("system", f"Proje güncellendi: {p['name']}",
                         data={"project_id": pid, "fields": list(fields)})
@@ -194,7 +199,8 @@ def project_cockpit(pid: str):
               if pid in _json.dumps(e, ensure_ascii=False)]
 
     listing = _srv.tools.list_dir(p["root_path"])
-    files = listing.data.get("entries", [])[:50] if listing.ok else []
+    all_entries = listing.data.get("entries", []) if listing.ok else []
+    files = all_entries[:50]
 
     from marjio.policy.locations import classify_location
     loc_cls, loc_rule = classify_location(p["root_path"])
@@ -209,6 +215,7 @@ def project_cockpit(pid: str):
         },
         "memory": mem,
         "files": files,
+        "files_total": len(all_entries),
         "journal": recent[-30:],
         "stats": {
             "total_tasks": len(tasks),

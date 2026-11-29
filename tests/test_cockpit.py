@@ -84,3 +84,32 @@ class TestCockpit:
 
     def test_cockpit_404(self, client):
         assert client.get("/api/projects/yok/cockpit").status_code == 404
+
+    def test_files_total_beyond_50(self, client, project, tmp_path):
+        root = tmp_path / "proje"
+        for i in range(55):
+            (root / f"f{i:02d}.txt").write_text("x", encoding="utf-8")
+        c = client.get(
+            f"/api/projects/{project['id']}/cockpit").json()
+        assert c["files_total"] > 50        # iskelet + 55 dosya
+        assert len(c["files"]) == 50        # ilk 50 gösterilir
+        assert c["files_total"] > len(c["files"])
+
+    def test_health_counts_tamamlandi(self, client, project):
+        pid = project["id"]
+        tid = client.post(f"/api/projects/{pid}/tasks",
+                          json={"title": "x"}).json()["id"]
+        client.post(f"/api/projects/{pid}/tasks/{tid}/status",
+                    json={"status": "tamamlandi"})
+        projs = client.get("/api/projects").json()["projects"]
+        h = next(p["health"] for p in projs if p["id"] == pid)
+        assert h["tasks_done"] == 1     # 'tamamlandi' sayılmalıydı
+
+    def test_color_validation(self, client, project):
+        pid = project["id"]
+        r = client.patch(f"/api/projects/{pid}",
+                         json={"color": "kirmizi;position:fixed"})
+        assert r.status_code == 400
+        r = client.patch(f"/api/projects/{pid}",
+                         json={"color": "#a1b2c3"})
+        assert r.status_code == 200
