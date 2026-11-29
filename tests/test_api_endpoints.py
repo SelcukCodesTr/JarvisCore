@@ -321,6 +321,25 @@ class TestBotsAPI:
         raw = [b for b in _bots._load() if b["id"] == bid][0]
         assert raw["poll_offset"] == 4242
 
+    def test_bots_status(self, client):
+        """Sağlık ucu — poller durumu + bot başına aktivite alanları."""
+        r = client.get("/api/bots/status")
+        assert r.status_code == 200
+        j = r.json()
+        assert "poller_alive" in j and isinstance(j["bots"], list)
+        for b in j["bots"]:
+            assert {"last_poll", "last_update", "updates",
+                    "last_error", "mode"} <= set(b)
+
+    def test_bot_reset_chat(self, client):
+        """Sohbet bağlamı sıfırlama — /yeni komutunun UI eşdeğeri."""
+        r = client.post("/api/bots", json={
+            "name": "rst", "token": "777:rst", "chat_id": "9"})
+        bid = r.json()["bot"]["id"]
+        assert client.post(f"/api/bots/{bid}/reset-chat").status_code == 200
+        assert client.post(f"/api/bots/{bid}/reset-chat",
+                           params={"chat_id": "9"}).status_code == 200
+
 
 class TestSnapshotsAPI:
     def test_create_list_restore_delete(self, client):
@@ -350,6 +369,26 @@ class TestSnapshotsAPI:
         assert any("politika" in o for o in d["other"])
         assert client.get("/api/snapshots/yok/diff").status_code == 404
 
+    def test_snapshot_export_import(self, client):
+        """Export JSON → import yeni snapshot olarak listeye girer."""
+        r = client.post("/api/snapshots", json={"name": "exp-test"})
+        sid = r.json()["snapshot"]["id"]
+        ex = client.get(f"/api/snapshots/{sid}/export")
+        assert ex.status_code == 200
+        payload = ex.json()
+        assert payload["marjio_snapshot"] == 1 and payload["data"]
+        im = client.post("/api/snapshots/import",
+                         json={"name": "imp-test", "data": payload["data"]})
+        assert im.status_code == 200
+        assert im.json()["snapshot"]["name"] == "imp-test"
+        assert client.post("/api/snapshots/import",
+                           json={"name": "x", "data": {}}).status_code == 400
+        assert client.get("/api/snapshots/yok/export").status_code == 404
+
+    def test_snapshots_max_field(self, client):
+        j = client.get("/api/snapshots").json()
+        assert j["max"] == 50
+
 
 class TestBackupsAPI:
     def test_list_and_create(self, client, tmp_path):
@@ -378,6 +417,18 @@ class TestBackupsAPI:
         names = {f.name for f in left}
         assert "marjio-20260100-000000.zip" not in names
         assert "marjio-20260108-000000.zip" in names
+
+    def test_restore_dir_delete(self, client):
+        """_restore_* klasörü silinebilir — disk hijyeni."""
+        from marjio.server import app as _srv
+        d = _srv.DATA / "_restore_9999999999"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "x.txt").write_text("x")
+        r = client.delete("/api/restores/_restore_9999999999")
+        assert r.status_code == 200
+        assert not d.exists()
+        # traversal koruması — data dışı isim reddedilir
+        assert client.delete("/api/restores/..%2F..").status_code in (400, 404)
 
 
 class TestJobsAPI:

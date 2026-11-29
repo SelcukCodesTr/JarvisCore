@@ -13,7 +13,8 @@ import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, Body, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import (FileResponse, JSONResponse,
+                               StreamingResponse)
 from pydantic import BaseModel
 
 from marjio.core import events as _events
@@ -41,14 +42,16 @@ def _capture_state() -> dict:
 
 @router.get("/api/snapshots")
 def snaps_list():
-    return {"snapshots": _snaps.list_snaps()}
+    return {"snapshots": _snaps.list_snaps(),
+            "max": _snaps.MAX_SNAPS}
 
 
 @router.post("/api/snapshots")
 def snaps_create(body: SnapIn):
     res = _snaps.create(body.name, _capture_state())
     _srv.journal.append("system",
-                        f"Snapshot alındı: {res['snapshot']['name']}")
+                        f"Snapshot alındı: {res['snapshot']['name']}",
+                        data={"domain": "botlar"})
     return res
 
 
@@ -114,7 +117,7 @@ def snaps_restore(sid: str):
             pass
     _srv.journal.append("system",
                         f"Snapshot geri yüklendi: {s['name']}",
-                        data={"snapshot_id": sid})
+                        data={"snapshot_id": sid, "domain": "botlar"})
     return {"ok": True, "restored": s["name"]}
 
 
@@ -123,6 +126,40 @@ def snaps_remove(sid: str):
     if not _snaps.remove(sid):
         raise HTTPException(404, "Snapshot yok")
     return {"ok": True}
+
+
+# ---------- snapshot export / import --------------------------------------
+
+@router.get("/api/snapshots/{sid}/export")
+def snaps_export(sid: str):
+    """Snapshot'ı taşınabilir JSON olarak indirir (settings+model+politika)."""
+    s = _snaps.get(sid)
+    if not s:
+        raise HTTPException(404, "Snapshot yok")
+    payload = {"marjio_snapshot": 1, "name": s.get("name"),
+               "ts": s.get("ts"), "data": s.get("data") or {}}
+    return JSONResponse(payload, headers={
+        "Content-Disposition":
+            f'attachment; filename="snapshot-{sid}.json"'})
+
+
+class SnapImportIn(BaseModel):
+    name: str = ""
+    data: dict = {}
+
+
+@router.post("/api/snapshots/import")
+def snaps_import(body: SnapImportIn):
+    """Export edilmiş snapshot JSON'unu geri yükler (uygulamaz —
+    listede belirir, restore ayrı onaylı akıştır)."""
+    data = body.data or {}
+    if not isinstance(data, dict) or not data:
+        raise HTTPException(400, "Geçersiz snapshot verisi")
+    res = _snaps.create(body.name or "içe aktarılan", data)
+    _srv.journal.append("system",
+                        f"Snapshot içe aktarıldı: {res['snapshot']['name']}",
+                        data={"domain": "botlar"})
+    return res
 
 
 # ---------------------------------------------------------------------------
@@ -245,7 +282,8 @@ def backup_create():
     res = _backup_zip(target)
     _prune_backups()
     _srv.journal.append("system", f"Yedek alındı: {res['file']}",
-                        data={"files": res["files"]})
+                        data={"files": res["files"],
+                              "domain": "botlar"})
     return res
 
 
@@ -419,8 +457,20 @@ def restore_apply(name: str, body: RestoreApplyIn):
         _srv.journal.append(
             "system", f"Geri yükleme uygulandı: {len(copied)} dosya",
             data={"dir": d.name, "copied": copied[:50],
-                  "skipped": skipped[:20]})
+                  "skipped": skipped[:20], "domain": "botlar"})
     return {"ok": True, "copied": copied, "skipped": skipped}
+
+
+@router.delete("/api/restores/{name}")
+def restore_remove(name: str):
+    """Açılmış _restore_* klasörünü siler — disk hijyeni.
+    Yalnızca restore kökündeki klasörler silinebilir (_safe_restore_dir
+    traversal korumalı)."""
+    d = _safe_restore_dir(name)
+    shutil.rmtree(d, ignore_errors=True)
+    _srv.journal.append("system", f"Geri yükleme klasörü silindi: {name}",
+                        data={"domain": "botlar"})
+    return {"ok": True}
 
 
 # ---------- webhook tetikleyiciler ----------

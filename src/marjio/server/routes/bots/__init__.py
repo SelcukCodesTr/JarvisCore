@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -91,6 +92,53 @@ def _tg_voice_to_text(bot: dict, file_id: str) -> str | None:
         return None
 
 
+# ---------- sağlık telemetrisi -------------------------------------------
+#
+# Poller/webhook sessiz çalışır — kullanıcı botun "canlı" olup
+# olmadığını göremezdi (Telegram'da webhook tanımlıysa getUpdates 409
+# ile sessizce boş döner). Burada poll durumu, son aktivite ve son
+# hata izlenir; /api/bots/status panel rozeti için okunur.
+
+_BOT_STATS: dict[str, dict] = {}
+
+
+def _stat(bot_id: str) -> dict:
+    return _BOT_STATS.setdefault(
+        bot_id, {"last_poll": 0.0, "last_update": 0.0,
+                 "updates": 0, "last_error": "", "mode": ""})
+
+
+@router.get("/api/bots/status")
+def bots_status():
+    """Poller + bot başına sağlık özeti (panel rozeti)."""
+    import time as _t
+    bots = []
+    for b in _bots.list_bots():
+        st = _stat(b["id"])
+        bots.append({
+            "id": b["id"], "name": b["name"], "enabled": b.get("enabled"),
+            "chats": len(_bots.chats(b)),
+            "last_poll": st["last_poll"], "last_update": st["last_update"],
+            "updates": st["updates"], "last_error": st["last_error"],
+            "mode": st["mode"],
+            "poller_alive": bool(_POLL_THREAD and _POLL_THREAD.is_alive()),
+            "now": _t.time()})
+    return {"bots": bots,
+            "poller_alive": bool(_POLL_THREAD and _POLL_THREAD.is_alive())}
+
+
+@router.post("/api/bots/{bot_id}/reset-chat")
+def bots_reset_chat(bot_id: str, chat_id: str = ""):
+    """Belirli bir sohbetin konuşma bağlamını sıfırlar (/yeni eşdeğeri).
+    chat_id boşsa birincil sohbet sıfırlanır."""
+    target = chat_id or None
+    _bots.set_conversation(bot_id, None, target)
+    _srv.journal.append("bot", "Bot sohbeti sıfırlandı",
+                        data={"bot_id": bot_id, "chat_id": chat_id,
+                              "domain": "botlar"})
+    return {"ok": True}
+
+
 @router.get("/api/bots")
 def bots_list():
     return {"bots": _bots.list_bots()}
@@ -102,7 +150,8 @@ def bots_add(body: BotIn):
     if not res.get("ok"):
         raise HTTPException(400, res.get("error"))
     _srv.journal.append("system", f"Bot kaydedildi: {res['bot']['name']}",
-                        data={"bot_id": res["bot"]["id"]})
+                        data={"bot_id": res["bot"]["id"],
+                              "domain": "botlar"})
     return res
 
 
@@ -131,7 +180,7 @@ def bots_add_chat(bot_id: str, body: BotChatIn):
         raise HTTPException(400, "chat_id eklenemedi")
     _srv.journal.append("system",
                         f"Bot chat_id eklendi: {body.chat_id}",
-                        data={"bot_id": bot_id})
+                        data={"bot_id": bot_id, "domain": "botlar"})
     return {"ok": True, "chat_ids": _bots.chats(
         next(b for b in _bots._load() if b["id"] == bot_id))}
 
@@ -397,6 +446,12 @@ def bot_update(token: str, body: dict):
     upd = _bots.parse_update(body)
     if not bot or not bot.get("enabled") or not upd:
         return {"ok": True}
+    import time as _t
+    st = _stat(bot["id"])
+    st["last_update"] = _t.time()
+    st["updates"] += 1
+    st["mode"] = "webhook"
+    st["last_error"] = ""
     if not _bots.chat_allowed(bot, upd["chat_id"]):
         _unknown_chat_notice(bot, upd["chat_id"])
         return {"ok": True}
@@ -422,15 +477,21 @@ _POLL_STOP = threading.Event()
 _POLL_THREAD: threading.Thread | None = None
 
 
-def _tg_get_updates(token: str, offset: int) -> list[dict]:
+def _tg_get_updates(token: str, offset: int) -> tuple[list[dict], str]:
+    """(güncellemeler, hata) — 409 webhook çakışması ayrı raporlanır,
+    yoksa 'bot ölü' ile 'webhook tanımlı' ayırt edilemezdi."""
     try:
         url = ("https://api.telegram.org/bot" + token +
                f"/getUpdates?offset={offset}&timeout=0&limit=20")
         with urllib.request.urlopen(url, timeout=15) as r:
             data = json.loads(r.read().decode())
-        return data.get("result") or []
-    except Exception:
-        return []
+        return data.get("result") or [], ""
+    except urllib.error.HTTPError as e:
+        if e.code == 409:
+            return [], "webhook tanımlı — Telegram'da deleteWebhook gerekir"
+        return [], f"HTTP {e.code}"
+    except Exception as e:
+        return [], str(e)[:120]
 
 
 def _poll_loop() -> None:
@@ -445,8 +506,14 @@ def _poll_loop() -> None:
             token = bot.get("token") or ""
             if ":" not in token:
                 continue
-            updates = _tg_get_updates(
+            updates, err = _tg_get_updates(
                 token, int(bot.get("poll_offset") or 0))
+            st = _stat(bot["id"])
+            import time as _t
+            st["last_poll"] = _t.time()
+            st["mode"] = "polling"
+            if err:
+                st["last_error"] = err
             for raw in updates:
                 uid = int(raw.get("update_id") or 0)
                 if uid:
@@ -454,6 +521,9 @@ def _poll_loop() -> None:
                 upd = _bots.parse_update(raw)
                 if not upd:
                     continue
+                st["last_update"] = _t.time()
+                st["updates"] += 1
+                st["last_error"] = ""
                 if not _bots.chat_allowed(bot, upd["chat_id"]):
                     _unknown_chat_notice(bot, upd["chat_id"])
                     continue

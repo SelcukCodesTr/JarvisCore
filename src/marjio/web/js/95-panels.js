@@ -1016,30 +1016,64 @@ async function renderBotlar() {
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const [bd, sd, bkp, rds] = await Promise.all([api("/api/bots"),
-      api("/api/snapshots"), api("/api/backups"), api("/api/restores")]);
+    const [bd, sd, bkp, rds, bst] = await Promise.all([api("/api/bots"),
+      api("/api/snapshots"), api("/api/backups"), api("/api/restores"),
+      api("/api/bots/status")]);
     if (!panelAlive(g)) return;
     const esc = escapeHtml;
+    const _bstMap = {};
+    (bst.bots || []).forEach(s => { _bstMap[s.id] = s; });
+    const _agoS = ts => {
+      if (!ts) return "hiç";
+      const d = Date.now() / 1000 - ts;
+      if (d < 60) return "az önce";
+      if (d < 3600) return `${Math.floor(d / 60)}dk önce`;
+      if (d < 86400) return `${Math.floor(d / 3600)}sa önce`;
+      return `${Math.floor(d / 86400)}g önce`;
+    };
+    const _botBadge = b => {
+      const s = _bstMap[b.id];
+      if (!s) return `<small style="color:var(--text-dim)">durum yok</small>`;
+      if (s.last_error) return `<small style="color:#e05c5c" title="${esc(s.last_error)}">🔴 ${esc(s.last_error.slice(0, 40))}</small>`;
+      if (s.mode === "webhook") return `<small style="color:#4caf7d" title="Webhook aktif — son güncelleme ${_agoS(s.last_update)}">🟢 webhook · ${_agoS(s.last_update)}</small>`;
+      if (!s.poller_alive) return `<small style="color:#e0a05c" title="Polling işçisi çalışmıyor">🟠 poller kapalı</small>`;
+      return `<small style="color:#4caf7d" title="Son yoklama ${_agoS(s.last_poll)} · ${s.updates} güncelleme">🟢 dinliyor · son mesaj ${_agoS(s.last_update)}</small>`;
+    };
     const botRows = (bd.bots || []).map(b => {
       const chats = b.chat_ids && b.chat_ids.length ? b.chat_ids : [b.chat_id];
       return `
       <div class="mem-row" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         <span style="flex:1;min-width:180px">${b.enabled === false ? "⏸" : "🤖"} ${esc(b.name)}
-          <br><small style="color:var(--text-dim)">chat'ler: ${chats.map(c => esc(c)).join(", ")}</small></span>
+          <br><small style="color:var(--text-dim)">${_botBadge(b)} · token …${esc(String(b.token || "").slice(-6))} · ${chats.length} sohbet</small></span>
         <button class="bt-chat" data-id="${b.id}" title="chat_id ekle"
           style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">＋chat</button>
+        <button class="bt-reset" data-id="${b.id}" title="Birincil sohbetin konuşma bağlamını sıfırla"
+          style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">↺</button>
         <button class="bt-test" data-id="${b.id}" title="Test mesajı gönder"
           style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">📨</button>
         <button class="bt-toggle" data-id="${b.id}" data-en="${b.enabled === false ? 1 : 0}"
           style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">${b.enabled === false ? "▶" : "⏸"}</button>
         <button class="bt-del" data-id="${b.id}"
           style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button>
+        <div style="flex-basis:100%;display:flex;gap:4px;flex-wrap:wrap">
+          ${chats.map(c => `
+            <span class="mem-row" style="display:inline-flex;gap:4px;align-items:center;padding:2px 6px;font-size:11px">
+              💬 ${esc(c)}
+              <button class="bt-rchat" data-id="${b.id}" data-cid="${esc(c)}" title="Bu sohbeti whitelist'ten çıkar"
+                style="background:none;border:none;color:var(--text-dim);cursor:pointer;padding:0 2px">✕</button>
+              <button class="bt-rconv" data-id="${b.id}" data-cid="${esc(c)}" title="Bu sohbetin konuşmasını sıfırla"
+                style="background:none;border:none;color:var(--text-dim);cursor:pointer;padding:0 2px">↺</button>
+            </span>`).join("")}
+        </div>
       </div>`;
     }).join("");
     const snapRows = (sd.snapshots || []).map(s => `
       <div class="mem-row" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         <span style="flex:1;min-width:160px">📸 ${esc(s.name)}
-          <br><small style="color:var(--text-dim)">${new Date((s.created_at || 0) * 1000).toLocaleString("tr-TR")}</small></span>
+          <br><small style="color:var(--text-dim)">${new Date((s.ts || 0) * 1000).toLocaleString("tr-TR")}
+          ${(s.keys || []).map(k => `<span style="border:1px solid var(--border);border-radius:8px;padding:0 5px;font-size:10px">${esc(k)}</span>`).join(" ")}</small></span>
+        <a class="sn-exp" data-id="${s.id}" href="/api/snapshots/${s.id}/export" title="JSON olarak indir"
+          style="border:1px solid var(--border);border-radius:4px;padding:2px 6px;font-size:11px;text-decoration:none;color:var(--text)">⬇</a>
         <button class="sn-res" data-id="${s.id}"
           style="background:none;border:1px solid var(--accent);color:var(--accent);border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px;white-space:nowrap;flex-shrink:0">Geri Yükle</button>
         <button class="sn-del" data-id="${s.id}"
@@ -1053,7 +1087,7 @@ async function renderBotlar() {
           tanımlıysa önce <code>deleteWebhook</code> ile kaldır.)</div>
         <div style="display:flex;gap:6px;margin:8px 0;flex-wrap:wrap">
           <input id="bt-name" placeholder="ad" style="width:80px">
-          <input id="bt-token" placeholder="bot token" style="flex:2;min-width:140px">
+          <input id="bt-token" type="password" placeholder="bot token" style="flex:2;min-width:140px">
           <input id="bt-chat" placeholder="chat_id" style="flex:1;min-width:90px">
           <button id="bt-add" class="btn-primary">Ekle</button>
         </div>
@@ -1062,16 +1096,23 @@ async function renderBotlar() {
       <div class="panel-section"><h3>📸 Durum Snapshot'ları</h3>
         <div class="readonly-note">Ayarlar + aktif model + politika modu
           anlık kaydedilir; geri yükleme onay ister.</div>
-        <div style="display:flex;gap:6px;margin:8px 0">
-          <input id="sn-name" placeholder="snapshot adı (opsiyonel)" style="flex:1">
+        <div style="display:flex;gap:6px;margin:8px 0;flex-wrap:wrap">
+          <input id="sn-name" placeholder="snapshot adı (opsiyonel)" style="flex:1;min-width:120px">
           <button id="sn-add" class="btn-primary">Şimdi Al</button>
+          <button id="sn-kurt" title="Değişiklik öncesi kurtarma noktası"
+            style="background:none;border:1px solid var(--border);border-radius:6px;padding:4px 8px;cursor:pointer;font-size:11px">🛡 öncesi</button>
+          <label title="Export edilmiş snapshot JSON'unu içe aktar"
+            style="border:1px solid var(--border);border-radius:6px;padding:4px 8px;cursor:pointer;font-size:11px">⇪ içe aktar
+            <input id="sn-imp" type="file" accept=".json" style="display:none"></label>
         </div>
+        ${(sd.snapshots || []).length >= (sd.max || 50) ? `<div class="readonly-note" style="color:#e0a05c">⚠ En fazla ${sd.max || 50} snapshot tutulur — yenisi en eskiyi siler.</div>` : ""}
         ${snapRows || '<small style="color:var(--text-dim)">Snapshot yok.</small>'}
       </div>
       <div class="panel-section"><h3>💾 data/ Yedekleme</h3>
         <div class="readonly-note">Tüm kullanıcı verisi zip olarak
           <code>data/backups/</code> altına alınır. Geri yükleme mevcut
           veriye DOKUNMAZ — ayrı klasöre açar, siz taşırsınız.</div>
+        ${(bkp.backups || []).length ? `<div class="readonly-note">Son yedek: ${_agoS((bkp.backups[0].created || 0))} önce · toplam ${(bkp.backups || []).length}</div>` : ""}
         <div style="display:flex;gap:6px;margin:8px 0">
           <button id="bk-new" class="btn-primary">Şimdi Yedekle</button>
         </div>
@@ -1095,6 +1136,8 @@ async function renderBotlar() {
               <br><small style="color:var(--text-dim)">${r.files} dosya · ${new Date(r.created * 1000).toLocaleString("tr-TR")}</small></span>
             <button class="rs-diff" data-name="${esc(r.name)}"
               style="background:none;border:1px solid var(--accent);color:var(--accent);border-radius:4px;padding:2px 8px;cursor:pointer;font-size:11px">Karşılaştır</button>
+            <button class="rs-del" data-name="${esc(r.name)}" title="Klasörü sil"
+              style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button>
           </div>`).join("") || '<small style="color:var(--text-dim)">Açılmış geri yükleme klasörü yok.</small>'}
       </div>`;
     $("#bt-add").onclick = async () => {
@@ -1108,6 +1151,29 @@ async function renderBotlar() {
       if (r.ok !== false) { toast("🤖 Bot eklendi"); renderBotlar(); }
       else toast("Hata: " + JSON.stringify(r.detail || r));
     };
+    $("#sn-kurt")?.addEventListener("click", async () => {
+      const nm = `kurtarma-${new Date().toLocaleString("tr-TR").replace(/[.:]/g, "-")}`;
+      const r = await api("/api/snapshots", {method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({name: nm})});
+      toast(r.ok !== false ? `🛡 Kurtarma noktası: ${nm}` : "Hata");
+      renderBotlar();
+    });
+    $("#sn-imp")?.addEventListener("change", async e => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try {
+        const j = JSON.parse(await f.text());
+        const data = j.data || j;
+        const r = await api("/api/snapshots/import", {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({name: j.name || f.name.replace(/\.json$/, ""),
+                                data})});
+        toast(r.ok !== false ? "⇪ Snapshot içe aktarıldı" : "İçe aktarma hatası");
+        renderBotlar();
+      } catch (err) { toast("Dosya okunamadı: " + err); }
+      e.target.value = "";
+    });
     $("#sn-add").onclick = async () => {
       const r = await api("/api/snapshots", {method: "POST",
         headers: {"Content-Type": "application/json"},
@@ -1134,10 +1200,32 @@ async function renderBotlar() {
       else toast("Eklenemedi: " + JSON.stringify(r.detail || r));
     });
     p.querySelectorAll(".bt-test").forEach(b => b.onclick = async () => {
-      b.disabled = true;
+      b.disabled = true; b.textContent = "…";
       const r = await api(`/api/bots/${b.dataset.id}/test`, {method: "POST"});
-      toast(r.ok ? "📨 Test mesajı gönderildi" : "Test başarısız");
-      b.disabled = false;
+      toast(r.ok ? `📨 Test gönderildi (${r.chats || "?"} sohbet)` : "Test başarısız");
+      b.disabled = false; b.textContent = "📨";
+    });
+    p.querySelectorAll(".bt-rchat").forEach(b => b.onclick = async () => {
+      if (!await uiConfirm(`chat_id ${b.dataset.cid} whitelist'ten çıkarılsın mı?`)) return;
+      const r = await api(`/api/bots/${b.dataset.id}/chats/${encodeURIComponent(b.dataset.cid)}`,
+                          {method: "DELETE"});
+      if (r.ok !== false) { toast("chat_id çıkarıldı"); renderBotlar(); }
+      else toast("Çıkarılamadı: " + JSON.stringify(r.detail || r));
+    });
+    p.querySelectorAll(".bt-rconv").forEach(b => b.onclick = async () => {
+      const r = await api(`/api/bots/${b.dataset.id}/reset-chat?chat_id=${encodeURIComponent(b.dataset.cid)}`,
+                          {method: "POST"});
+      toast(r.ok !== false ? "↺ Sohbet sıfırlandı" : "Sıfırlanamadı");
+    });
+    p.querySelectorAll(".bt-reset").forEach(b => b.onclick = async () => {
+      const r = await api(`/api/bots/${b.dataset.id}/reset-chat`, {method: "POST"});
+      toast(r.ok !== false ? "↺ Birincil sohbet sıfırlandı" : "Sıfırlanamadı");
+    });
+    p.querySelectorAll(".rs-del").forEach(b => b.onclick = async () => {
+      if (!await uiConfirm(`${b.dataset.name} klasörü silinsin mi? (geri alınamaz)`)) return;
+      const r = await api(`/api/restores/${encodeURIComponent(b.dataset.name)}`,
+                          {method: "DELETE"});
+      if (r.ok !== false) { toast("Klasör silindi"); renderBotlar(); }
     });
     p.querySelectorAll(".sn-del").forEach(b => b.onclick = async () => {
       await api(`/api/snapshots/${b.dataset.id}`, {method: "DELETE"});
