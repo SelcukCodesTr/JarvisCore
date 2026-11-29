@@ -48,6 +48,28 @@ def client(tmp_path, monkeypatch):
             return {"ok": True, "job_id": "abc123", "status": "running",
                     "out": "out.mp4"}
 
+        def generate_image(self, prompt, **kw):
+            self.calls.append(("img", prompt, kw))
+            if getattr(self, "fail_vram_once", False):
+                self.fail_vram_once = False
+                return {"ok": False,
+                        "error": "Yetersiz VRAM: 100 MB boş"}
+            n = len([c for c in self.calls if c[0] == "img"])
+            return {"ok": True, "job_id": f"img{n:03d}",
+                    "status": "running", "out": f"img{n}.png"}
+
+        def comfyui_free(self):
+            self.calls.append(("free",))
+            return {"ok": True}
+
+        def comfyui_ensure_started(self, timeout=180):
+            return {"ok": True, "status": "reachable"}
+
+        @staticmethod
+        def parse_batch(text):
+            from marjio.core.media import MediaService
+            return MediaService.parse_batch(text)
+
         def job_status(self, job_id):
             if job_id != "abc123":
                 return None
@@ -127,10 +149,71 @@ class TestMediaEndpoints:
         assert r.json()["status"] == "done"
         assert client.get("/api/media/video/yok").status_code == 404
 
+    def test_image_single_job(self, client):
+        r = client.post("/api/media/image", json={"prompt": "bir kedi"})
+        assert r.status_code == 200
+        d = r.json()
+        assert d["ok"] is True and d["count"] == 1
+        assert d["jobs"][0]["job_id"] == "img001"
+
+    def test_image_batch_count(self, client):
+        r = client.post("/api/media/image",
+                        json={"prompt": "gün batımı", "count": 3})
+        assert r.status_code == 200
+        d = r.json()
+        assert d["count"] == 3 and len(d["jobs"]) == 3
+        # her varyasyonda seed farklılaşır
+        seeds = [j.get("seed") for j in d["jobs"]]
+        assert len(set(seeds)) == 3
+
+    def test_image_count_clamped(self, client):
+        r = client.post("/api/media/image",
+                        json={"prompt": "x", "count": 99})
+        assert r.status_code == 200
+        assert r.json()["count"] == 8     # üst sınır 8
+
+    def test_image_vram_retry(self, client):
+        srv.media.fail_vram_once = True
+        r = client.post("/api/media/image", json={"prompt": "deneme"})
+        assert r.status_code == 200
+        assert r.json()["count"] == 1          # retry sonrası başarılı
+        assert ("free",) in srv.media.calls    # comfy-free çağrıldı
+
+    def test_comfy_start_endpoint(self, client):
+        r = client.post("/api/media/comfy-start")
+        assert r.status_code == 200
+        assert r.json()["ok"] is True
+
+    def test_history_and_prune_endpoints(self, client, tmp_path,
+                                         monkeypatch):
+        from marjio.core import media_janitor as mj
+        monkeypatch.setattr(mj, "HIST_FILE", tmp_path / "mh.jsonl")
+        mj.record({"id": "j1", "kind": "image", "status": "done",
+                   "prompt": "test görsel", "out": "o.png",
+                   "started_at": 1.0, "finished_at": 3.5,
+                   "params": {"steps": 8}})
+        h = client.get("/api/media/history").json()["items"]
+        assert h and h[0]["prompt"] == "test görsel"
+        assert h[0]["duration_s"] == 2.5
+        # prune — gerçek köklere dokunmasın
+        root = tmp_path / "out"
+        root.mkdir()
+        old = root / "eski.png"
+        old.write_bytes(b"x")
+        import os, time as _t
+        _t_old = _t.time() - 40 * 86400
+        os.utime(old, (_t_old, _t_old))
+        monkeypatch.setattr(mj, "OUT_ROOTS", [root])
+        monkeypatch.setattr(mj, "_DISK_CACHE", {"t": 0.0, "stats": {}})
+        pr = client.post("/api/media/prune").json()
+        assert pr["moved"] == 1
+        assert (root / "_arsiv" / "eski.png").exists()
+
 
 class TestMediaOutputs:
     def test_multi_root_and_cache(self, client, tmp_path, monkeypatch):
         import marjio.server.routes.media as mr
+        from marjio.core import media_janitor as mj
         r1 = tmp_path / "out"
         r2 = tmp_path / "audio" / "out"
         r3 = tmp_path / "video" / "out"
@@ -138,7 +221,7 @@ class TestMediaOutputs:
             r.mkdir(parents=True)
         (r1 / "a.png").write_bytes(b"x")
         (r2 / "b.wav").write_bytes(b"y")
-        monkeypatch.setattr(mr, "_OUT_ROOTS", [r1, r2, r3])
+        monkeypatch.setattr(mj, "OUT_ROOTS", [r1, r2, r3])
         monkeypatch.setattr(mr, "_OUT_CACHE", {"t": 0.0, "items": []})
         d = client.get("/api/media/outputs").json()
         assert {i["name"] for i in d["items"]} == {"a.png", "b.wav"}
@@ -149,6 +232,140 @@ class TestMediaOutputs:
         mr._OUT_CACHE["t"] = 0.0      # cache dolunca tazelenir
         d3 = client.get("/api/media/outputs").json()
         assert "c.mp4" in {i["name"] for i in d3["items"]}
+        # stats bilançosu da döner
+        assert d3["stats"]["files"] == 3
+
+    def test_video_thumb_field(self, client, tmp_path, monkeypatch):
+        import marjio.server.routes.media as mr
+        from marjio.core import media_janitor as mj
+        r1 = tmp_path / "out"
+        r1.mkdir(parents=True)
+        (r1 / "v.mp4").write_bytes(b"v")
+        (r1 / "v.thumb.jpg").write_bytes(b"t")
+        (r1 / "a.png").write_bytes(b"x")
+        monkeypatch.setattr(mj, "OUT_ROOTS", [r1])
+        monkeypatch.setattr(mr, "_OUT_CACHE", {"t": 0.0, "items": []})
+        d = client.get("/api/media/outputs").json()
+        items = {i["name"]: i for i in d["items"]}
+        assert items["v.mp4"].get("thumb", "").endswith("v.thumb.jpg")
+        assert "thumb" not in items["a.png"]
+
+
+class TestMediaJanitor:
+    def _setup(self, tmp_path, monkeypatch):
+        from marjio.core import media_janitor as mj
+        monkeypatch.setattr(mj, "HIST_FILE", tmp_path / "mh.jsonl")
+        monkeypatch.setattr(mj, "OUT_ROOTS", [tmp_path / "out"])
+        monkeypatch.setattr(mj, "_DISK_CACHE", {"t": 0.0, "stats": {}})
+        return mj
+
+    def test_record_recent_suggest(self, tmp_path, monkeypatch):
+        mj = self._setup(tmp_path, monkeypatch)
+        mj.record({"id": "a", "kind": "video", "status": "done",
+                   "prompt": "gün batımı sahilinde dalgalar",
+                   "out": "v.mp4", "started_at": 10.0,
+                   "finished_at": 250.0,
+                   "params": {"frames": 49, "steps": 30}})
+        mj.record({"id": "b", "kind": "video", "status": "error",
+                   "prompt": "başka şey", "out": "",
+                   "started_at": 1.0, "finished_at": 2.0})
+        recent = mj.recent(10)
+        assert len(recent) == 2
+        assert recent[0]["prompt"] == "başka şey"   # yeniden eskiye
+        # benzer prompt → parametre önerisi (hata kaydı atlanır)
+        sug = mj.suggest("gün batımı sahilinde martılar")
+        assert sug and sug["params"]["frames"] == 49
+        assert sug["duration_s"] == 240.0
+        # kind filtresi — image aranıyorsa video önerilmez
+        assert mj.suggest("gün batımı", kind="image") is None
+        # az token → öneri yok
+        assert mj.suggest("ev") is None
+
+    def test_prune_moves_only_old(self, tmp_path, monkeypatch):
+        mj = self._setup(tmp_path, monkeypatch)
+        root = tmp_path / "out"
+        root.mkdir()
+        old = root / "eski.mp4"
+        new = root / "yeni.mp4"
+        old.write_bytes(b"o"); new.write_bytes(b"n")
+        import os, time as _t
+        old_ts = _t.time() - 40 * 86400
+        os.utime(old, (old_ts, old_ts))
+        res = mj.prune(30)
+        assert res["moved"] == 1 and res["errors"] == 0
+        assert (root / "_arsiv" / "eski.mp4").exists()
+        assert new.exists()
+        # ikinci çalıştırma — _arsiv tekrar taranmaz
+        assert mj.prune(30)["moved"] == 0
+        # dry_run sayar ama taşımaz
+        (root / "eski2.mp4").write_bytes(b"x")
+        os.utime(root / "eski2.mp4", (old_ts, old_ts))
+        assert mj.prune(30, dry_run=True)["moved"] == 1
+        assert (root / "eski2.mp4").exists()
+
+    def test_disk_stats(self, tmp_path, monkeypatch):
+        mj = self._setup(tmp_path, monkeypatch)
+        root = tmp_path / "out"
+        (root / "_arsiv").mkdir(parents=True)
+        (root / "a.png").write_bytes(b"12345")
+        (root / "_arsiv" / "b.png").write_bytes(b"x" * 100)
+        st = mj.disk_stats()
+        assert st["files"] == 1 and st["bytes"] == 5  # _arsiv hariç
+
+
+class TestParseBatch:
+    def test_patterns(self):
+        from marjio.core.media import MediaService as MS
+        assert MS.parse_batch("5 varyasyon kedi") == ("kedi", 5)
+        assert MS.parse_batch("3 farklı versiyon neon şehir") == \
+            ("neon şehir", 3)
+        assert MS.parse_batch("2 adet logo") == ("logo", 2)
+        assert MS.parse_batch("bir kedi") == ("bir kedi", 1)
+        assert MS.parse_batch("10 varyasyon x")[1] == 8   # tavan 8
+        assert MS.parse_batch("   ") == ("", 1)
+
+
+class TestPromptSuffix:
+    def test_image_suffix_applied(self, monkeypatch):
+        svc = MediaService(python="python", cli="cli.py")
+        svc.defaults = {"image_prompt_suffix": ", highly detailed"}
+        seen = {}
+
+        def fake(prompt, **kw):
+            seen["prompt"] = prompt
+            return {"ok": True, "job_id": "x"}
+        monkeypatch.setattr(svc, "comfyui_ensure_started",
+                            lambda **k: {"ok": True})
+        monkeypatch.setattr(svc, "_free_vram_mb", lambda: 16 * 1024)
+        monkeypatch.setattr(
+            "marjio.core.models.LlamaCppServer._free_ram_mb",
+            staticmethod(lambda: 64 * 1024))
+        # job thread'i gerçek subprocess açmasın
+        monkeypatch.setattr(svc, "_video_worker",
+                            lambda *a: None)
+        monkeypatch.setattr("marjio.core.taskqueue.queue.enqueue",
+                            lambda *a, **k: {"id": "t"})
+        res = svc.generate_image("bir kedi")
+        assert res["ok"]
+        # prompt jobs dict'ine suffix'li yazıldı — worker argümanları
+        # doğrudan generate_image içinde args listesine girer
+        job = svc._jobs[res["job_id"]]
+        assert job["prompt"].endswith(", highly detailed")
+
+    def test_empty_suffix_untouched(self, monkeypatch):
+        svc = MediaService(python="python", cli="cli.py")
+        svc.defaults = {"image_prompt_suffix": ""}
+        monkeypatch.setattr(svc, "comfyui_ensure_started",
+                            lambda **k: {"ok": True})
+        monkeypatch.setattr(svc, "_free_vram_mb", lambda: 16 * 1024)
+        monkeypatch.setattr(
+            "marjio.core.models.LlamaCppServer._free_ram_mb",
+            staticmethod(lambda: 64 * 1024))
+        monkeypatch.setattr(svc, "_video_worker", lambda *a: None)
+        monkeypatch.setattr("marjio.core.taskqueue.queue.enqueue",
+                            lambda *a, **k: {"id": "t"})
+        res = svc.generate_image("düz prompt")
+        assert svc._jobs[res["job_id"]]["prompt"] == "düz prompt"
 
 
 class TestMediaServiceUnit:

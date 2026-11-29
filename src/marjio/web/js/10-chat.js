@@ -2297,6 +2297,30 @@ async function loadSuggestions() {
         loadSuggestions?.();
         return;
       }
+      if (s.action === "comfy_start") {
+        toast("ComfyUI başlatılıyor…");
+        const res = await api("/api/media/comfy-start", {method: "POST"});
+        const err = apiErr(res);
+        toast(err ? "Başlatılamadı: " + err
+                  : "✓ ComfyUI hazır — görsel üretebilirsin");
+        loadSuggestions?.();
+        return;
+      }
+      if (s.action === "medya_prune") {
+        const ok = await uiConfirm(
+          "Eski medya çıktıları arşivlensin mi?\n\n" +
+          "'Medya arşiv yaşı' ayarındaki günden eski dosyalar " +
+          "_arsiv/ altına taşınır (silinmez).",
+          {okText: "Arşivle"});
+        if (!ok) return;
+        toast("Medya arşivleniyor…");
+        const res = await api("/api/media/prune", {method: "POST"});
+        const err = apiErr(res);
+        toast(err ? "Arşivleme hatası: " + err
+                  : `✓ ${res.moved || 0} dosya arşivlendi`);
+        loadSuggestions?.();
+        return;
+      }
       if (s.prompt) { $("#input").value = s.prompt; send(); }
     });
   } catch (_) { /* öneri alınamazsa sessiz geç */ }

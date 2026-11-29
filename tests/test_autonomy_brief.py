@@ -309,7 +309,8 @@ class TestNightShift:
         monkeypatch.setattr(jobs, "list_jobs", lambda limit=50: [])
         # Konsolidasyon gerçek bellek taramasın — testlerde kapalı
         srv.settings.update("night", {"memory_consolidate": False,
-                                      "bench_refresh": False})
+                                      "bench_refresh": False,
+                                      "media_prune": False})
         return sched
 
     def test_outside_window_noop(self, client, tmp_path, monkeypatch):
@@ -329,7 +330,8 @@ class TestNightShift:
         import marjio.server.routes.models as models_route
         self._setup(tmp_path, monkeypatch)
         srv.settings.update("night", {"memory_consolidate": False,
-                                      "bench_refresh": True})
+                                      "bench_refresh": True,
+                                      "media_prune": False})
         # last_bench yok → bayat sayılır
         class M:
             backend = "gguf"
@@ -353,7 +355,8 @@ class TestNightShift:
         from marjio.core import jobs
         self._setup(tmp_path, monkeypatch)
         srv.settings.update("night", {"memory_consolidate": False,
-                                      "bench_refresh": True})
+                                      "bench_refresh": True,
+                                      "media_prune": False})
         monkeypatch.setattr(jobs, "list_jobs",
                             lambda limit=50: [{"status": "running"}])
         class M:
@@ -421,7 +424,8 @@ class TestRepairQueue:
         monkeypatch.setattr(sched, "DATA", tmp_path)  # _night_log
         srv.settings.update("night", {"memory_consolidate": False,
                                       "bench_refresh": False,
-                                      "repair_queue": True})
+                                      "repair_queue": True,
+                                      "media_prune": False})
         rq_mod.repair_queue.add("test onarım görevi")
         calls = []
         monkeypatch.setattr(sched, "_chat_impl",
@@ -580,3 +584,147 @@ class TestToolHealthNote:
         assert "write_file" in note and "7/12" in note
         assert pro._tool_health_note() == note
         assert len(calls) == 1   # 5 dk önbellek — ikinci çağrı taramaz
+
+
+class TestMediaNightPrune:
+    def test_prune_runs_and_logs(self, client, tmp_path, monkeypatch):
+        import os
+        import marjio.server.scheduler as sched
+        from marjio.core import jobs, media_janitor as mj
+        monkeypatch.setattr(sched, "_DAILY_NOTIFY_MEM", {})
+        monkeypatch.setattr(srv, "_DAILY_NOTIFY_FILE",
+                            tmp_path / "dn.json")
+        monkeypatch.setattr(sched, "DATA", tmp_path)
+        monkeypatch.setattr(srv, "_pending_tools", [])
+        monkeypatch.setattr(jobs, "list_jobs", lambda limit=50: [])
+        srv.settings.update("night", {
+            "memory_consolidate": False, "bench_refresh": False,
+            "repair_queue": False, "media_prune": True})
+        root = tmp_path / "out"
+        root.mkdir()
+        old = root / "eski.mp4"
+        old.write_bytes(b"x")
+        ts = time.time() - 40 * 86400
+        os.utime(old, (ts, ts))
+        monkeypatch.setattr(mj, "OUT_ROOTS", [root])
+        freed = []
+
+        class _M:
+            def comfyui_free(self):
+                freed.append(1)
+                return {"ok": True}
+        monkeypatch.setattr(srv, "media", _M())
+        sched._night_shift(hour=3)
+        assert (root / "_arsiv" / "eski.mp4").exists()
+        assert freed == [1]           # ComfyUI /free da çağrıldı
+        log = (tmp_path / "night_shift.jsonl").read_text(
+            encoding="utf-8")
+        assert "Medya arşivi" in log
+
+    def test_prune_disabled_noop(self, client, tmp_path, monkeypatch):
+        import marjio.server.scheduler as sched
+        from marjio.core import jobs, media_janitor as mj
+        monkeypatch.setattr(sched, "_DAILY_NOTIFY_MEM", {})
+        monkeypatch.setattr(srv, "_DAILY_NOTIFY_FILE",
+                            tmp_path / "dn.json")
+        monkeypatch.setattr(sched, "DATA", tmp_path)
+        monkeypatch.setattr(srv, "_pending_tools", [])
+        monkeypatch.setattr(jobs, "list_jobs", lambda limit=50: [])
+        srv.settings.update("night", {
+            "memory_consolidate": False, "bench_refresh": False,
+            "repair_queue": False, "media_prune": False})
+        root = tmp_path / "out"
+        root.mkdir()
+        old = root / "eski.mp4"
+        old.write_bytes(b"x")
+        import os
+        ts = time.time() - 40 * 86400
+        os.utime(old, (ts, ts))
+        monkeypatch.setattr(mj, "OUT_ROOTS", [root])
+        sched._night_shift(hour=3)
+        assert not (root / "_arsiv").exists()   # dokunulmadı
+
+
+class TestMediaSuggestionChips:
+    def _reset(self):
+        import marjio.server.proactive as pro
+        pro._suggest_cache["t"] = 0
+        return pro
+
+    def _media_stub(self, reachable):
+        class _M:
+            def status(self):
+                return {"image": {"ready": True, "engine": "comfyui",
+                                  "reachable": reachable,
+                                  "autostart": True}}
+        return _M()
+
+    def test_comfy_down_chip(self, client, monkeypatch):
+        pro = self._reset()
+        monkeypatch.setattr(srv, "media", self._media_stub(False))
+        items = pro._suggestions()
+        assert any(i.get("action") == "comfy_start" for i in items)
+
+    def test_comfy_up_no_chip(self, client, monkeypatch):
+        pro = self._reset()
+        monkeypatch.setattr(srv, "media", self._media_stub(True))
+        items = pro._suggestions()
+        assert not any(i.get("action") == "comfy_start"
+                       for i in items)
+
+    def test_disk_full_chip(self, client, tmp_path, monkeypatch):
+        pro = self._reset()
+
+        class _M:
+            def status(self):
+                return {"image": {"ready": False}}
+        monkeypatch.setattr(srv, "media", _M())
+        import shutil
+        from types import SimpleNamespace
+        monkeypatch.setattr(
+            shutil, "disk_usage",
+            lambda p: SimpleNamespace(free=10 * 1024**3))
+        from marjio.core import media_janitor as mj
+        monkeypatch.setattr(mj, "MEDIA_ROOT", tmp_path)
+        monkeypatch.setattr(mj, "disk_stats",
+                            lambda: {"files": 9,
+                                     "bytes": 50 * 1024**3})
+        monkeypatch.setattr(mj, "_DISK_CACHE", {"t": 0.0, "stats": {}})
+        items = pro._suggestions()
+        chip = next((i for i in items
+                     if i.get("action") == "medya_prune"), None)
+        assert chip and "Disk" in chip["text"]
+
+    def test_disk_ok_no_chip(self, client, monkeypatch):
+        pro = self._reset()
+
+        class _M:
+            def status(self):
+                return {"image": {"ready": False}}
+        monkeypatch.setattr(srv, "media", _M())
+        import shutil
+        from types import SimpleNamespace
+        monkeypatch.setattr(
+            shutil, "disk_usage",
+            lambda p: SimpleNamespace(free=500 * 1024**3))
+        items = pro._suggestions()
+        assert not any(i.get("action") == "medya_prune"
+                       for i in items)
+
+
+class TestVoiceQuietHours:
+    def test_quiet_window(self, client):
+        import time as _t
+        import marjio.server.scheduler as sched
+        srv.settings.update("media", {"voice_quiet": "23:00-08:00"})
+        st = lambda h, m: _t.struct_time(
+            (2026, 1, 1, h, m, 0, 3, 1, -1))
+        assert sched._voice_quiet_now(st(23, 30)) is True
+        assert sched._voice_quiet_now(st(3, 0)) is True    # wrap gece
+        assert sched._voice_quiet_now(st(12, 0)) is False
+        # boş spec → asla sessiz değil
+        srv.settings.update("media", {"voice_quiet": ""})
+        assert sched._voice_quiet_now(st(3, 0)) is False
+        # bozuk spec → güvenli taraf: çalmaya izin ver
+        srv.settings.update("media", {"voice_quiet": "gece"})
+        assert sched._voice_quiet_now(st(3, 0)) is False

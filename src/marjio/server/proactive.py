@@ -432,6 +432,37 @@ def _suggestions() -> list[dict]:
     except Exception:
         pass
 
+    # 3d) ComfyUI kapalı — görsel üretimi için tek tıkla başlat
+    try:
+        st = media.status()
+        img = st.get("image") or {}
+        if img.get("ready") and img.get("engine") == "comfyui" \
+                and not img.get("reachable") \
+                and img.get("autostart"):
+            items.append({"icon": "🎨",
+                          "text": "ComfyUI kapalı — görsel üretimi için "
+                                  "başlatayım mı?",
+                          "action": "comfy_start"})
+    except Exception:
+        pass
+
+    # 3e) Disk doluluğu — medya kökleri + E: boş alanı
+    try:
+        import shutil as _sh
+        from marjio.core import media_janitor as _mj
+        free = _sh.disk_usage(_mj.MEDIA_ROOT).free
+        if free < 80 * 1024**3:
+            stats = _mj.disk_stats()
+            gb = stats["bytes"] / 1024**3
+            items.append({"icon": "💽",
+                          "text": f"Disk dolmak üzere "
+                                  f"({free / 1024**3:.0f} GB boş) — "
+                                  f"medya çıktıları {gb:.0f} GB; "
+                                  "eski olanları arşivleyelim mi?",
+                          "action": "medya_prune"})
+    except Exception:
+        pass
+
     # 4) Gün/saat bazlı
     if today.weekday() == 0:
         items.append({"icon": "📊", "text": "Haftalık rapor",

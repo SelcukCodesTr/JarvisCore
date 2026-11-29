@@ -37,6 +37,22 @@ def media_status():
     return _srv.media.status()
 
 
+@router.post("/api/media/comfy-start")
+def media_comfy_start():
+    """ComfyUI'yi (gerekirse) başlatır — görsel üretimi öncesi
+    tek tıkla hazırlık."""
+    res = _srv.media.comfyui_ensure_started(timeout=120)
+    _srv.journal.append("media", "ComfyUI başlatma isteği",
+                        data={"ok": res.get("ok"),
+                              "status": res.get("status"),
+                              "error": res.get("error")})
+    if not res.get("ok") and res.get("status") not in (
+            "reachable", "already_checked"):
+        raise HTTPException(502, res.get("error")
+                            or res.get("status") or "Başlatılamadı")
+    return res
+
+
 @router.post("/api/media/comfy-free")
 def media_comfy_free():
     """ComfyUI VRAM'ini manuel boşaltır (model unload + cache free)."""
@@ -267,7 +283,9 @@ def media_tts(body: TtsIn):
 
 @router.post("/api/media/video")
 def media_video(body: VideoIn):
-    """Metinden video üretimini arka planda başlatır (Wan2.2 TI2V-5B)."""
+    """Metinden video üretimini arka planda başlatır (Wan2.2 TI2V-5B).
+    Prompt eki `media.video_prompt_suffix` ayarından MediaService
+    içinde eklenir (sohbet yolları dahil tüm çağıranlar yararlanır)."""
     action = Action(type=ActionType.RUN_COMMAND,
                     command=f"video:{body.prompt[:80]}",
                     detail="Video üretimi", approved=_explicit_user_approval())
@@ -295,7 +313,9 @@ def media_video(body: VideoIn):
 @router.post("/api/media/image")
 def media_image(body: ImageIn):
     """Metinden görsel üretimini arka planda başlatır (ComfyUI +
-    Z-Image-Turbo)."""
+    Z-Image-Turbo). `count` 1-8 arası seri varyasyon üretir —
+    her varyasyonda seed farklılaşır."""
+    count = max(1, min(8, int(getattr(body, "count", 1) or 1)))
     action = Action(type=ActionType.RUN_COMMAND,
                     command=f"image:{body.prompt[:80]}",
                     detail="Görsel üretimi", approved=_explicit_user_approval())
@@ -306,17 +326,47 @@ def media_image(body: ImageIn):
     gate = _srv._gpu_busy_reply(force=bool(getattr(body, "force", False)))
     if gate:
         raise HTTPException(409, gate["reply"])
-    result = _srv.media.generate_image(
-        body.prompt, out_path=body.out_path, width=body.width,
-        height=body.height, steps=body.steps, seed=body.seed)
-    if not result.get("ok"):
-        raise HTTPException(409,
-                            result.get("error", "Görsel başlatılamadı"))
+    jobs_out = []
+    last_err = None
+    retried = False
+    for i in range(count):
+        kw = {}
+        if body.seed is not None:
+            kw["seed"] = int(body.seed) + i * 1000
+        elif count > 1:
+            import random as _rnd
+            kw["seed"] = _rnd.randint(1, 2**31 - 1) + i
+        result = _srv.media.generate_image(
+            body.prompt, out_path=body.out_path, width=body.width,
+            height=body.height, steps=body.steps, **kw)
+        # VRAM hatası → ComfyUI cache'ini boşaltıp bir kez retry
+        # (VRAM'i llama modeli tutuyorsa retry da başarısız olur —
+        # hata yine dürüstçe döner)
+        if not result.get("ok") and "VRAM" in str(
+                result.get("error") or "") and not retried:
+            retried = True
+            try:
+                _srv.media.comfyui_free()
+            except Exception:  # noqa: BLE001
+                pass
+            result = _srv.media.generate_image(
+                body.prompt, out_path=body.out_path, width=body.width,
+                height=body.height, steps=body.steps, **kw)
+        if result.get("ok"):
+            jobs_out.append({"job_id": result.get("job_id"),
+                             "status": "running",
+                             "seed": kw.get("seed")})
+        else:
+            last_err = result.get("error", "Görsel başlatılamadı")
+            break
+    if not jobs_out:
+        raise HTTPException(409, last_err or "Görsel başlatılamadı")
     _srv.journal.append("media",
-                        f"Görsel üretimi başlatıldı: {body.prompt[:80]}",
-                        data={"job_id": result.get("job_id"),
-                              "kind": "image"})
-    return result
+                        f"Görsel üretimi başlatıldı: {body.prompt[:80]}"
+                        + (f" ×{count}" if count > 1 else ""),
+                        data={"job_ids": [j["job_id"] for j in jobs_out],
+                              "kind": "image", "count": count})
+    return {"ok": True, "jobs": jobs_out, "count": len(jobs_out)}
 
 
 @router.get("/api/media/video/{job_id}")
@@ -337,9 +387,25 @@ def media_job_cancel(jid: str):
     return _srv.media.cancel_video(jid)
 
 
-_OUT_ROOTS = [Path(r"E:\JarvisCoreModels\out"),
-              Path(r"E:\JarvisCoreModels\audio\out"),
-              Path(r"E:\JarvisCoreModels\video\out")]
+@router.post("/api/media/prune")
+def media_prune(days: int | None = None):
+    """Eski medya çıktılarını `_arsiv/` altına taşır (silmez).
+    Gece vardiyasının manuel tetikleyicisi."""
+    from marjio.core import media_janitor as mj  # noqa: PLC0415
+    d = int(days or _srv.settings.get("media", "prune_days", 30))
+    res = mj.prune(d)
+    _srv.journal.append("media", "Medya arşivleme",
+                        data=res)
+    return {"ok": True, **res}
+
+
+@router.get("/api/media/history")
+def media_history(limit: int = 20):
+    """Üretim hafızası — son işler + parametreleri (öneri/bkz için)."""
+    from marjio.core import media_janitor as mj  # noqa: PLC0415
+    return {"items": mj.recent(min(max(limit, 1), 100))}
+
+
 _OUT_CACHE: dict = {"t": 0.0, "items": []}
 _OUT_TTL = 15.0      # sn — rglob taraması pahalı, panel sık açılır
 _OUT_KEEP = 200
@@ -350,16 +416,21 @@ def media_outputs(limit: int = 30):
     """Üretilen medya dosyalarını listeler (galeri/önizleme için).
 
     Üç çıktı kökünü tarar (uploads hariç — o girdi sayılır);
-    sonuç 15sn önbelleklenir."""
+    sonuç 15sn önbelleklenir. Video dosyalarında `<ad>.thumb.jpg`
+    varsa `thumb` alanı döner."""
+    from marjio.core import media_janitor as mj  # noqa: PLC0415
     now = time.time()
     if now - _OUT_CACHE["t"] < _OUT_TTL and _OUT_CACHE["items"]:
-        return {"items": _OUT_CACHE["items"][:limit]}
+        items = _OUT_CACHE["items"]
+        return {"items": items[:limit],
+                "stats": _OUT_CACHE.get("stats") or {}}
     items = []
-    for root in _OUT_ROOTS:
+    for root in mj.OUT_ROOTS:
         if not root.exists():
             continue
         try:
-            files = [f for f in root.rglob("*") if f.is_file()]
+            files = [f for f in mj._iter_files(root)
+                     if mj.ARCHIVE_DIRNAME not in f.parts]
         except OSError:
             continue
         for f in files:
@@ -371,9 +442,18 @@ def media_outputs(limit: int = 30):
                           "size": st.st_size, "mtime": st.st_mtime,
                           "kind": f.suffix.lstrip(".").lower()})
     items.sort(key=lambda p: -p["mtime"])
+    for it in items:
+        if it["kind"] in ("mp4", "webm", "mov", "mkv", "avi", "m4v"):
+            tp = Path(it["path"]).with_name(
+                Path(it["path"]).stem + ".thumb.jpg")
+            if tp.is_file():
+                it["thumb"] = str(tp)
+    stats = {"files": len(items),
+             "bytes": sum(i["size"] for i in items)}
     _OUT_CACHE["t"] = now
     _OUT_CACHE["items"] = items[:_OUT_KEEP]
-    return {"items": _OUT_CACHE["items"][:limit]}
+    _OUT_CACHE["stats"] = stats
+    return {"items": _OUT_CACHE["items"][:limit], "stats": stats}
 
 
 _MEDIA_SERVE_ROOTS = [Path(r"E:\JarvisCoreModels\out"),

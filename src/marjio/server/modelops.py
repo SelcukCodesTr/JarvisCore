@@ -485,7 +485,8 @@ def _apply_settings(group: str, applied: dict) -> list[str]:
         mv = settings.all().get("media", {})
         media.defaults = {k: mv.get(k) for k in
                           ("video_frames", "video_steps", "video_height",
-                           "video_width", "video_guidance")}
+                           "video_width", "video_guidance",
+                           "image_prompt_suffix", "video_prompt_suffix")}
         media.vram_min_mb = int(mv.get("vram_min_mb", 9216))
         media.ram_min_mb = int(mv.get("ram_min_mb", 12288))
         media.comfyui_configure(

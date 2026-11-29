@@ -206,17 +206,29 @@ def _h_media_intents(intent: dict):
         gate = _gpu_busy_reply(force=bool(intent.get("force")))
         if gate:
             return gate
-        res = media.generate_image(prompt)
-        if not res.get("ok"):
+        prompt, count = media.parse_batch(prompt)
+        jobs_out = []
+        for i in range(count):
+            kw = {"seed": (int(time.time() * 1000) % 2**31) + i} \
+                if count > 1 else {}
+            res = media.generate_image(prompt, **kw)
+            if not res.get("ok"):
+                break
+            jobs_out.append(res)
+        if not jobs_out:
             return {"reply": f"Görsel başlatılamadı: {res.get('error')}",
                     "backend": "medya"}
         journal.append("media", f"Görsel (doğal dil): {prompt[:80]}",
-                       data={"job_id": res.get("job_id")})
-        return {"reply": f"🖼️ Görsel işi `{res.get('job_id')}` — durum: "
-                         f"`/api/media/jobs` (kind=image)",
+                       data={"job_ids": [j.get("job_id")
+                                        for j in jobs_out],
+                             "count": len(jobs_out)})
+        ids = "`, `".join(j.get("job_id") for j in jobs_out)
+        return {"reply": f"🖼️ {len(jobs_out)} görsel işi `{ids}` — "
+                         "durum: `/api/media/jobs` (kind=image)",
                 "backend": "medya",
                 "artifacts": [{"type": "image_job",
-                               "job_id": res.get("job_id")}]}
+                               "job_id": j.get("job_id")}
+                              for j in jobs_out]}
 
     if tool == "spellcheck":
         from marjio.core import turkish as _tr

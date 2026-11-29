@@ -8,11 +8,12 @@ async function renderMedya() {
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const [m, jobsRes, tqRes, outsRes] = await Promise.all([
+    const [m, jobsRes, tqRes, outsRes, histRes] = await Promise.all([
       api("/api/media/status"),
       api("/api/media/jobs"),
       api("/api/tasks"),
       api("/api/media/outputs?limit=200"),
+      api("/api/media/history?limit=8"),
     ]);
     const jobs = jobsRes.jobs || {};
     const fmtDur = s => s == null ? "" :
@@ -57,6 +58,33 @@ async function renderMedya() {
        <b>${escapeHtml(t.status)}${t.status === "queued" ?
          ` <button style="padding:1px 8px;font-size:11px" data-tcancel="${escapeHtml(t.id)}">iptal</button>` : ""}</b></div>`).join("")
       || '<small style="color:var(--text-dim)">Kuyruk boş</small>';
+    // Üretim hafızası — son başarılı işin parametre/süre notu
+    const hist = (histRes.items || []).filter(h => h.ok).slice(0, 3);
+    const histNote = hist.length ? hist.map(h => {
+      const p = h.params || {};
+      const bits = [];
+      if (p.steps != null) bits.push(`steps=${p.steps}`);
+      if (p.frames != null) bits.push(`${p.frames} kare`);
+      if (p.width && p.height) bits.push(`${p.width}×${p.height}`);
+      if (h.duration_s != null)
+        bits.push(`~${h.duration_s < 60 ? Math.round(h.duration_s) + "sn"
+          : Math.floor(h.duration_s / 60) + "dk"}`);
+      return `<div class="kv"><span>${h.kind === "image" ? "🖼" : "🎬"} ` +
+        `${escapeHtml((h.prompt || "").slice(0, 36))}</span>` +
+        `<b>${escapeHtml(bits.join(" · ") || "—")}</b></div>`;
+    }).join("") : "";
+    // Fizibilite — boş VRAM'e göre video/görsel sığar mı
+    const lim = m.limits || {};
+    const vf = m.vram_free_mb;
+    const fitRow = vf != null ? (() => {
+      const okV = lim.video_mb ? vf >= lim.video_mb : null;
+      const okI = lim.image_mb ? vf >= lim.image_mb : null;
+      const cell = (ok, need, name) => ok == null ? "" :
+        `<span style="color:${ok ? "var(--ok,#3fb950)" : "var(--danger,#e06c75)"}">` +
+        `${ok ? "✓" : "✗"} ${name} (~${Math.round(need / 1024 * 10) / 10}GB)</span>`;
+      return `<div class="kv"><span>Boş VRAM</span><b>${(vf / 1024).toFixed(1)} GB — ` +
+        `${cell(okV, lim.video_mb, "video")} ${cell(okI, lim.image_mb, "görsel")}</b></div>`;
+    })() : "";
     // Üretilen medya çıktıları — galeri (filtre + lightbox)
     const outs = outsRes.items || [];
     _mediaOuts = outs;
@@ -85,9 +113,15 @@ async function renderMedya() {
         }${m.image?.engine === "comfyui" && m.image?.reachable ?
           ` <button id="comfy-free" style="padding:1px 8px;font-size:10.5px"
              title="ComfyUI'deki yüklü modelleri ve VRAM'i boşalt">VRAM boşalt</button>` : ""
+        }${m.image?.engine === "comfyui" && !m.image?.reachable &&
+             m.image?.ready ?
+          ` <button id="comfy-start" style="padding:1px 8px;font-size:10.5px"
+             title="ComfyUI'yi başlat">▶ başlat</button>` : ""
         }</b></div>
+        ${fitRow}
       </div>
       <div class="panel-section"><h3>Video işleri</h3>${jobRows}
+        ${histNote ? `<div style="margin-top:4px">${histNote}</div>` : ""}
         ${promptChips ? `<div style="margin-top:6px">${promptChips}</div>` : ""}</div>
       <div class="panel-section"><h3>Çıktılar</h3>
         <div class="mg-filters" id="mg-filters"></div>
@@ -126,6 +160,16 @@ async function renderMedya() {
         toast(err ? "VRAM boşaltılamadı: " + err : "✅ ComfyUI VRAM boşaltıldı");
       } catch (e) { toast("VRAM boşaltma hatası: " + e); }
       cf.disabled = false; cf.textContent = "VRAM boşalt";
+    };
+    const cs = $("#comfy-start");
+    if (cs) cs.onclick = async () => {
+      cs.disabled = true; cs.textContent = "başlatılıyor…";
+      try {
+        const r = await api("/api/media/comfy-start", {method: "POST"});
+        const err = apiErr(r);
+        toast(err ? "Başlatılamadı: " + err : "✅ ComfyUI hazır");
+      } catch (e) { toast("Başlatma hatası: " + e); }
+      cs.disabled = false; cs.textContent = "▶ başlat";
     };
     renderMediaGallery();
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Medya durumu alınamadı: " + e; }
@@ -172,7 +216,9 @@ function renderMediaGallery() {
     const cat = mediaKind(o.kind);
     const thumb = cat === "img"
       ? `<img src="${fileUrl(o.path)}" loading="lazy" alt="">`
-      : `<span class="mg-ico">${cat === "vid" ? "🎬" : cat === "aud" ? "🔊" : "📄"}</span>`;
+      : cat === "vid" && o.thumb
+        ? `<img src="${fileUrl(o.thumb)}" loading="lazy" alt="">`
+        : `<span class="mg-ico">${cat === "vid" ? "🎬" : cat === "aud" ? "🔊" : "📄"}</span>`;
     const when = new Date(o.mtime * 1000).toLocaleDateString("tr-TR");
     return `<div class="mg-tile" data-path="${escapeHtml(o.path)}"
       data-kind="${o.kind}" title="${escapeHtml(o.name)}">

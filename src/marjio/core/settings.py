@@ -209,6 +209,32 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             help_text="Wan2.2 CPU offload ile ~10-12GB RAM yer; "
                       "bunun altındaysa video başlatılmaz.",
             options=[8192, 10240, 12288, 16384]),
+        "image_prompt_suffix": SettingSpec(
+            "image_prompt_suffix", type_="str", default="",
+            label="Görsel prompt eki",
+            help_text="Her görsel üretim prompt'unun sonuna eklenir "
+                      "(örn. ', highly detailed, sharp focus'). Boş = "
+                      "olduğu gibi gönderilir."),
+        "video_prompt_suffix": SettingSpec(
+            "video_prompt_suffix", type_="str", default="",
+            label="Video prompt eki",
+            help_text="Her video üretim prompt'unun sonuna eklenir. "
+                      "Boş = olduğu gibi gönderilir."),
+        "voice_notify": SettingSpec(
+            "voice_notify", type_="bool", default=False,
+            label="Üretim sesli anonsu",
+            help_text="Video/görsel işi bitince kısa sesli bildirim "
+                      "('video hazır'). TTS çalışır durumda olmalı."),
+        "voice_quiet": SettingSpec(
+            "voice_quiet", type_="str", default="",
+            label="Sessiz saatler (sesli anons)",
+            help_text="'SS:DD-SS:DD' biçiminde, örn. 23:00-08:00 — "
+                      "bu aralıkta sesli anons çalmaz. Boş = her zaman."),
+        "prune_days": SettingSpec(
+            "prune_days", type_="int", default=30,
+            label="Medya arşiv yaşı (gün)",
+            help_text="Gece bakımında bu günden eski çıktılar "
+                      "<kök>/_arsiv/ altına taşınır (silinmez)."),
         "comfyui_autostart": SettingSpec(
             "comfyui_autostart", type_="bool", default=True,
             label="ComfyUI'yi otomatik başlat",
@@ -452,6 +478,12 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             help_text="Öneri çipleriyle onayladığın onarım görevleri "
                       "02:00–05:00 arasında sırayla çalışır (günde "
                       "en fazla 1); sonuç sabah brifingine düşer."),
+        "media_prune": SettingSpec(
+            "media_prune", type_="bool", default=True,
+            label="Gece medya arşivleme",
+            help_text="02:00–05:00 arası 'Medya arşiv yaşı' ayarındaki "
+                      "günden eski çıktılar <kök>/_arsiv/ altına taşınır "
+                      "(silinmez). Sonuç sabah brifingine düşer."),
     },
     "ekip": {
         "roles": SettingSpec(

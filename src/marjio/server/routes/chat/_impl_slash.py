@@ -451,18 +451,30 @@ def _h_slash_fs_media(cmd, arg, project_id):
         gate = _gpu_busy_reply(force="zorla" in arg.lower())
         if gate:
             return gate
-        res = media.generate_image(arg)
-        if not res.get("ok"):
+        prompt, count = media.parse_batch(arg)
+        jobs_out = []
+        for i in range(count):
+            kw = {"seed": (int(time.time() * 1000) % 2**31) + i} \
+                if count > 1 else {}
+            res = media.generate_image(prompt, **kw)
+            if not res.get("ok"):
+                break
+            jobs_out.append(res)
+        if not jobs_out:
             return {"reply": f"Görsel başlatılamadı: {res.get('error')}",
                     "backend": "medya"}
         journal.append("media", f"Görsel komutu: {arg[:80]}",
-                       data={"job_id": res.get("job_id")})
-        return {"reply": f"🖼️ Görsel üretimi başlatıldı (iş: "
-                         f"`{res.get('job_id')}`). Durum: "
-                         f"`/api/media/jobs` — birkaç dakika sürebilir.",
+                       data={"job_ids": [j.get("job_id")
+                                        for j in jobs_out],
+                             "count": len(jobs_out)})
+        ids = "`, `".join(j.get("job_id") for j in jobs_out)
+        return {"reply": f"🖼️ {len(jobs_out)} görsel işi başlatıldı "
+                         f"(iş: `{ids}`). Durum: `/api/media/jobs` "
+                         "— birkaç dakika sürebilir.",
                 "backend": "medya",
                 "artifacts": [{"type": "image_job",
-                               "job_id": res.get("job_id")}]}
+                               "job_id": j.get("job_id")}
+                              for j in jobs_out]}
     if cmd == "/yazim":
         if not arg:
             return _slash_usage("`/yazim <metin>` — Türkçe yazım denetimi: "

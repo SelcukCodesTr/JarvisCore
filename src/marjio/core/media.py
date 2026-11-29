@@ -289,6 +289,9 @@ class MediaService:
                       **{k: comfy[k]
                          for k in ("reachable", "url", "autostart")}},
             "vram_free_mb": self._free_vram_mb(),
+            "limits": {"video_mb": self.vram_min_mb,
+                       "image_mb": self.image_vram_min_mb,
+                       "ram_mb": self.ram_min_mb},
         }
 
     @staticmethod
@@ -429,6 +432,9 @@ class MediaService:
         # Prompt'taki "5 saniye 144p" gibi talimatları parametreye çevir
         parsed = self._parse_video_request(prompt)
         prompt = parsed["prompt"]
+        _suf = str(d.get("video_prompt_suffix") or "").strip()
+        if _suf:
+            prompt = f"{prompt} {_suf}"
         frames = frames or parsed.get("frames") or int(d.get("video_frames", 49))
         target_h = parsed.get("target_h")
         steps = steps or int(d.get("video_steps", 30))
@@ -484,6 +490,9 @@ class MediaService:
                 "prompt": prompt,
                 "out": str(out), "started_at": time.time(),
                 "task_id": task_id,
+                "params": {"frames": frames, "steps": steps,
+                           "height": height, "width": width,
+                           "guidance": guidance},
             }
         threading.Thread(target=self._video_worker,
                          args=(job_id, args), daemon=True).start()
@@ -496,6 +505,19 @@ class MediaService:
                 "üretebilir — video kısaltılmış başlatıldı.")
         return res
 
+    @staticmethod
+    def parse_batch(text: str) -> tuple[str, int]:
+        """"5 varyasyon kedi" → ("kedi", 5). Sayı+varyasyon kalıbını
+        prompt'tan ayıklar; yoksa (metin, 1) döner. Üst sınır 8."""
+        m = re.search(
+            r"(?i)\b(\d{1,2})\s*(?:farklı\s+)?"
+            r"(?:varyasyon|versiyon|adet|tane|kopya)\w*\b", text)
+        if not m:
+            return (text or "").strip(" ,.;"), 1
+        n = max(1, min(8, int(m.group(1))))
+        clean = (text[:m.start()] + " " + text[m.end():]).strip(" ,.;")
+        return clean, n
+
     def generate_image(self, prompt: str, *, out_path: str | None = None,
                        width: int | None = None,
                        height: int | None = None,
@@ -504,6 +526,9 @@ class MediaService:
         """Metinden görsel üretimini arka planda başlatır (ComfyUI +
         Z-Image-Turbo); video işleriyle aynı job altyapısını kullanır."""
         d = self.defaults
+        _suf = str(d.get("image_prompt_suffix") or "").strip()
+        if _suf:
+            prompt = f"{prompt} {_suf}"
         # Tembel başlatma: /api/media/image yolunda ComfyUI ayaktaysa
         # dokunulmaz; yoksa ayarlar açıksa tek seferlik start tetiklenir.
         self.comfyui_ensure_started(timeout=120)
@@ -542,6 +567,9 @@ class MediaService:
                 "id": job_id, "kind": "image", "status": "running",
                 "prompt": prompt, "out": str(out),
                 "started_at": time.time(), "task_id": task_id,
+                "params": {"width": width, "height": height,
+                           "steps": steps or int(d.get("image_steps", 8)),
+                           "seed": seed},
             }
         threading.Thread(target=self._video_worker,
                          args=(job_id, args), daemon=True).start()
@@ -606,6 +634,13 @@ class MediaService:
             job = self._jobs.get(job_id, {})
             job.update({"status": "done" if result.get("ok") else "error",
                         "finished_at": time.time(), "result": result})
+        # Video çıktısına küçük kapak karesi — galeri 🎬 ikonu yerine
+        # gerçek önizleme göstersin (arka plan, hata sessiz)
+        if result.get("ok") and str(job.get("out") or "").lower() \
+                .endswith((".mp4", ".webm", ".mov", ".mkv")):
+            threading.Thread(target=self._make_thumb,
+                             args=(job.get("out"),), daemon=True,
+                             name="media-thumb").start()
         if self.on_job_done:
             try:
                 self.on_job_done(dict(job))
@@ -647,6 +682,24 @@ class MediaService:
             except Exception:
                 pass
         return {"ok": True, "job_id": job_id}
+
+    @staticmethod
+    def _make_thumb(out_path: str) -> None:
+        """Video dosyasının ilk karesini `<ad>.thumb.jpg` olarak üretir."""
+        try:
+            import imageio_ffmpeg  # noqa: PLC0415
+            ff = imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception:  # noqa: BLE001
+            return
+        src = Path(out_path)
+        thumb = src.with_name(src.stem + ".thumb.jpg")
+        import subprocess as _sp  # noqa: PLC0415
+        try:
+            _sp.run([ff, "-y", "-ss", "0.5", "-i", str(src),
+                     "-frames:v", "1", "-q:v", "4", str(thumb)],
+                    capture_output=True, timeout=60)
+        except Exception:  # noqa: BLE001
+            pass
 
     def job_status(self, job_id: str) -> dict[str, Any] | None:
         with self._jobs_lock:

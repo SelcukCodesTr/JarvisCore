@@ -404,21 +404,53 @@ def _fire_reminder(rem: dict) -> None:
     _reminder_sound(rem)
 
 
+def _voice_quiet_now(lt: time.struct_time | None = None) -> bool:
+    """`media.voice_quiet` 'SS:DD-SS:DD' aralığına göre sessiz mi?"""
+    spec = str(settings.get("media", "voice_quiet", "") or "").strip()
+    m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$", spec)
+    if not m:
+        return False
+    h1, m1, h2, m2 = (int(g) for g in m.groups())
+    now = lt or time.localtime()
+    cur, a, b = now.tm_hour * 60 + now.tm_min, h1 * 60 + m1, h2 * 60 + m2
+    return a <= cur <= b if a <= b else (cur >= a or cur <= b)
+
+
 def _video_done_hook(job: dict) -> None:
-    """Video işi bitince bildirim + toast (media.on_job_done)."""
+    """Medya işi bitince: hafıza kaydı + bildirim + toast
+    (media.on_job_done). Türüne göre ikon/etiket değişir."""
     jid = job.get("id", "?")
     ok = job.get("status") == "done"
     out = job.get("out") or (job.get("result") or {}).get("out", "")
+    kind = job.get("kind") or "video"
+    label = "🎬 Video" if kind == "video" else "🖼 Görsel"
+    # üretim hafızası — parametreler + süre (öneri motoru okur)
+    try:
+        from marjio.core import media_janitor as _mj  # noqa: PLC0415
+        _mj.record(job)
+    except Exception:  # noqa: BLE001
+        pass
     if ok:
-        reminders.notify("🎬 Video hazır",
+        reminders.notify(f"{label} hazır",
                          f"İş {jid} tamamlandı. Çıktı: {out}",
                          kind="media")
+        # sesli anons — TTS çalışıyorsa, sessiz saatlerde değilse
+        try:
+            if settings.get("media", "voice_notify", False) \
+                    and not _voice_quiet_now():
+                threading.Thread(
+                    target=_voice_brief,
+                    args=(f"{label.lower()} hazır",),
+                    daemon=True, name="media-voice").start()
+        except Exception:  # noqa: BLE001
+            pass
     else:
         err = (job.get("result") or {}).get("error", "bilinmeyen")
-        reminders.notify("🎬 Video başarısız",
+        reminders.notify(f"{label} başarısız",
                          f"İş {jid}: {err}", kind="media")
-    journal.append("media", f"Video işi bitti ({job.get('status')}): {jid}",
-                   data={"job_id": jid, "ok": ok})
+    journal.append("media",
+                   f"{label} işi bitti ({job.get('status')}): {jid}",
+                   data={"job_id": jid, "ok": ok, "kind": kind})
 
 
 media.on_job_done = _video_done_hook
@@ -1077,6 +1109,24 @@ def _night_shift(hour: int | None = None) -> None:
                                  name="night-repair").start()
                 _night_log("Onarım kuyruğundan görev alındı: "
                            + item["prompt"][:60])
+    except Exception:  # noqa: BLE001
+        pass
+    # 4) Medya arşivleme — eski çıktılar _arsiv/ altına taşınır
+    #    (silme yok); ComfyUI cache'i boşaltılır
+    try:
+        if settings.get("night", "media_prune", True):
+            from marjio.core import media_janitor as _mj  # noqa: PLC0415
+            days = int(settings.get("media", "prune_days", 30))
+            res = _mj.prune(days)
+            if res.get("moved"):
+                _night_log(
+                    f"Medya arşivi: {res['moved']} dosya "
+                    f"({res['bytes'] / 1e9:.1f} GB) taşındı")
+                journal.append(
+                    "media", "Gece medya arşivleme",
+                    data={"moved": res["moved"],
+                          "bytes": res["bytes"], "days": days})
+            media.comfyui_free()   # /free — kapalıysa sessizce hata döner
     except Exception:  # noqa: BLE001
         pass
 

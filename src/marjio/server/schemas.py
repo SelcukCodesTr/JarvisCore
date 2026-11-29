@@ -127,4 +127,5 @@ class ImageIn(BaseModel):
     height: int | None = None
     steps: int | None = None
     seed: int | None = None
+    count: int = 1               # seri üretim — 1-8 varyasyon
 
