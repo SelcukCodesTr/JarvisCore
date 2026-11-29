@@ -278,6 +278,59 @@ async function renderAyarlar() {
     // NOT: geçmiş kaydı yoksa setgrp-history zaten render edilmez;
     // üye chip'leri de var olmayan #setgrp-<k>'ları eler — ek iş yok.
     applyThemeAndScale();
+    // Ekip rolleri canlı doğrulama — backend _run_team geçersiz
+    // JSON/eksik alanları sessizce atlayıp varsayılan rollere düşer;
+    // kullanıcı bunu satırda görsün (yazarken de doğrular).
+    const rolesTa = p.querySelector(
+      '[data-g="ekip"][data-k="roles"]');
+    if (rolesTa) {
+      const warn = document.createElement("small");
+      warn.style.cssText =
+        "color:var(--text-dim);display:block;font-size:10.5px";
+      rolesTa.closest(".set-row")?.querySelector(".sl")
+        ?.appendChild(warn);
+      const _roleOk = r =>
+        (r && typeof r === "object" && !Array.isArray(r) &&
+         String(r.ad || "").trim() && String(r.yonerge || "").trim()) ||
+        (typeof r === "string" &&
+         (() => { const i = r.indexOf("|");
+                  return i > 0 && r.slice(0, i).trim() &&
+                         r.slice(i + 1).trim(); })());
+      const check = () => {
+        const raw = rolesTa.value.trim();
+        if (!raw || raw === "[]") {
+          warn.style.color = "var(--text-dim)";
+          warn.textContent = "Boş — varsayılan Mimar/Uygulayıcı/" +
+            "Eleştirmen rolleri kullanılır.";
+          return;
+        }
+        let arr;
+        try { arr = JSON.parse(raw); }
+        catch (e) {
+          warn.style.color = "var(--danger)";
+          warn.textContent = "⚠ Geçersiz JSON — /ekip varsayılan " +
+            "rollere düşer: " + e.message;
+          return;
+        }
+        if (!Array.isArray(arr)) {
+          warn.style.color = "var(--danger)";
+          warn.textContent = "⚠ Dizi (liste) bekleniyor — " +
+            "varsayılan rollere düşer.";
+          return;
+        }
+        const bad = arr.filter(r => !_roleOk(r)).length;
+        warn.style.color = bad ? "var(--accent-warm)"
+                               : "var(--ok, #9ece6a)";
+        warn.textContent = bad
+          ? `⚠ ${bad} rol eksik/bozuk (ad+yonerge ya da "ad|yonerge" ` +
+            `gerekli) — o roller atlanır, kalan ${arr.length - bad} ` +
+            `rol kullanılır.`
+          : `${arr.length} özel rol — /ekip ve /tartisma bunları ` +
+            `kullanır.`;
+      };
+      rolesTa.addEventListener("input", check);
+      check();
+    }
     // n_gpu_layers notu — auto_offload açıkken (varsayılan) bu ayar
     // plan_model tarafından ezilir; kullanıcı nerede olduğunu görsün.
     const _nglRow = p.querySelector(
