@@ -212,6 +212,17 @@ async function renderSohbetler() {
     titleEl.style.flex = "none";
     titleEl.style.width = "100%";
     txtWrap.appendChild(titleEl);
+    // WhatsApp köprüsü konuşmaları "WhatsApp <num>" başlıklı açılır —
+    // listede ayırt edici rozet.
+    if (/^whatsapp\s/i.test(c.title || "")) {
+      const bd = document.createElement("span");
+      bd.textContent = "WA";
+      bd.title = "WhatsApp köprüsü konuşması";
+      bd.style.cssText = "flex:none;align-self:flex-start;font-size:8.5px;" +
+        "font-weight:700;color:#fff;background:#25D366;border-radius:3px;" +
+        "padding:0 4px;line-height:14px;margin-bottom:1px";
+      txtWrap.insertBefore(bd, titleEl);
+    }
     // son mesaj önizlemesi — "hangi sohbet neydi" listede görünür
     if (c.last_msg?.text) {
       const sn = document.createElement("small");
@@ -2354,6 +2365,27 @@ async function loadSuggestions() {
                     : "✓ Klasör korumalı — onaylar anında geçerli");
           loadSuggestions?.();
         } catch (e) { toast("Eklenemedi: " + e); }
+        return;
+      }
+      if (s.action === "ozel_hatirlat" && s.special) {
+        const ok = await uiConfirm(
+          `${s.ad || "Özel gün"} için hatırlatıcı kurulsun mu?\n\n` +
+          "Her yıl aynı gün 09:00'da hatırlatır (Takvim'den " +
+          "düzenlenebilir).",
+          {okText: "Hatırlatıcı kur"});
+        if (!ok) return;
+        try {
+          const res = await api("/api/reminders", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+              text: `${s.ad || "Özel gün"} — kutlu olsunlar`,
+              type: "special", special: s.special, time: "09:00"})});
+          const err = apiErr(res);
+          toast(err ? "Kurulamadı: " + err
+                    : `✓ ${s.ad || "Özel gün"} hatırlatıcısı kuruldu`);
+          loadSuggestions?.();
+        } catch (e) { toast("Kurulamadı: " + e); }
         return;
       }
       if (s.prompt) { $("#input").value = s.prompt; send(); }

@@ -388,6 +388,54 @@ async function renderAyarlar() {
       };
       daysTa.addEventListener("input", check);
       check();
+      // Hızlı-ekle formu — JSON elle yazmadan gün ekler; textarea'ya
+      // yazıp change tetikleyerek normal kayıt akışı çalışır.
+      const form = document.createElement("div");
+      form.style.cssText = "display:flex;gap:6px;margin-top:6px;" +
+        "flex-wrap:wrap";
+      form.innerHTML =
+        `<input class="cd-ad" placeholder="Ad — örn. Yıldönümü" ` +
+        `style="flex:1;min-width:110px;font-size:11px">` +
+        `<input class="cd-tarih" placeholder="MM-DD veya YYYY-MM-DD" ` +
+        `style="width:140px;font-size:11px">` +
+        `<button type="button" class="cd-add" ` +
+        `style="font-size:11px">＋ Ekle</button>`;
+      daysTa.insertAdjacentElement("afterend", form);
+      form.querySelector(".cd-add").onclick = () => {
+        const ad = form.querySelector(".cd-ad").value.trim();
+        const tarih = form.querySelector(".cd-tarih").value.trim();
+        if (!ad || !_tarihOk(tarih)) {
+          warn.style.color = "var(--danger)";
+          warn.textContent = "⚠ Ad ve geçerli tarih gerekli " +
+            "(MM-DD veya YYYY-MM-DD).";
+          return;
+        }
+        let arr;
+        try { arr = JSON.parse(daysTa.value.trim() || "[]"); }
+        catch (_) {
+          warn.style.color = "var(--danger)";
+          warn.textContent = "⚠ Önce listedeki JSON'u düzelt.";
+          return;
+        }
+        if (!Array.isArray(arr)) {
+          warn.style.color = "var(--danger)";
+          warn.textContent = "⚠ Liste (dizi) bekleniyor.";
+          return;
+        }
+        if (arr.some(r => r && typeof r === "object" &&
+            String(r.ad || "").trim().toLowerCase() ===
+            ad.toLowerCase())) {
+          warn.style.color = "var(--accent-warm)";
+          warn.textContent = `⚠ "${ad}" zaten listede.`;
+          return;
+        }
+        arr.push({ad, tarih});
+        daysTa.value = JSON.stringify(arr, null, 1);
+        daysTa.dispatchEvent(new Event("change"));
+        form.querySelector(".cd-ad").value = "";
+        form.querySelector(".cd-tarih").value = "";
+        check();
+      };
     }
     // n_gpu_layers notu — auto_offload açıkken (varsayılan) bu ayar
     // plan_model tarafından ezilir; kullanıcı nerede olduğunu görsün.
@@ -953,7 +1001,27 @@ async function renderAyarlar() {
               h += `<div style="font-size:11px;color:var(--text-dim);margin-top:6px">QR bekleniyor… (köprü başlatıldıysa birkaç saniye sürebilir)</div>`;
             }
           } else {
-            h += `<div style="font-size:11px;color:var(--text-dim);margin-top:4px">Resmi API: Ayarlar → WhatsApp alanlarını doldur + Meta dashboard'da webhook'u <code>/api/whatsapp/webhook</code> adresine bağla.</div>`;
+            const wu = st.webhook_url || "";
+            h += `<div class="kv"><span>Webhook URL</span>` +
+              `<b style="font-size:10.5px;word-break:break-all">` +
+              `<code>${escapeHtml(wu)}</code> ` +
+              `<button class="wa-copy" data-u="${escapeHtml(wu)}" ` +
+              `style="font-size:10px">kopyala</button></b></div>` +
+              `<div style="font-size:11px;color:var(--text-dim);margin-top:4px">` +
+              `Resmi API: Meta dashboard → WhatsApp → Configuration'da ` +
+              `bu adresi gir + verify token'ı eşleştir.</div>`;
+          }
+          if (st.enabled) {
+            h += `<div style="margin-top:8px;display:flex;gap:6px;` +
+              `flex-wrap:wrap;align-items:center">` +
+              `<input id="wa-test-to" placeholder="905xxxxxxxxx" ` +
+              `style="width:120px;font-size:11px">` +
+              `<input id="wa-test-text" value="Marjio test ✅" ` +
+              `style="flex:1;min-width:110px;font-size:11px">` +
+              `<button id="wa-test-go" style="font-size:11px">` +
+              `✉ Gönder</button>` +
+              `<span id="wa-test-res" style="font-size:11px"></span>` +
+              `</div>`;
           }
           el.innerHTML = h;
           el.querySelectorAll(".wa-bridge-btn").forEach(btn => {
@@ -969,6 +1037,36 @@ async function renderAyarlar() {
               setTimeout(draw, 800);
             };
           });
+          el.querySelectorAll(".wa-copy").forEach(b => b.onclick = () => {
+            navigator.clipboard?.writeText(b.dataset.u)
+              .then(() => toast("Webhook URL kopyalandı"))
+              .catch(() => toast("Kopyalanamadı"));
+          });
+          const tgo = el.querySelector("#wa-test-go");
+          if (tgo) tgo.onclick = async () => {
+            const to = (el.querySelector("#wa-test-to")?.value || "")
+              .trim();
+            const text = (el.querySelector("#wa-test-text")?.value || "")
+              .trim();
+            const rs = el.querySelector("#wa-test-res");
+            if (!to) { toast("Numara gir"); return; }
+            tgo.disabled = true;
+            if (rs) rs.textContent = "…";
+            try {
+              const r = await api("/api/whatsapp/test", {method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({to, text})});
+              const err = apiErr(r);
+              if (rs) {
+                rs.textContent = err ? "❌ " + err : "✅ İletildi";
+                rs.style.color = err ? "var(--danger,#f7768e)"
+                                     : "var(--ok,#9ece6a)";
+              }
+            } catch (e) {
+              if (rs) rs.textContent = "❌ " + e;
+            }
+            tgo.disabled = false;
+          };
           // QR varken 4sn'de bir tazele (QR ~20sn'de yenilenir)
           clearInterval(poll);
           if (qr && qr.qr) poll = setInterval(draw, 4000);

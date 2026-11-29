@@ -373,15 +373,18 @@ class ReminderStore:
 
         if typ == "special":
             key = sched.get("special") or ""
+            # _day_slug tam katlama (çğıöşü→cgiosu) — hem saklı anahtar
+            # hem gün adı aynı dönüşümden geçer; aksi halde ş/ğ/ö/ü/ç
+            # içeren gün adları (Yılbaşı, Öğretmenler Günü, özel
+            # günler) hiç eşleşmezdi.
+            kfold = _day_slug(key)
             for i in range(800):  # ~2 yıl ileriye bak
                 d = today + timedelta(days=i)
                 for e in special_days(d.year):
                     if e["date"] == d:
-                        # ada göre eşle: key 'dini:ramazan_bayrami' veya
-                        # resmi adın slug'ı
-                        slug = (e["name"].split(" (")[0].lower()
-                                .replace(" ", "_").replace("ı", "i"))
-                        if key in (f"{e['kind']}:{slug}", slug, e["name"]):
+                        dslug = _day_slug(e["name"].split(" (")[0])
+                        if (kfold in (f"{e['kind']}:{dslug}", dslug)
+                                or key == e["name"]):
                             cand = datetime.combine(d, tm)
                             if cand > now:
                                 return cand

@@ -280,7 +280,27 @@ def norm_special(key: str) -> str | None:
     k = str(key or "").strip().lower()
     if k in special_names():
         return k
-    return SPECIAL_ALIASES.get(k)
+    alias = SPECIAL_ALIASES.get(k)
+    if alias:
+        return alias
+    # Kanonik listeye/alias'a girmeyen ama çözülebilir anahtarlar:
+    # "ozel:<ad>" kullanıcı günleri ve kısmi katlamalı "tür:slug"
+    # biçimleri. special_days kayıtlarıyla karşılaştırıp kanonik
+    # "tür:slug" (tam katlama) döner — next_fire da aynı katlamayı
+    # kullanır.
+    try:
+        want = _day_slug(k)
+        today = date.today()
+        for year in (today.year, today.year + 1):
+            for e in special_days(year):
+                base = e["name"].split(" (")[0]
+                dslug = _day_slug(base)
+                if want in (_day_slug(f"{e['kind']}:{dslug}"),
+                            dslug, _day_slug(e["name"])):
+                    return f"{e['kind']}:{dslug}"
+    except Exception:  # noqa: BLE001
+        pass
+    return None
 
 
 _TR_FOLD = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")

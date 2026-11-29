@@ -660,6 +660,18 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             "auto_reply", type_="bool", default=True,
             label="Otomatik cevap",
             help_text="Kapalıysa mesajlar günlüğe düşer, cevap gitmez."),
+        "allowed_numbers": SettingSpec(
+            "allowed_numbers", type_="list", default=[],
+            label="İzinli numaralar",
+            help_text="Her satıra bir numara (ülke kodu dahil, "
+                      "örn. 905551112233). Boş = herkes yazabilir; "
+                      "doluysa listede olmayan numaralara cevap "
+                      "gitmez."),
+        "rate_limit_per_hour": SettingSpec(
+            "rate_limit_per_hour", type_="int", default=30,
+            label="Saatlik mesaj sınırı",
+            help_text="Numara başına saatte en fazla bu kadar mesaj "
+                      "işlenir (flood koruması). 0 = sınırsız."),
     },
 }
 

@@ -106,6 +106,53 @@ class TestIncoming:
         assert r["accepted"] == 0 and logged
 
 
+class TestSenderGate:
+    """allowed_numbers beyaz listesi + rate_limit_per_hour."""
+
+    def _reset_rate(self):
+        wa._rate_hits.clear()
+        wa._rate_notice.clear()
+        wa._gate_logged.clear()
+
+    def test_allowed_list_blocks_stranger(self, wa_cfg, monkeypatch):
+        self._reset_rate()
+        wa_cfg["allowed_numbers"] = ["905550000000"]
+        started = []
+        monkeypatch.setattr("marjio.core.jobs.start",
+                            lambda *a, **kw: started.append(a))
+        r = wa.handle_text_message("905551112233", "merhaba",
+                                   mid="w1")
+        assert r.get("blocked") == "allowed_numbers"
+        assert not started
+        # listedeki numara geçer
+        r2 = wa.handle_text_message("905550000000", "merhaba",
+                                    mid="w2")
+        assert r2.get("accepted") == 1 and len(started) == 1
+
+    def test_rate_limit_throttles(self, wa_cfg, monkeypatch):
+        self._reset_rate()
+        wa_cfg["rate_limit_per_hour"] = 2
+        started = []
+        monkeypatch.setattr("marjio.core.jobs.start",
+                            lambda *a, **kw: started.append(a))
+        assert wa.handle_text_message("1", "a", mid="r1")["accepted"] == 1
+        assert wa.handle_text_message("1", "b", mid="r2")["accepted"] == 1
+        r3 = wa.handle_text_message("1", "c", mid="r3")
+        assert r3.get("throttled") and len(started) == 2
+        # başka numara etkilenmez
+        assert wa.handle_text_message("2", "x", mid="r4")[
+            "accepted"] == 1
+
+    def test_rate_limit_zero_unlimited(self, wa_cfg, monkeypatch):
+        self._reset_rate()
+        wa_cfg["rate_limit_per_hour"] = 0
+        monkeypatch.setattr("marjio.core.jobs.start",
+                            lambda *a, **kw: None)
+        for i in range(5):
+            assert wa.handle_text_message("9", "m", mid=f"u{i}")[
+                "accepted"] == 1
+
+
 class TestStatus:
     def test_no_secrets_leak(self, wa_cfg):
         s = wa.status()

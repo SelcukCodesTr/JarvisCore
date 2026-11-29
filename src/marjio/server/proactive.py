@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from marjio.server._app_proxy import bind
@@ -619,6 +619,40 @@ def _suggestions() -> list[dict]:
                               "mesaj": "Disk boş alanı kritik "
                                        "seviyede",
                               "enabled": True}})
+    except Exception:
+        pass
+
+    # 3b) Özel gün geri-sayımı — önümüzdeki 7 günde özel gün varsa
+    # "hatırlatıcı kur" çipi. Bugün zaten brifing satırında; var olan
+    # special hatırlatıcıyla çakışan günler atlanır.
+    try:
+        from marjio.core import reminders as _rem
+        have = set()
+        for r in _rem.list(enabled_only=True):
+            sk = ((r.get("schedule") or {}).get("special"))
+            if sk:
+                have.add(_rem._day_slug(str(sk)))
+        for i in range(1, 8):
+            d = today + timedelta(days=i)
+            ev = next((e for e in _rem.special_days(d.year)
+                       if e.get("date") == d), None)
+            if not ev:
+                continue
+            slug = _rem._day_slug(ev["name"].split(" (")[0])
+            key = f"{ev['kind']}:{slug}"
+            if (_rem._day_slug(key) in have
+                    or slug in have
+                    or _rem._day_slug(ev["name"]) in have):
+                break
+            gun = {1: "yarın", 2: "2 gün sonra"}.get(
+                i, f"{i} gün sonra")
+            items.append({
+                "icon": "🎌",
+                "text": f"{gun.capitalize()} {ev['name']} — "
+                        "hatırlatıcı kurayım mı?",
+                "action": "ozel_hatirlat", "special": key,
+                "ad": ev["name"]})
+            break
     except Exception:
         pass
 

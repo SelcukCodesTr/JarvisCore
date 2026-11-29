@@ -23,8 +23,13 @@ router = APIRouter()
 
 
 @router.get("/api/whatsapp/status")
-def wa_status():
-    return _wa.status()
+def wa_status(request: Request):
+    st = _wa.status()
+    # Cloud gateway'de Meta dashboard'a girilecek webhook adresi —
+    # host başlığından türetilir (reverse proxy arkasında da doğru).
+    st["webhook_url"] = (str(request.base_url).rstrip("/")
+                         + "/api/whatsapp/webhook")
+    return st
 
 
 @router.get("/api/whatsapp/webhook")

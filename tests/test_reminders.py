@@ -130,6 +130,60 @@ def test_custom_days_merge_and_lookup():
         rem.set_custom_days_source(None)
 
 
+def test_special_folded_names_fire(tmp_path):
+    """ş/ğ/ö/ü/ç içeren gün adları next_fire'da eşleşmeli —
+    kanonik 'resmi:yilbasi' gibi anahtarlar tam katlamayla
+    karşılaştırılır (eskiden kısmi katlama yüzünden hiç tutmuyordu)."""
+    from marjio.core.reminders import norm_special
+    store = ReminderStore(tmp_path / "r.json")
+    # Yılbaşı: canonical key 'resmi:yilbasi', gün adı 'Yılbaşı'
+    r = store.add("yilbasi", {"type": "special",
+                              "special": "resmi:yilbasi",
+                              "time": "12:00"})
+    nf = store.next_fire(r)
+    assert nf is not None and (nf.month, nf.day) == (1, 1)
+    # Öğretmenler Günü — 'öğretmenler_günü' kısmi katlamada kalırdı
+    r2 = store.add("ogretmenler", {"type": "special",
+                                   "special": "resmi:ogretmenler_gunu",
+                                   "time": "12:00"})
+    nf2 = store.next_fire(r2)
+    assert nf2 is not None and (nf2.month, nf2.day) == (11, 24)
+
+
+def test_norm_special_ozel_and_variants():
+    """ozel:<ad> ve kısmi katlamalı varyantlar kanonik anahtara
+    çözülür; tanımsız ozel reddedilir."""
+    from marjio.core import reminders as rem
+    rem.set_custom_days_source(lambda: [
+        {"ad": "Yıldönümü", "tarih": "12-25"}])
+    try:
+        assert rem.norm_special("ozel:yildonumu") == \
+            "ozel:yildonumu"
+        assert rem.norm_special("ozel:Yıldönümü") == \
+            "ozel:yildonumu"
+        assert rem.norm_special("ozel:olmayan_gun") is None
+        # kısmi katlamalı resmi varyant kanonik tam katlamaya döner
+        assert rem.norm_special("resmi:yilbaşı") == "resmi:yilbasi"
+    finally:
+        rem.set_custom_days_source(None)
+
+
+def test_ozel_special_fires(tmp_path):
+    """custom_days'ten gelen 'ozel:' anahtarı next_fire'da çalışır."""
+    from marjio.core import reminders as rem
+    rem.set_custom_days_source(lambda: [
+        {"ad": "Yıldönümü", "tarih": "12-25"}])
+    try:
+        store = ReminderStore(tmp_path / "r2.json")
+        r = store.add("yil", {"type": "special",
+                              "special": "ozel:yildonumu",
+                              "time": "12:00"})
+        nf = store.next_fire(r)
+        assert nf is not None and (nf.month, nf.day) == (12, 25)
+    finally:
+        rem.set_custom_days_source(None)
+
+
 def test_update_reminder(tmp_path):
     store = ReminderStore(tmp_path / "r.json")
     r = store.add("eski metin", {"type": "daily", "time": "08:00"})

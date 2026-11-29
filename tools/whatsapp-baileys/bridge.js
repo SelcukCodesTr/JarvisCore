@@ -109,6 +109,9 @@ rl.on("line", async (line) => {
       try { await sock?.logout(); } catch {}
       emit({ type: "logout" });
       process.exit(0);
+    } else if (cmd.cmd === "presence" && sock) {
+      // "yazıyor…" varlığı — mesaj gönderilince WhatsApp kendisi kapatır
+      await sock.sendPresenceUpdate("composing", toJid(cmd.to));
     } else if (cmd.cmd === "status") {
       emit({ type: "status", connected: !!sock?.user,
              phone: fromJid(sock?.user?.id || "") });

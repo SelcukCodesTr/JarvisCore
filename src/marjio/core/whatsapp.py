@@ -50,6 +50,12 @@ def config() -> dict[str, Any]:
         "app_secret": str(_cfg("app_secret", "") or ""),
         "api_version": str(_cfg("api_version", "v21.0") or "v21.0"),
         "auto_reply": bool(_cfg("auto_reply", True)),
+        "allowed_numbers": [
+            "".join(ch for ch in str(n) if ch.isdigit())
+            for n in (_cfg("allowed_numbers", []) or [])
+            if "".join(ch for ch in str(n) if ch.isdigit())],
+        "rate_limit_per_hour": int(_cfg("rate_limit_per_hour", 30)
+                                   or 0),
     }
 
 
@@ -174,6 +180,13 @@ def send_text(to: str, text: str) -> dict[str, Any]:
 def _reply_to(sender: str, text: str) -> None:
     """Arka plan işi: sohbet turu → cevabı WhatsApp'a geri gönder."""
     try:
+        # Baileys'te "yazıyor…" varlığı — cloud API desteklemez.
+        if config().get("gateway") == "baileys":
+            try:
+                from marjio.core import wa_bridge  # noqa: PLC0415
+                wa_bridge.presence(sender)
+            except Exception:  # noqa: BLE001
+                pass
         from marjio.server import app as _app  # noqa: PLC0415
         cid = _chat_for(sender)
         body = _app.ChatIn(
@@ -195,6 +208,48 @@ def _reply_to(sender: str, text: str) -> None:
             pass
 
 
+_rate_hits: dict[str, list[float]] = {}
+_rate_notice: dict[str, float] = {}
+_gate_logged: dict[str, float] = {}
+
+
+def _sender_allowed(sender: str, allowed: list[str]) -> bool:
+    """Beyaz liste kontrolü — boş liste herkese açık."""
+    if not allowed:
+        return True
+    digits = "".join(ch for ch in sender if ch.isdigit())
+    return digits in set(allowed)
+
+
+def _rate_ok(sender: str, limit: int) -> bool:
+    """Numara başına saatlik mesaj sayacı — limit<=0 sınırsız."""
+    if limit <= 0:
+        return True
+    now = time.time()
+    hits = [t for t in _rate_hits.get(sender, []) if now - t < 3600]
+    if len(hits) >= limit:
+        _rate_hits[sender] = hits
+        return False
+    hits.append(now)
+    _rate_hits[sender] = hits
+    return True
+
+
+def _gate_log(sender: str, reason: str) -> None:
+    """Kapı logları mesaj başına journal'ı şişirmesin — 10dk'da bir."""
+    now = time.time()
+    if now - _gate_logged.get(sender, 0) < 600:
+        return
+    _gate_logged[sender] = now
+    try:
+        from marjio.server import app as _app  # noqa: PLC0415
+        _app.journal.append(
+            "system", f"WhatsApp engellendi ({reason}): {sender}",
+            data={"from": sender, "reason": reason})
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def handle_text_message(sender: str, text: str, source: str = "cloud",
                         mid: str = "") -> dict[str, Any]:
     """Ortak gelen-mesaj yolu — cloud webhook ve baileys köprüsü.
@@ -205,6 +260,18 @@ def handle_text_message(sender: str, text: str, source: str = "cloud",
     c = config()
     if not c["enabled"]:
         return {"ok": True, "note": "whatsapp kapalı"}
+    if not _sender_allowed(sender, c["allowed_numbers"]):
+        _gate_log(sender, "beyaz liste")
+        return {"ok": True, "blocked": "allowed_numbers"}
+    if not _rate_ok(sender, c["rate_limit_per_hour"]):
+        _gate_log(sender, "rate limit")
+        if c["auto_reply"] and \
+                time.time() - _rate_notice.get(sender, 0) > 3600:
+            _rate_notice[sender] = time.time()
+            send_text(sender,
+                      "⏳ Çok mesaj gönderdin — biraz bekleyip "
+                      "tekrar yaz.")
+        return {"ok": True, "throttled": True}
     if mid and not _seen_add(mid):
         return {"ok": True, "duplicate": True}
     text = (text or "").strip()

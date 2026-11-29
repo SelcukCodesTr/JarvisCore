@@ -232,6 +232,23 @@ def send(to: str, text: str) -> dict[str, Any]:
         return {"ok": False, "error": str(e)[:200]}
 
 
+def presence(to: str) -> dict[str, Any]:
+    """"Yazıyor…" varlığı gönderir (composing) — cevap öncesi."""
+    with _lock:
+        p = _proc
+    if p is None or p.poll() is not None:
+        return {"ok": False, "error": "köprü çalışmıyor"}
+    try:
+        p.stdin.write(json.dumps(
+            {"cmd": "presence", "to": "".join(
+                ch for ch in to if ch.isdigit())}).encode("utf-8")
+            + b"\n")
+        p.stdin.flush()
+        return {"ok": True}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": str(e)[:200]}
+
+
 def request_status() -> None:
     with _lock:
         p = _proc
