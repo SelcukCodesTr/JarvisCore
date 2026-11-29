@@ -90,6 +90,26 @@ class TestPolicyEndpoint:
         assert d2["allowed"]
 
 
+class TestJournalHours:
+    def test_hours_buckets(self, client):
+        client.post("/api/policy/evaluate", json={
+            "type": "network_read", "url": "https://isbank.com.tr"})
+        r = client.get("/api/journal/hours?hours=24")
+        assert r.status_code == 200
+        d = r.json()
+        assert len(d["buckets"]) == 24
+        assert d["total"] >= 1
+        # index 0 = içinde bulunulan saat — policy_decision orada
+        assert d["buckets"][0]["pol"] >= 1
+        assert sum(b["sec"] + b["pol"] + b["act"]
+                   for b in d["buckets"]) == d["total"]
+
+    def test_hours_clamped(self, client):
+        r = client.get("/api/journal/hours?hours=99999")
+        assert r.status_code == 200
+        assert len(r.json()["buckets"]) == 168
+
+
 class TestProjects:
     def test_create_normal_project(self, client):
         r = client.post("/api/projects", json={

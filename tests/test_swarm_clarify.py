@@ -6,8 +6,27 @@ gelir. /bol (_run_swarm): planlayıcı görevi böler, her alt görev
 izole bağlamla ayrı ajan turu çalıştırır, sentezci birleştirir.
 """
 
+import pytest
+
 import marjio.server.app as srv
 from marjio.core.orchestrator import run_agent
+
+
+@pytest.fixture(autouse=True)
+def _no_swarm_plan_approval(monkeypatch):
+    """Kullanıcının data/settings.json'daki swarm.plan_approval
+    tercihi testleri etkilemesin — plan-onay kolu ayrı test edilmeli.
+    _run_swarm modül global'indeki settings nesnesini yamalar
+    (srv.settings testlerde değiştirilebiliyor)."""
+    from marjio.server.routes.chat import _impl_team
+    real_get = _impl_team.settings.get
+
+    def _get(group, key, default=None, *a, **kw):
+        if group == "swarm" and key == "plan_approval":
+            return False
+        return real_get(group, key, default, *a, **kw)
+
+    monkeypatch.setattr(_impl_team.settings, "get", _get)
 
 
 class TestAskUser:

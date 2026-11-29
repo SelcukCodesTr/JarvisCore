@@ -10,13 +10,24 @@ async function renderDurum() {
     const s = await api("/api/status");
     if (!panelAlive(g)) return;
     const m = s.media || {};
-    const mark = ok => ok ? "✓ hazır" : "—";
+    const r = s.resources || {};
+    const ramFree = r.ram_free_mb != null
+      ? (r.ram_free_mb / 1024).toFixed(1) : null;
+    const fl = r.foreign_llama || [];
+    const flMem = fl.reduce((a, x) => a + (x.MemMB || x.mem_mb || 0), 0);
+    const gLive = r.gpu || {};
     p.innerHTML = `
-      <div class="panel-section"><h3>Canlı Durum</h3>
+      <div class="panel-section"><h3>Canlı Durum
+        <button id="dur-refresh" title="Yenile"
+          style="float:right;background:none;border:none;cursor:pointer;
+          font-size:13px;color:var(--text-dim)">↻</button>
+        <small id="dur-updated" style="float:right;color:var(--text-dim);
+          font-weight:normal;margin-right:6px"></small></h3>
         <div class="kv"><span>Model sunucusu</span><b>${s.llm.reachable ? "çalışıyor" : "kapalı"}</b></div>
         <div class="kv"><span>Bellekteki model</span><b>${(s.llm.loaded_model || "boş").split(/[\\/]/).pop()}</b></div>
         <div class="kv"><span>Aktif model</span><b>${s.active_model || "yok"}</b></div>
-        <div class="kv"><span>RAM</span><b>${s.hardware.ram_gb} GB</b></div>
+        <div class="kv"><span>RAM</span><b>${s.hardware.ram_gb} GB toplam` +
+        (ramFree != null ? ` · <b>${ramFree} GB boş</b>` : "") + `</b></div>
         <div class="kv"><span>GPU</span><b>${s.hardware.gpu?.name
           ? s.hardware.gpu.name + " (" + s.hardware.gpu.vram_gb + " GB VRAM)"
           : "tespit edilemedi"}</b></div>
@@ -25,6 +36,12 @@ async function renderDurum() {
         ${s.media?.vram_free_mb != null && s.media.vram_free_mb < 9216
           ? '<div class="readonly-note">⚠ Boş VRAM düşük — ağır işler (video/büyük model) CPU offload ile yavaşlar.</div>' : ""}
         <div class="kv"><span>Mod</span><b>${s.mode}</b></div>
+        ${r.embed?.status || r.embed?.reachable != null ? `<div class="kv"><span>Embedder</span>
+          <b>${r.embed.status || (r.embed.reachable ? "hazır" : "kapalı")}</b></div>` : ""}
+        ${gLive.util != null ? `<div class="kv"><span>GPU canlı</span>
+          <b>%${gLive.util} · ${gLive.temp_c ?? "?"}°C${gLive.busy ? " · meşgul" : ""}</b></div>` : ""}
+        ${fl.length ? `<div class="readonly-note">⚠ ${fl.length} yabancı llama süreci ` +
+          `(~${Math.round(flMem)} MB RAM) — bizim başlatmadığımız, VRAM/RAM yiyebilir.</div>` : ""}
       </div>
       <div class="panel-section"><h3>Donanım</h3>
         <div class="kv"><span>CPU</span><b>${s.hardware.cpu || "?"}</b></div>
@@ -50,12 +67,32 @@ async function renderDurum() {
           title="nvidia-smi util% geçmişi (30sn örnek)"></canvas>
         <small id="dur-gpu-n" style="color:var(--text-dim)"></small>
       </div>`;
+    _durumStamp();
+    const rb = $("#dur-refresh");
+    if (rb) rb.onclick = () => renderDurum();
     draw24h();
     drawGpuHist();
     loadDurPro();
     loadDurHealth();
     loadDurIntents();
   } catch (e) { p.innerHTML = "Durum alınamadı: " + e; }
+}
+
+// Canlı durum — panel zaten açıkken SSE/olay tazelemesi için hafif yol:
+// tam rebuild (7 istek + panel innerHTML) yerine yalnızca canlı
+// parçalar (grafikler + sağlık) yenilenir.
+async function refreshDurumLive() {
+  if (!$("#dur-gpu") && !$("#dur-24h")) { renderDurum(); return; }
+  _durumStamp();
+  draw24h();
+  drawGpuHist();
+  loadDurHealth();
+}
+
+function _durumStamp() {
+  const el = $("#dur-updated");
+  if (el) el.textContent =
+    new Date().toLocaleTimeString("tr-TR", {hour: "2-digit", minute: "2-digit"});
 }
 
 async function loadDurPro() {
@@ -191,18 +228,13 @@ async function draw24h() {
   const cv = $("#dur-24h");
   if (!cv) return;
   try {
-    const j = await api("/api/journal?limit=20000&hours=24");
-    const now = Date.now() / 1000;
-    // saat başına kategori sayıları: güvenlik / politika / diğer
-    const cats = ["sec", "pol", "act"];
+    const r = await api("/api/journal/hours?hours=24");
     const col = {sec: "#e06c75", pol: "#e0a050", act: "#6ea8fe"};
-    const buckets = Array.from({length: 24}, () => ({sec: 0, pol: 0, act: 0}));
-    const catOf = k => k === "security" ? "sec"
-      : k === "policy_decision" ? "pol" : "act";
-    for (const e of (j.entries || [])) {
-      const h = Math.floor((now - e.ts) / 3600);
-      if (h >= 0 && h < 24) buckets[23 - h][catOf(e.kind)]++;
-    }
+    // sunucu index 0 = içinde bulunulan saat → grafik için ters çevir
+    const buckets = (r.buckets || []).slice().reverse()
+      .map(b => ({sec: b.sec || 0, pol: b.pol || 0, act: b.act || 0}));
+    while (buckets.length < 24)
+      buckets.unshift({sec: 0, pol: 0, act: 0});
     const max = Math.max(...buckets.map(b => b.sec + b.pol + b.act), 1);
     const ctx = cv.getContext("2d");
     const w = cv.width, h = cv.height, bw = w / 24;
@@ -223,10 +255,17 @@ async function draw24h() {
         y -= seg;
       }
     });
+    const nowMs = Date.now();
+    const fmtT = ts => {
+      const d = new Date(ts);
+      return String(d.getHours()).padStart(2, "0") + ":" +
+             String(d.getMinutes()).padStart(2, "0");
+    };
     _durHover(cv, 24, i => {
       const b = buckets[i], tot = b.sec + b.pol + b.act;
-      return `${23 - i} sa önce (${String(24 - (23 - i)).padStart(2, "0")}:00–` +
-        `${String(23 - i).padStart(2, "0")}:59): ` +
+      const hAgo = 23 - i;
+      return `${fmtT(nowMs - (hAgo + 1) * 3600e3)}–` +
+        `${fmtT(nowMs - hAgo * 3600e3)} (~${hAgo} sa önce): ` +
         `${tot} kayıt — güvenlik ${b.sec} · politika ${b.pol} · diğer ${b.act}`;
     });
     const total = buckets.reduce((a, b) => a + b.sec + b.pol + b.act, 0);
@@ -238,7 +277,10 @@ async function draw24h() {
       ` · <span style="color:#e0a050">■</span>politika <span style="color:#6ea8fe">■</span>diğer` +
       ` · tepe: ${23 - peakH}sa önce` +
       ` · <span style="opacity:.7">-24s</span>―――――――――――――――――― <span style="opacity:.7">şimdi</span>`;
-  } catch (e) {}
+  } catch (e) {
+    const n = $("#dur-24h-n");
+    if (n) n.textContent = "alınamadı";
+  }
 }
 
 async function drawGpuHist() {

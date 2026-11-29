@@ -749,7 +749,10 @@ setInterval(checkVersion, 60000);
   const KIND2SEC = {journal: "gunluk", notify: "bildirimler",
                     skills: "yetenekler", mcp: "yetenekler",
                     quarantine: "karantina", watch: "durum",
-                    model: "modeller", media: "medya"};
+                    model: "modeller", media: "medya",
+                    // journal data.kind → hedef panel (günlüğe ek olarak)
+                    security: "durum", policy_decision: "durum",
+                    health: "durum", error_pattern: "durum"};
   const AUTO = ["yetenekler", "karantina", "durum", "gunluk",
                 "bildirimler", "modeller", "medya", "sohbetler",
                 "projeler", "profil"];
@@ -757,11 +760,16 @@ setInterval(checkVersion, 60000);
   const refresh = sec => {
     if (!sec || !SECTIONS[sec]) return;
     clearTimeout(_deb[sec]);
+    // durum paneli ağır (journal taraması + 3 grafik) — seyrek debounce
+    const delay = sec === "durum" ? 2500 : 600;
     _deb[sec] = setTimeout(() => {
       const st = $("#panel").scrollTop;
-      SECTIONS[sec]();
+      // durum açıkken hafif canlı tazeleme — tam rebuild değil
+      const fn = sec === "durum" && typeof refreshDurumLive === "function"
+        ? refreshDurumLive : SECTIONS[sec];
+      fn();
       requestAnimationFrame(() => { $("#panel").scrollTop = st; });
-    }, 600);
+    }, delay);
   };
   // E2: EventSource kendiliğinden yeniden bağlanır ama üstel backoff yok ve
   // kalıcı kesintide arayüz sessiz kalır. Kontrollü reconnect + backoff ekle.
@@ -807,9 +815,21 @@ setInterval(checkVersion, 60000);
           }
         }
         // yalnızca ilgili bölüm tazelenir — alakasız olaylar paneli
-        // yeniden çizmez (titreme yükünün kök nedeni buydu)
-        const sec = KIND2SEC[ev.kind] || (ev.kind === "journal" ? "gunluk" : null);
-        if (sec && activeSec === sec && AUTO.includes(sec)) refresh(sec);
+        // yeniden çizmez (titreme yükünün kök nedeni buydu).
+        // journal olayında asıl tür data.kind'dadır (security, model…);
+        // günlük her journal'da tazelenir, domain paneli de eklenir.
+        const secs = new Set();
+        if (ev.kind === "notify") {
+          secs.add("bildirimler");
+          const nd = KIND2SEC[(ev.data || {}).kind];
+          if (nd) secs.add(nd);
+        } else if (ev.kind === "journal") {
+          secs.add("gunluk");
+          const jd = KIND2SEC[(ev.data || {}).kind];
+          if (jd) secs.add(jd);
+        }
+        for (const s of secs)
+          if (activeSec === s && AUTO.includes(s)) refresh(s);
       } catch (_) {}
     };
     es.onerror = () => {

@@ -119,6 +119,39 @@ def get_journal(limit: int = 100, hours: float = 0):
         min(limit, 20000), since=since)}
 
 
+@router.get("/api/journal/hours")
+def journal_hours(hours: float = 24):
+    """Son N saatin saatlik tür dağılımı — durum paneli grafiği için
+    bucket'lanmış özet. /api/journal?limit=20000 yerine dönen yük
+    ~24 küçük obje; istemci 20k satır parse etmez."""
+    hours = max(1.0, min(float(hours), 168.0))
+    n = int(hours)
+    now = time.time()
+    cutoff = now - hours * 3600
+    # security/policy_decision ayrı kovada, gerisi "act"
+    cats = {"security": "sec", "policy_decision": "pol"}
+    buckets = [{"sec": 0, "pol": 0, "act": 0} for _ in range(n)]
+    total = secs = 0
+    for e in _srv.journal.iter_all():
+        try:
+            ts = float(e.get("ts") or 0)
+        except (TypeError, ValueError):
+            continue
+        if ts < cutoff:
+            continue
+        h = int((now - ts) // 3600)
+        if h >= n:
+            continue
+        k = cats.get(e.get("kind") or "", "act")
+        buckets[h][k] += 1
+        total += 1
+        if k == "sec":
+            secs += 1
+    # index 0 = içinde bulunulan saat; grafik eskiden yeniye çizer
+    return {"buckets": buckets, "total": total, "secs": secs,
+            "hours": hours}
+
+
 _JOURNAL_ERR_RE = None
 _JOURNAL_BENIGN_RE = None
 
