@@ -445,6 +445,13 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             "os_notifications", type_="bool", default=False,
             label="Sistem bildirimi (Windows)",
             help_text="İş bitince Windows toast bildirimi göster."),
+        "quiet_hours": SettingSpec(
+            "quiet_hours", type_="str", default="",
+            label="Sessiz saatler",
+            help_text="Örn. 23:00-08:00 — bu aralıkta Windows toast "
+                      "gösterilmez (onay bildirimleri hariç); "
+                      "uygulama içi bildirim akışı normal çalışır. "
+                      "Boş = kapalı."),
         "reminder_voice": SettingSpec(
             "reminder_voice", type_="bool", default=True,
             label="Sesli hatırlatıcı",

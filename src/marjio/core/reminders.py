@@ -85,6 +85,31 @@ def _schedule_key(schedule: dict | None) -> str:
                       ensure_ascii=False, separators=(",", ":"))
 
 
+def _quiet_now(now: time.struct_time | None = None,
+               spec: str | None = None) -> bool:
+    """`ui.quiet_hours` 'SS:DD-SS:DD' aralığına göre sessiz mi?
+    Geceyi aşan aralıklar (22:00-08:00) desteklenir; boş/geçersiz
+    ayar → sessiz değil. settings.json'u doğrudan okur — core
+    modülün server app'e bağımlılığı olmaz, ayar değişikliği anında
+    görünür. `spec` verilirse dosya okunmaz (testler)."""
+    if spec is None:
+        try:
+            p = (Path(__file__).resolve().parents[3] / "data"
+                 / "settings.json")
+            spec = str(json.loads(p.read_text(encoding="utf-8"))
+                       .get("ui", {}).get("quiet_hours", "") or "").strip()
+        except Exception:
+            return False
+    m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$",
+                 spec)
+    if not m:
+        return False
+    h1, m1, h2, m2 = (int(g) for g in m.groups())
+    lt = now or time.localtime()
+    cur, a, b = lt.tm_hour * 60 + lt.tm_min, h1 * 60 + m1, h2 * 60 + m2
+    return a <= cur <= b if a <= b else (cur >= a or cur <= b)
+
+
 class ReminderStore:
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
@@ -430,6 +455,8 @@ class ReminderStore:
             data.setdefault("notifications", []).append(n)
             data["notifications"] = data["notifications"][-300:]
             self._save(data)
+        if os_toast and kind != "approval" and _quiet_now():
+            os_toast = False   # sessiz saatler: akışa yazılır, toast susar
         if os_toast:
             try:
                 from marjio.core import notify as _n

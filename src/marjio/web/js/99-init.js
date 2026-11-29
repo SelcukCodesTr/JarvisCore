@@ -852,7 +852,22 @@ setInterval(checkVersion, 60000);
         // hatırlatma/bildirim olayları → anlık toast (panel beklemeden)
         if (ev.kind === "notify" && ev.data) {
           const d = ev.data;
-          if (appSettings?.ui?.notifications !== false && d.title) {
+          // okunmamış rozeti SSE'i beklemeden tazelensin (60sn poll'a
+          // kalmasın); panel zaten kendi debounce'uyla yeniden çizer
+          if (typeof updateNotifBadge === "function") updateNotifBadge();
+          // sessiz saatler — uygulama içi toast'u da sustur
+          // (onay bildirimleri her zaman geçer)
+          const _q = String(appSettings?.ui?.quiet_hours || "");
+          const _qm = _q.match(/^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$/);
+          let _quiet = false;
+          if (_qm) {
+            const _n = new Date(), _cur = _n.getHours() * 60 + _n.getMinutes();
+            const _a = +_qm[1] * 60 + +_qm[2], _b = +_qm[3] * 60 + +_qm[4];
+            _quiet = _a <= _b ? (_cur >= _a && _cur <= _b)
+                              : (_cur >= _a || _cur <= _b);
+          }
+          if (appSettings?.ui?.notifications !== false && d.title &&
+              !(_quiet && d.kind !== "approval")) {
             // hatırlatmada kısa bip — Web Audio, dosya gerektirmez
             if (d.kind === "reminder") {
               try {

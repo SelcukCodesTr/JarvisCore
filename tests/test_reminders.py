@@ -203,3 +203,40 @@ def test_notification_set_read(tmp_path):
     assert store.set_notification_read(n["id"], False) is True
     assert store.notifications(unread_only=True)[0]["id"] == n["id"]
     assert store.set_notification_read("yok", True) is False
+
+
+# --- bildirimler paneli paketi: sessiz saatler + notify akışı ---
+
+def test_quiet_now_ranges():
+    import time as _t
+    from marjio.core.reminders import _quiet_now
+    noon = _t.struct_time((2026, 1, 1, 12, 0, 0, 3, 1, -1))
+    night = _t.struct_time((2026, 1, 1, 23, 30, 0, 3, 1, -1))
+    early = _t.struct_time((2026, 1, 1, 7, 0, 0, 3, 1, -1))
+    # aynı gün aralığı
+    assert _quiet_now(noon, spec="11:00-13:00") is True
+    assert _quiet_now(night, spec="11:00-13:00") is False
+    # geceyi aşan aralık
+    assert _quiet_now(night, spec="22:00-08:00") is True
+    assert _quiet_now(early, spec="22:00-08:00") is True
+    assert _quiet_now(noon, spec="22:00-08:00") is False
+    # boş / geçersiz → sessiz değil
+    assert _quiet_now(night, spec="") is False
+    assert _quiet_now(night, spec="bogus") is False
+    assert _quiet_now(night, spec=None) in (True, False)  # dosya okur, çökmez
+
+
+def test_notify_quiet_suppresses_os_toast(tmp_path, monkeypatch):
+    """Sessiz saatte os_toast=False'a düşer ama akışa yazılmaya devam
+    eder; onay bildirimleri muaf."""
+    import marjio.core.reminders as rem
+    store = rem.ReminderStore(tmp_path / "r.json")
+    toasts = []
+    monkeypatch.setattr(rem, "_quiet_now", lambda *a, **k: True)
+    import marjio.core.notify as _n
+    monkeypatch.setattr(_n, "toast", lambda *a, **k: toasts.append(a) or True)
+    n = store.notify("T", "i", kind="info")          # quiet → toast yok
+    assert toasts == []
+    assert store.notifications()[0]["id"] == n["id"]
+    store.notify("Onay", "i", kind="approval")        # muaf → toast var
+    assert len(toasts) == 1

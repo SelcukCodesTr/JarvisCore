@@ -272,6 +272,8 @@ async function renderBildirimler() {
       if (s.weather) return `her gün ${t} — 🌦 hava + hatırlatma`;
       if (s.action === "agent") return `${t} — 🤖 ajan: ${(s.prompt || r.text || "").slice(0, 50)}`;
       if (s.action === "video") return `${t} — 🎬 video: ${(s.prompt || "").slice(0, 50)}`;
+      if (s.action === "chain") return `${t} — 📊 zincir brifingi`;
+      if (s.action === "content") return `${t} — 📰 içerik: ${(s.topic || r.text || "").slice(0, 50)}`;
       if (s.type === "daily") return `her gün ${t}`;
       if (s.type === "weekly") return `haftalık ${t} · günler: ${(s.days||[]).join(",")}`;
       if (s.type === "yearly") return `her yıl ${s.month}-${s.day} ${t}`;
@@ -281,9 +283,29 @@ async function renderBildirimler() {
     };
     window._remMap = {};
     (rem.reminders || []).forEach(r => { window._remMap[r.id] = r; });
-    const remRows = (rem.reminders || []).map(r => `
+    const _REM_ICON = {agent: "🤖", video: "🎬", chain: "📊",
+                       content: "📰", briefing: "☀️", weather: "🌦"};
+    const _remIcon = r => {
+      const s = r.schedule || {};
+      if (s.action && _REM_ICON[s.action]) return _REM_ICON[s.action];
+      if (s.briefing) return "☀️";
+      if (s.weather) return "🌦";
+      return "⏰";
+    };
+    // sıradaki ateşlemeye göre sırala — en yakın üstte, pasifler sonda
+    const _remSorted = [...(rem.reminders || [])].sort((a, b) => {
+      const fa = a.enabled === false ? Infinity
+        : (a.next_fire ? new Date(a.next_fire).getTime() : Infinity);
+      const fb = b.enabled === false ? Infinity
+        : (b.next_fire ? new Date(b.next_fire).getTime() : Infinity);
+      return fa - fb;
+    });
+    const remQ = (window._remQ || "").toLowerCase();
+    const remRows = _remSorted.filter(r => !remQ ||
+      (r.text || "").toLowerCase().includes(remQ) ||
+      schDesc(r).toLowerCase().includes(remQ)).map(r => `
       <div class="mem-row" data-rid="${r.id}" style="display:flex;gap:6px;align-items:center">
-        <span style="flex:1">${r.enabled === false ? "⏸" : ((r.schedule||{}).action === "agent" ? "🤖" : "⏰")} ${esc(r.text)}
+        <span style="flex:1">${r.enabled === false ? "⏸" : _remIcon(r)} ${esc(r.text)}
           <br><small style="color:var(--text-dim)">${esc(schDesc(r))} · sonraki: ${r.next_fire ? new Date(r.next_fire).toLocaleString("tr-TR") : "—"}</small></span>
         ${(r.schedule||{}).action === "agent" ? `<button class="nt-run" data-id="${r.id}" title="Şimdi çalıştır"
           style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;cursor:pointer">▶</button>` : ""}
@@ -293,17 +315,54 @@ async function renderBildirimler() {
           style="background:none;border:none;color:var(--text-dim);cursor:pointer">✕</button>
       </div>`).join("");
     const notLimit = (window._notifLimit = window._notifLimit || 5);
-    const notRows = (notif.notifications || []).slice(0, notLimit).map(n => {
+    // kind → ikon + vurgu rengi; approval/agent gibi "önemli" türler
+    // soluk arka plana sahip değil, kenar çizgisiyle ayrışır
+    const _NT_KIND = {
+      reminder:  ["⏰", "var(--accent,#7aa2f7)"],
+      agent:     ["🤖", "#bb9af7"],
+      approval:  ["🔐", "#f7768e"],
+      briefing:  ["☀️", "#e0af68"],
+      condition: ["⚙️", "#7dcfff"],
+      checkpoint:["⏸", "#9ece6a"],
+      system:    ["🔧", "#565f89"],
+      info:      ["🔔", "#565f89"],
+      test:      ["🧪", "#565f89"],
+      social:    ["📣", "#73daca"],
+      video:     ["🎬", "#bb9af7"],
+    };
+    const _notKind = k => _NT_KIND[k] || ["🔔", "#565f89"];
+    const _notQ = (window._notQ || "").toLowerCase();
+    const _notKindF = window._notKindF || "";
+    const _not24 = Date.now() / 1000 - 86400;
+    const _dayKinds = {};
+    (notif.notifications || []).forEach(n => {
+      if ((n.ts || 0) >= _not24) {
+        const k = n.kind || "info";
+        _dayKinds[k] = (_dayKinds[k] || 0) + 1;
+      }
+    });
+    const _dayTotal = Object.values(_dayKinds).reduce((a, b) => a + b, 0);
+    const _daySummary = _dayTotal ?
+      `son 24s: ${_dayTotal} bildirim` +
+      Object.entries(_dayKinds).slice(0, 6).map(([k, c]) =>
+        ` · ${_notKind(k)[0]}${c}`).join("") : "";
+    const notRows = (notif.notifications || []).slice(0, notLimit)
+      .filter(n => (!_notKindF || (n.kind || "info") === _notKindF) &&
+        (!_notQ ||
+         `${n.title || ""} ${n.body || ""}`.toLowerCase().includes(_notQ)))
+      .map(n => {
       if (n.id) (window._notifMap = window._notifMap || {})[n.id] = n;
+      const [ki, kc] = _notKind(n.kind);
+      const important = ["approval", "agent"].includes(n.kind);
       return `
-      <div class="mem-row nt-row" data-nid="${n.id || ""}" data-kind="${esc(n.kind || "")}" style="cursor:pointer;${n.read ? "opacity:.55" : ""}">
-        <b style="flex:1">${n.read ? "" : "🔵 "}${esc(n.title || "Bildirim")}</b>
+      <div class="mem-row nt-row" data-nid="${n.id || ""}" data-kind="${esc(n.kind || "")}" style="cursor:pointer;${n.read ? "opacity:.55" : ""};border-left:3px solid ${kc};padding-left:6px${important && !n.read ? ";background:rgba(247,118,142,.06)" : ""}">
+        <b style="flex:1">${n.read ? "" : "🔵 "}${ki} ${esc(n.title || "Bildirim")}</b>
         ${n.id ? `<button class="nt-del" data-nid="${n.id}" title="Bildirimi sil"
           style="background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:11px">✕</button>` : ""}
         <div class="nt-body" style="display:none;margin-top:4px">
           <small style="color:var(--text-dim);white-space:pre-wrap">${esc(n.body || "")}</small>
-          <br><small style="color:var(--text-dim)">${new Date(n.ts*1000).toLocaleString("tr-TR")}</small>
-          ${n.kind === "reminder" ? `<br><button class="nt-goto" style="margin-top:4px;font-size:11px">💬 İlgili sohbete git</button>` : ""}
+          <br><small style="color:var(--text-dim)">${new Date(n.ts*1000).toLocaleString("tr-TR")}${n.kind ? ` · ${esc(n.kind)}` : ""}</small>
+          ${n.kind === "reminder" ? `<br><button class="nt-goto" style="margin-top:4px;font-size:11px">💬 Sohbete git</button>` : ""}
         </div>
       </div>`;
     }).join("");
@@ -312,8 +371,12 @@ async function renderBildirimler() {
       const d = new Date(e.date); const t = new Date(); t.setHours(0,0,0,0);
       const diff = (d - t) / 86400000;
       return diff >= 0 && diff <= 60;
-    }).slice(0, 8).map(e =>
-      `<div class="kv"><span>${new Date(e.date).toLocaleDateString("tr-TR")}</span><b>${esc(e.name)} <small>(${e.kind})</small></b></div>`).join("");
+    }).slice(0, 8).map(e => {
+      const _DK = {resmi: "🏛 resmi", dini: "🌙 dini",
+                   milli: "🇹🇷 milli", ozel: "✨ özel",
+                   hareketli: "📅 hareketli"};
+      return `<div class="kv"><span>${new Date(e.date).toLocaleDateString("tr-TR")}</span><b>${esc(e.name)} <small>(${esc(_DK[e.kind] || e.kind || "")})</small></b></div>`;
+    }).join("");
     p.innerHTML = `
       <div class="panel-section"><h3>⏰ Hatırlatmalar & Otomasyon</h3>
         <div class="readonly-note">Sohbetten "her sabah 8'de özet gönder",
@@ -335,14 +398,26 @@ async function renderBildirimler() {
           <input id="nr-time" type="time" value="09:00" style="width:112px;min-width:112px">
           <input id="nr-extra" placeholder="ek (gün/tarih/özel)" style="flex:1;min-width:110px">
           <button id="nr-add" class="btn-primary">Ekle</button>
+          <button id="nr-cancel" style="display:none">Vazgeç</button>
         </div>
+        ${(rem.reminders || []).length > 3 ? `<input id="nr-q" placeholder="🔎 hatırlatma ara…" value="${esc(window._remQ || "")}" style="width:100%;margin-bottom:6px;font-size:12px">` : ""}
         ${remRows || '<small style="color:var(--text-dim)">Henüz hatırlatma yok.</small>'}
       </div>
-      <div class="panel-section"><h3>🔔 Son Bildirimler</h3>
-        <div style="display:flex;gap:6px;margin-bottom:6px">
+      <div class="panel-section"><h3>🔔 Son Bildirimler <small style="color:var(--text-dim);font-weight:normal">${esc(_daySummary)}</small></h3>
+        <div style="display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap">
           ${notif.unread ? `<button id="nr-read" style="flex:1">${notif.unread} okunmamış — tümünü okundu işaretle</button>` : ""}
-          ${(notif.notifications || []).length ? `<button id="nt-clear" style="flex:1">🧹 Akışı temizle</button>` : ""}
+          ${(notif.notifications || []).some(n => n.read) ? `<button id="nt-clear-read" style="flex:1">🧹 yalnız okunmuşları sil</button>` : ""}
+          ${(notif.notifications || []).length ? `<button id="nt-clear" style="flex:1">🧹 tümünü temizle</button>` : ""}
+          <button id="nt-test" title="Test bildirimi gönder" style="flex:0 0 auto">🔔 test</button>
         </div>
+        ${(notif.notifications || []).length > 5 ? `<div style="display:flex;gap:6px;margin-bottom:6px">
+          <input id="nt-q" placeholder="🔎 bildirim ara…" value="${esc(window._notQ || "")}" style="flex:2;min-width:120px;font-size:12px">
+          <select id="nt-kind" style="flex:1">
+            <option value="">tüm türler</option>
+            ${[...new Set((notif.notifications || []).map(n => n.kind || "info"))].sort().map(k =>
+              `<option value="${esc(k)}"${k === _notKindF ? " selected" : ""}>${_notKind(k)[0]} ${esc(k)}</option>`).join("")}
+          </select>
+        </div>` : ""}
         ${notRows || '<small style="color:var(--text-dim)">Bildirim yok.</small>'}
         ${notTotal > notLimit ? `<button id="nt-more" style="margin-top:6px;width:100%;font-size:11.5px">Daha fazlasını göster (${notTotal - notLimit})</button>` : ""}
       </div>
@@ -369,7 +444,16 @@ async function renderBildirimler() {
       if (type === "video") { body.action = "video"; if (extra) body.prompt = extra; }
       if (type === "agent") {
         body.type = "daily"; body.action = "agent";
-        body.prompt = extra || text;
+        const curP = editId ? window._remMap[editId]?.schedule?.prompt : null;
+        body.prompt = extra || curP || text;
+      }
+      // Formun temsil etmediği eylemler (chain, content vb.) — PUT
+      // managed-key merge'i action'ı düşürür; sessizce kaybolmasın
+      const _curAct = editId ? window._remMap[editId]?.schedule?.action : null;
+      if (_curAct && !body.action && !["agent", "video"].includes(_curAct)) {
+        body.action = _curAct;
+        const _curPr = window._remMap[editId]?.schedule?.prompt;
+        if (_curPr) body.prompt = _curPr;
       }
       const url = editId ? `/api/reminders/${editId}` : "/api/reminders";
       const r = await api(url, {method: editId ? "PUT" : "POST",
@@ -379,11 +463,43 @@ async function renderBildirimler() {
         toast(editId ? "✏️ Hatırlatma güncellendi" : "⏰ Hatırlatma eklendi");
         window._editRid = null;
         const b = $("#nr-add"); b.textContent = "Ekle"; delete b.dataset.edit;
+        const c = $("#nr-cancel"); if (c) c.style.display = "none";
         $("#nr-text").value = ""; $("#nr-extra").value = "";
         renderBildirimler();
       }
       else toast("Hata: " + JSON.stringify(r.detail || r));
     };
+    // düzenleme iptali — formu ekleme moduna döndürür
+    const nrc = $("#nr-cancel");
+    if (nrc) nrc.onclick = () => {
+      window._editRid = null;
+      const b = $("#nr-add"); b.textContent = "Ekle"; delete b.dataset.edit;
+      nrc.style.display = "none";
+    };
+    // arama filtreleri — satırları yerinde gizler, yeniden çizmez
+    // (odak/imleç korunur)
+    const rq = $("#nr-q");
+    if (rq) rq.oninput = () => {
+      window._remQ = rq.value;
+      const q = rq.value.trim().toLowerCase();
+      p.querySelectorAll(".mem-row[data-rid]").forEach(row => {
+        row.style.display = !q || row.textContent.toLowerCase().includes(q)
+          ? "" : "none";
+      });
+    };
+    const nq = $("#nt-q"), nk = $("#nt-kind");
+    const _filtNot = () => {
+      const q = (nq ? nq.value : "").trim().toLowerCase();
+      const k = nk ? nk.value : "";
+      window._notQ = q; window._notKindF = k;
+      p.querySelectorAll(".nt-row").forEach(row => {
+        const okK = !k || row.dataset.kind === k;
+        const okQ = !q || row.textContent.toLowerCase().includes(q);
+        row.style.display = okK && okQ ? "" : "none";
+      });
+    };
+    if (nq) nq.oninput = _filtNot;
+    if (nk) nk.onchange = _filtNot;
     const rd = $("#nr-read");
     if (rd) rd.onclick = async () => {
       await api("/api/notifications/read", {method: "POST"});
@@ -395,6 +511,22 @@ async function renderBildirimler() {
       const r = await api("/api/notifications/clear?read_only=false",
                           {method: "POST"});
       toast(`🧹 ${r.removed || 0} bildirim silindi`);
+      updateNotifBadge(); renderBildirimler();
+    };
+    // yalnız okunmuşları temizle — okunmamışlar korunur
+    const ncr = $("#nt-clear-read");
+    if (ncr) ncr.onclick = async () => {
+      const r = await api("/api/notifications/clear?read_only=true",
+                          {method: "POST"});
+      toast(`🧹 ${r.removed || 0} okunmuş bildirim silindi`);
+      updateNotifBadge(); renderBildirimler();
+    };
+    // test bildirimi — sistemin canlılığını kullanıcı doğrular
+    const ntt = $("#nt-test");
+    if (ntt) ntt.onclick = async () => {
+      const r = await api("/api/test-notify", {method: "POST"});
+      toast(r.ok === false ? "❌ Test bildirimi gönderilemedi"
+                           : "🔔 Test bildirimi gönderildi");
       updateNotifBadge(); renderBildirimler();
     };
     // S19/F4 — hatırlatıcı ve bildirim silme aynı sınıfı kullanıyordu;
@@ -446,12 +578,22 @@ async function renderBildirimler() {
           }},
         ]);
       }));
-    // bildirim satırı: tıkla → içerik açılır/kapanır
-    p.querySelectorAll(".nt-row").forEach(r => r.onclick = e => {
-      if (e.target.closest(".nt-goto")) return;  // buton kendi işini yapar
+    // bildirim satırı: tıkla → okunmamışsa okundu + içerik açılır/kapanır
+    p.querySelectorAll(".nt-row").forEach(r => r.onclick = async e => {
+      if (e.target.closest(".nt-goto") || e.target.closest(".nt-del")) return;
       const body = r.querySelector(".nt-body");
       if (body) body.style.display =
         body.style.display === "none" ? "" : "none";
+      const nid = r.dataset.nid;
+      const n = nid && (window._notifMap || {})[nid];
+      if (nid && n && !n.read) {
+        n.read = true;
+        r.style.opacity = ".55";
+        const b = r.querySelector("b");
+        if (b) b.innerHTML = b.innerHTML.replace("🔵 ", "");
+        api(`/api/notifications/${nid}/read?read=1`, {method: "POST"})
+          .then(updateNotifBadge).catch(() => {});
+      }
     });
     // J4 — bildirimden bağlama git: hatırlatma → sohbet
     p.querySelectorAll(".nt-goto").forEach(b => b.onclick = e => {
@@ -534,6 +676,9 @@ function remEdit(r) {
   if (s.briefing) type = "briefing";
   else if (s.weather) type = "weather";
   else if (s.action === "video") type = "video";
+  else if (s.action === "agent") type = "agent";
+  // chain/content gibi formda karşılığı olmayan eylemler type'a
+  // yansıtılmaz; Kaydet'te action korunur (nr-add taşıma mantığı)
   $("#nr-type").value = type;
   $("#nr-time").value = s.time || "09:00";
   let extra = "";
@@ -545,9 +690,12 @@ function remEdit(r) {
   $("#nr-extra").value = extra;
   const b = $("#nr-add");
   b.textContent = "Kaydet"; b.dataset.edit = "1";
+  const c = $("#nr-cancel"); if (c) c.style.display = "";
   $("#nr-text").scrollIntoView({behavior: "smooth", block: "center"});
   $("#nr-text").focus();
-  toast("✏️ Düzenleme modu — alanları değiştirip <b>Kaydet</b>'e bas");
+  toast(s.action && !["agent", "video"].includes(s.action)
+    ? `✏️ Düzenleme modu — "${s.action}" eylemi korunarak kaydedilir`
+    : "✏️ Düzenleme modu — alanları değiştirip <b>Kaydet</b>'e bas");
 }
 
 // genel detay modalı — sağ tık "Detaylar" için
