@@ -17,6 +17,33 @@ from typing import Any
 PLATFORMS = ("instagram", "youtube", "tiktok")
 
 _DEFAULT_DIR = Path(__file__).resolve().parents[3] / "data" / "social"
+_DPAPI_ENTROPY = b"marjio-social-v1"
+_SECRET_SUFFIXES = ("token", "secret", "key", "password", "passwd",
+                    "credential")
+
+
+def _is_secret(k: str) -> bool:
+    return k.lower().endswith(_SECRET_SUFFIXES)
+
+
+def _enc(v: Any) -> Any:
+    if not isinstance(v, str) or not v:
+        return v
+    try:
+        from marjio.core import dpapi  # noqa: PLC0415
+        return dpapi.protect(v, entropy=_DPAPI_ENTROPY)
+    except Exception:  # noqa: BLE001
+        return v
+
+
+def _dec(v: Any) -> Any:
+    if not isinstance(v, str) or not v:
+        return v
+    try:
+        from marjio.core import dpapi  # noqa: PLC0415
+        return dpapi.unprotect(v, entropy=_DPAPI_ENTROPY)
+    except Exception:  # noqa: BLE001
+        return v
 
 
 class CredentialStore:
@@ -31,18 +58,28 @@ class CredentialStore:
     # -- iç ----------------------------------------------------------------
 
     def _read(self) -> dict[str, dict[str, Any]]:
+        """Disk kaydını okur; sır alanlarını DPAPI'den çözer.
+        Düz metin eski kayıtlar da çalışır (unprotect passthrough)."""
         try:
             raw = json.loads(self._file.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
-                return {k: v for k, v in raw.items()
-                        if isinstance(v, dict)}
+                out = {}
+                for k, v in raw.items():
+                    if not isinstance(v, dict):
+                        continue
+                    out[k] = {kk: (_dec(vv) if _is_secret(kk) else vv)
+                              for kk, vv in v.items()}
+                return out
         except (OSError, ValueError):
             pass
         return {}
 
     def _write(self, data: dict[str, dict[str, Any]]) -> None:
+        disk = {p: {k: (_enc(v) if _is_secret(k) else v)
+                    for k, v in acc.items()}
+                for p, acc in data.items()}
         tmp = self._file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1),
+        tmp.write_text(json.dumps(disk, ensure_ascii=False, indent=1),
                        encoding="utf-8")
         tmp.replace(self._file)
         try:
@@ -74,7 +111,13 @@ class CredentialStore:
         with self._lock:
             data = self._read()
             cur = data.get(platform) or {}
-            cur.update({k: v for k, v in fields.items() if v is not None})
+            for k, v in fields.items():
+                if v is None:
+                    continue
+                if v == "":
+                    cur.pop(k, None)      # boş string = alanı temizle
+                else:
+                    cur[k] = v
             cur["updated_at"] = time.time()
             data[platform] = cur
             self._write(data)

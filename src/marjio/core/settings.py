@@ -324,6 +324,21 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             label="Günlük paylaşım limiti",
             help_text="Otomatik modda günde en fazla kaç post "
                       "paylaşılır (0 = sınırsız)."),
+        "social_daily_instagram": SettingSpec(
+            "social_daily_instagram", type_="int", default=0,
+            label="Instagram günlük kota",
+            help_text="Günde en fazla kaç Instagram paylaşımı "
+                      "(0 = varsayılan 25)."),
+        "social_daily_youtube": SettingSpec(
+            "social_daily_youtube", type_="int", default=0,
+            label="YouTube günlük kota",
+            help_text="Günde en fazla kaç YouTube paylaşımı "
+                      "(0 = varsayılan 10)."),
+        "social_daily_tiktok": SettingSpec(
+            "social_daily_tiktok", type_="int", default=0,
+            label="TikTok günlük kota",
+            help_text="Günde en fazla kaç TikTok paylaşımı "
+                      "(0 = varsayılan 10)."),
         "critical_dirs": SettingSpec(
             "critical_dirs", type_="list", default=[],
             label="Korumalı klasörler",

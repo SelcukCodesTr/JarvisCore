@@ -172,3 +172,83 @@ class TestDrafts:
     def test_publish_requires_pipeline(self, client, soc):
         assert client.post("/api/social/drafts/x/publish").status_code \
             == 503
+
+
+class TestDraftHardening:
+    @pytest.fixture
+    def store(self, tmp_path, monkeypatch):
+        from marjio.core.social.drafts import DraftStore
+        st = DraftStore(tmp_path)
+        monkeypatch.setattr(srv, "draft_store", st)
+        return st
+
+    def _rec(self, store):
+        return store.add({"topic": "test konusu",
+                          "drafts": {"instagram": {"text": "metin"}},
+                          "research": []})
+
+    def test_char_limit_rejected_and_ok(self, client, soc, store):
+        rec = self._rec(store)
+        r = client.post(f"/api/social/drafts/{rec['id']}/edit",
+                        json={"edits": {"instagram":
+                                        {"text": "a" * 2201}}})
+        assert r.status_code == 400 and "2200" in r.json()["detail"]
+        r2 = client.post(f"/api/social/drafts/{rec['id']}/edit",
+                         json={"edits": {"instagram":
+                                         {"text": "kısa", "kind": "reel",
+                                          "tags": ["x"]}}})
+        assert r2.status_code == 200
+        d = store.get(rec["id"])["drafts"]["instagram"]
+        assert d["kind"] == "reel" and d["tags"] == ["x"]
+
+    def test_duplicate(self, client, soc, store):
+        rec = self._rec(store)
+        r = client.post(f"/api/social/drafts/{rec['id']}/duplicate")
+        assert r.status_code == 200
+        new = r.json()["draft"]
+        assert new["id"] != rec["id"]
+        assert "kopya" in new["topic"]
+        assert new["status"] == "taslak"
+        assert len(store.list()) == 2
+
+    def test_publish_async_and_status(self, client, soc, store,
+                                      monkeypatch):
+        import time
+        from marjio.core.social.base import PostResult
+        rec = self._rec(store)
+
+        class _Pipe:
+            def publish(self, drafts, approved=False, draft_id=None):
+                res = {"instagram": PostResult(
+                    True, "instagram", post_id="p1",
+                    url="https://x.test/p1")}
+                # Gerçek pipeline publish sonunda taslak durumunu
+                # kapatır — taklit et
+                if draft_id:
+                    store.set_status(draft_id, "paylaşıldı",
+                                     results={p: r.to_dict()
+                                              for p, r in res.items()})
+                return res
+
+        monkeypatch.setattr(srv, "content_pipeline", _Pipe())
+        monkeypatch.setattr(srv, "engine",
+                            _FakeEngine(_Decision(True)))
+        # publish-status boşken idle
+        s0 = client.get(
+            f"/api/social/drafts/{rec['id']}/publish-status").json()
+        assert s0["status"] == "idle"
+        r = client.post(f"/api/social/drafts/{rec['id']}/publish")
+        assert r.status_code == 200 and r.json()["ok"]
+        # arka plan işinin bitmesini bekle
+        st = {}
+        for _ in range(100):
+            st = client.get(
+                f"/api/social/drafts/{rec['id']}/publish-status").json()
+            if st.get("status") in ("done", "error"):
+                break
+            time.sleep(0.05)
+        assert st["status"] == "done"
+        assert st["results"]["instagram"]["ok"]
+        # taslak artık paylaşıldı — tekrar paylaşılamaz
+        r2 = client.post(f"/api/social/drafts/{rec['id']}/publish")
+        assert r2.status_code == 400

@@ -816,6 +816,7 @@ setInterval(checkVersion, 60000);
                     agent: "durum", tool: "durum",
                     customtool: "yetenekler",
                     bot: "botlar", backup: "botlar", snapshot: "botlar",
+                    social: "sosyal",
                     // model olayları hem modeller hem yetenekler
                     // sayaçlarını değiştirir (enabled/active/total)
                     model: ["modeller", "yetenekler"]};
@@ -823,7 +824,7 @@ setInterval(checkVersion, 60000);
   const _k2s = v => Array.isArray(v) ? v : (v ? [v] : []);
   const AUTO = ["yetenekler", "karantina", "durum", "gunluk",
                 "bildirimler", "modeller", "medya", "sohbetler",
-                "projeler", "profil", "botlar"];
+                "projeler", "profil", "botlar", "sosyal"];
   const _deb = {};
   const refresh = sec => {
     if (!sec || !SECTIONS[sec]) return;

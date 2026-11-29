@@ -7,6 +7,7 @@ politikası engine.evaluate ile uygulanır; onay gerekiyorsa 409
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
@@ -14,6 +15,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from marjio.core.social.base import PostContent
+from marjio.core.social.service import CHAR_LIMITS
 
 router = APIRouter()
 
@@ -50,8 +52,10 @@ def social_save_account(platform: str, body: AccountIn):
     from marjio.core.social.credentials import PLATFORMS
     if platform not in PLATFORMS:
         raise HTTPException(400, f"Bilinmeyen platform: {platform}")
+    # "" = alanı temizle (eski davranış: boş alan atlanırdı,
+    # yanlış girilen token'ı silmenin yolu yoktu)
     fields = {k: v for k, v in (body.fields or {}).items()
-              if v not in (None, "")}
+              if v is not None}
     if not fields:
         raise HTTPException(400, "Boş alan seti")
     saved = _srv.social.store.save(platform, **fields)
@@ -162,6 +166,14 @@ def social_draft_edit(did: str, body: DraftEditIn):
     if rec.get("status") != "taslak":
         raise HTTPException(400, f"Taslak '{rec.get('status')}' — "
                             "yalnızca taslaklar düzenlenebilir")
+    # Karakter tavanları — platformun reddetmesini beklemeden yakala
+    for platform, fields in (body.edits or {}).items():
+        lim = CHAR_LIMITS.get(platform) or {}
+        for k, v in (fields or {}).items():
+            if k in lim and isinstance(v, str) and len(v) > lim[k]:
+                raise HTTPException(
+                    400, f"{platform}.{k} {lim[k]} karakteri aşıyor "
+                         f"({len(v)})")
     done = []
     for platform, fields in (body.edits or {}).items():
         if store.edit_draft(did, platform, fields or {}):
@@ -188,9 +200,16 @@ def social_draft_discard(did: str):
     return {"ok": True}
 
 
+# Paylaşım işleri arka planda koşar — materialize() görsel işini
+# 600sn'ye kadar bekleyebilir; senkron endpoint dakikalarca asılırdı.
+_PUB_JOBS: dict[str, dict] = {}
+
+
 @router.post("/api/social/drafts/{did}/publish")
 def social_draft_publish(did: str):
-    """Taslağı tüm platformlara paylaşır — SOCIAL_POST politikası."""
+    """Taslağı tüm platformlara paylaşır — SOCIAL_POST politikası.
+    Onay gerekmiyorsa arka plan işine düşer; istemci publish-status
+    ile sonucu yoklar."""
     store = _draft_store()
     pipe = getattr(_srv, "content_pipeline", None)
     if store is None or pipe is None:
@@ -226,9 +245,53 @@ def social_draft_publish(did: str):
                     "reason": decision.reason,
                     "pending": len(_srv._pending_tools)}
         raise HTTPException(403, decision.reason)
-    results = pipe.publish(rec.get("drafts") or {}, approved=True,
-                           draft_id=did)
-    return {"ok": all(r.ok for r in results.values()),
-            "results": {p: r.to_dict() for p, r in results.items()}}
+    if len(_PUB_JOBS) > 100:      # eski işleri buda — sözlük şişmesin
+        for k in list(_PUB_JOBS)[:50]:
+            _PUB_JOBS.pop(k, None)
+    _PUB_JOBS[did] = {"status": "running", "ts": time.time()}
+
+    def _run() -> None:
+        try:
+            results = pipe.publish(rec.get("drafts") or {},
+                                   approved=True, draft_id=did)
+            _PUB_JOBS[did] = {
+                "status": "done", "ts": time.time(),
+                "results": {p: r.to_dict()
+                            for p, r in results.items()}}
+        except Exception as e:  # noqa: BLE001
+            _PUB_JOBS[did] = {"status": "error", "ts": time.time(),
+                              "error": str(e)[:300]}
+
+    threading.Thread(target=_run, daemon=True,
+                     name=f"social-pub-{did}").start()
+    return {"ok": True, "pending": True}
+
+
+@router.get("/api/social/drafts/{did}/publish-status")
+def social_draft_publish_status(did: str):
+    """Arka plan paylaşım işinin durumu — UI yoklar."""
+    return _PUB_JOBS.get(did) or {"status": "idle"}
+
+
+@router.post("/api/social/drafts/{did}/duplicate")
+def social_draft_duplicate(did: str):
+    """Taslağı kopyalar — beğenilen içeriği konu değiştirerek
+    yeniden üretmek için."""
+    import copy
+    store = _draft_store()
+    if store is None:
+        raise HTTPException(503, "Taslak deposu yok")
+    rec = store.get(did)
+    if not rec:
+        raise HTTPException(404, "Taslak bulunamadı")
+    new = store.add({
+        "topic": f"{rec.get('topic') or ''} (kopya)"[:300],
+        "drafts": copy.deepcopy(rec.get("drafts") or {}),
+        "image": rec.get("image"),
+        "research": []})
+    _srv.journal.append("social", f"Taslak kopyalandı: {did}",
+                        data={"draft_id": did, "new_id": new["id"],
+                              "domain": "sosyal"})
+    return {"ok": True, "draft": new}
 
 from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

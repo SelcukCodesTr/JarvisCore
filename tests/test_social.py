@@ -155,6 +155,80 @@ class TestService:
         assert not r.ok and "Bilinmeyen" in r.error
 
 
+# ---------- DPAPI + alan temizleme + token yaşı + limitler -------------------
+
+class TestCredentialHardening:
+    def test_secret_encrypted_at_rest(self, tmp_path):
+        cs = CredentialStore(tmp_path)
+        cs.save("instagram", ig_user_id="1", access_token="s3cr3t-tok")
+        raw = (tmp_path / "accounts.json").read_text(encoding="utf-8")
+        assert "s3cr3t-tok" not in raw          # diskte şifreli/önekli
+        # ama API'den okunduğunda çözülmüş gelir
+        assert cs.get("instagram")["access_token"] == "s3cr3t-tok"
+        assert "access_token" not in cs.public_view()["instagram"]
+
+    def test_plaintext_legacy_still_reads(self, tmp_path):
+        import json
+        (tmp_path / "accounts.json").write_text(json.dumps(
+            {"instagram": {"ig_user_id": "9", "access_token": "eski"}}),
+            encoding="utf-8")
+        cs = CredentialStore(tmp_path)
+        assert cs.get("instagram")["access_token"] == "eski"
+
+    def test_empty_string_clears_field(self, tmp_path):
+        cs = CredentialStore(tmp_path)
+        cs.save("instagram", ig_user_id="1", access_token="t",
+                profile_url="https://x.test")
+        cs.save("instagram", profile_url="")
+        acc = cs.get("instagram")
+        assert "profile_url" not in acc          # temizlendi
+        assert acc["access_token"] == "t"        # sır korundu
+        assert cs.configured("instagram")
+
+
+class TestStatusExtras:
+    def test_limits_defaults_and_last_posts(self, tmp_path):
+        s = SocialService(directory=tmp_path)
+        st = s.status()
+        assert st["limits"]["instagram"] == 25
+        assert st["limits"]["youtube"] == 10
+        assert st["char_limits"]["instagram"]["text"] == 2200
+        assert "token_age" in st and "last_posts" in st
+
+    def test_limits_settings_override(self, tmp_path, monkeypatch):
+        import marjio.server.app as srv
+
+        class _St:
+            def get(self, grp, key, default=None):
+                return {"social_daily_instagram": 7}.get(key, default)
+
+        monkeypatch.setattr(srv, "settings", _St())
+        s = SocialService(directory=tmp_path)
+        assert s._limits()["instagram"] == 7
+        assert s._limits()["youtube"] == 10      # ayar yoksa varsayılan
+
+    def test_token_age_warns_when_stale(self, tmp_path):
+        import json
+        import time
+        s = SocialService(directory=tmp_path)
+        s.store.save("tiktok", access_token="t", open_id="o")
+        f = tmp_path / "accounts.json"
+        d = json.loads(f.read_text(encoding="utf-8"))
+        d["tiktok"]["updated_at"] = time.time() - 3 * 86400
+        f.write_text(json.dumps(d), encoding="utf-8")
+        ta = s.status()["token_age"]["tiktok"]
+        assert ta["ttl_days"] == 1
+        assert "dolmu" in ta["warn"] or "geçerli" in ta["warn"]
+
+    def test_last_post_recorded_on_failure(self, tmp_path):
+        s = SocialService(directory=tmp_path)
+        fake = _FakeAdapter(s.store, ok=False)
+        s.adapters["fake"] = fake
+        s.post("fake", PostContent(text="x"))
+        lp = s.status()["last_posts"]["fake"]
+        assert lp["ok"] is False and "api hatası" in lp["error"]
+
+
 # ---------- Instagram adaptörü (HTTP mock) -----------------------------------
 
 class TestInstagramAdapter:
