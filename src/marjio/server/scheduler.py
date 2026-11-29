@@ -471,6 +471,10 @@ def _reminder_loop() -> None:
         except Exception:
             pass
         try:
+            _maybe_morning_brief()
+        except Exception:
+            pass
+        try:
             from marjio.core import dod as _dod  # noqa: PLC0415
             _dod.tick()
         except Exception:
@@ -731,6 +735,39 @@ def _maybe_self_improve() -> None:
     _notify.toast("Marjio", body[:140])
     journal.append("system", "Self-improve önerisi üretildi",
                    data={"suggestions": suggestions})
+
+
+def _maybe_morning_brief(hour: int | None = None) -> None:
+    """Günde bir kez sabah brifingi — proaktif bağlam + yarım kalan
+    işler tek bildirimde. 07:00–12:00 penceresinde ilk tick'te ateşler;
+    pencere kaçarsa o gün brifing yok (gece yarısı 'günaydın' demez)."""
+    if hour is None:
+        hour = time.localtime().tm_hour
+    if not (7 <= hour < 12):
+        return
+    if not _daily_claim("morning_brief"):
+        return
+    lines: list[str] = []
+    try:
+        if callable(_proactive_context):
+            lines = [str(i.get("text") if isinstance(i, dict) else i)
+                     for i in (_proactive_context() or [])][:6]
+    except Exception:  # noqa: BLE001
+        lines = []
+    try:
+        n_int = sum(1 for j in jobs.list_jobs(limit=50)
+                    if j.get("status") == "interrupted")
+        if n_int:
+            lines.append(f"⏸ {n_int} arka plan işi yarıda kaldı")
+    except Exception:  # noqa: BLE001
+        pass
+    if not lines:
+        return
+    body = "Günaydın — bugünün özeti:\n" + \
+        "\n".join(f"• {l}" for l in lines)
+    reminders.notify("☀️ Günaydın", body, kind="briefing")
+    journal.append("system", "Sabah brifingi gönderildi",
+                   data={"lines": lines})
 
 
 def _iyilestir_command(arg: str, project_id: str | None = None) -> dict:

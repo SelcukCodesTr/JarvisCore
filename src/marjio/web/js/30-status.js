@@ -378,9 +378,24 @@ async function loadDurScore() {
     num.style.color = col;
     fill.style.width = score + "%";
     fill.style.background = col;
+    // Neden metinleri tıklanabilir — ilgili bölüme götürür
+    const WHY_SEC = r => /model sunucusu|VRAM|ekran kartı|belleğinde boş/
+      .test(r) ? "modeller"
+      : /onay/.test(r) ? "bildirimler"
+      : /hata/.test(r) ? "isler" : null;
     why.innerHTML = reasons.length
-      ? reasons.slice(0, 4).map(escapeHtml).join(" · ")
+      ? reasons.slice(0, 4).map(r => {
+          const sec = WHY_SEC(r);
+          const t = escapeHtml(r);
+          return sec
+            ? `<span class="dur-why" data-sec="${sec}" ` +
+              `style="cursor:pointer;border-bottom:1px dotted ` +
+              `var(--text-dim)" title="Bölüme git">${t}</span>`
+            : t;
+        }).join(" · ")
       : '<span style="color:#9ece6a">her şey yolunda</span>';
+    why.querySelectorAll(".dur-why").forEach(el => el.onclick = () =>
+      openSection(el.dataset.sec));
     why.title = reasons.join("\n");
     // Anomali bandı — son 1sa, 24sa baseline'ına göre sapma
     const an = $("#dur-anomaly");

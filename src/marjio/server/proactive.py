@@ -19,7 +19,7 @@ from marjio.server._app_proxy import bind
 
 bind([
     "agentruns", "conversations", "journal", "media", "reminders",
-    "_pending_tools", "_weather_now", "settings", "DATA",
+    "_pending_tools", "_weather_now", "settings", "DATA", "llm",
 ], globals())
 
 
@@ -229,7 +229,32 @@ def _suggestions() -> list[dict]:
     except Exception:
         pass
 
-    # 1b) Meta-öğrenme — sık hata veren araç varsa görünür uyarı
+    # 1b2) Test kırmızısı + şüpheli dosyalar — proaktif onarım ipucu
+    try:
+        from marjio.core import testwatch as _tw
+        bad = next((e for e in _tw.last_all(10)
+                    if e.get("ok") is False and e.get("ts")
+                    and time.time() - float(e["ts"]) < 86400), None)
+        if bad:
+            susp = [str(s) for s in (bad.get("suspects") or [])[:3]]
+            txt = "🧪 Son testler kırmızı"
+            if susp:
+                txt += " — şüpheli: " + ", ".join(susp)
+            items.append({"icon": "🧪", "text": txt,
+                          "prompt": "son test hatalarını incele ve düzelt"})
+    except Exception:
+        pass
+
+    # 1c) Model sunucusu kapalı — sohbet çalışmaz
+    try:
+        if not (llm.status() or {}).get("reachable"):
+            items.append({"icon": "🧠",
+                          "text": "Model sunucusu kapalı — sohbet çalışmaz",
+                          "action": "modeller"})
+    except Exception:
+        pass
+
+    # 1d) Meta-öğrenme — sık hata veren araç varsa görünür uyarı
     try:
         bad = _tool_health(1)
         if bad:
