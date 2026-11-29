@@ -681,6 +681,10 @@
   .yt-tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
   .yt-pane { display: none; }
   .yt-pane.active { display: block; }
+  /* değişen envanter satırı kısa parlama (SSE/poll yenilemesi) */
+  @keyframes ytFlash { 0% { background: rgba(96,165,250,.28); }
+    100% { background: transparent; } }
+  .kv.yt-flash { animation: ytFlash 2.4s ease-out; border-radius: 6px; }
 
   /* uygulama içi onay kartı (confirm yerine) */
   #confirm-ov { position: fixed; inset: 0; background: rgba(0,0,0,.5);

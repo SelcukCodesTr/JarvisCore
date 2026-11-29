@@ -485,6 +485,7 @@ class MCPManager:
                         "tools": (len(conn.tools) if conn and conn.tools
                                   else int(cfg.get("tool_count") or 0)),
                         "tools_ts": cfg.get("tools_ts"),
+                        "fail_count": int(cfg.get("fail_count") or 0),
                         "probe": self._probes.get(cfg["id"])})
         return out
 

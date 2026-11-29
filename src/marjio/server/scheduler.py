@@ -1340,6 +1340,35 @@ def _night_shift(hour: int | None = None) -> None:
                                  "restores": len(restores)})
     except Exception:  # noqa: BLE001
         pass
+    # 8) MCP duman testi — enabled sunuculara hafif probe; 24s içinde
+    #    başarılı taranmış ve hatasız olanlar atlanır. Sessiz çürüme
+    #    sabah brifinginde görünür.
+    try:
+        if settings.get("night", "mcp_smoke", True):
+            from marjio.core.mcp import mcp as _m  # noqa: PLC0415
+            day_ago = time.time() - 86400
+            probed = failed = 0
+            for s in _m.list_servers():
+                if not s.get("enabled", True):
+                    continue
+                if float(s.get("tools_ts") or 0) > day_ago \
+                        and not int(s.get("fail_count") or 0):
+                    continue
+                r = _m.probe(s["id"], timeout=10.0)
+                probed += 1
+                if r.get("ok"):
+                    continue
+                failed += 1
+                _night_log(
+                    f"MCP duman testi ✗ {s.get('name') or s['id']}: "
+                    f"{str(r.get('error') or '')[:80]}")
+            if probed:
+                _night_log(f"MCP duman testi: {probed} sunucu, "
+                           f"{failed} başarısız")
+                journal.append("mcp", "Gece MCP duman testi",
+                               data={"probed": probed, "failed": failed})
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _iyilestir_command(arg: str, project_id: str | None = None) -> dict:

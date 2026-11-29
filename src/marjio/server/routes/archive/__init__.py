@@ -54,6 +54,7 @@ def archive_semantic(q: str, limit: int = 10,
 def capabilities():
     """Tek listede yetenek envanteri: araçlar, medya, modeller, kuyruk,
     karantina — MARJIO Capabilities sayfasının Marjio uyarlaması."""
+    from marjio.core import jobs as _jobs
     from marjio.core import skillpacks as _sp
     from marjio.core import skills as _sk
     from marjio.core import tooldiscovery as _td
@@ -124,6 +125,41 @@ def capabilities():
                    "finance_block": "aktif — istisnasız",
                    "approval_overrides": ov},
         "health_24h": health,
+        # arka planda süren kurulum işleri (install/system-install)
+        "installs_running": sum(
+            1 for j in _jobs.list_jobs(50)
+            if j.get("status") == "running"
+            and j.get("kind") in ("install", "system-install")),
     }
+
+
+@router.get("/api/capabilities/insights")
+def capability_insights():
+    """Kullanım sıklığı + sağlık + kullanılmayanlar + örtüşme —
+    90g journal taramasından, 60sn önbellekli."""
+    from marjio.core import capabilityinsights as _ci
+    from marjio.core.mcp import mcp as _m
+    return _ci.compute(_srv.journal, _srv.customtools.list_tools(),
+                       _sk_list(), _m.list_servers())
+
+
+def _sk_list() -> list:
+    from marjio.core import skills as _s
+    return _s.list_skills()
+
+
+@router.get("/api/capabilities/export")
+def capabilities_export():
+    """Taşınabilir yetenek envanteri — custom tools + skills +
+    paketler + MCP kayıtları tek JSON; başka kuruluma aktarmak için."""
+    import time as _t
+    from marjio.core import skillpacks as _sp
+    from marjio.core import skills as _sk
+    from marjio.core.mcp import mcp as _m
+    return {"version": 1, "exported_at": _t.time(),
+            "custom_tools": _srv.customtools.list_tools(),
+            "skills": _sk.list_skills(),
+            "packs": _sp.list_packs(),
+            "mcp_servers": _m.list_servers()}
 
 from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

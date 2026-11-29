@@ -391,6 +391,72 @@ def _suggestions() -> list[dict]:
     except Exception:
         pass
 
+    # 1c6) Yetenek içgörüleri — özel araç politika-ret deseni (B11)
+    # ve kullanılamayan-yetenek sinyali; capabilityinsights 60sn
+    # önbellekli olduğundan maliyet sınırlı.
+    try:
+        from marjio.core import capabilityinsights as _ci  # noqa: PLC0415
+        from marjio.core import customtools as _ct  # noqa: PLC0415
+        from marjio.core import skills as _csk  # noqa: PLC0415
+        from marjio.core.mcp import mcp as _cm  # noqa: PLC0415
+        ins = _ci.compute(journal, _ct.list_tools(),
+                          _csk.list_skills(), _cm.list_servers())
+        tools = _ct.list_tools()
+        hot = [(tgt, n) for tgt, n in (ins.get("denials") or {}).items()
+               if n >= 3]
+        if hot:
+            tgt, n = max(hot, key=lambda x: x[1])
+            first = tgt.split()[0].lower() if tgt.split() else ""
+            tname = next(
+                (t.get("name") for t in tools
+                 if first and (t.get("command") or "")
+                 .split("{")[0].strip().split()
+                 and (t.get("command") or "").split("{")[0]
+                 .strip().split()[0].lower() == first), "?")
+            items.append({
+                "icon": "🚫",
+                "text": f"Özel araç '{tname}' son 30 günde {n} kez "
+                        "politikada engellendi — argüman şablonunu "
+                        "gözden geçirelim mi?",
+                "action": "yetenekler"})
+        unused_n = sum(len(v) for v in
+                       (ins.get("unused_90d") or {}).values())
+        if unused_n >= 3:
+            items.append({
+                "icon": "🧹",
+                "text": f"{unused_n} yetenek 90 günde hiç "
+                        "kullanılmadı — envanteri gözden geçirelim mi?",
+                "action": "yetenekler"})
+    except Exception:
+        pass
+
+    # 1c7) Yapamama kalıbı — kullanıcı son günlerde aynı "bunu
+    # yapamıyorum" tarzını 3+ kez yazdıysa yetenek aramasına köprü.
+    try:
+        _INCAPABLE = re.compile(
+            r"(?i)(yapam[ıi]yorum|edemiyorum|bilmiyorum|"
+            r"nas[ıi]l\s+(yap[ıi]l[ıi]r|edilir|kurdurulur|"
+            r"çalıştırılır)|çözemiyorum|yardım\s+eder\s+misin)")
+        hits: list[str] = []
+        for e in journal.tail(8000):
+            if e.get("kind") != "chat":
+                continue
+            s = str(e.get("summary") or "")
+            if _INCAPABLE.search(s):
+                hits.append(s[:120])
+                if len(hits) >= 200:
+                    break
+        # tail eskiden yeniye — hits[-1] en güncel eşleşme.
+        if len(hits) >= 3:
+            items.append({
+                "icon": "🔍",
+                "text": "Sık sık 'bunu yapamıyorum' diyorsun — "
+                        "eksik yeteneği arayayım mı?",
+                "action": "yetenek_ara",
+                "q": hits[-1]})
+    except Exception:
+        pass
+
     # 1d) Meta-öğrenme — sık hata veren araç varsa görünür uyarı
     try:
         bad = _tool_health(1)

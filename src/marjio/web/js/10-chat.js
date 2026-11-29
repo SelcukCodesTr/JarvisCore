@@ -2407,6 +2407,19 @@ async function loadSuggestions() {
         return;
       }
       if (s.action === "ayarlar") { openSection("ayarlar"); return; }
+      if (s.action === "yetenekler") { openSection("yetenekler"); return; }
+      if (s.action === "yetenek_ara") {
+        // Öğrenme sekmesi → yetenek aramasını son mesajla doldur
+        openSection("yetenekler");
+        setTimeout(() => {
+          try { _ytGo("ogrenme"); } catch (_) {}
+          setTimeout(() => {
+            const q = $("#cap-q");
+            if (q && s.q) { q.value = s.q; window._doCapSearch?.(); }
+          }, 400);
+        }, 500);
+        return;
+      }
       if (s.action === "medya_prune") {
         const ok = await uiConfirm(
           "Eski medya çıktıları arşivlensin mi?\n\n" +

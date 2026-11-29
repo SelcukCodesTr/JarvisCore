@@ -39,7 +39,7 @@ def list_tools() -> list[dict[str, Any]]:
 
 
 def add(name: str, command: str, *, description: str = "",
-        enabled: bool = True) -> dict[str, Any]:
+        enabled: bool = True, expect: str = "") -> dict[str, Any]:
     name = (name or "").strip()
     command = (command or "").strip()
     if not name or not command:
@@ -49,7 +49,8 @@ def add(name: str, command: str, *, description: str = "",
         return {"ok": False, "error": f"'{name}' zaten kayıtlı"}
     rec = {"id": uuid.uuid4().hex[:10], "name": name,
            "description": description, "command": command,
-           "enabled": enabled, "created_at": time.time()}
+           "enabled": enabled, "created_at": time.time(),
+           "expect": (expect or "").strip()[:300]}
     items.append(rec)
     _save(items)
     return {"ok": True, "tool": rec}
@@ -69,6 +70,17 @@ def set_enabled(tool_id: str, enabled: bool) -> dict | None:
     for t in items:
         if t["id"] == tool_id:
             t["enabled"] = bool(enabled)
+            _save(items)
+            return t
+    return None
+
+
+def set_expect(tool_id: str, expect: str) -> dict | None:
+    """Test beklentisi — çıktı bu regex'e uymalı (boş = beklenti yok)."""
+    items = _load()
+    for t in items:
+        if t["id"] == tool_id:
+            t["expect"] = (expect or "").strip()[:300]
             _save(items)
             return t
     return None

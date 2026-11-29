@@ -6,6 +6,43 @@
 // window._<liste>All bayrağı açılınca limit kalkar; buton ilgili
 // render fonksiyonunu tekrar koşturur.
 const LIST_LIM = 10;
+
+// Sayaç imzası — 60sn yoklamada değişim tespiti için (poll bunu
+// karşılaştırır; değişince panel yeniden çizilir).
+function _ytSigOf(c) {
+  return JSON.stringify({
+    t: (c.tools || []).length, ct: (c.custom_tools || []).length,
+    m: c.mcp?.servers, mt: c.mcp?.tools, s: c.skills?.total,
+    sk: c.skills?.approved, p: c.packs?.total,
+    cd: c.candidates?.pending, q: c.quarantine?.pending,
+    run: c.tasks?.running, ir: c.installs_running});
+}
+// "veri X önce" rozeti — panel başlığındaki #cap-age'i tazeler.
+function _ytAgeTick() {
+  const el = document.getElementById("cap-age");
+  if (!el) return;
+  const ts = window._capLastFetch;
+  el.textContent = ts ? `veri ${_ago(ts / 1000)}` : "veri yok";
+}
+// 60sn hafif yoklama — SSE yalnızca journal olaylı değişimleri
+// yakalar; MCP sunucusu dışarıdan ölürse veya dosya elle
+// silinirse panel bayat kalırdı. İmza değişmediyse yalnızca yaş
+// rozeti tazelenir; formda yazı varken render ertelenir.
+if (!window._ytPollTimer) window._ytPollTimer = setInterval(async () => {
+  if (activeSec !== "yetenekler") return;
+  const ae = document.activeElement;
+  if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) &&
+      document.getElementById("panel")?.contains(ae)) return;
+  try {
+    const c = await api("/api/capabilities");
+    window._capLastFetch = Date.now();
+    const sig = _ytSigOf(c);
+    if (sig !== window._ytSig) {
+      window._ytSig = sig;
+      renderYetenekler();
+    } else _ytAgeTick();
+  } catch (_) { _ytAgeTick(); }
+}, 60000);
 // Tırnak-duyarlı argüman bölücü — `--prompt "merhaba dünya"` veya
 // boşluklu yollar tek argüman olarak korunur (split(/\s+/) bunları
 // bozuyordu).
@@ -42,11 +79,15 @@ async function renderYetenekler() {
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const [c, ctr] = await Promise.all([
-      api("/api/capabilities"), api("/api/custom-tools")]);
+    const [c, ctr, ins] = await Promise.all([
+      api("/api/capabilities"), api("/api/custom-tools"),
+      api("/api/capabilities/insights").catch(() => null)]);
     const ct = ctr.items || [];
     if (!panelAlive(g)) return;
+    window._capInsights = ins;
     window._ctMap = {}; ct.forEach(t => { window._ctMap[t.id] = t; });
+    window._capLastFetch = Date.now();
+    window._ytSig = _ytSigOf(c);
     window._capTools = c.tools || [];
     const m = c.media || {};
     const _tools = c.tools || [];
@@ -76,33 +117,36 @@ async function renderYetenekler() {
         <button class="yt-tab" data-yt="ogrenme">Öğrenme</button>
       </div>
       <div class="yt-pane active" data-yt-pane="genel">
-      <div class="panel-section"><h3>Yetenekler</h3>
-        <div class="kv" style="cursor:pointer" title="Son 24s günlük sağlığı — günlüğe git"
+      <div class="panel-section"><h3>Yetenekler
+        <small id="cap-age" style="float:right;color:var(--text-dim);
+          font-weight:400;font-size:11px"></small></h3>
+        <div class="kv yt-kv" data-k="health" style="cursor:pointer" title="Son 24s günlük sağlığı — günlüğe git"
              onclick="openSection('gunluk')"><span>24s sağlık</span><b>${_hlIcon}
           ${_hl ? `${_hl.entries} kayıt · ${_hl.errors} hata · %${Math.round(_hlRate * 100)}`
                 : "veri yok"}</b></div>
-        <div class="kv" style="cursor:pointer" title="Araçlar sekmesi"
+        <div class="kv yt-kv" data-k="tools" style="cursor:pointer" title="Araçlar sekmesi"
              onclick="_ytGo('araclar')"><span>Araçlar</span><b>${(c.tools||[]).length} builtin + ${(c.custom_tools||[]).length} özel</b></div>
-        <div class="kv" style="cursor:pointer" title="Modeller paneli"
+        <div class="kv yt-kv" data-k="models" style="cursor:pointer" title="Modeller paneli"
              onclick="openSection('modeller')"><span>Modeller</span><b>${c.models?.enabled ?? "?"}/${c.models?.total ?? "?"} aktif
           ${c.models?.active ? "· " + escapeHtml(c.models.active) : ""}</b></div>
-        <div class="kv" style="cursor:pointer" title="Politika ayarları"
+        <div class="kv yt-kv" data-k="policy" style="cursor:pointer" title="Politika ayarları"
              onclick="openSection('ayarlar')"><span>Politika</span><b>${c.policy?.mode ?? "?"} · finans engeli aktif
           ${Object.keys(_ov).length ? `· ${_ovOn}/${Object.keys(_ov).length} onay ayarı` : ""}</b></div>
-        <div class="kv" style="cursor:pointer" title="Canlı durum paneli"
+        <div class="kv yt-kv" data-k="queue" style="cursor:pointer" title="Canlı durum paneli"
              onclick="openSection('durum')"><span>Kuyruk</span><b>${c.tasks?.running ?? 0} çalışan · ${c.tasks?.queued ?? 0} sırada
-          ${c.tasks?.interrupted ? `<span style="color:#e05c5c">· ⚠ ${c.tasks.interrupted} kesik</span>` : ""}</b></div>
-        <div class="kv" style="cursor:pointer" title="Karantina paneli"
+          ${c.tasks?.interrupted ? `<span style="color:#e05c5c">· ⚠ ${c.tasks.interrupted} kesik</span>` : ""}
+          ${c.installs_running ? `<span style="color:#e0a050">· ⏳${c.installs_running} kurulum</span>` : ""}</b></div>
+        <div class="kv yt-kv" data-k="quarantine" style="cursor:pointer" title="Karantina paneli"
              onclick="openSection('karantina')"><span>Karantina</span><b>${c.quarantine?.pending ?? 0} onay bekliyor / ${c.quarantine?.total ?? 0} toplam
           <button id="q-manage" style="font-size:10.5px;margin-left:6px">Yönet</button></b></div>
-        <div class="kv" style="cursor:pointer" title="MCP sekmesi"
+        <div class="kv yt-kv" data-k="mcp" style="cursor:pointer" title="MCP sekmesi"
              onclick="_ytGo('mcp')"><span>MCP</span><b>${c.mcp?.servers ?? 0} sunucu · ${c.mcp?.tools ?? 0} araç
           ${c.mcp?.connected ? `· 🟢${c.mcp.connected} bağlı` : ""}${_mcpScan}</b></div>
-        <div class="kv" style="cursor:pointer" title="Öğrenme sekmesi"
+        <div class="kv yt-kv" data-k="skills" style="cursor:pointer" title="Öğrenme sekmesi"
              onclick="_ytGo('ogrenme')"><span>Skill'ler</span><b>${c.skills?.total ?? 0} kayıt
           ${c.skills?.candidate ? `· 🟡${c.skills.candidate} aday` : ""}
           ${c.skills?.approved ? `· ✅${c.skills.approved} aktif` : ""}</b></div>
-        <div class="kv" style="cursor:pointer" title="Öğrenme sekmesi"
+        <div class="kv yt-kv" data-k="packs" style="cursor:pointer" title="Öğrenme sekmesi"
              onclick="_ytGo('ogrenme')"><span>Paketler / Adaylar</span><b>${c.packs?.total ?? 0} paket ·
           ${c.candidates?.pending ?? 0} araç adayı bekliyor</b></div>
       </div>
@@ -117,17 +161,17 @@ async function renderYetenekler() {
       </div>
       <div class="yt-pane" data-yt-pane="genel">
       <div class="panel-section"><h3>Medya</h3>
-        <div class="kv" style="cursor:pointer" title="Medya paneli"
+        <div class="kv yt-kv" data-k="stt" style="cursor:pointer" title="Medya paneli"
              onclick="openSection('medya')"><span>STT (whisper)</span><b>${m.stt?.ready ? "✓" : "—"}</b></div>
-        <div class="kv" style="cursor:pointer" title="Medya paneli"
+        <div class="kv yt-kv" data-k="tts" style="cursor:pointer" title="Medya paneli"
              onclick="openSection('medya')"><span>TTS (piper)</span><b>${m.tts?.ready ? "✓" : "—"}</b></div>
-        <div class="kv" style="cursor:pointer" title="Medya paneli"
+        <div class="kv yt-kv" data-k="video" style="cursor:pointer" title="Medya paneli"
              onclick="openSection('medya')"><span>Video (Wan2.2)</span><b>${m.video?.ready ? "✓" : "—"}</b></div>
-        <div class="kv" style="cursor:pointer" title="Medya paneli — ComfyUI"
+        <div class="kv yt-kv" data-k="image" style="cursor:pointer" title="Medya paneli — ComfyUI"
              onclick="openSection('medya')"><span>Görsel (ComfyUI)</span><b>${m.image?.ready ? "✓" : "—"}${m.image?.reachable === false ? " · ⚠ kapalı" : ""}</b></div>
       </div>
       <div class="panel-section"><h3>Komutlar</h3>
-        <div class="kv" style="cursor:pointer" title="Tüm komutlar — açıklamalı liste"
+        <div class="kv yt-kv" data-k="cmds" style="cursor:pointer" title="Tüm komutlar — açıklamalı liste"
              onclick="openCapModal('komut')"><span>Slash komutları</span><b>${(c.slash_commands||[]).length} komut
           <button id="cmd-list" style="font-size:10.5px;margin-left:6px">listele ⤢</button></b></div>
       </div>
@@ -215,7 +259,30 @@ async function renderYetenekler() {
         Tekrarlayan hatalardan üretilen öneriler — sadece bildirilir,
         asla otomatik uygulanmaz.</small>
       </div>
+      <div class="panel-section"><h3>📊 Sağlık &amp; Kullanım</h3>
+        <div id="insights-box"></div>
+      </div>
+      <div class="panel-section"><h3>💾 Envanter</h3>
+        <button id="cap-export" style="font-size:12px">⬇ Yetenek envanterini dışa aktar (JSON)</button>
+        <small style="color:var(--text-dim);display:block;margin-top:6px">
+        Özel araçlar + skill'ler + paketler + MCP kayıtları tek dosya —
+        başka kuruluma taşımak için.</small>
+      </div>
       </div>`;
+    // değişim bildirimi — bir önceki render'a göre değeri değişen
+    // envanter satırları kısa süre parlar (A1)
+    const _prevVals = window._ytVals || {};
+    const _nowVals = {};
+    $$("#panel .yt-kv").forEach(el => {
+      const k = el.dataset.k;
+      if (!k) return;
+      const v = el.textContent.replace(/\s+/g, " ").trim();
+      _nowVals[k] = v;
+      if (_prevVals[k] !== undefined && _prevVals[k] !== v)
+        el.classList.add("yt-flash");
+    });
+    window._ytVals = _nowVals;
+    _ytAgeTick();
   } catch (e) { if (panelAlive(g)) p.innerHTML = "Yetenekler alınamadı: " + e; }
   // alt-sekme geçişi — aktif sekme yeniden çizimlerde korunur
   $$("#panel .yt-tab").forEach(tb => tb.onclick = () => {
@@ -456,19 +523,24 @@ async function renderYetenekler() {
       window._skillsMap = {}; (d.skills || []).forEach(s => { window._skillsMap[s.id] = s; });
       const badge = {candidate: "🟡 aday", approved: "✅ aktif",
                      watching: "👁 izleniyor", rejected: "🚫"};
-      const skillRow = s => `
+      const skillRow = s => {
+        // 30g'deki gerçek invoke sayısı — paketleme önerisi için
+        const _u = s.status === "approved"
+          ? ((window._capInsights?.usage?.skills) || {})[s.id] || 0 : 0;
+        return `
         <div class="kv" data-sk="${s.id}" style="align-items:flex-start">
           <span>${badge[s.status] || s.status} <b>${escapeHtml((s.tools||[]).join(" → "))}</b>
-            <br><small style="color:var(--text-dim)">${s.hits} tekrar · ${escapeHtml((s.example_message||"").slice(0,80))}</small></span>
+            <br><small style="color:var(--text-dim)">${s.hits} tekrar${_u ? ` · 🔥${_u} kullanım` : ""}${_u >= 10 ? " · 📦 paketlenmeye değer" : ""} · ${escapeHtml((s.example_message||"").slice(0,80))}</small></span>
           <b style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
             ${s.status === "candidate" ? `
               <button class="sk-ok" data-id="${s.id}" style="font-size:10.5px">onayla</button>
               <button class="sk-no" data-id="${s.id}" style="font-size:10.5px">reddet</button>` : ""}
             ${s.status === "approved" ? `
               <button class="sk-run" data-id="${s.id}" style="font-size:10.5px">▶ çalıştır</button>
-              <button class="sk-pkg" data-id="${s.id}" style="font-size:10.5px" title="SKILL.md paketine dönüştür">paketle</button>` : ""}
+              <button class="sk-pkg" data-id="${s.id}" style="font-size:10.5px" title="${_u >= 10 ? "30 günde çok kullanıldı — kalıcı pakete dönüştür" : "SKILL.md paketine dönüştür"}">paketle</button>` : ""}
           </b>
         </div>`;
+      };
       // M5: aday / aktif / izlenen ayrı gruplar — onaylanan aday
       // "aday" listesinde kalmaz; paketleme sonrası liste tazelenir.
       const all = d.skills || [];
@@ -606,6 +678,89 @@ async function renderYetenekler() {
     } catch (e) { $("#packs-list") && ($("#packs-list").innerHTML = "Paket listesi alınamadı: " + e); }
   };
   packsRender();
+  // Sağlık & kullanım içgörüleri — 90g journal taramasından
+  // (backend 60sn önbellekli); render anında çekilen _capInsights
+  // kullanılır, SSE tazelemesinde güncel kalır.
+  const insightsRender = () => {
+    const box = $("#insights-box");
+    if (!box) return;
+    const ins = window._capInsights;
+    if (!ins) {
+      box.innerHTML = '<small style="color:var(--text-dim)">İçgörüler yüklenemedi</small>';
+      return;
+    }
+    const h = ins.health || {};
+    const scoreCol = (h.score ?? 0) >= 80 ? "#4c4"
+      : (h.score ?? 0) >= 50 ? "#e0a050" : "#e05c5c";
+    const lvl = {bad: "🔴", warn: "🟡", info: "⚪", ok: "✅"};
+    const nameOf = (kind, id) => {
+      const m = kind === "custom" ? window._ctMap
+              : kind === "mcp" ? window._mcpMap : window._skillsMap;
+      const it = m && m[id];
+      return (it && (it.name || (it.tools || []).join(" → "))) || id;
+    };
+    // 7 günlük araç çağrısı — mini bar grafik
+    const daily = ins.usage?.daily_7d || {};
+    let maxD = 1;
+    const dayKeys = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(Date.now() - i * 864e5);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      dayKeys.push([key, daily[key] || 0]);
+      if ((daily[key] || 0) > maxD) maxD = daily[key];
+    }
+    const bars = dayKeys.map(([k, n]) => {
+      const hgt = Math.max(2, Math.round(n / maxD * 34));
+      const lbl = k.slice(5).split("-").reverse().join(".");
+      return `<div title="${k}: ${n} çağrı" style="display:flex;flex-direction:column;align-items:center;gap:2px">
+        <small style="font-size:9.5px;color:var(--text-dim)">${n || ""}</small>
+        <div style="width:14px;height:${hgt}px;background:var(--accent);border-radius:2px;opacity:.8"></div>
+        <small style="font-size:8.5px;color:var(--text-dim)">${lbl}</small></div>`;
+    }).join("");
+    // en çok kullanılan 5 yetenek (30g)
+    const top = [];
+    for (const [id, n] of Object.entries(ins.usage?.custom || {}))
+      top.push([nameOf("custom", id), n, "özel"]);
+    for (const [id, n] of Object.entries(ins.usage?.mcp || {}))
+      top.push([nameOf("mcp", id), n, "MCP"]);
+    for (const [id, n] of Object.entries(ins.usage?.skills || {}))
+      top.push([nameOf("skill", id), n, "skill"]);
+    top.sort((a, b) => b[1] - a[1]);
+    const topHtml = top.slice(0, 5).map(([nm, n, k]) =>
+      `<span class="chip" title="${k}">${escapeHtml(String(nm).slice(0, 28))} · ${n}</span>`).join(" ")
+      || '<small style="color:var(--text-dim)">Son 30 günde araç çağrısı yok</small>';
+    // 90g kullanılmayanlar
+    const un = ins.unused_90d || {};
+    const unNames = [...(un.custom || []).map(id => nameOf("custom", id)),
+                     ...(un.mcp || []).map(id => nameOf("mcp", id)),
+                     ...(un.skills || []).map(id => nameOf("skill", id))];
+    const unHtml = unNames.length
+      ? unNames.slice(0, 6).map(nm =>
+          `<span class="chip" style="opacity:.6">${escapeHtml(String(nm).slice(0, 26))}</span>`).join(" ") +
+        (unNames.length > 6 ? `<small style="color:var(--text-dim)"> +${unNames.length - 6}</small>` : "")
+      : '<small style="color:var(--text-dim)">Hepsi en az bir kez kullanılmış</small>';
+    const dups = (ins.duplicates || []).map(g =>
+      `<div style="font-size:11.5px;color:#e0a050">⚠ ${g.map(x => escapeHtml(x)).join(" ≈ ")}</div>`).join("");
+    const dens = Object.entries(ins.denials || {}).sort((a, b) => b[1] - a[1]).slice(0, 3)
+      .map(([t, n]) => `<div style="font-size:11.5px;color:#e05c5c">🚫 ${escapeHtml(t.slice(0, 60))} ×${n}</div>`).join("");
+    const issues = (h.issues || []).slice(0, 8).map(it =>
+      `<div style="font-size:11.5px;padding:1px 0">${lvl[it.level] || "⚪"}
+        <b>${escapeHtml(nameOf(it.kind === "custom" ? "custom" : it.kind === "mcp" ? "mcp" : "skill", it.id))}</b>
+        <small style="color:var(--text-dim)"> — ${escapeHtml(it.detail)}</small></div>`).join("");
+    box.innerHTML = `
+      <div class="kv" style="cursor:default"><span>Yetenek sağlığı</span>
+        <b style="color:${scoreCol}">${h.score ?? "?"}/100
+          <small style="color:var(--text-dim)"> · ${h.total ?? 0} aktif yetenek</small></b></div>
+      <div style="margin:6px 0"><b style="font-size:11px;color:var(--text-dim)">Son 7 gün araç çağrısı</b>
+        <div style="display:flex;gap:5px;align-items:flex-end;margin-top:4px">${bars}</div></div>
+      <div style="margin:6px 0"><b style="font-size:11px;color:var(--text-dim)">En çok kullanılan (30g)</b><div style="margin-top:3px">${topHtml}</div></div>
+      <div style="margin:6px 0"><b style="font-size:11px;color:var(--text-dim)">90g'de hiç kullanılmayan</b><div style="margin-top:3px">${unHtml}</div></div>
+      ${dups ? `<div style="margin:6px 0"><b style="font-size:11px;color:var(--text-dim)">Örtüşen araçlar</b>${dups}</div>` : ""}
+      ${dens ? `<div style="margin:6px 0"><b style="font-size:11px;color:var(--text-dim)">Politika retleri</b>${dens}</div>` : ""}
+      ${issues ? `<div style="margin:6px 0"><b style="font-size:11px;color:var(--text-dim)">Dikkat isteyenler</b>${issues}</div>` :
+        '<small style="color:var(--text-dim)">Sorun yok — tüm yetenekler sağlıklı görünüyor.</small>'}`;
+  };
+  insightsRender();
   const packAdd = $("#pack-add");
   if (packAdd) packAdd.onclick = async () => {
     const path = $("#pack-path").value.trim();
@@ -622,6 +777,22 @@ async function renderYetenekler() {
         toast("Kurulamadı: " + ((r && (r.detail || r.error)) || "bilinmeyen hata"));
       }
     } catch (e) { toast("Kurulamadı: " + e); }
+  };
+  // Envanter dışa aktarımı — taşınabilir JSON indirme (C14)
+  const capExp = $("#cap-export");
+  if (capExp) capExp.onclick = async () => {
+    try {
+      const d = await api("/api/capabilities/export");
+      const blob = new Blob([JSON.stringify(d, null, 2)],
+                            {type: "application/json"});
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "marjio-yetenek-envanteri-" +
+        new Date().toISOString().slice(0, 10) + ".json";
+      a.click();
+      URL.revokeObjectURL(a.href);
+      toast("Envanter indirildi");
+    } catch (e) { toast("Dışa aktarılamadı: " + e); }
   };
   // Birleşik yetenek araması — skill/MCP/paket/repo grupları
   const capGo = $("#cap-go");
@@ -842,11 +1013,14 @@ function ctCard(t) {
       <span>
         <button style="padding:1px 8px;font-size:11px" title="Test et — argümanlarla çalıştır"
           onclick="ctTest('${t.id}')">▶</button>
+        <button style="padding:1px 8px;font-size:11px" title="Test beklentisi — çıktının uyması gereken regex"
+          onclick="ctExpect('${t.id}')">⌗</button>
         <button style="padding:1px 8px;font-size:11px" onclick="ctToggle('${t.id}',${!t.enabled})">${t.enabled?"kapat":"aç"}</button>
         <button style="padding:1px 8px;font-size:11px" onclick="ctDel('${t.id}')">✕</button>
       </span></div>
     <small style="color:var(--text-dim);font-family:monospace">${escapeHtml(t.command)}</small>
     ${t.description ? `<small style="color:var(--text-dim)">${escapeHtml(t.description)}</small>` : ""}
+    ${t.expect ? `<small style="color:#7ec8a9">⌗ beklenti: ${escapeHtml(t.expect)}</small>` : ""}
     <pre id="ct-out-${t.id}" style="display:none;max-height:180px;overflow:auto;font-size:11px;background:var(--bg-2);padding:8px;border-radius:6px;white-space:pre-wrap;margin:4px 0 0"></pre>
   </div>`;
 }
@@ -1037,10 +1211,32 @@ async function ctTest(id) {
     }
   }
   const dd = d?.data || d;
-  out.textContent = d?.ok === false
+  let txt = d?.ok === false
     ? "✗ " + (dd?.error || d?.reason || JSON.stringify(dd).slice(0, 300))
     : "✓ çıkış " + (dd?.returncode ?? "?") + "\n" +
       (dd?.output || JSON.stringify(dd).slice(0, 800));
+  // Kayıtlı beklenti regex'i — test sonucu doğrulanır (C12)
+  const _t = (window._ctMap || {})[id];
+  if (_t?.expect && dd?.output != null) {
+    try {
+      const okM = new RegExp(_t.expect, "i").test(String(dd.output));
+      txt += okM ? "\n⌗ beklenti ✓" : "\n⌗ beklenti ✗ (regex tutmadı)";
+    } catch (_) { txt += "\n⌗ beklenti regex'i geçersiz"; }
+  }
+  out.textContent = txt;
+}
+// Test beklentisi (regex) düzenleme — boş bırakılırsa kaldırılır
+async function ctExpect(id) {
+  const t = (window._ctMap || {})[id];
+  const v = prompt("Test beklentisi — çıktının uyması gereken regex (boş = kaldır):",
+                   t?.expect || "");
+  if (v === null) return;
+  const r = await api(`/api/custom-tools/${id}/expect`, {method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({expect: v})});
+  const err = apiErr(r);
+  if (err) toast("Beklenti kaydedilemedi: " + err);
+  renderYetenekler();
 }
 
 async function karar(qid, approve) {

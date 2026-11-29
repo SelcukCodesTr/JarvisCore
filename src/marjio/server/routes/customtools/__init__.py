@@ -76,6 +76,18 @@ def custom_tools_approve(tid: str, body: dict):
                 _run_payload(tid, cmd))}
 
 
+@router.post("/api/custom-tools/{tid}/expect")
+def custom_tools_expect(tid: str, body: dict):
+    """Test beklentisi regex'i — 'test et' çıktısı buna göre ✓/✗."""
+    t = customtools.set_expect(tid, str(body.get("expect", "")))
+    if not t:
+        raise HTTPException(404, "Araç yok")
+    _srv.journal.append("customtool",
+                        f"Test beklentisi güncellendi: {t.get('name', tid)}",
+                        data={"tool_id": tid})
+    return {"ok": True, "tool": t}
+
+
 @router.post("/api/custom-tools/{tid}/run")
 def custom_tools_run(tid: str, body: dict):
     """Özel aracı çalıştırır — her zaman policy kapısından geçer.
