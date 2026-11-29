@@ -44,6 +44,202 @@ const NAV_LABELS = {
   "profiles": "Profil Setleri",
 };
 
+// ---------- OAuth hesap bağlama (tarayıcı onay akışı) ----------
+let _oauthProviders = [];
+let _oauthPollTimer = null;
+
+async function _oauthLoad() {
+  try {
+    const d = await api("/api/oauth/providers");
+    _oauthProviders = d.providers || [];
+    return d;
+  } catch (e) { _oauthProviders = []; return null; }
+}
+
+function _oauthCardHtml(p) {
+  const acc = p.connected || null;
+  const who = acc ? (acc.display_name || acc.email || acc.username ||
+    acc.account_id || "Bağlı") : "";
+  const badge = acc
+    ? `<span class="conn-badge ok">● ${escapeHtml(who)}</span>`
+    : `<span class="conn-badge dim">○ Bağlı değil</span>`;
+  const scopes = (p.scope_tr || []).map(s =>
+    `<li>${escapeHtml(s)}</li>`).join("");
+  const guide = (p.guide || []).map(g =>
+    `<li>${escapeHtml(g)}</li>`).join("");
+  let btns;
+  if (acc) {
+    btns = `<button class="oauth-refresh" data-p="${p.id}" title="Token yenile" style="font-size:10.5px">🔄</button>` +
+      `<button class="oauth-disc" data-p="${p.id}" style="font-size:10.5px">Kaldır</button>`;
+  } else if (p.app_ready) {
+    btns = `<button class="oauth-start btn-primary" data-p="${p.id}" style="font-size:10.5px">Hesap bağla</button>`;
+  } else {
+    btns = `<button class="oauth-appcfg" data-p="${p.id}" style="font-size:10.5px">🔑 App kimliği gerekli</button>`;
+  }
+  return `<div class="conn-card oauth-card" data-p="${escapeHtml(p.id)}">
+    <div class="conn-head">
+      <span class="conn-ico">${p.icon || "🔗"}</span>
+      <div style="flex:1;min-width:0">
+        <b style="font-size:12.5px">${escapeHtml(p.name)}</b>${badge}
+        <div style="font-size:11px;color:var(--text-dim)">${escapeHtml(p.desc || "")}</div>
+      </div>
+      <span style="display:flex;gap:5px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end">${btns}</span>
+    </div>
+    ${acc ? "" : `<details class="oauth-consent" style="margin:4px 0">
+      <summary style="font-size:11px;color:var(--text-dim);cursor:pointer">Kapsam ve yasal hakların</summary>
+      <div style="font-size:11.5px;margin:4px 0">
+        <b>Erişim kapsamı:</b>
+        <ul style="margin:2px 0 6px 18px">${scopes}</ul>
+        <div style="color:var(--text-dim);font-size:11px;line-height:1.5">
+        Marjio bu yetkileri yalnızca senin hesabın adına işlem yapmak için kullanır;
+        verilerin üçüncü taraflarla paylaşılmaz. Token'ların bu bilgisayarda DPAPI ile
+        şifrelenerek saklanır, hiçbir yere gönderilmez. Ayarlar'dan istediğin an
+        kaldırabilirsin — token'lar anında silinir. Verilerinin kopyasını veya
+        silinmesini sağlayıcının kendi hesap ayarlarından (KVKK/GDPR hakların)
+        talep edebilirsin.</div>
+        <label style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:11.5px;cursor:pointer">
+          <input type="checkbox" class="oauth-okcb"> Okudum, onaylıyorum</label>
+      </div></details>`}
+    <div class="oauth-appform" style="display:none;margin:4px 0;padding:6px;border:1px dashed var(--border,#444);border-radius:6px">
+      <div style="font-size:11px;color:var(--text-dim);margin-bottom:4px">OAuth uygulaması kimliği — sağlayıcının geliştirici konsolundan bir kez alınır:</div>
+      <ol style="font-size:11px;margin:0 0 6px 18px;color:var(--text-dim)">${guide}</ol>
+      <div class="set-row"><div class="sl"><b style="font-size:11.5px">Client ID *</b></div>
+        <input class="oauth-cid" type="text" placeholder="client_id" autocomplete="off" style="flex:1;min-width:170px;font-size:12px"></div>
+      <div class="set-row"><div class="sl"><b style="font-size:11.5px">Client Secret</b></div>
+        <input class="oauth-csec" type="password" placeholder="client_secret (varsa)" autocomplete="off" style="flex:1;min-width:170px;font-size:12px"></div>
+      <button class="oauth-appsave btn-primary" data-p="${escapeHtml(p.id)}" style="font-size:10.5px;margin-top:4px">Kaydet</button>
+    </div>
+    <div class="oauth-wait" style="font-size:11.5px;margin:4px 0"></div>
+  </div>`;
+}
+
+function _oauthCardsHtml() {
+  return _oauthProviders.map(_oauthCardHtml).join("");
+}
+
+function _oauthPollUntilConnected(pid, tries) {
+  clearTimeout(_oauthPollTimer);
+  tries = tries || 0;
+  if (tries > 90) return;  // ~6 dk
+  _oauthPollTimer = setTimeout(async () => {
+    const d = await _oauthLoad();
+    const p = (d && (d.providers || []) || _oauthProviders)
+      .find(x => x.id === pid);
+    if (p && p.connected) {
+      renderAyarlar();
+      toast("✅ " + pid + " bağlandı");
+      return;
+    }
+    _oauthPollUntilConnected(pid, tries + 1);
+  }, 4000);
+}
+
+function _oauthDeviceWait(pid, r) {
+  const card = document.querySelector(`.oauth-card[data-p="${pid}"]`);
+  if (!card) return;
+  let w = card.querySelector(".oauth-wait");
+  if (!w) {
+    w = document.createElement("div");
+    w.className = "oauth-wait";
+    const head = card.querySelector(".conn-head");
+    if (head) head.after(w);
+  }
+  w.innerHTML = `Cihaz kodu: <b style="font-size:15px;letter-spacing:1px">${escapeHtml(r.user_code || "")}</b> — ` +
+    `<a href="${escapeHtml(r.verify_url || "#")}" target="_blank" rel="noopener">doğrulama sayfası</a> ` +
+    `sayfasında giriş yapıp bu kodu gir. <span class="oauth-wait-st">bekleniyor…</span>`;
+  const iv = Math.max(3, r.interval || 5) * 1000;
+  setTimeout(() => _oauthDevicePoll(pid, r, w, iv), iv);
+}
+
+async function _oauthDevicePoll(pid, r, w, iv) {
+  const pr = await api(`/api/oauth/${pid}/poll?state=${encodeURIComponent(r.state || "")}`,
+    {method: "POST"});
+  if (pr.status === "connected") {
+    renderAyarlar();
+    toast("✅ Bağlandı: " + (pr.account || pid));
+    return;
+  }
+  if (pr.status === "pending") {
+    setTimeout(() => _oauthDevicePoll(pid, r, w, iv), iv);
+    return;
+  }
+  const st = w.querySelector(".oauth-wait-st");
+  const msg = pr.status === "denied" ? "erişim reddedildi"
+    : pr.status === "expired" ? "süre doldu — yeniden başlat"
+    : "hata: " + (pr.detail || pr.status);
+  if (st) st.textContent = msg;
+  toast("OAuth: " + msg);
+}
+
+async function _oauthStart(pid, root) {
+  const card = (root || document).querySelector(`.oauth-card[data-p="${pid}"]`);
+  const okBox = card && card.querySelector(".oauth-okcb");
+  if (okBox && !okBox.checked) {
+    const d = card.querySelector("details.oauth-consent");
+    if (d) d.open = true;
+    toast("Önce kapsam ve yasal metni okuyup onay kutusunu işaretle");
+    return;
+  }
+  const wait = card && card.querySelector(".oauth-wait");
+  if (wait) wait.innerHTML = "Başlatılıyor…";
+  const r = await api(`/api/oauth/${pid}/start`, {method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({open_browser: true})});
+  const err = apiErr(r);
+  if (err) {
+    if (wait) wait.innerHTML = "❌ " + escapeHtml(err);
+    toast("Hata: " + err);
+    return;
+  }
+  if (r.user_code) {
+    _oauthDeviceWait(pid, r);
+  } else if (r.auth_url) {
+    if (wait) {
+      wait.innerHTML = "Tarayıcıda sağlayıcının giriş/onay sayfası açıldı — " +
+        "girişi tamamlayınca bu kart otomatik güncellenir. " +
+        `<a href="${escapeHtml(r.auth_url)}" target="_blank" rel="noopener">Sayfa açılmazsa tıkla</a>`;
+    }
+    _oauthPollUntilConnected(pid);
+  }
+}
+
+function _oauthBind(root) {
+  root.querySelectorAll(".oauth-start").forEach(b =>
+    b.onclick = () => _oauthStart(b.dataset.p, root));
+  root.querySelectorAll(".oauth-disc").forEach(b => b.onclick = async () => {
+    if (!await uiConfirm("Bu hesap bağlantısı kaldırılsın mı? " +
+      "Erişim token'ları anında silinir.", {danger: true})) return;
+    await api(`/api/oauth/${b.dataset.p}`, {method: "DELETE"});
+    renderAyarlar();
+  });
+  root.querySelectorAll(".oauth-refresh").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    const r = await api(`/api/oauth/${b.dataset.p}/refresh`, {method: "POST"});
+    const e = apiErr(r);
+    toast(e ? "❌ " + e : "✅ Token yenilendi");
+    b.disabled = false;
+  });
+  root.querySelectorAll(".oauth-appcfg").forEach(b => b.onclick = () => {
+    const card = b.closest(".oauth-card");
+    const f = card && card.querySelector(".oauth-appform");
+    if (f) f.style.display = f.style.display === "none" ? "" : "none";
+  });
+  root.querySelectorAll(".oauth-appsave").forEach(b => b.onclick = async () => {
+    const card = b.closest(".oauth-card");
+    const pid = card && card.dataset.p;
+    const cid = card.querySelector(".oauth-cid").value.trim();
+    const csec = card.querySelector(".oauth-csec").value.trim();
+    if (!cid) { toast("Client ID gerekli"); return; }
+    const r = await api(`/api/oauth/apps/${pid}`, {method: "PUT",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({client_id: cid, client_secret: csec})});
+    const e = apiErr(r);
+    if (e) { toast("❌ " + e); return; }
+    toast("✅ App kimliği kaydedildi — 'Hesap bağla' artık aktif");
+    renderAyarlar();
+  });
+}
+
 async function renderAyarlar() {
   if (activeSec !== "ayarlar") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
@@ -200,14 +396,26 @@ async function renderAyarlar() {
     // (şema-driven grubun üstüne değil, ayrı kart olarak)
     html += `<div class="set-group" id="setgrp-whatsapp-card"><h4>WhatsApp Köprüsü</h4>` +
       `<div id="wa-card" style="font-size:12px;color:var(--text-dim)">Yükleniyor…</div></div>`;
-    // hesap bağlantıları — gmail/github/openai vb. dış servisler
+    // hesap bağlantıları — OAuth (tarayıcı onayı) + manuel servisler
     try {
       const cn = await api("/api/connections");
-      html += `<div class="set-group" id="setgrp-connections"><h4>🔗 Hesap Bağlantıları</h4>` +
-        `<div class="readonly-note">Token/anahtarlar <code>data/connections.json</code> ` +
-        `altında saklanır; hiçbir yere gönderilmez. Sosyal medya ` +
-        `(Instagram/YouTube/TikTok) hesapları 📣 Sosyal Medya panelinde.</div>`;
+      const od = await _oauthLoad();
+      const legalTxt = od && od.consent
+        ? String(od.consent).replace("{scopes}",
+            (_oauthProviders || []).flatMap(p => p.scope_tr || [])
+              .map(s => "• " + s).join("\n"))
+        : "";
+      html += `<div class="set-group" id="setgrp-connections"><h4>🔗 Hesap Bağla</h4>` +
+        `<div class="readonly-note">OAuth ile bağlan — tarayıcıda sağlayıcının kendi ` +
+        `giriş/onay sayfası açılır; şifren Marjio'ya gelmez, yalnızca onayladığın ` +
+        `kapsam yetkilendirilir. Token'lar DPAPI ile şifreli saklanır ` +
+        `(<code>data/</code>), hiçbir yere gönderilmez.</div>` +
+        `<div id="oauth-cards">${_oauthCardsHtml()}</div>` +
+        (legalTxt ? `<details id="oauth-legal" style="margin:6px 0"><summary style="font-size:11px;color:var(--text-dim);cursor:pointer">Yasal metin — kapsam, veri ve hakların (KVKK/GDPR)</summary>` +
+          `<div style="white-space:pre-wrap;font-size:11px;color:var(--text-dim);margin:4px 0;line-height:1.5">${escapeHtml(legalTxt)}</div></details>` : "") +
+        `<div style="font-size:11.5px;color:var(--text-dim);margin:10px 0 2px">Manuel bağlantılar — API anahtarı / uygulama şifresi (OAuth varken gerek yok):</div>`;
       for (const s of cn.services || []) {
+        if (s.oauth) continue;  // OAuth kartında yönetiliyor
         const acc = (cn.accounts || {})[s.id] || {};
         const fhtml = (s.fields || []).map(f =>
           `<div class="set-row"><div class="sl"><b style="font-size:11.5px">${escapeHtml(f.label)}${f.required ? " *" : ""}</b></div>` +
@@ -969,6 +1177,8 @@ async function renderAyarlar() {
       await api(`/api/connections/${b.dataset.s}`, {method: "DELETE"});
       renderAyarlar();
     });
+    // OAuth hesap bağlama — başlat / cihaz-kodu / kaldır / yenile / app kimliği
+    _oauthBind(p);
     // WhatsApp köprüsü kartı — cloud/baileys durumu + QR + kontroller
     (function waCard() {
       const el = p.querySelector("#wa-card");

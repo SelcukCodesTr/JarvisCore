@@ -509,6 +509,10 @@ app.include_router(_social_routes.router)
 # ---------- hesap bağlantıları routes/connections'da ----------
 from marjio.server.routes import connections as _conn_routes  # noqa: E402
 app.include_router(_conn_routes.router)
+
+# ---------- OAuth hesap bağlama routes/oauth'da ----------
+from marjio.server.routes import oauth as _oauth_routes  # noqa: E402
+app.include_router(_oauth_routes.router)
 # sohbet akışı video kare çıkarımını kullanır — routes/media'dan geri al
 from marjio.server.routes.media import (  # noqa: E402
     _extract_video_frames, _video_intent_path)

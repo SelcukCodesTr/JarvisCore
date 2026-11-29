@@ -96,6 +96,34 @@ def _verify_anthropic(f: dict[str, str]) -> tuple[bool, str]:
         return False, str(e)[:120]
 
 
+def _verify_oauth(url: str, token_key: str = "access_token",
+                  detail: str = "") -> Callable[[dict[str, str]],
+                                                tuple[bool, str]]:
+    """Bearer token ile userinfo ucunu yoklayan doğrulayıcı üretir."""
+
+    def _v(f: dict[str, str]) -> tuple[bool, str]:
+        tok = f.get(token_key, "") or f.get("token", "")
+        if not tok:
+            return False, "access_token gerekli"
+        req = urllib.request.Request(
+            url, headers={"Authorization": f"Bearer {tok}",
+                          "Accept": "application/json",
+                          "User-Agent": "Marjio/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                d = json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            return False, f"HTTP {e.code} — token geçersiz olabilir"
+        except Exception as e:  # noqa: BLE001
+            return False, str(e)[:120]
+        who = (d.get("name") or d.get("login")
+               or (d.get("data") or {}).get("user", {}).get("username")
+               or d.get("username") or "?")
+        return True, f"{who}{detail}"
+
+    return _v
+
+
 # ---------------------------------------------------------------------------
 # Servis kayıt defteri — yeni servis = bir dict girdisi.
 # ---------------------------------------------------------------------------
@@ -160,6 +188,42 @@ SERVICES: dict[str, dict[str, Any]] = {
              "required": True, "placeholder": "sk-ant-…"},
         ],
         "verify": _verify_anthropic,
+    },
+    # OAuth akışıyla (core/oauth.py) bağlanan servisler — kartları
+    # Hesap Bağla bölümünde yaşar; buradaki girdiler depo + verify için.
+    "google": {
+        "name": "Google", "icon": "🔵", "oauth": True,
+        "desc": "Gmail + YouTube + profil — OAuth onayı ile bağlanır.",
+        "guide": ["Hesap Bağla → Google kartından 'Hesap bağla'"],
+        "fields": [
+            {"key": "access_token", "label": "Access Token",
+             "secret": True, "required": True},
+        ],
+        "verify": _verify_oauth(
+            "https://openidconnect.googleapis.com/v1/userinfo"),
+    },
+    "x": {
+        "name": "X (Twitter)", "icon": "𝕏", "oauth": True,
+        "desc": "Tweet okuma/yazma — OAuth 2.0 ile bağlanır.",
+        "guide": ["Hesap Bağla → X kartından 'Hesap bağla'"],
+        "fields": [
+            {"key": "access_token", "label": "Access Token",
+             "secret": True, "required": True},
+        ],
+        "verify": _verify_oauth("https://api.x.com/2/users/me",
+                                detail=" (@X)"),
+    },
+    "facebook": {
+        "name": "Facebook", "icon": "🔷", "oauth": True,
+        "desc": "Sayfa profili — Meta OAuth ile bağlanır.",
+        "guide": ["Hesap Bağla → Facebook kartından 'Hesap bağla'"],
+        "fields": [
+            {"key": "access_token", "label": "Access Token",
+             "secret": True, "required": True},
+        ],
+        "verify": _verify_oauth(
+            "https://graph.facebook.com/v21.0/me?fields=id,name",
+            detail=" (Facebook)"),
     },
 }
 

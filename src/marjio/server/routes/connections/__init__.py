@@ -27,6 +27,7 @@ def connections_status():
     for sid, spec in SERVICES.items():
         services.append({
             "id": sid, "name": spec["name"], "icon": spec["icon"],
+            "oauth": bool(spec.get("oauth")),
             "desc": spec["desc"], "guide": spec.get("guide") or [],
             "fields": [{k: f[k] for k in
                         ("key", "label", "secret", "required",
