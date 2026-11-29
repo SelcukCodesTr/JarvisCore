@@ -393,6 +393,22 @@ async function renderCockpit() {
       }
       closePanel();
     };
+    // Başlıkta arşivle/geri-al — satırdaki 🗄 ile aynı PATCH
+    const _ab = $("#ck-arch");
+    if (_ab) {
+      const wasArch = !!c.project.archived;
+      _ab.textContent = wasArch ? "📤" : "🗄";
+      _ab.title = wasArch ? "Arşivden çıkar" : "Arşivle";
+      _ab.onclick = async () => {
+        await api(`/api/projects/${cockpitPid}`, {method: "PATCH",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({archived: !wasArch})});
+        toast(wasArch ? "Arşivden çıkarıldı" : "Arşivlendi");
+        loadProjects();
+        if (activeSec === "projeler") renderProjeler();
+        renderCockpit();
+      };
+    }
   } catch (e) {
     body.innerHTML = "Kokpit yüklenemedi: " + e;
   }
