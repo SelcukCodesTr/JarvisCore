@@ -328,9 +328,13 @@ function _notRowHtml(n, esc) {
   const imp = _notImp(n);
   const important = ["approval", "agent"].includes(n.kind);
   const star = imp === 2 ? "🔴" : imp === 1 ? "★" : "";
+  // başlık zaten aynı ikonla başlıyorsa kind ikonunu ekleme —
+  // "🛡 🛡 Watch…" çiftleme oluyordu
+  const _titleRaw = String(n.title || "").trimStart();
+  const kiPrefix = _titleRaw.startsWith(ki) ? "" : ki + " ";
   return `
-  <div class="mem-row nt-row" data-nid="${n.id || ""}" data-kind="${esc(n.kind || "")}" data-imp="${imp}" style="cursor:pointer;${n.read ? "opacity:.55" : ""};border-left:3px solid ${kc};padding-left:6px${important && !n.read ? ";background:rgba(247,118,142,.06)" : ""}">
-    <b style="flex:1">${n.read ? "" : "🔵 "}${star ? star + " " : ""}${ki} ${esc(n.title || "Bildirim")}</b>
+  <div class="mem-row nt-row" data-nid="${n.id || ""}" data-kind="${esc(n.kind || "")}" data-imp="${imp}" style="${n.read ? "opacity:.55" : ""};border-left:3px solid ${kc};padding-left:6px${important && !n.read ? ";background:rgba(247,118,142,.06)" : ""}">
+    <b>${n.read ? "" : "🔵 "}${star ? star + " " : ""}${kiPrefix}${esc(n.title || "Bildirim")}</b>
     ${n.id ? `<button class="nt-del" data-nid="${n.id}" title="Bildirimi sil"
       style="background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:11px">✕</button>` : ""}
     <div class="nt-body" style="display:none;margin-top:4px">
@@ -372,9 +376,11 @@ function _notListHtml(list, esc) {
     const [ki, kc] = _notKindMeta(first.kind);
     const latest = it.grp[it.grp.length - 1];
     const members = it.grp.map(n => _notRowHtml(n, esc)).join("");
+    const _gTitle = String(first.title || "").trimStart();
+    const _gKi = _gTitle.startsWith(ki) ? "" : ki + " ";
     return `
     <div class="mem-row nt-grp" data-stem="${esc(it.stem)}" style="border-left:3px solid ${kc};padding-left:6px;cursor:pointer">
-      <b style="flex:1">📦 ${ki} ${esc(first.title || "Bildirim")} <small style="color:var(--text-dim)">×${it.grp.length} benzer — en yeni: ${new Date(latest.ts*1000).toLocaleString("tr-TR")}</small></b>
+      <b>📦 ${_gKi}${esc(first.title || "Bildirim")} <small style="color:var(--text-dim)">×${it.grp.length} benzer — en yeni: ${new Date(latest.ts*1000).toLocaleString("tr-TR")}</small></b>
       <div class="nt-grp-body" style="display:none;margin-top:4px">${members}</div>
     </div>`;
   }).join("");

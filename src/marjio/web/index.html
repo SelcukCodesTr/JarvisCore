@@ -345,6 +345,16 @@
              flex-wrap: wrap; row-gap: 4px; }
   .mem-row > span { min-width: 0; }
   .mem-row b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+  /* Bildirim satırları: başlık+buton üstte flex, gövde tam genişlikte
+     alt satıra iner — dar panelde metin sıkışmaz. */
+  .nt-row { display: flex; flex-wrap: wrap; align-items: flex-start;
+            column-gap: 6px; }
+  .nt-row > b { flex: 1; min-width: 0; }
+  .nt-body { flex: 0 0 100%; margin-top: 2px; }
+  .nt-body small { font-size: 11.5px; line-height: 1.55; }
+  .nt-grp { display: flex; flex-wrap: wrap; align-items: flex-start;
+            column-gap: 6px; }
+  .nt-grp > b { flex: 1; min-width: 0; }
   /* M1: 320px panelde etiket 0 genişliğe çökmesin — kontrol alt satıra iner,
      metin sütunu min-width:0 ile taşmadan kısalır. */
   .kv { display: flex; flex-wrap: wrap; justify-content: space-between;
