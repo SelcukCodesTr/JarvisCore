@@ -386,6 +386,36 @@ class TestVerifyClaims:
             "Kaydettim: C:\\JarvisCore\\_kesinlikle_yok_boyle_dosya_9x.py", [])
         assert any("diskte yok" in x for x in w)
 
+    def test_fake_youtube_link_warns(self):
+        from marjio.core.orchestrator import verify_claims
+        w = verify_claims(
+            "İşte link: https://www.youtube.com/watch?v=5o7p4iLx5aE", [],
+            tool_outputs=[{"tool": "web_search", "text": "sonuç yok"}])
+        assert any("doğrulanamadı" in x for x in w)
+
+    def test_grounded_youtube_link_ok(self):
+        from marjio.core.orchestrator import verify_claims
+        w = verify_claims(
+            "İşte link: https://www.youtube.com/watch?v=abc123XYZ_0",
+            ["web_search"],
+            tool_outputs=[{"tool": "web_search",
+                           "text": "youtube.com/watch?v=abc123XYZ_0 — Şarkı"}])
+        assert not any("doğrulanamadı" in x for x in w)
+
+    def test_user_provided_link_ok(self):
+        from marjio.core.orchestrator import verify_claims
+        w = verify_claims(
+            "Bu linki açtım: https://youtu.be/dQw4w9WgXcQ", [],
+            user_message="şu linki aç https://youtu.be/dQw4w9WgXcQ")
+        assert not any("doğrulanamadı" in x for x in w)
+
+    def test_non_media_link_no_warn(self):
+        from marjio.core.orchestrator import verify_claims
+        w = verify_claims(
+            "Kaynak: https://ornek-site.com/makale/123", [],
+            tool_outputs=[{"tool": "web_search", "text": "x"}])
+        assert not any("doğrulanamadı" in x for x in w)
+
 
 class TestDevamNote:
     def test_resume_returns_note(self):

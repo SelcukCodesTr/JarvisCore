@@ -18,7 +18,8 @@ from typing import Any
 from .orc_parse import _TOOL_FENCE_RE, parse_model_tool_calls,     strip_tool_blocks
 from .toolschemas import native_to_tc, norm_native_call
 
-MAX_TOOL_ROUNDS = 5
+MAX_TOOL_ROUNDS = 8   # çok sayfalı işler (site iskeleti vb.) tek
+                      # checkpoint'e düşmesin; yine de sınırlı kalır
 _FAKE_TOOL_RE = re.compile(
     r"\[çıkış kodu:|\[exit code|Volume in drive|Directory of [A-Za-z]:\\|"
     r"Could not find|cannot find the (file|path)|File Not Found|"

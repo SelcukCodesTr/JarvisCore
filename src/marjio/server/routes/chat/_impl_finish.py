@@ -144,7 +144,8 @@ def finish_turn(*, body, active, messages, reply, used, review_call,
         _vwarns = verify_claims(reply, _vtools, base_dir=proj_root,
                                 tool_outputs=_vouts,
                                 pending_tools=list(_pending_tools),
-                                recent_effect=_recent_effect)
+                                recent_effect=_recent_effect,
+                                user_message=body.message)
         if _vwarns:
             reply += ("\n\n_⚠ Doğrulama notu: " + "; ".join(_vwarns)
                       + " — bu iddialar araç kaydıyla desteklenmiyor._")

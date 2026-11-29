@@ -57,6 +57,61 @@ _PATHISH_RE = re.compile(
     r"cfg|log|csv|xml|png|jpg|mp4|zip|db|sqlite)$", re.IGNORECASE)
 
 
+_URL_RE = re.compile(r"https?://[^\s)\]>\"'<]+", re.IGNORECASE)
+
+# Video/müzik platformları — bu linklerin ID'leri halüsinasyonla
+# uydurulabilir (model watch?v= kodunu "tahmin eder"); turun araç
+# çıktılarında karşılığı yoksa uyarı düşülür.
+_MEDIA_HOST_RE = re.compile(
+    r"(?:^|\.)(?:youtube\.com|youtu\.be|music\.youtube\.com|vimeo\.com|"
+    r"dailymotion\.com|tiktok\.com|open\.spotify\.com|spotify\.link|"
+    r"twitch\.tv|soundcloud\.com)$", re.IGNORECASE)
+
+
+def _media_link_ids(url: str) -> list[str]:
+    """Linkten doğrulama parçaları: tam URL + platforma özgü ID."""
+    toks = [url]
+    for pat in (r"[?&]v=([A-Za-z0-9_-]{6,})",          # youtube watch
+                r"(?:youtu\.be|shorts|live)/([A-Za-z0-9_-]{6,})",
+                r"open\.spotify\.com/\w+/([A-Za-z0-9]+)",
+                r"tiktok\.com/@[^/]+/video/(\d+)",
+                r"vimeo\.com/(?:video/)?(\d+)"):
+        m = re.search(pat, url)
+        if m:
+            toks.append(m.group(1))
+    return toks
+
+
+def _media_link_warnings(reply: str,
+                         tool_outputs: list[dict] | None,
+                         user_message: str = "") -> list[str]:
+    """Yanıttaki video/müzik linkleri araç çıktısında veya
+    kullanıcının kendi mesajında geçmeli — aksi halde 'uydurma'
+    uyarısı (YouTube'da 'video kullanılamıyor' şikayetinin kaynağı)."""
+    hay = "\n".join([str(o.get("text", "")) for o in (tool_outputs or [])]
+                    + [user_message or ""])
+    bad: list[str] = []
+    seen: set[str] = set()
+    for m in _URL_RE.finditer(reply or ""):
+        url = m.group(0).rstrip(".,;:!?)]}\"'")
+        try:
+            from urllib.parse import urlparse
+            host = (urlparse(url).hostname or "").lower()
+        except Exception:
+            continue
+        if not _MEDIA_HOST_RE.search(host):
+            continue
+        if url.lower() in seen:
+            continue
+        seen.add(url.lower())
+        if not any(t and t in hay for t in _media_link_ids(url)):
+            bad.append(url[:90])
+    if not bad:
+        return []
+    return ["video/müzik bağlantısı(ı) bu turun araç çıktılarında "
+            f"doğrulanamadı: {'; '.join(bad[:2])} — uydurma olabilir"]
+
+
 def _candidate_paths(reply: str, base_dir: str | None) -> list[str]:
     """Yanıttan doğrulanabilir dosya yolu adayları çıkarır."""
     out: list[str] = []
@@ -144,7 +199,8 @@ def verify_claims(reply: str, tools: list[str] | None,
                   base_dir: str | None = None,
                   tool_outputs: list[dict] | None = None,
                   pending_tools: list[dict] | None = None,
-                  recent_effect: bool = False) -> list[str]:
+                  recent_effect: bool = False,
+                  user_message: str = "") -> list[str]:
     """Yanıttaki işlem iddialarını gerçek araç çağrılarıyla karşılaştırır.
 
     Dönen uyarılar kullanıcıya gösterilebilir kısa Türkçe notlardır.
@@ -179,6 +235,7 @@ def verify_claims(reply: str, tools: list[str] | None,
             except OSError:
                 continue
     warns += _numeric_claim_warnings(reply, tool_outputs)
+    warns += _media_link_warnings(reply, tool_outputs, user_message)
     return warns
 
 
