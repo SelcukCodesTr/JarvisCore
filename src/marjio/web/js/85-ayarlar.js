@@ -6,7 +6,7 @@ const GROUP_LABELS = {
   models: "Modeller", media: "Medya", policy: "Güvenlik & Politika",
   ui: "Arayüz", system: "Sistem", paths: "Yollar", chat: "Sohbet",
   takvim: "Takvim", kosullar: "Koşullar", ekip: "Ekip",
-  whatsapp: "WhatsApp",
+  whatsapp: "WhatsApp", persona: "Persona", swarm: "Sürü (Swarm)",
 };
 
 async function renderAyarlar() {
@@ -49,6 +49,7 @@ async function renderAyarlar() {
       '<div id="int-ext-res" style="font-size:11.5px;margin-top:6px;white-space:pre-wrap"></div></div></div>';
     // grup bazlı varsayılanlar — "tümünü sıfırla" için
     const grpDefaults = {};
+    let histCount = 0;
     for (const [g, specs] of Object.entries(s.schema))
       grpDefaults[g] = Object.fromEntries(
         specs.filter(sp => sp.default !== undefined)
@@ -81,7 +82,7 @@ async function renderAyarlar() {
           if (v !== undefined && v !== null && !opts.some(o => String(o) === String(v)))
             opts.push(v);
           ctrl = `<select data-g="${grp}" data-k="${sp.key}">` +
-            opts.map(o => `<option value="${o}" ${String(o) === String(v) ? "selected" : ""}>${o}</option>`).join("") +
+            opts.map(o => `<option value="${escapeHtml(String(o))}" ${String(o) === String(v) ? "selected" : ""}>${escapeHtml(String(o))}</option>`).join("") +
             `</select>`;
         } else if (sp.type === "list") {
           // Liste ayarları: nesne öğeli listeler JSON olarak,
@@ -96,7 +97,7 @@ async function renderAyarlar() {
             `style="flex:1;min-width:0;font-family:inherit;font-size:12px">${escapeHtml(content)}</textarea>`;
         } else {
           ctrl = `<input type="${sp.type === "str" ? "text" : "number"}" ` +
-            `data-g="${grp}" data-k="${sp.key}" value="${v ?? ""}" ` +
+            `data-g="${grp}" data-k="${sp.key}" value="${escapeHtml(String(v ?? ""))}" ` +
             (sp.min != null ? `min="${sp.min}" ` : "") +
             (sp.max != null ? `max="${sp.max}" ` : "") +
             (sp.type === "float" ? 'step="0.1"' : 'step="1"') + `>`;
@@ -125,7 +126,7 @@ async function renderAyarlar() {
           <div class="sl"><b>${sp.label}</b>${restart}${lockBadge}
             ${sp.help ? `<small>${sp.help}</small>` : ""}</div>${lockCtrl}
           <button class="set-reset" data-g="${grp}" data-k="${sp.key}"
-            data-def='${JSON.stringify(sp.default ?? "")}'
+            data-def="${escapeHtml(JSON.stringify(sp.default ?? ""))}"
             title="Varsayılana dön">↺</button></div>`;
       }
       // S5/Q5 — persona tonu için canlı önizleme (kaydetmeden gör)
@@ -181,6 +182,7 @@ async function renderAyarlar() {
       const j = await api("/api/journal?limit=300");
       const hist = (j.entries || []).filter(e => e.kind === "settings")
         .slice(-12).reverse();
+      histCount = hist.length;
       if (hist.length) {
         html += `<div class="set-group" id="setgrp-history"><h4>Değişiklik Geçmişi</h4>` +
           hist.map(e => `<div class="kv"><span>${new Date(e.ts*1000)
@@ -206,6 +208,9 @@ async function renderAyarlar() {
       yükleme tüm grupları değiştirir ve günlüğe yazılır.</small></div>`;
     if (!panelAlive(g)) return;
     p.innerHTML = html;
+    // geçmiş kaydı yoksa çipi gizle — boş panele götürmesin
+    if (!histCount)
+      p.querySelector('.set-chip[data-g="history"]')?.remove();
     applyThemeAndScale();
     // sekme görünümü: çip tıklayınca yalnızca o grubu göster
     let setTab = "";
@@ -318,26 +323,51 @@ async function renderAyarlar() {
         body: JSON.stringify({[b.dataset.k]: def})});
       renderAyarlar();
     });
-    // ayar arama: satır bazlı filtreleme
+    // ayar arama: satır bazlı filtreleme — eşleşen gruplar otomatik
+    // açılır (katlı gövdede eşleşme görünmezdi); temizlenince
+    // jc_set_open'daki katlama durumu geri yüklenir.
     $("#set-q").oninput = e => {
       const f = e.target.value.toLowerCase();
       $$(".set-row").forEach(row => {
-        row.style.display = !f || row.textContent.toLowerCase().includes(f) ? "" : "none";
+        const hay = row.textContent.toLowerCase() + "|" +
+          [...row.querySelectorAll("input,select,textarea")]
+            .map(el => String(el.value || "").toLowerCase()).join("|");
+        row.style.display = !f || hay.includes(f) ? "" : "none";
       });
+      const grpOpen = JSON.parse(localStorage.getItem("jc_set_open") || "{}");
       $$(".set-group").forEach(g => {
-        const anyVisible = [...g.querySelectorAll(".set-row")]
+        const grp = g.id.replace("setgrp-", "");
+        const body = g.querySelector(".set-body");
+        // .set-body'siz gruplar (bağlantılar, eklentiler…) tüm
+        // .set-row'larıyla değerlendirilir
+        const anyVisible = [...(body || g).querySelectorAll(".set-row")]
           .some(r => r.style.display !== "none");
-        g.style.display = anyVisible || !f ? "" : "none";
+        if (f) {
+          // arama: yalnız eşleşen gruplar; body'si geçici açık
+          g.style.display = anyVisible ? "" : "none";
+          if (body) {
+            if (anyVisible) {
+              body.dataset.autoOpen = "1";
+              body.style.display = "";
+            }
+          }
+        } else {
+          g.style.display = "";
+          if (body && body.dataset.autoOpen) {
+            delete body.dataset.autoOpen;
+            const open = grpOpen[grp] ?? (["ui", "models"].includes(grp));
+            body.style.display = open ? "" : "none";
+            const chev = g.querySelector(".set-grp-chev");
+            if (chev) chev.textContent = open ? "▾" : "▸";
+          }
+        }
       });
-      if (f) {
-        // arama aktifken tüm grupları göster (sekme filtresini geçici kaldır)
-        $$(".set-group").forEach(g => { g.style.display = ""; });
-      } else {
-        applySetTab();
-      }
+      if (!f) applySetTab();
     };
     refreshPersonaPreview();
-    p.querySelectorAll("[data-g]").forEach(el => {
+    // yalnızca gerçek ayar kontrolleri — data-k'siz data-g'ler
+    // (çipler, grup başlıkları, reset butonları) kapsam dışı
+    p.querySelectorAll("[data-g][data-k]").forEach(el => {
       if (el.dataset.g === "persona")
         el.addEventListener("input", refreshPersonaPreview);
       el.onchange = async () => {
@@ -355,7 +385,7 @@ async function renderAyarlar() {
               const parsed = JSON.parse(el.value);
               v = Array.isArray(parsed) ? parsed : [parsed];
             } catch (e) {
-              alert("JSON hatası: " + e.message);
+              toast("JSON hatası: " + e.message);
               return;
             }
           } else {
@@ -372,10 +402,12 @@ async function renderAyarlar() {
           if (!appSettings[g]) appSettings[g] = {};
           appSettings[g][k] = v;
           if (r.restart_notes?.length)
-            alert("Kaydedildi.\n\n" + r.restart_notes.join("\n"));
+            toast("Kaydedildi — restart gerekli:<br>" +
+              r.restart_notes.join("<br>"), 10000);
+          else toast("✓ Kaydedildi");
           applyThemeAndScale();
         } else {
-          alert("Reddedildi: " + JSON.stringify(r.errors || r.detail || r));
+          toast("Reddedildi: " + JSON.stringify(r.errors || r.detail || r));
           renderAyarlar();
         }
       };
@@ -384,15 +416,26 @@ async function renderAyarlar() {
     // mevcut kaydet akışını tetikler; anında canlı önizleme de olur.
     const accentHex = p.querySelector(
       'input[data-g="ui"][data-k="accent_color"]');
-    const accentApply = hex => {
+    // input = yalnızca canlı önizleme (sürüklemede PUT spam'i olmasın);
+    // change = seçici kapanışı/swatch → tek seferlik kayıt
+    const accentPreview = hex => {
       if (accentHex) accentHex.value = hex;
       document.documentElement.style.setProperty("--accent", hex);
+    };
+    const accentApply = hex => {
+      accentPreview(hex);
       if (accentHex) accentHex.dispatchEvent(new Event("change"));
     };
     p.querySelector(".accent-pick")?.addEventListener("input", e =>
+      accentPreview(e.target.value));
+    p.querySelector(".accent-pick")?.addEventListener("change", e =>
       accentApply(e.target.value));
     p.querySelectorAll(".accent-sw").forEach(b =>
       b.onclick = () => accentApply(b.dataset.c));
+    // vektör arama — Enter da çalışsın
+    $("#int-q")?.addEventListener("keydown", e => {
+      if (e.key === "Enter") $("#int-go")?.click();
+    });
     // hesap bağlantıları — kaydet / test / kaldır
     p.querySelectorAll(".conn-save").forEach(b => b.onclick = async () => {
       const sid = b.dataset.s;
@@ -477,7 +520,9 @@ async function renderAyarlar() {
           el.querySelectorAll(".wa-bridge-btn").forEach(btn => {
             btn.onclick = async () => {
               const a = btn.dataset.a;
-              if (a === "logout" && !confirm("WhatsApp oturumu sıfırlansın mı? Yeniden QR okutman gerekir.")) return;
+              if (a === "logout" && !await uiConfirm(
+                  "WhatsApp oturumu sıfırlansın mı? Yeniden QR okutman gerekir.",
+                  {danger: true})) return;
               btn.disabled = true;
               try {
                 await api(`/api/whatsapp/bridge/${a}`, {method: "POST"});
@@ -543,7 +588,7 @@ async function renderAyarlar() {
           (up && up.context ? `<details style="margin-top:6px;font-size:11px;color:var(--text-dim)"><summary>profil bağlamı (modele giden)</summary><pre style="white-space:pre-wrap;font-size:10.5px">${escapeHtml(up.context)}</pre></details>` : "");
         const ur = p.querySelector("#up-reset");
         if (ur) ur.onclick = async () => {
-          if (!confirm("Kullanıcı profili sıfırlansın mı?")) return;
+          if (!await uiConfirm("Kullanıcı profili sıfırlansın mı?", {danger: true})) return;
           await api("/api/userprofile/reset", {method: "POST"});
           renderAyarlar && renderAyarlar();
         };
