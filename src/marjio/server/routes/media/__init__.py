@@ -337,20 +337,43 @@ def media_job_cancel(jid: str):
     return _srv.media.cancel_video(jid)
 
 
+_OUT_ROOTS = [Path(r"E:\JarvisCoreModels\out"),
+              Path(r"E:\JarvisCoreModels\audio\out"),
+              Path(r"E:\JarvisCoreModels\video\out")]
+_OUT_CACHE: dict = {"t": 0.0, "items": []}
+_OUT_TTL = 15.0      # sn — rglob taraması pahalı, panel sık açılır
+_OUT_KEEP = 200
+
+
 @router.get("/api/media/outputs")
 def media_outputs(limit: int = 30):
-    """Üretilen medya dosyalarını listeler (galeri/önizleme için)."""
-    root = Path(r"E:\JarvisCoreModels\out")
+    """Üretilen medya dosyalarını listeler (galeri/önizleme için).
+
+    Üç çıktı kökünü tarar (uploads hariç — o girdi sayılır);
+    sonuç 15sn önbelleklenir."""
+    now = time.time()
+    if now - _OUT_CACHE["t"] < _OUT_TTL and _OUT_CACHE["items"]:
+        return {"items": _OUT_CACHE["items"][:limit]}
     items = []
-    if root.exists():
-        files = [f for f in root.rglob("*") if f.is_file()]
-        files.sort(key=lambda p: -p.stat().st_mtime)
-        for f in files[:limit]:
-            st = f.stat()
+    for root in _OUT_ROOTS:
+        if not root.exists():
+            continue
+        try:
+            files = [f for f in root.rglob("*") if f.is_file()]
+        except OSError:
+            continue
+        for f in files:
+            try:
+                st = f.stat()
+            except OSError:
+                continue
             items.append({"path": str(f), "name": f.name,
                           "size": st.st_size, "mtime": st.st_mtime,
                           "kind": f.suffix.lstrip(".").lower()})
-    return {"items": items}
+    items.sort(key=lambda p: -p["mtime"])
+    _OUT_CACHE["t"] = now
+    _OUT_CACHE["items"] = items[:_OUT_KEEP]
+    return {"items": _OUT_CACHE["items"][:limit]}
 
 
 _MEDIA_SERVE_ROOTS = [Path(r"E:\JarvisCoreModels\out"),

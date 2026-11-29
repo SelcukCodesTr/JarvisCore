@@ -128,6 +128,29 @@ class TestMediaEndpoints:
         assert client.get("/api/media/video/yok").status_code == 404
 
 
+class TestMediaOutputs:
+    def test_multi_root_and_cache(self, client, tmp_path, monkeypatch):
+        import marjio.server.routes.media as mr
+        r1 = tmp_path / "out"
+        r2 = tmp_path / "audio" / "out"
+        r3 = tmp_path / "video" / "out"
+        for r in (r1, r2, r3):
+            r.mkdir(parents=True)
+        (r1 / "a.png").write_bytes(b"x")
+        (r2 / "b.wav").write_bytes(b"y")
+        monkeypatch.setattr(mr, "_OUT_ROOTS", [r1, r2, r3])
+        monkeypatch.setattr(mr, "_OUT_CACHE", {"t": 0.0, "items": []})
+        d = client.get("/api/media/outputs").json()
+        assert {i["name"] for i in d["items"]} == {"a.png", "b.wav"}
+        # 15sn cache — yeni dosya hemen görünmez
+        (r3 / "c.mp4").write_bytes(b"z")
+        d2 = client.get("/api/media/outputs").json()
+        assert "c.mp4" not in {i["name"] for i in d2["items"]}
+        mr._OUT_CACHE["t"] = 0.0      # cache dolunca tazelenir
+        d3 = client.get("/api/media/outputs").json()
+        assert "c.mp4" in {i["name"] for i in d3["items"]}
+
+
 class TestMediaServiceUnit:
     def test_unavailable_environment(self, tmp_path):
         svc = MediaService(python=str(tmp_path / "yok.exe"),

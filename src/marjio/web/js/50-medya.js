@@ -27,27 +27,35 @@ async function renderMedya() {
       const dur = j.finished_at ? fmtDur(j.finished_at - j.started_at)
               : j.started_at ? fmtDur(now - j.started_at) : "";
       const outDir = (j.out || "").replace(/[\\/][^\\/]*$/, "");
+      const jerr = (j.status === "error" || j.status === "cancelled") &&
+        j.result && j.result.error
+        ? ` <small style="color:var(--err,#e06c75)">${escapeHtml(
+            String(j.result.error).slice(0, 60))}</small>` : "";
       return `<div class="kv"><span>${jkind} ${escapeHtml(
         (j.prompt || jid || "").slice(0, 40))}</span>
-       <b>${escapeHtml(String(j.status || ""))}${dur ? " · " + dur : ""}
+       <b>${escapeHtml(String(j.status || ""))}${dur ? " · " + dur : ""}${jerr}
          ${outDir ? ` <button style="padding:1px 8px;font-size:11px" title="Klasörü aç" data-fsdir="${escapeHtml(outDir)}">📂</button>` : ""}
          ${j.status === "running" || j.status === "queued"
            ? ` <button style="padding:1px 8px;font-size:11px" data-jobcancel="${escapeHtml(jid)}" data-jlabel="${jlabel}">iptal</button>` : ""}</b></div>`;
     }).join("") || '<div style="text-align:center;color:var(--text-dim);padding:14px 0">🎬<br><small>İş yok</small></div>';
-    // son promptlar — tıklayınca composer'a "video oluştur …" olarak düşer
-    const recentPrompts = [...new Set(Object.values(jobs)
-      .map(j => j.prompt).filter(Boolean))].slice(0, 5);
+    // son promptlar — tıklayınca composer'a kind-uygun komut olarak
+    // düşer ("video oluştur …" / "görsel çiz …")
+    const recentPrompts = [...new Map(Object.values(jobs)
+      .filter(j => j.prompt)
+      .map(j => [j.prompt + "|" + (j.kind || "video"),
+                 {prompt: j.prompt, kind: j.kind || "video"}]))
+      .values()].slice(0, 5);
     const promptChips = recentPrompts.map((pr, i) =>
       `<button class="pal-item media-prompt" data-pi="${i}" style="display:inline-block;margin:2px 4px 2px 0;padding:2px 10px;font-size:11px"
-        title="${escapeHtml(pr.slice(0, 120))}">🎬 ${escapeHtml(pr.slice(0, 34))}${pr.length > 34 ? "…" : ""}</button>`).join("");
+        title="${escapeHtml(pr.prompt.slice(0, 120))}">${pr.kind === "image" ? "🖼" : "🎬"} ${escapeHtml(pr.prompt.slice(0, 34))}${pr.prompt.length > 34 ? "…" : ""}</button>`).join("");
     _mediaPromptMap = recentPrompts;
     // Kalıcı kuyruk — restart'a dayanıklı işler
     const tq = tqRes.items || [];
     const live = tq.filter(t => ["queued","running","interrupted"].includes(t.status));
     const tqRows = live.slice(0,8).map(t =>
-      `<div class="kv"><span>${t.kind} · ${t.id}</span>
-       <b>${t.status}${t.status === "queued" ?
-         ` <button style="padding:1px 8px;font-size:11px" onclick="taskCancel('${t.id}')">iptal</button>` : ""}</b></div>`).join("")
+      `<div class="kv"><span>${escapeHtml(t.kind)} · ${escapeHtml(t.id)}</span>
+       <b>${escapeHtml(t.status)}${t.status === "queued" ?
+         ` <button style="padding:1px 8px;font-size:11px" data-tcancel="${escapeHtml(t.id)}">iptal</button>` : ""}</b></div>`).join("")
       || '<small style="color:var(--text-dim)">Kuyruk boş</small>';
     // Üretilen medya çıktıları — galeri (filtre + lightbox)
     const outs = outsRes.items || [];
@@ -101,11 +109,14 @@ async function renderMedya() {
       mediaJobCancel(b.dataset.jobcancel));
     p.querySelectorAll(".media-prompt").forEach(b => b.onclick = () => {
       const pr = _mediaPromptMap[+b.dataset.pi];
-      if (pr != null) {
-        $("#input").value = "video oluştur " + pr.slice(0, 300);
+      if (pr && pr.prompt != null) {
+        const verb = pr.kind === "image" ? "görsel çiz " : "video oluştur ";
+        $("#input").value = verb + pr.prompt.slice(0, 300);
         $("#input").focus();
       }
     });
+    p.querySelectorAll("[data-tcancel]").forEach(b => b.onclick = () =>
+      taskCancel(b.dataset.tcancel));
     const cf = $("#comfy-free");
     if (cf) cf.onclick = async () => {
       cf.disabled = true; cf.textContent = "boşaltılıyor…";
@@ -219,8 +230,19 @@ function mediaLightbox(o) {
   const size = o.size > 1048576 ? (o.size / 1048576).toFixed(1) + " MB"
              : Math.round(o.size / 1024) + " KB";
   const when = new Date(o.mtime * 1000).toLocaleString("tr-TR");
-  lb.querySelector(".lb-cap").textContent =
+  lb.querySelector(".lb-cap").innerHTML = "";
+  const capText = document.createElement("span");
+  capText.textContent =
     `${o.name} · ${size} · ${when} · ${o.path}`;
+  lb.querySelector(".lb-cap").appendChild(capText);
+  const dir = String(o.path).replace(/[\\/][^\\/]*$/, "");
+  if (dir) {
+    const fb = document.createElement("button");
+    fb.textContent = "📂 Klasörü aç";
+    fb.style.cssText = "margin-left:8px;font-size:10.5px;padding:1px 8px";
+    fb.onclick = () => fsOpen(dir);
+    lb.querySelector(".lb-cap").appendChild(fb);
+  }
   lb.classList.add("open");
 }
 
@@ -243,14 +265,17 @@ async function pollJobs() {
     const osOk = osNotify && "Notification" in window && Notification.permission === "granted";
     for (const [id, job] of Object.entries(jobs)) {
       const prev = knownJobs[id];
-      if (prev === "running" && (job.status === "done" || job.status === "error")) {
+      if (["running", "queued"].includes(prev) &&
+          ["done", "error", "cancelled"].includes(job.status)) {
         const kindIcon = job.kind === "image" ? "🖼" : "🎬";
         const kindLabel = job.kind === "image" ? "görsel" : "video";
+        const jstate = job.status === "done" ? "hazır"
+          : job.status === "cancelled" ? "iptal edildi" : "hata";
         if (appSettings?.ui?.notifications !== false)
-          toast(`<b>${kindIcon} ${kindLabel} ${job.status === "done" ? "hazır" : "hata"}</b><br>
+          toast(`<b>${kindIcon} ${kindLabel} ${jstate}</b><br>
             <small>${(job.prompt || "").slice(0, 90)}</small>`);
         if (osOk) {
-          new Notification(`Marjio — ${kindLabel} ` + job.status,
+          new Notification(`Marjio — ${kindLabel} ${jstate}`,
             {body: (job.prompt || "").slice(0, 80)});
         }
       }
