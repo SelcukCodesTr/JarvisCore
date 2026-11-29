@@ -526,8 +526,14 @@ def team_stream(body: TeamIn):
     threading.Thread(target=worker, daemon=True).start()
 
     def gen():
+        # Keepalive — uzun ekip turunda sessiz kalmasın (chat stream
+        # ile aynı desen).
         while True:
-            payload = q.get()
+            try:
+                payload = q.get(timeout=15)
+            except queue.Empty:
+                yield 'data: {"type":"ping"}\n\n'
+                continue
             yield f"data: {payload}\n\n"
             try:
                 if json.loads(payload).get("done"):
@@ -579,7 +585,11 @@ def swarm_stream(body: SwarmIn):
 
     def gen():
         while True:
-            payload = q.get()
+            try:
+                payload = q.get(timeout=15)
+            except queue.Empty:
+                yield 'data: {"type":"ping"}\n\n'
+                continue
             yield f"data: {payload}\n\n"
             try:
                 if json.loads(payload).get("done"):

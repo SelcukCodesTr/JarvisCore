@@ -723,8 +723,15 @@ def chat_stream(body: ChatIn):
     threading.Thread(target=worker, daemon=True).start()
 
     def gen():
+        # Keepalive: model yüklemesi/uzun ajan turu sessiz geçebilir —
+        # 15sn'de bir ping basılmazsa istemci akışın öldüğünü anlayamaz
+        # ve gönderi kuyruğu sonsuza dek bekler.
         while True:
-            payload = q.get()
+            try:
+                payload = q.get(timeout=15)
+            except queue.Empty:
+                yield 'data: {"type":"ping"}\n\n'
+                continue
             yield f"data: {payload}\n\n"
             try:
                 if json.loads(payload).get("done"):

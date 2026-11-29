@@ -2862,7 +2862,7 @@ async function _sendNow() {
   pendingResumeRunId = null;   // N3 — tek seferlik
   // S18/F3 — akış başladıktan sonra asla tam-yanıt POST'una düşme:
   // sunucu isteği zaten çalıştırmış olabilir (araç/dosya yan etkileri).
-  let streamed = false, streamStarted = false;
+  let streamed = false, streamStarted = false, stallTimer = null;
   const abort = new AbortController();
   activeStream = {abort, stream_id: ""};
   $("#stream-stop")?.classList.add("on");
@@ -2876,6 +2876,24 @@ async function _sendNow() {
       const bot = addMsg("", "bot");
       const node = bot.firstChild;
       let acc = "", buf = "", final = null, errInfo = null;
+      // Sessizlik bekçisi — sunucu ~15sn'de bir ping basar; 2dk+ hiçbir
+      // event gelmezse istek takılmış olabilir (model yüklemesi
+      // takılması vb.). Not düşülür; ⏹ akışı kesip gönderi kuyruğunu
+      // serbest bırakır.
+      let lastEvt = Date.now(), stallWarned = false;
+      stallTimer = setInterval(() => {
+        if (!stallWarned && node.isConnected &&
+            Date.now() - lastEvt > 120000) {
+          stallWarned = true;
+          const n = document.createElement("div");
+          n.className = "error-card";
+          n.textContent = "⏳ Yanıt 2+ dakikadır sessiz — model " +
+            "yükleniyor veya uzun bir iş sürüyor olabilir. ⏹ ile " +
+            "durdurup tekrar deneyebilirsin.";
+          node.appendChild(n);
+          if (stickBottom) messages.scrollTop = messages.scrollHeight;
+        }
+      }, 15000);
       const reader = resp.body.getReader(), dec = new TextDecoder();
       while (true) {
         const rd = await reader.read();
@@ -2886,6 +2904,7 @@ async function _sendNow() {
           const evt = buf.slice(0, idx); buf = buf.slice(idx + 2);
           for (const line of evt.split("\n")) {
             if (!line.startsWith("data:")) continue;
+            lastEvt = Date.now();
             let d; try { d = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
             if (d.start && d.stream_id && activeStream) activeStream.stream_id = d.stream_id;
             if (d.type === "error") {
@@ -2946,6 +2965,7 @@ async function _sendNow() {
   } finally {
     activeStream = null;
     $("#stream-stop")?.classList.remove("on");
+    if (stallTimer) { clearInterval(stallTimer); stallTimer = null; }
   }
   try {
     if (!streamed) {
