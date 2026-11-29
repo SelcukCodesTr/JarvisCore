@@ -41,6 +41,23 @@ def put_settings(group: str, body: dict):
     if not applied and res["errors"]:
         raise HTTPException(400, {"errors": res["errors"]})
     notes = _srv._apply_settings(group, applied) if applied else []
+    # Politika değişiklik özeti — kullanıcının neyi açtığını/
+    # kapattığını tek bakışta görmesi için her onay anahtarının
+    # yeni durumu.
+    if group == "policy" and applied:
+        try:
+            from marjio.server import modelops as _mo  # noqa: PLC0415
+            for k, v in applied.items():
+                at = _mo._APPROVAL_KEYS.get(k)
+                if at is not None:
+                    notes.append(
+                        f"{k}: {'açık — onay ister' if v else 'kapalı — onaysız'}")
+            if "mode" in applied:
+                notes.append(
+                    f"mod: {applied['mode']} — serbest'te onaylar "
+                    "atlanır (finansal engel her modda korunur)")
+        except Exception:  # noqa: BLE001
+            pass
     _srv.journal.append("settings", f"Ayar güncellendi: {group}",
                         data={"group": group, "applied": applied,
                               "errors": res["errors"],

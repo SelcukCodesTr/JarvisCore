@@ -521,6 +521,107 @@ def _suggestions() -> list[dict]:
     except Exception:
         pass
 
+    # 3g) Sık değişen korumasız dizin — critical_dirs önerisi.
+    # Son 30 günde ≥8 file_change alan ve critical_dirs kapsamında
+    # olmayan en sıcak dizin için tek çip.
+    try:
+        cutoff = time.time() - 30 * 86400
+        counts: dict[str, int] = {}
+        for e in journal.tail(8000):
+            if e.get("kind") != "file_change":
+                continue
+            if float(e.get("ts") or 0) < cutoff:
+                continue
+            p = str((e.get("data") or {}).get("path") or "")
+            if not p:
+                continue
+            parent = p.replace("/", "\\").rsplit("\\", 1)[0]
+            if parent and len(parent) > 3:
+                counts[parent] = counts.get(parent, 0) + 1
+        crit = [str(x).rstrip("\\/").lower()
+                for x in (settings.get("policy", "critical_dirs", [])
+                          or [])]
+        best = max(counts.items(), key=lambda x: x[1],
+                   default=(None, 0))
+        if best[0] and best[1] >= 8:
+            dl = best[0].lower()
+            covered = any(dl == c or dl.startswith(c + "\\")
+                          or c.startswith(dl + "\\") for c in crit)
+            if not covered:
+                items.append({"icon": "🛡",
+                              "text": f"'{best[0]}' son 30 günde "
+                                      f"{best[1]} kez değişti — "
+                                      "korumalı klasörlere ekleyelim mi?",
+                              "action": "kritik_ekle",
+                              "dir": best[0]})
+    except Exception:
+        pass
+
+    # 3h) Onay birikimi — aynı anda ≥5 bekleyen onay varsa toplu
+    # gözden geçirme önerisi (tek tek onay yorgunluğu).
+    try:
+        n = len(_pending_tools)
+        if n >= 5:
+            items.append({"icon": "🛡",
+                          "text": f"{n} onay birikti — toplu "
+                                  "gözden geçirelim mi?",
+                          "action": "pending"})
+    except Exception:
+        pass
+
+    # 3i) Günlük anomali — son 1 saatte olağandışı kind yoğunluğu.
+    # Eşikler cömert: normal kullanımda tetiklenmemeli.
+    try:
+        hour_ago = time.time() - 3600
+        counts: dict[str, int] = {}
+        for e in journal.tail(4000):
+            if float(e.get("ts") or 0) < hour_ago:
+                continue
+            k = str(e.get("kind") or "?")
+            counts[k] = counts.get(k, 0) + 1
+        bad = None
+        for k, lim in (("policy_decision", 40),
+                       ("error_pattern", 15),
+                       ("file_change", 150)):
+            if counts.get(k, 0) >= lim:
+                bad = (k, counts[k])
+                break
+        if bad:
+            items.append({"icon": "⚠️",
+                          "text": f"Son 1 saatte {bad[0]} ×{bad[1]} "
+                                  "— olağandışı aktivite, günlükte "
+                                  "inceleyelim mi?",
+                          "action": "ayarlar"})
+    except Exception:
+        pass
+
+    # 3j) Disk eşiği — boş alan <50 GB ise koşul kuralı önerisi
+    # (3e'deki <80GB medya temizliği önerisinden bağımsız: bu kalıcı
+    # erken uyarı kuralı kurar).
+    try:
+        import shutil as _sh
+        free_gb = _sh.disk_usage(
+            str((DATA / "_").parent)).free / 1024**3
+        if free_gb < 50:
+            rules = settings.get("kosullar", "rules", []) or []
+            dup = any(isinstance(r, dict)
+                      and r.get("metrik") == "disk_free_gb"
+                      for r in rules)
+            if not dup:
+                items.append({
+                    "icon": "💽",
+                    "text": f"Disk boş alanı {free_gb:.0f} GB — "
+                            "'disk_free_gb < 50' uyarı kuralı "
+                            "ekleyeyim mi?",
+                    "action": "kosul_ekle",
+                    "kural": {"metrik": "disk_free_gb", "op": "<",
+                              "deger": 50,
+                              "mesaj": "Disk boş alanı kritik "
+                                       "seviyede",
+                              "enabled": True}})
+    except Exception:
+        pass
+
     # 4) Gün/saat bazlı
     if today.weekday() == 0:
         items.append({"icon": "📊", "text": "Haftalık rapor",

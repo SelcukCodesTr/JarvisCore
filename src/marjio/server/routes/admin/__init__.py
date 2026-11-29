@@ -137,9 +137,26 @@ def _backup_dir() -> Path:
 _BACKUP_SKIP = {"backups", "__pycache__", ".git", "worktrees"}
 
 
+def _backup_manifest_file() -> Path:
+    return _backup_dir() / "_manifest.json"
+
+
 def _backup_zip(target: Path) -> dict:
+    """data/ yedeği — system.backup_mode='artimli' ise yalnızca son
+    yedekten beri değişen dosyalar yazılır (manifest: yol →
+    [mtime, size]). Uzak kopya system.backup_remote_dir'e gider."""
     _backup_dir().mkdir(parents=True, exist_ok=True)
+    incremental = str(_srv.settings.get("system", "backup_mode", "tam")
+                      or "tam") == "artimli"
+    try:
+        manifest = json.loads(_backup_manifest_file()
+                              .read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict):
+            manifest = {}
+    except Exception:  # noqa: BLE001
+        manifest = {}
     n = 0
+    seen: dict[str, list] = {}
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
         for f in _srv.DATA.rglob("*"):
             if not f.is_file():
@@ -148,10 +165,40 @@ def _backup_zip(target: Path) -> dict:
             if rel.parts and (rel.parts[0] in _BACKUP_SKIP
                               or rel.parts[0].startswith("_restore")):
                 continue
+            try:
+                st = f.stat()
+            except OSError:
+                continue
+            key = rel.as_posix()
+            seen[key] = [st.st_mtime, st.st_size]
+            if incremental and manifest.get(key) == seen[key]:
+                continue
             z.write(f, rel.as_posix())
             n += 1
+    # Manifest: silinen dosyaların kayıtlarını at, güncel durumla birleştir
+    merged = {k: v for k, v in manifest.items() if k in seen}
+    merged.update(seen)
+    try:
+        _backup_manifest_file().write_text(json.dumps(merged),
+                                           encoding="utf-8")
+    except OSError:
+        pass
+    # Uzak kopya — backup_remote_dir doluysa zip'i oraya da kopyala
+    remote = ""
+    rdir = str(_srv.settings.get("system", "backup_remote_dir", "")
+               or "").strip()
+    if rdir:
+        try:
+            rd = Path(rdir)
+            rd.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(target, rd / target.name)
+            remote = str(rd)
+        except OSError as e:
+            remote = f"hata: {e}"
     return {"ok": True, "file": target.name, "files": n,
-            "size_mb": round(target.stat().st_size / 1e6, 2)}
+            "size_mb": round(target.stat().st_size / 1e6, 2),
+            "incremental": bool(incremental and manifest),
+            "remote": remote}
 
 
 _BACKUP_KEEP = 7          # system.backup_keep varsayılanı
@@ -544,5 +591,32 @@ def events_stream():
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",
                                       "X-Accel-Buffering": "no"})
+
+@router.get("/api/audit/export")
+def audit_export(days: int = 7, kind: str = "",
+                 limit: int = 5000):
+    """Denetim raporu — journal kayıtlarını tarih + tür filtresiyle
+    dışa aktarır (policy_decision/approval/file_change odaklı).
+    UI'dan 'Değişiklik Geçmişi' filtresi veya satış demosu kanıtı."""
+    days = max(1, min(int(days or 7), 365))
+    cutoff = time.time() - days * 86400
+    kind_f = (kind or "").strip()
+    entries = []
+    for e in _srv.journal.iter_all():
+        ts = float(e.get("ts") or 0)
+        if ts < cutoff:
+            continue
+        if kind_f and str(e.get("kind") or "") != kind_f:
+            continue
+        entries.append(e)
+        if len(entries) >= max(1, min(int(limit or 5000), 50000)):
+            break
+    entries.sort(key=lambda x: float(x.get("ts") or 0))
+    _srv.journal.append("system", "Denetim raporu dışa aktarıldı",
+                        data={"days": days, "kind": kind_f or "*",
+                              "count": len(entries)})
+    return {"ok": True, "days": days, "kind": kind_f or "*",
+            "count": len(entries), "entries": entries}
+
 
 from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

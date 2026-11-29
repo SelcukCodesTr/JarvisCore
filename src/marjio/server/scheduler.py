@@ -15,6 +15,7 @@ import threading
 import time
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from marjio.core import jobs
 from marjio.policy.model import Action, ActionType
@@ -491,6 +492,14 @@ def _reminder_loop() -> None:
         except Exception:
             pass
         try:
+            _apply_timed_modes()
+        except Exception:
+            pass
+        try:
+            _apply_focus_hours()
+        except Exception:
+            pass
+        try:
             _maybe_auto_backup()
         except Exception:
             pass
@@ -547,6 +556,15 @@ def _rule_metric_value(metric: str, snap: dict) -> float | None:
         "ram_used_pct": r.get("used_pct"),
         "ram_free_gb": r.get("free_gb"),
     }
+    if metric == "disk_free_gb":
+        try:
+            import shutil as _sh
+            # DATA AppObjectProxy — str() repr verir; "/" gerçek
+            # Path üretir, .parent ile DATA'nın kendisine dönülür
+            return _sh.disk_usage(str((DATA / "_").parent)).free \
+                / 1024**3
+        except Exception:  # noqa: BLE001
+            return None
     try:
         return float(m.get(metric)) if m.get(metric) is not None else None
     except (TypeError, ValueError):
@@ -642,18 +660,122 @@ def conditions_status() -> dict:
     return {"rules": rules, "items": items}
 
 
+def _hm_window(spec: str, lt=None) -> bool:
+    """'SS:DD-SS:DD' aralığında mıyız — gece yarısı geçişi dahil
+    (media.voice_quiet ile aynı biçim)."""
+    m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$",
+                 spec or "")
+    if not m:
+        return False
+    h1, m1, h2, m2 = (int(g) for g in m.groups())
+    now = lt or time.localtime()
+    cur, a, b = now.tm_hour * 60 + now.tm_min, h1 * 60 + m1, h2 * 60 + m2
+    return a <= cur <= b if a <= b else (cur >= a or cur <= b)
+
+
+_TIMED_STATE: dict[str, Any] = {"active": None, "prev": None}
+_TIMED_MODES = ("yasak", "kisitli", "serbest")
+
+
+def _apply_timed_modes() -> None:
+    """system.timed_modes — zamanlanmış mod pencereleri.
+
+    Her kural {"start":"HH:MM","end":"HH:MM","mode":"serbest"}.
+    Pencere içinde mod geçici değişir; tüm pencereler kapandığında
+    pencere öncesi moda dönülür. Kullanıcı pencere içinde modu
+    elle değiştirirse sonraki tik mevcut pencere modunu tekrar
+    dayatmaz (active işareti aynı kalır).
+    """
+    rules = settings.get("system", "timed_modes", []) or []
+    want = None
+    for r in rules:
+        if not isinstance(r, dict):
+            continue
+        mode = str(r.get("mode") or "")
+        if mode not in _TIMED_MODES:
+            continue
+        spec = f"{r.get('start') or ''}-{r.get('end') or ''}"
+        if _hm_window(spec):
+            want = mode
+            break
+    if want and _TIMED_STATE["active"] != want:
+        if _TIMED_STATE["active"] is None:
+            cur = engine.mode
+            _TIMED_STATE["prev"] = (cur.value if hasattr(cur, "value")
+                                    else str(cur))
+        try:
+            engine.set_mode(_mode_enum(want))
+            _TIMED_STATE["active"] = want
+            journal.append("system",
+                           f"Zamanlanmış mod: {want} "
+                           f"({want} penceresi aktif)")
+            reminders.notify("⏰ Zamanlanmış mod",
+                             f"Mod '{want}' olarak değiştirildi — "
+                             "pencere bitince geri döner.",
+                             kind="system")
+        except Exception:  # noqa: BLE001
+            pass
+    elif not want and _TIMED_STATE["active"]:
+        prev = _TIMED_STATE.get("prev") or "kisitli"
+        try:
+            engine.set_mode(_mode_enum(prev))
+        except Exception:  # noqa: BLE001
+            pass
+        journal.append("system",
+                       f"Zamanlanmış mod penceresi kapandı — "
+                       f"'{prev}' moduna dönüldü")
+        _TIMED_STATE["active"] = None
+        _TIMED_STATE["prev"] = None
+
+
+_FOCUS_STATE = {"on": False}
+
+
+def _apply_focus_hours() -> None:
+    """policy.focus_hours — odak saati katmanı.
+
+    Aralıkta ayar bayraklarından bağımsız tüm onay-kapılı işlem
+    türleri onay ister; bitince policy ayarları yeniden uygulanır.
+    """
+    spec = str(settings.get("policy", "focus_hours", "") or "").strip()
+    on = _hm_window(spec) if spec else False
+    if on == _FOCUS_STATE["on"]:
+        return
+    _FOCUS_STATE["on"] = on
+    try:
+        from marjio.server import modelops as _mo  # noqa: PLC0415
+        if on:
+            engine.set_approval_overrides(
+                {t: True for t in _mo._APPROVAL_KEYS.values()})
+            journal.append("system",
+                           "Odak modu başladı — tüm yazma/silme/"
+                           "komut işlemleri onay ister")
+            reminders.notify(
+                "🎯 Odak modu",
+                "Çalışma saatleri: onay gerektiren işlemler "
+                "geçici olarak sıkılaştırıldı.", kind="system")
+        else:
+            _mo._apply_settings("policy", settings.stored("policy"))
+            journal.append("system",
+                           "Odak modu bitti — onay ayarları "
+                           "normale döndü")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _maybe_auto_backup() -> None:
     """system.backup_interval_days > 0 ise periyodik data/ yedeği."""
     days = int(settings.get("system", "backup_interval_days", 0) or 0)
     if days <= 0:
         return
-    _backup_dir().mkdir(parents=True, exist_ok=True)
-    zips = list(_backup_dir().glob("*.zip"))
+    from marjio.server.routes import admin as _adm  # noqa: PLC0415
+    _adm._backup_dir().mkdir(parents=True, exist_ok=True)
+    zips = list(_adm._backup_dir().glob("*.zip"))
     newest = max((f.stat().st_mtime for f in zips), default=0)
     if time.time() - newest < days * 86400:
         return
-    res = _backup_zip(_backup_dir() /
-                      f"auto-{time.strftime('%Y%m%d-%H%M%S')}.zip")
+    res = _adm._backup_zip(_adm._backup_dir() /
+                           f"auto-{time.strftime('%Y%m%d-%H%M%S')}.zip")
     journal.append("system", f"Otomatik yedek: {res['file']}",
                    data={"files": res["files"]})
     reminders.notify("💾 Yedek", f"Otomatik yedek alındı: "
@@ -1178,6 +1300,44 @@ def _night_shift(hour: int | None = None) -> None:
             if removed:
                 _night_log(f"Günlük: {removed} eski kayıt budandı "
                            f"({keep_days} gün)")
+    except Exception:  # noqa: BLE001
+        pass
+    # 7) Disk hijyeni — __pycache__ ve .tmp artıklarını temizler
+    #    (yeniden üretilir, güvenli); _restore_* dizinleri kullanıcı
+    #    verisi olduğu için yalnızca raporlanır, silinmez.
+    try:
+        import shutil as _sh
+        root = DATA.parent
+        pycache_n = 0
+        for cache in list(root.glob("src/**/__pycache__")) + \
+                list(root.glob("tools/**/__pycache__")):
+            try:
+                _sh.rmtree(cache, ignore_errors=True)
+                pycache_n += 1
+            except Exception:  # noqa: BLE001
+                pass
+        tmp_n = 0
+        for tmp in list(DATA.glob("*.tmp")) + \
+                list((DATA / "backups").glob("*.tmp")):
+            try:
+                tmp.unlink()
+                tmp_n += 1
+            except OSError:
+                pass
+        restores = [d for d in DATA.glob("_restore_*") if d.is_dir()]
+        parts = []
+        if pycache_n:
+            parts.append(f"{pycache_n} __pycache__")
+        if tmp_n:
+            parts.append(f"{tmp_n} tmp dosyası")
+        if restores:
+            parts.append(f"{len(restores)} _restore_* dizini "
+                         "(dokunulmadı)")
+        if parts:
+            _night_log("Disk hijyeni — " + ", ".join(parts))
+            journal.append("system", "Gece disk hijyeni",
+                           data={"pycache": pycache_n, "tmp": tmp_n,
+                                 "restores": len(restores)})
     except Exception:  # noqa: BLE001
         pass
 

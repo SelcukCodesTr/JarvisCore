@@ -2328,6 +2328,34 @@ async function loadSuggestions() {
         loadSuggestions?.();
         return;
       }
+      if (s.action === "kritik_ekle" && s.dir) {
+        const ok = await uiConfirm(
+          `Klasör korumalı listeye eklensin mi?\n\n${s.dir}\n\n` +
+          "İçinde yazma/silme/komut işlemleri onay ister.",
+          {okText: "Korumaya al"});
+        if (!ok) return;
+        try {
+          const cur = await api("/api/settings");
+          const dirs =
+            (((cur.values || {}).policy || {}).critical_dirs) || [];
+          const norm = s.dir.replace(/\/+$/, "").toLowerCase();
+          if (dirs.some(d => String(d).replace(/\/+$/, "")
+              .toLowerCase() === norm)) {
+            toast("Bu klasör zaten korumalı"); return;
+          }
+          dirs.push(s.dir);
+          const res = await api("/api/settings/policy", {
+            method: "PUT",
+            body: JSON.stringify({critical_dirs: dirs})});
+          const err = apiErr(res) ||
+            (res.errors && Object.keys(res.errors).length
+             ? JSON.stringify(res.errors) : null);
+          toast(err ? "Eklenemedi: " + err
+                    : "✓ Klasör korumalı — onaylar anında geçerli");
+          loadSuggestions?.();
+        } catch (e) { toast("Eklenemedi: " + e); }
+        return;
+      }
       if (s.prompt) { $("#input").value = s.prompt; send(); }
     });
   } catch (_) { /* öneri alınamazsa sessiz geç */ }

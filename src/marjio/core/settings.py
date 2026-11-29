@@ -327,8 +327,17 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
         "critical_dirs": SettingSpec(
             "critical_dirs", type_="list", default=[],
             label="Korumalı klasörler",
-            help_text='JSON liste: ["E:\\\\Önemli", "D:\\\\Arsiv"] — '
-                      "içlerinde yazma/silme/komut onay ister."),
+            help_text='Her satıra bir yol: ["E:\\\\Önemli", '
+                      '"D:\\\\Arsiv"] — içlerinde yazma/silme/'
+                      "komut onay ister."),
+        "focus_hours": SettingSpec(
+            "focus_hours", type_="str", default="",
+            label="Odak saatleri",
+            help_text="'SS:DD-SS:DD' biçiminde (örn. 09:00-12:00) — "
+                      "bu aralıkta ayarlardaki onay bayraklarından "
+                      "bağımsız tüm yazma/silme/komut işlemleri onay "
+                      "ister. Gece yarısını aşan aralıklar desteklenir. "
+                      "Boş = kapalı."),
         # Finans engeli bilinçli olarak burada YOK — değiştirilemez.
     },
     "chat": {
@@ -507,6 +516,28 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             label="Yedek toplam sınırı (MB)",
             help_text="Yedeklerin toplam boyutu bunu aşarsa en "
                       "eskiler silinir (0=kapalı)."),
+        "backup_mode": SettingSpec(
+            "backup_mode", type_="str", default="tam",
+            label="Yedekleme türü",
+            options=["tam", "artimli"],
+            help_text="tam = her seferinde tüm data/. artimli = "
+                      "yalnızca son yedekten beri değişen dosyalar "
+                      "(çok daha küçük/hızlı); geri yükleme mevcut "
+                      "data/ üzerine uygulanmalı — sıfırdan kurulumda "
+                      "tam yedek gerekir."),
+        "backup_remote_dir": SettingSpec(
+            "backup_remote_dir", type_="str", default="",
+            label="Yedek uzak kopya klasörü",
+            help_text="Doluysa her yedek bu klasöre de kopyalanır "
+                      "(örn. ikinci disk D:\\MarjioYedek). Boş = "
+                      "yalnızca data/backups/."),
+        "timed_modes": SettingSpec(
+            "timed_modes", type_="list", default=[],
+            label="Zamanlanmış mod",
+            help_text='Her satıra bir JSON nesnesi: {"start":"09:00",'
+                      '"end":"12:00","mode":"serbest"} — aralıkta mod '
+                      "geçici değişir, bitince pencere öncesi moda "
+                      "döner. Boş = kapalı."),
     },
     "night": {
         "bench_refresh": SettingSpec(
