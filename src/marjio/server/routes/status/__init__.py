@@ -3,6 +3,7 @@ self-improve, brief, gpu, politika modu/değerlendirme."""
 
 from __future__ import annotations
 
+import re
 import subprocess
 import threading
 import time
@@ -208,7 +209,11 @@ def get_persona(scope: str | None = None):
         pass
     try:
         _act = _srv._active_model(prefer_chat=True)
-        marjio["active_model"] = _act.name if _act else None
+        if _act:
+            # Shard soneki dostça gösterim için atılır:
+            # "…-00001-of-00004" → "…"
+            marjio["active_model"] = re.sub(
+                r"-\d{5}-of-\d{5}$", "", str(_act.name))
     except Exception:
         pass
     learned = _srv.persona.entries(scope, limit=300)

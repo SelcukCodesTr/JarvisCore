@@ -41,10 +41,18 @@ def _loc_count() -> int:
                         # ikinci denemede de olmazsa dosya atlanır
                 if lines is not None:
                     total += lines
-        html = Path(__file__).resolve().parents[1] / "web" / "index.html"
-        if html.exists():
-            total += sum(1 for _ in
-                         html.open(encoding="utf-8", errors="replace"))
+        _web = Path(__file__).resolve().parents[1] / "web"
+        for pat in ("*.html", "*.css"):
+            for f in _web.glob(pat):
+                if f.is_file():
+                    total += sum(1 for _ in
+                                 f.open(encoding="utf-8",
+                                        errors="replace"))
+        jsdir = _web / "js"
+        if jsdir.is_dir():
+            for f in jsdir.glob("*.js"):
+                total += sum(1 for _ in
+                             f.open(encoding="utf-8", errors="replace"))
         _LOC_CACHE.update(ts=time.time(), count=total)
         return total
     except OSError:
@@ -57,7 +65,8 @@ def _test_stats() -> dict:
         return _TESTS_CACHE["stats"]
     from marjio.server import app as _srv  # noqa: PLC0415 — tembel
     path = _srv.DATA / "test_history.jsonl"
-    total = passed = failed = runs = 0
+    total = passed = failed = runs = red = 0
+    last: dict[str, Any] | None = None
     try:
         for line in path.read_text(encoding="utf-8").splitlines()[-200:]:
             try:
@@ -68,9 +77,13 @@ def _test_stats() -> dict:
             total += r.get("total", 0)
             passed += r.get("passed", 0)
             failed += r.get("failed", 0) + r.get("errors", 0)
+            if (r.get("failed", 0) + r.get("errors", 0)) > 0:
+                red += 1
+            last = r
     except OSError:
         pass
     _TESTS_CACHE.update(ts=time.time(),
                         stats={"runs": runs, "total": total,
-                               "passed": passed, "failed": failed})
+                               "passed": passed, "failed": failed,
+                               "red_runs": red, "last": last})
     return _TESTS_CACHE["stats"]

@@ -24,14 +24,27 @@ async function renderProfil() {
     if (!panelAlive(g)) return;
     const j = d.marjio || {};
     const up = j.uptime_seconds != null
-      ? (j.uptime_seconds > 3600
+      ? (j.uptime_seconds >= 3600
           ? `${Math.floor(j.uptime_seconds / 3600)}sa ${Math.floor(j.uptime_seconds % 3600 / 60)}dk`
-          : `${Math.floor(j.uptime_seconds / 60)}dk`)
+          : j.uptime_seconds >= 60
+            ? `${Math.floor(j.uptime_seconds / 60)}dk`
+            : `${Math.floor(j.uptime_seconds)}sn`)
       : "?";
     const first = (j.first_activity_ts || j.born_ts)
       ? new Date((j.first_activity_ts || j.born_ts) * 1000)
           .toLocaleDateString("tr-TR") : "?";
     const t = j.tests || {};
+    // Testler — son koşu + kırmızı koşu sayısı (kümülatif toplam
+    // hedefli/mini koşuları da içerir, tek başına yanıltıcıydı)
+    const tl = t.last;
+    const testTxt = tl && tl.total != null
+      ? `son koşu ${tl.passed}/${tl.total} ✓${tl.failed ? ` (${tl.failed}✗)` : ""}` +
+        `${tl.ts ? " · " + new Date(tl.ts * 1000).toLocaleString("tr-TR",
+          {day: "2-digit", month: "2-digit", hour: "2-digit",
+           minute: "2-digit"}) : ""}` +
+        ` · ${t.runs} koşu · ${t.red_runs || 0} kırmızı`
+      : (t.runs ? `${t.passed}/${t.total} ✓ (${t.failed}✗, ${t.runs} koşu)`
+                : "kayıt yok");
     const fmtDur = ts => ts ? new Date(ts * 1000).toLocaleDateString("tr-TR") : "—";
     const entryRow = e => {
       const [ic, col] = _PF_KIND[e.kind] || _PF_KIND.default;
@@ -85,14 +98,20 @@ async function renderProfil() {
       const pct = Math.round((ch.progress ?? 0) * 100);
       const formCol = ch.form >= 70 ? "#4c4" : ch.form >= 40 ? "#e0a050" : "#e05c5c";
       const gates = (ch.gates || []).filter(x => x.locked).length;
+      const achAll = ch.achievements || [];
+      const achUp = achAll.filter(a => a.unlocked);
+      const achLast = [...achUp].sort((a, b) => (b.ts || 0) - (a.ts || 0))
+        .slice(0, 3).map(a => a.name).filter(Boolean);
+      const xpCap = ch.day_cap && ch.day_xp >= ch.day_cap;
       return `<div class="kv"><span>Karakter</span><b>${escapeHtml(ch.level || "?")}
-        · ${ch.xp ?? 0} XP${ch.next_level ? ` → ${escapeHtml(ch.next_level)} ${ch.next_xp ?? ""}` : " · maks"}</b></div>
+        · ${ch.xp ?? 0}${ch.next_xp ? `/${ch.next_xp}` : ""} XP${ch.next_level ? ` → ${escapeHtml(ch.next_level)} (%${pct})` : " · maks"}</b></div>
         <div style="height:5px;background:var(--bg-2);border-radius:3px;margin:3px 0 6px;overflow:hidden">
           <div style="width:${pct}%;height:100%;background:var(--accent)"></div></div>
         <div class="kv"><span>Form</span><b style="color:${formCol}">${ch.form ?? "?"}/100
-          ${ch.day_xp != null ? ` · bugün ${ch.day_xp}/${ch.day_cap ?? "?"} XP` : ""}</b></div>
+          ${ch.day_xp != null ? ` · bugün ${ch.day_xp}/${ch.day_cap ?? "?"} XP${xpCap ? " (tavan)" : ""}` : ""}</b></div>
         ${gates ? `<div class="kv"><span>Seviye kilitleri</span><b>${gates} özellik henüz kapalı</b></div>` : ""}
-        ${(ch.achievements || []).length ? `<div class="kv"><span>Başarımlar</span><b>${ch.achievements.length} rozet</b></div>` : ""}`;
+        ${achAll.length ? `<div class="kv" style="align-items:flex-start"><span>Başarımlar</span>
+          <b>${achUp.length}/${achAll.length} rozet${achLast.length ? `<br><small style="color:var(--text-dim);font-weight:400">${achLast.map(escapeHtml).join(" · ")}</small>` : ""}</b></div>` : ""}`;
     })() : "";
     // Kullanıcı profili özeti — ilgi alanları + üslup (B7)
     const upCard = upf.messages ? `
@@ -114,11 +133,11 @@ async function renderProfil() {
         style="width:100%;margin-bottom:8px;font-size:12.5px"></div>
       <div class="panel-section"><h3>🤖 Marjio</h3>
         <div class="kv"><span>Sürüm</span><b>${escapeHtml(j.version || "?")} · ${escapeHtml(j.active_model || "model yok")}</b></div>
-        <div class="kv"><span>Çalışma süresi</span><b>${up}</b></div>
+        <div class="kv"><span>Son açılış</span><b>${up}</b></div>
         <div class="kv"><span>İlk aktivite</span><b>${first}</b></div>
         <div class="kv"><span>Kod tabanı</span><b>${(j.loc || 0).toLocaleString("tr-TR")} satır${j.loc_peak && j.loc_peak > j.loc ? ` · zirve ${(j.loc_peak).toLocaleString("tr-TR")}` : ""}</b></div>
         <div class="kv"><span>Kod üretimi</span><b>+${(j.code_stats?.added || 0).toLocaleString("tr-TR")} yazılan · −${(j.code_stats?.removed || 0).toLocaleString("tr-TR")} silinen</b></div>
-        <div class="kv"><span>Testler</span><b>${t.runs ? `${t.passed}/${t.total} ✓ (${t.failed}✗, ${t.runs} koşu)` : "kayıt yok"}</b></div>
+        <div class="kv"><span>Testler</span><b>${testTxt}</b></div>
         ${chCard}
         <div class="kv"><span>Öğrendikleri</span><b>${d.counts?.marjio || 0} kayit</b></div>
         <div class="kv"><span>Dünya bilgisi</span><b>${d.counts?.world || 0} kaynak</b></div>
