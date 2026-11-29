@@ -175,3 +175,44 @@ class TestFeedback:
     def test_unknown_run_rejected(self, client):
         assert client.post("/api/agentruns/yok/feedback",
                            json={"vote": "up"}).status_code == 404
+
+
+class TestDeleteAndCleanup:
+    def test_delete_single(self, client):
+        r = client.delete("/api/agentruns/r2")
+        assert r.status_code == 200 and r.json()["ok"]
+        assert client.get("/api/agentruns/r2").status_code == 404
+        assert client.delete("/api/agentruns/r2").status_code == 404
+
+    def test_cleanup_requires_filter(self, client):
+        r = client.post("/api/agentruns/cleanup", json={})
+        assert r.status_code == 400
+
+    def test_cleanup_by_status(self, client):
+        r = client.post("/api/agentruns/cleanup",
+                        json={"statuses": ["done", "failed"]})
+        assert r.status_code == 200
+        assert r.json()["removed"] == 2          # r2 + r3
+        ids = [x["id"] for x in client.get("/api/agentruns").json()["runs"]]
+        assert ids == ["r1"]                     # running korundu
+
+    def test_cleanup_unknown_status_ignored(self, client):
+        # Geçersiz status adı VALID_STATUS'ta yok → filtre boş → 400
+        r = client.post("/api/agentruns/cleanup",
+                        json={"statuses": ["yok-boyle"]})
+        assert r.status_code == 400
+
+
+class TestStats:
+    def test_stats_summary(self, client):
+        r = client.get("/api/agentruns/stats")
+        assert r.status_code == 200
+        s = r.json()
+        assert s["total"] == 3
+        assert s["by_status"]["running"] == 1
+        assert s["by_status"]["done"] == 1
+        assert s["running"] == 1
+        # r2 done + r3 failed → closed=2, done=1 → %50
+        assert s["success_rate"] == 50
+        assert s["top_tools"][0][0] in ("file_read", "cmd")
+        assert isinstance(s["recent_failures"], list)

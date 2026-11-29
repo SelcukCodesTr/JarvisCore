@@ -8,11 +8,13 @@ tanımlanır — ana app'e kayıt (include_router) üst katmanın işidir.
 
 from __future__ import annotations
 
+import time
 from typing import Any, Callable
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from marjio.core.agentruns import VALID_STATUS
 from marjio.core.runreport import build_result_report, build_timeline
 
 router = APIRouter()
@@ -115,6 +117,50 @@ def agentruns_list(status: str | None = None, limit: int = 50):
     return {"runs": list(runs or [])}
 
 
+@router.get("/api/agentruns/stats")
+def agentruns_stats():
+    """Çalışma istatistikleri — başarı oranı, süre, araç/hata özeti."""
+    from collections import Counter
+    runs = list(get_store().list(limit=500) or [])
+    by_status: Counter = Counter()
+    tools: Counter = Counter()
+    errors: Counter = Counter()
+    durs = []
+    recent_fail = []
+    for r in runs:
+        st = str(r.get("status") or "?")
+        by_status[st] += 1
+        c = r.get("created_at")
+        e = r.get("ended_at")
+        if c and e and e > c:
+            durs.append(e - c)
+        if st in ("failed", "interrupted"):
+            err = str(r.get("error") or "")[:80]
+            if err:
+                errors[err] += 1
+            recent_fail.append({
+                "id": r.get("id"), "message": str(
+                    r.get("message") or "")[:90],
+                "status": st, "error": err,
+                "ts": r.get("created_at")})
+        for s in (r.get("progress") or []):
+            if isinstance(s, dict) and s.get("tool"):
+                tools[str(s["tool"])] += 1
+    closed = by_status.get("done", 0) + by_status.get("failed", 0)
+    return {
+        "total": len(runs),
+        "by_status": dict(by_status),
+        "running": by_status.get("running", 0),
+        "success_rate": (round(by_status.get("done", 0) / closed * 100)
+                         if closed else None),
+        "avg_duration_s": (round(sum(durs) / len(durs), 1)
+                           if durs else None),
+        "top_tools": tools.most_common(6),
+        "top_errors": [[k, v] for k, v in errors.most_common(4)],
+        "recent_failures": recent_fail[:5],
+    }
+
+
 @router.get("/api/agentruns/{rid}")
 def agentruns_detail(rid: str):
     """Tek çalışmanın tam kaydı + zaman çizelgesi + sonuç raporu."""
@@ -126,6 +172,73 @@ def agentruns_detail(rid: str):
     timeline["steps"] = _overlay_flags(rid, timeline["steps"])
     report = build_result_report(events, stats=run.get("report_stats"))
     return {**run, "timeline": timeline, "report": report}
+
+
+@router.delete("/api/agentruns/{rid}")
+def agentruns_delete(rid: str):
+    """Tek çalışma kaydını siler."""
+    store = get_store()
+    fn = getattr(store, "remove", None)
+    if callable(fn):
+        if fn(rid):
+            return {"ok": True}
+        raise HTTPException(404, "Çalışma kaydı yok")
+    # Depo remove sunmuyorsa _load/_save ile dene
+    try:
+        loader = getattr(store, "_load", None)
+        saver = getattr(store, "_save", None)
+        if callable(loader) and callable(saver):
+            data = loader()
+            runs = data.get("runs") if isinstance(data, dict) else None
+            if isinstance(runs, dict) and rid in runs:
+                del runs[rid]
+                saver(data)
+                return {"ok": True}
+    except Exception:
+        pass
+    raise HTTPException(404, "Çalışma kaydı yok")
+
+
+class CleanupIn(BaseModel):
+    statuses: list[str] = []
+    older_than_days: float | None = None
+
+
+@router.post("/api/agentruns/cleanup")
+def agentruns_cleanup(body: CleanupIn):
+    """Filtreye uyan kayıtları toplu siler.
+
+    En az bir filtre zorunlu — korumasız 'hepsini sil' kasıtsız
+    veri kaybı yaratmasın."""
+    statuses = {str(s) for s in (body.statuses or [])
+                if str(s) in VALID_STATUS}
+    days = body.older_than_days
+    if not statuses and days is None:
+        raise HTTPException(400, "En az bir filtre gerekli "
+                            "(statuses veya older_than_days)")
+    store = get_store()
+    fn = getattr(store, "remove_many", None)
+    if callable(fn):
+        n = fn(statuses=statuses or None,
+               older_than_days=days)
+    else:
+        # Fallback: _load/_save ile aynı filtre
+        loader = getattr(store, "_load", None)
+        saver = getattr(store, "_save", None)
+        if not (callable(loader) and callable(saver)):
+            raise HTTPException(503, "Depo silme desteklemiyor")
+        data = loader()
+        runs = data.get("runs") if isinstance(data, dict) else {}
+        cutoff = (time.time() - days * 86400) if days else None
+        drop = [k for k, r in (runs or {}).items()
+                if (not statuses or str(r.get("status")) in statuses)
+                and (cutoff is None
+                     or (r.get("created_at") or 0) < cutoff)]
+        for k in drop:
+            runs.pop(k, None)
+        saver(data)
+        n = len(drop)
+    return {"ok": True, "removed": n}
 
 
 @router.get("/api/agentruns/{rid}/events")

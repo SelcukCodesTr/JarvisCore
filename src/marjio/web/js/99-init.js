@@ -813,7 +813,7 @@ setInterval(checkVersion, 60000);
                     security: "durum", policy_decision: "durum",
                     health: "durum", error_pattern: "durum",
                     // canlı işlem şeridi ajan/araç akışını tazelesin
-                    agent: "durum", tool: "durum",
+                    agent: ["durum", "isler"], tool: "durum",
                     customtool: "yetenekler",
                     bot: "botlar", backup: "botlar", snapshot: "botlar",
                     social: "sosyal",
@@ -824,7 +824,7 @@ setInterval(checkVersion, 60000);
   const _k2s = v => Array.isArray(v) ? v : (v ? [v] : []);
   const AUTO = ["yetenekler", "karantina", "durum", "gunluk",
                 "bildirimler", "modeller", "medya", "sohbetler",
-                "projeler", "profil", "botlar", "sosyal"];
+                "projeler", "profil", "botlar", "sosyal", "isler"];
   const _deb = {};
   const refresh = sec => {
     if (!sec || !SECTIONS[sec]) return;

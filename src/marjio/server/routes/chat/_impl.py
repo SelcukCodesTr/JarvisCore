@@ -361,6 +361,14 @@ def _chat_impl_inner(body: ChatIn, on_delta=None, cancel=None):
     def _ar_finish(ok: bool = True) -> None:
         try:
             agentruns.runs.finish(_ar["id"], ok=ok)
+            # Panel canlılığı — run bitişi journal'a düşer, SSE
+            # 'isler' bölümünü tazeler.
+            journal.append(
+                "agent",
+                f"Ajan çalışması {'bitti' if ok else 'başarısız'}: "
+                f"{(_ar.get('message') or '')[:80]}",
+                data={"run_id": _ar["id"], "status": "done" if ok
+                      else "failed", "domain": "isler"})
             if ok:
                 # Prosedürel bellek — başarılı çalışma şablon olarak
                 # saklanır; benzer isteklerde recall_note ile hatırlanır.

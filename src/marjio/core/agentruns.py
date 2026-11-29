@@ -180,6 +180,41 @@ class AgentRuns:
                 self._save(data)
             return out
 
+    def remove(self, rid: str) -> bool:
+        """Tek kaydı siler; yoksa False."""
+        with self._lock:
+            data = self._load()
+            if rid not in data["runs"]:
+                return False
+            del data["runs"][rid]
+            self._save(data)
+            return True
+
+    def remove_many(self, *, statuses: set[str] | None = None,
+                    older_than_days: float | None = None) -> int:
+        """Filtreye uyan kayıtları toplu siler; silinen sayıyı döner.
+
+        statuses None → durum filtresi yok; older_than_days None →
+        yaş filtresi yok. İkisi de None ise hiçbir şey silinmez
+        (kazaî toplu silme koruması)."""
+        if not statuses and older_than_days is None:
+            return 0
+        cutoff = (time.time() - older_than_days * 86400
+                  if older_than_days else None)
+        with self._lock:
+            data = self._load()
+            runs = data["runs"]
+            drop = [k for k, r in runs.items()
+                    if (not statuses
+                        or str(r.get("status")) in statuses)
+                    and (cutoff is None
+                         or (r.get("created_at") or 0) < cutoff)]
+            for k in drop:
+                runs.pop(k, None)
+            if drop:
+                self._save(data)
+            return len(drop)
+
     def prune(self, keep: int = 200) -> int:
         """Eski kayıtları budar — dosya sınırsız büyümesin."""
         with self._lock:

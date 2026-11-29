@@ -1007,6 +1007,7 @@ function detailModal(title, html) {
     <div style="font-size:12.5px;line-height:1.55">${html}</div></div>`;
   document.body.appendChild(ov);
   ov.onclick = e => { if (e.target === ov || e.target.classList.contains("dm-x")) ov.remove(); };
+  return ov;
 }
 
 // ---------- botlar & snapshot'lar ----------
@@ -2126,27 +2127,37 @@ async function loadProactive() {
 const RUN_ICON = {running: "🔄", done: "✅", failed: "❌",
                   interrupted: "⏸", resumed: "↻"};
 
+// Çalışma listesi filtreleri + canlı run yoklamaları modül durumunda.
+let _IR_STATUS_F = "";
+let _IR_Q = "";
+const _IR_POLL = {};
+
 async function renderIsler() {
   if (activeSec !== "isler") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
-  // Otonomi özeti — onay kalıpları + otonomi günlüğü + son testler.
-  // Üç istek bağımsız; biri patlarsa bölüm kısmi çizilir.
-  const [autonomyD, patternsD, testsD, traceD] = await Promise.allSettled([
-    api("/api/autonomy-log?limit=12"),
-    api("/api/approval-patterns"),
-    api("/api/testwatch?limit=5"),
-    api("/api/trace-stats"),
-  ]);
+  // Otonomi özeti + çalışma istatistikleri + run listesi — istekler
+  // bağımsız; biri patlarsa bölüm kısmi çizilir.
+  const [autonomyD, patternsD, testsD, traceD, statsD, runsD] =
+    await Promise.allSettled([
+      api("/api/autonomy-log?limit=12"),
+      api("/api/approval-patterns"),
+      api("/api/testwatch?limit=5"),
+      api("/api/trace-stats"),
+      api("/api/agentruns/stats"),
+      api("/api/agentruns?limit=200"),
+    ]);
   if (!panelAlive(g)) return;
   const esc = escapeHtml;
   const autonomy = autonomyD.status === "fulfilled" ? autonomyD.value : null;
   const patterns = patternsD.status === "fulfilled" ? patternsD.value : null;
   const tests = testsD.status === "fulfilled" ? testsD.value : null;
   const trace = traceD.status === "fulfilled" ? traceD.value : null;
+  const stats = statsD.status === "fulfilled" ? statsD.value : null;
+  const runsPayload = runsD.status === "fulfilled" ? runsD.value : null;
   let autHtml = "";
-  if (autonomy || patterns || tests || trace) {
+  if (autonomy || patterns || tests || trace || stats) {
     const patLines = [];
     if (patterns) {
       patLines.push(`<div><b>${patterns.patterns || 0}</b> onay kalıbı · ` +
@@ -2168,76 +2179,131 @@ async function renderIsler() {
       `<div style="margin-top:4px"><b>Karar izi</b> — son ${trace.turns} tur: ` +
       (trace.routes || []).map(([k, v]) => `${k}×${v}`).join(" · ") +
       ` — sağlık 🟢${trace.health?.ok || 0} 🟡${trace.health?.warn || 0} 🔴${trace.health?.bad || 0}</div>` : "";
+    // Çalışma istatistikleri — başarı oranı + en çok kullanılan araçlar
+    const stLine = stats ? `<div style="margin-top:4px"><b>Çalışmalar</b> — ` +
+      `<b>${stats.total || 0}</b> kayıt · ` +
+      (stats.success_rate != null
+        ? `başarı %${stats.success_rate}` : "") +
+      (stats.avg_duration_s != null
+        ? ` · ort. ${stats.avg_duration_s}sn` : "") +
+      (stats.running ? ` · 🔄 ${stats.running} sürüyor` : "") +
+      ((stats.top_tools || []).length
+        ? `<br><small style="color:var(--text-dim)">sık araçlar: ` +
+          stats.top_tools.map(([t, n]) => `${esc(t)}×${n}`).join(" · ") +
+          `</small>` : "") +
+      ((stats.recent_failures || []).length
+        ? `<br><small style="color:var(--warn,#e0a050)">son hatalar: ` +
+          stats.recent_failures.slice(0, 3).map(f =>
+            esc((f.message || "?").slice(0, 40))).join(" · ") +
+          `</small>` : "") +
+      `</div>` : "";
     autHtml = `<div class="panel-section"><h3>🤖 Otonomi</h3>
       <div class="readonly-note">Sistemin kendi kararları — otomatik
         onaylar, sağlık uyarıları, arka plan testleri.</div>
       ${patLines.join("")}${autLines}${testLines ||
         '<div style="color:var(--text-dim)">Henüz otomatik test kaydı yok.</div>'}
-      ${traceLine}
+      ${traceLine}${stLine}
     </div>`;
   }
-  try {
-    const d = await api("/api/agentruns?limit=200");
-    if (!panelAlive(g)) return;
-    const esc = escapeHtml;
-    const fmtDur = ms => ms == null ? "" :
-      ms >= 60000 ? `${(ms / 60000).toFixed(1)} dk` : `${(ms / 1000).toFixed(0)} sn`;
-    const allRuns = d.runs || [];
-    const lim = window._runsAll ? allRuns.length : 25;
-    const shown = allRuns.slice(0, lim);
-    const rows = shown.map(r => {
-      const dur = (r.ended_at && r.created_at)
-        ? fmtDur((r.ended_at - r.created_at) * 1000) : "";
-      const when = r.created_at
-        ? new Date(r.created_at * 1000).toLocaleString("tr-TR",
-            {day: "2-digit", month: "2-digit", hour: "2-digit",
-             minute: "2-digit"}) : "";
-      return `
+  const fmtDur = ms => ms == null ? "" :
+    ms >= 60000 ? `${(ms / 60000).toFixed(1)} dk` : `${(ms / 1000).toFixed(0)} sn`;
+  const allRuns = (runsPayload && runsPayload.runs) || [];
+  // İstemci filtreleri — durum + mesaj araması
+  const q = (_IR_Q || "").toLowerCase();
+  const filtered = allRuns.filter(r =>
+    (!_IR_STATUS_F || r.status === _IR_STATUS_F) &&
+    (!q || (r.message || "").toLowerCase().includes(q)));
+  const lim = window._runsAll ? filtered.length : 25;
+  const shown = filtered.slice(0, lim);
+  const rows = shown.map(r => {
+    const dur = (r.ended_at && r.created_at)
+      ? fmtDur((r.ended_at - r.created_at) * 1000) : "";
+    const when = r.created_at
+      ? new Date(r.created_at * 1000).toLocaleString("tr-TR",
+          {day: "2-digit", month: "2-digit", hour: "2-digit",
+           minute: "2-digit"}) : "";
+    const rc = r.resume_count ? ` <span title="${r.resume_count} kez otomatik devam">↻${r.resume_count}</span>` : "";
+    const err = (r.status === "failed" && r.error)
+      ? `<br><small style="color:var(--danger,#e05555)">⚠ ${esc(r.error.slice(0, 80))}</small>` : "";
+    return `
       <div class="mem-row ir-row" data-rid="${esc(r.id)}" style="cursor:pointer">
-        <span style="flex:1">${RUN_ICON[r.status] || "•"} ${esc((r.message || "").slice(0, 90))}
+        <span style="flex:1">${RUN_ICON[r.status] || "•"} ${esc((r.message || "").slice(0, 90))}${rc}
           <br><small style="color:var(--text-dim)">${esc(r.model || "")}
           ${dur ? " · " + dur : ""} · ${when}
-          ${(r.progress || []).length ? " · " + r.progress.length + " adım" : ""}</small></span>
+          ${(r.progress || []).length ? " · " + r.progress.length + " adım" : ""}${err}</small></span>
       </div>`;
-    }).join("");
-    const runsMoreHtml = allRuns.length > shown.length
-      ? `<button id="ir-more" style="margin-top:8px;width:100%;font-size:12px">
-           Daha fazla göster (${allRuns.length - shown.length} kayıt)</button>` : "";
-    p.innerHTML = autHtml + `
-      <div class="panel-section"><h3>🧭 Ajan Çalışmaları</h3>
-        <div class="readonly-note">Her ajan turunun adım zaman
-          çizelgesi — hangi araç ne kadar sürdü. Satıra tıkla.</div>
-        ${rows || '<small style="color:var(--text-dim)">Kayıt yok.</small>'}
-        ${runsMoreHtml}
-      </div>`;
-    const irm = $("#ir-more");
-    if (irm) irm.onclick = () => { window._runsAll = true; renderIsler(); };
-    p.querySelectorAll(".ir-row").forEach(el =>
-      el.onclick = () => islerDetail(el.dataset.rid));
-  } catch (e) {
-    if (panelAlive(g)) p.innerHTML = "Çalışmalar alınamadı: " + e;
-  }
+  }).join("");
+  const runsMoreHtml = filtered.length > shown.length
+    ? `<button id="ir-more" style="margin-top:8px;width:100%;font-size:12px">
+         Daha fazla göster (${filtered.length - shown.length} kayıt)</button>` : "";
+  const statusOpts = [["", "tümü"], ["running", "🔄 sürüyor"],
+    ["done", "✅ bitti"], ["failed", "❌ hata"],
+    ["interrupted", "⏸ kesildi"], ["resumed", "↻ sürdürüldü"]]
+    .map(([v, l]) => `<option value="${v}" ${_IR_STATUS_F === v ? "selected" : ""}>${l}</option>`).join("");
+  p.innerHTML = autHtml + `
+    <div class="panel-section"><h3>🧭 Ajan Çalışmaları</h3>
+      <div class="readonly-note">Her ajan turunun adım zaman
+        çizelgesi — hangi araç ne kadar sürdü. Satıra tıkla.</div>
+      <div style="display:flex;gap:6px;margin:6px 0;flex-wrap:wrap">
+        <select id="ir-status" style="font-size:11.5px;padding:2px 6px">${statusOpts}</select>
+        <input id="ir-q" value="${esc(_IR_Q)}" placeholder="mesajda ara…"
+          style="flex:1;min-width:120px;font-size:11.5px;padding:2px 8px">
+        <button id="ir-clean" style="font-size:11.5px" title="Tamamlanmış/kesilmiş/eski kayıtları temizle">🧹 temizle</button>
+      </div>
+      ${rows || '<small style="color:var(--text-dim)">Kayıt yok.</small>'}
+      ${runsMoreHtml}
+    </div>`;
+  $("#ir-status").onchange = e => { _IR_STATUS_F = e.target.value; renderIsler(); };
+  let _irqT;
+  $("#ir-q").oninput = e => {
+    clearTimeout(_irqT);
+    _irqT = setTimeout(() => { _IR_Q = e.target.value; renderIsler(); }, 300);
+  };
+  const irc = $("#ir-clean");
+  if (irc) irc.onclick = async () => {
+    if (!await uiConfirm("Tamamlanmış, başarısız ve kesilmiş çalışmalar silinsin mi? (sürenler korunur)", {danger: true})) return;
+    const r = await api("/api/agentruns/cleanup", {method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({statuses: ["done", "failed", "interrupted", "resumed"]})});
+    toast(r.ok ? `🧹 ${r.removed} kayıt silindi` : "Hata: " + JSON.stringify(r));
+    renderIsler();
+  };
+  const irm = $("#ir-more");
+  if (irm) irm.onclick = () => { window._runsAll = true; renderIsler(); };
+  p.querySelectorAll(".ir-row").forEach(el =>
+    el.onclick = () => islerDetail(el.dataset.rid));
 }
 
-async function islerDetail(rid) {
+// Detay modalının yeniden çizimi — canlı yoklama bitişte çağırır.
+async function _islerDetailHtml(rid) {
   const d = await api(`/api/agentruns/${encodeURIComponent(rid)}`);
   const tl = d.timeline || {};
   const steps = tl.steps || [];
   const maxMs = Math.max(1, ...steps.map(s => s.duration_ms || 0));
   const esc = escapeHtml;
+  const isRunning = d.status === "running";
   const statusTxt = {done: "✅ bitti", failed: "❌ hata",
                      running: "🔄 sürüyor", interrupted: "⏸ kesildi",
                      resumed: "↻ sürdürüldü"}[d.status] || d.status;
-  const rows = steps.map(s => {
+  // Adım kontrolü — yalnızca süren çalışmada ve adım bitmediyse
+  const stepCtrl = (s, i) => {
+    const done = s.status === "done" || s.done === true || s.ended_ts;
+    if (!isRunning || done) return "";
+    return `<span style="margin-left:6px">
+      <button class="ir-skip" data-idx="${i}" style="font-size:10px;padding:0 5px">atla</button>
+      <button class="ir-cancel" data-idx="${i}" style="font-size:10px;padding:0 5px">iptal</button></span>`;
+  };
+  const rows = steps.map((s, i) => {
     const w = Math.max(2, Math.round((s.duration_ms || 0) / maxMs * 100));
     const stColor = {done: "var(--accent)", failed: "var(--danger)",
                      skipped: "var(--text-dim)",
                      cancelled: "var(--text-dim)"}[s.status]
                    || "var(--accent)";
+    const stIcon = {skipped: "⏭", cancelled: "⏹"}[s.status] || "";
     return `<div style="margin:5px 0">
       <div style="display:flex;gap:6px;font-size:12px">
         <span style="flex:1">${esc(s.label || s.tool || "adım")}
-          <small style="color:var(--text-dim)">${esc(s.tool || "")}</small></span>
+          <small style="color:var(--text-dim)">${esc(s.tool || "")}</small>${stIcon}${stepCtrl(s, i)}</span>
         <span style="color:var(--text-dim)">${fmtMs(s.duration_ms)}</span>
       </div>
       <div style="background:var(--bg-input,#1a1a1a);border-radius:3px;height:6px;margin-top:2px">
@@ -2246,11 +2312,119 @@ async function islerDetail(rid) {
       ${s.detail ? `<div style="font-size:11px;color:var(--text-dim);margin-top:1px">${esc(String(s.detail).slice(0, 160))}</div>` : ""}
     </div>`;
   }).join("");
-  detailModal(`🧭 ${esc((d.message || "").slice(0, 60))}`,
-    `<div style="margin-bottom:8px;color:var(--text-dim);font-size:12px">
+  // Sonuç raporu — build_result_report çıktısı
+  const rep = d.report || {};
+  const repHtml = (rep.text || rep.files != null) ? `
+    <div style="margin:8px 0;padding:8px;background:var(--bg-input,#1a1a1a);border-radius:8px;font-size:12px">
+      <b>📋 Sonuç</b> — ${esc(rep.text || "")}
+      ${(rep.changed_files || []).length ? `<div style="color:var(--text-dim);margin-top:3px">📝 ${rep.changed_files.slice(0, 6).map(esc).join(", ")}${rep.changed_files.length > 6 ? "…" : ""}</div>` : ""}
+    </div>` : "";
+  const meta = [
+    d.project_id ? `proje: ${esc(d.project_id)}` : "",
+    d.conversation_id ? `<a href="#" class="ir-conv" data-cid="${esc(d.conversation_id)}" style="color:var(--accent,#6ea8fe)">💬 sohbeti aç</a>` : "",
+    d.resume_count ? `↻${d.resume_count} devam` : "",
+    steps.length >= 15 ? `<span title="progress son 15 adımı tutar">(son ${steps.length} adım)</span>` : "",
+  ].filter(Boolean).join(" · ");
+  return `<div data-ird="${esc(rid)}">
+    <div style="margin-bottom:8px;color:var(--text-dim);font-size:12px">
       ${statusTxt} · ${steps.length} adım · toplam ${fmtMs(tl.elapsed_ms)}
+      ${meta ? `<br><small>${meta}</small>` : ""}
       ${d.error ? `<br>⚠ ${esc(d.error)}` : ""}</div>
-     <div style="max-height:55vh;overflow:auto">${rows || "Adım kaydı yok."}</div>`);
+    ${repHtml}
+    <div style="max-height:45vh;overflow:auto">${rows || "Adım kaydı yok."}</div>
+    <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">
+      ${isRunning ? `<button class="ir-plan" style="font-size:11.5px">✎ planı düzenle</button>` : ""}
+      ${d.status !== "running" ? `<button class="ir-resume" style="font-size:11.5px">▶ kaldığı yerden devam</button>` : ""}
+      <button class="ir-up" style="font-size:11.5px" title="Sonuç iyi">👍</button>
+      <button class="ir-down" style="font-size:11.5px" title="Sonuç kötü">👎</button>
+      <button class="ir-del" style="font-size:11.5px;color:var(--danger,#e05555)">🗑 sil</button>
+    </div>
+    <div class="ir-fb" style="font-size:11px;color:var(--text-dim);margin-top:4px"></div>
+  </div>`;
+}
+
+async function islerDetail(rid) {
+  const esc = escapeHtml;
+  const html = await _islerDetailHtml(rid);
+  const ov = detailModal(`🧭 ${esc(((await api(`/api/agentruns/${encodeURIComponent(rid)}`)).message || "").slice(0, 60))}`, html);
+  const root = ov && ov.querySelector("[data-ird]");
+  if (!root) return;
+  const wire = () => {
+    root.querySelectorAll(".ir-skip,.ir-cancel").forEach(b =>
+      b.onclick = async () => {
+        const kind = b.classList.contains("ir-skip") ? "skip" : "cancel";
+        try {
+          await api(`/api/agentruns/${encodeURIComponent(rid)}/steps/${b.dataset.idx}/${kind}`, {method: "POST"});
+          b.textContent = kind === "skip" ? "⏭" : "⏹";
+        } catch (_) { toast("Adım güncellenemedi"); }
+      });
+    const pl = root.querySelector(".ir-plan");
+    if (pl) pl.onclick = async () => {
+      const rec = await api(`/api/agentruns/${encodeURIComponent(rid)}`);
+      const cur = (rec.plan || []).join("\n");
+      const raw = prompt("Plan adımları (satır satır):", cur);
+      if (raw === null) return;
+      const lines = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      const res = await api(`/api/agentruns/${encodeURIComponent(rid)}/plan`,
+        {method: "PUT", headers: {"Content-Type": "application/json"},
+         body: JSON.stringify({steps: lines, extend: false})});
+      toast(res.ok ? `✅ ${lines.length} adım güncellendi` : "Hata");
+    };
+    const rs = root.querySelector(".ir-resume");
+    if (rs) rs.onclick = async () => {
+      const rec = await api(`/api/agentruns/${encodeURIComponent(rid)}`);
+      const msg = rec?.message || "";
+      if (!msg) { toast("Bu çalışma sürdürülemiyor"); return; }
+      $("#input").value = msg;
+      pendingResumeRunId = rid;
+      $("#input").focus();
+      if (typeof send === "function") send();
+      ov.remove();
+    };
+    root.querySelectorAll(".ir-up,.ir-down").forEach(b =>
+      b.onclick = async () => {
+        const vote = b.classList.contains("ir-up") ? "up" : "down";
+        try {
+          const fr = await api(`/api/agentruns/${encodeURIComponent(rid)}/feedback`,
+            {method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({vote, detail: "isler-panel"})});
+          root.querySelector(".ir-fb").textContent =
+            fr.ok ? "Teşekkürler — geri bildirim kaydedildi" : "Kaydedilemedi";
+        } catch (_) { toast("Geri bildirim kaydedilemedi"); }
+      });
+    const dl = root.querySelector(".ir-del");
+    if (dl) dl.onclick = async () => {
+      if (!await uiConfirm("Bu çalışma kaydı silinsin mi?", {danger: true})) return;
+      await api(`/api/agentruns/${encodeURIComponent(rid)}`, {method: "DELETE"});
+      ov.remove(); toast("Kayıt silindi"); renderIsler();
+    };
+    const cv = root.querySelector(".ir-conv");
+    if (cv) cv.onclick = e => {
+      e.preventDefault();
+      ov.remove();
+      openSection("sohbetler");
+      setTimeout(() => openConversation(cv.dataset.cid), 300);
+    };
+  };
+  wire();
+  // Çalışan run — 3sn'de bir adım durumunu yokla; bitince tazele
+  const rec = await api(`/api/agentruns/${encodeURIComponent(rid)}`);
+  if (rec.status === "running" && !_IR_POLL[rid]) {
+    _IR_POLL[rid] = setInterval(async () => {
+      if (!document.body.contains(ov)) {
+        clearInterval(_IR_POLL[rid]); delete _IR_POLL[rid]; return;
+      }
+      try {
+        const ev = await api(`/api/agentruns/${encodeURIComponent(rid)}/events`);
+        if (ev.done) {
+          clearInterval(_IR_POLL[rid]); delete _IR_POLL[rid];
+          ov.remove();
+          toast(`🧭 Çalışma bitti: ${ev.status}`);
+          renderIsler();
+        }
+      } catch (_) {}
+    }, 3000);
+  }
 }
 
 function fmtMs(ms) {
