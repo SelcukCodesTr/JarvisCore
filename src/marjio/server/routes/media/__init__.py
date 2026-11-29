@@ -31,10 +31,10 @@ def _explicit_user_approval() -> bool:
 
 @router.get("/api/media/status")
 def media_status():
-    st = _srv.media.status()
-    _srv.journal.append("system", "Medya durumu sorgulandı",
-                        data={"available": st.get("available")})
-    return st
+    # Sık çağrılan salt-okur endpoint — journal'a YAZMA (panel her
+    # açılışta/refresh'te çağırır; "durum sorgulandı" spam'i journal'ı
+    # ve anomali sayaçlarını kirletiyordu).
+    return _srv.media.status()
 
 
 @router.post("/api/media/comfy-free")

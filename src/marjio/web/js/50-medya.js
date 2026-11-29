@@ -8,32 +8,41 @@ async function renderMedya() {
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const m = await api("/api/media/status");
-    const jobs = (await api("/api/media/jobs")).jobs || {};
+    const [m, jobsRes, tqRes, outsRes] = await Promise.all([
+      api("/api/media/status"),
+      api("/api/media/jobs"),
+      api("/api/tasks"),
+      api("/api/media/outputs?limit=200"),
+    ]);
+    const jobs = jobsRes.jobs || {};
     const fmtDur = s => s == null ? "" :
       s < 60 ? Math.round(s) + "sn" :
       s < 3600 ? Math.floor(s / 60) + "dk " + Math.round(s % 60) + "sn" :
       Math.floor(s / 3600) + "sa " + Math.floor(s % 3600 / 60) + "dk";
     const now = Date.now() / 1000;
     const jobRows = Object.values(jobs).slice(-5).reverse().map(j => {
+      const jid = String(j.id || "");
+      const jkind = j.kind === "image" ? "🖼" : "🎬";
+      const jlabel = j.kind === "image" ? "görsel" : "video";
       const dur = j.finished_at ? fmtDur(j.finished_at - j.started_at)
               : j.started_at ? fmtDur(now - j.started_at) : "";
       const outDir = (j.out || "").replace(/[\\/][^\\/]*$/, "");
-      return `<div class="kv"><span>${j.kind === "image" ? "🖼" : "🎬"} ${(j.prompt || j.id || "").slice(0, 40)}</span>
-       <b>${j.status}${dur ? " · " + dur : ""}
-         ${outDir ? ` <button style="padding:1px 8px;font-size:11px" title="Klasörü aç" onclick="fsOpen(decodeURIComponent('${encodeURIComponent(outDir)}'))">📂</button>` : ""}
+      return `<div class="kv"><span>${jkind} ${escapeHtml(
+        (j.prompt || jid || "").slice(0, 40))}</span>
+       <b>${escapeHtml(String(j.status || ""))}${dur ? " · " + dur : ""}
+         ${outDir ? ` <button style="padding:1px 8px;font-size:11px" title="Klasörü aç" data-fsdir="${escapeHtml(outDir)}">📂</button>` : ""}
          ${j.status === "running" || j.status === "queued"
-           ? ` <button style="padding:1px 8px;font-size:11px" onclick="mediaJobCancel('${j.id}')">iptal</button>` : ""}</b></div>`;
+           ? ` <button style="padding:1px 8px;font-size:11px" data-jobcancel="${escapeHtml(jid)}" data-jlabel="${jlabel}">iptal</button>` : ""}</b></div>`;
     }).join("") || '<div style="text-align:center;color:var(--text-dim);padding:14px 0">🎬<br><small>İş yok</small></div>';
     // son promptlar — tıklayınca composer'a "video oluştur …" olarak düşer
     const recentPrompts = [...new Set(Object.values(jobs)
       .map(j => j.prompt).filter(Boolean))].slice(0, 5);
-    const promptChips = recentPrompts.map(pr =>
-      `<button class="pal-item" style="display:inline-block;margin:2px 4px 2px 0;padding:2px 10px;font-size:11px"
-        title="${escapeHtml(pr.slice(0, 120))}"
-        onclick="$('#input').value='video oluştur ${escapeHtml(pr.slice(0, 300)).replace(/'/g, "\\'")}';$('#input').focus()">🎬 ${escapeHtml(pr.slice(0, 34))}${pr.length > 34 ? "…" : ""}</button>`).join("");
+    const promptChips = recentPrompts.map((pr, i) =>
+      `<button class="pal-item media-prompt" data-pi="${i}" style="display:inline-block;margin:2px 4px 2px 0;padding:2px 10px;font-size:11px"
+        title="${escapeHtml(pr.slice(0, 120))}">🎬 ${escapeHtml(pr.slice(0, 34))}${pr.length > 34 ? "…" : ""}</button>`).join("");
+    _mediaPromptMap = recentPrompts;
     // Kalıcı kuyruk — restart'a dayanıklı işler
-    const tq = (await api("/api/tasks")).items || [];
+    const tq = tqRes.items || [];
     const live = tq.filter(t => ["queued","running","interrupted"].includes(t.status));
     const tqRows = live.slice(0,8).map(t =>
       `<div class="kv"><span>${t.kind} · ${t.id}</span>
@@ -41,7 +50,7 @@ async function renderMedya() {
          ` <button style="padding:1px 8px;font-size:11px" onclick="taskCancel('${t.id}')">iptal</button>` : ""}</b></div>`).join("")
       || '<small style="color:var(--text-dim)">Kuyruk boş</small>';
     // Üretilen medya çıktıları — galeri (filtre + lightbox)
-    const outs = (await api("/api/media/outputs")).items || [];
+    const outs = outsRes.items || [];
     _mediaOuts = outs;
     if (!panelAlive(g)) return;
     p.innerHTML = `
@@ -49,8 +58,16 @@ async function renderMedya() {
         <div class="kv"><span>STT (whisper)</span><b>${m.stt?.ready ? "✓ hazır" : "—"}</b></div>
         <div class="kv"><span>STT modeli</span>
           <b><select id="stt-model" style="font-size:12px">
-            ${(m.stt?.models || []).map(x => `<option value="${x}" ${x === localStorage.getItem("jc_stt_model") ? "selected" : ""}>${x}</option>`).join("")}
-            <option value="large-v3" ${localStorage.getItem("jc_stt_model") === "large-v3" ? "selected" : ""}>large-v3 ★ kalite</option>
+            ${(() => {
+              const cur = localStorage.getItem("jc_stt_model");
+              const known = new Set([...(m.stt?.models || []), "large-v3"]);
+              // listede olmayan kayıtlı değer — seçili görünsün diye fallback
+              const extra = cur && !known.has(cur)
+                ? `<option value="${escapeHtml(cur)}" selected>${escapeHtml(cur)} (kayıtlı)</option>` : "";
+              return extra +
+                (m.stt?.models || []).map(x => `<option value="${escapeHtml(x)}" ${x === cur ? "selected" : ""}>${escapeHtml(x)}</option>`).join("") +
+                `<option value="large-v3" ${cur === "large-v3" ? "selected" : ""}>large-v3 ★ kalite</option>`;
+            })()}
           </select></b></div>
         <div class="kv"><span>TTS (piper)</span><b>${m.tts?.ready ? "✓ hazır" : "—"}</b></div>
         <div class="kv"><span>Video (wan)</span><b>${m.video?.ready ? "✓ hazır" : "iniyor"}</b></div>
@@ -76,6 +93,19 @@ async function renderMedya() {
     const sm = $("#stt-model");
     if (sm) sm.onchange = () =>
       localStorage.setItem("jc_stt_model", sm.value);
+    // data-attr butonları — escapeHtml zaten attribute-context'te
+    // güvenli; JS-string onclick hack'ine gerek yok
+    p.querySelectorAll("[data-fsdir]").forEach(b => b.onclick = () =>
+      fsOpen(b.dataset.fsdir));
+    p.querySelectorAll("[data-jobcancel]").forEach(b => b.onclick = () =>
+      mediaJobCancel(b.dataset.jobcancel));
+    p.querySelectorAll(".media-prompt").forEach(b => b.onclick = () => {
+      const pr = _mediaPromptMap[+b.dataset.pi];
+      if (pr != null) {
+        $("#input").value = "video oluştur " + pr.slice(0, 300);
+        $("#input").focus();
+      }
+    });
     const cf = $("#comfy-free");
     if (cf) cf.onclick = async () => {
       cf.disabled = true; cf.textContent = "boşaltılıyor…";
@@ -91,6 +121,7 @@ async function renderMedya() {
 }
 
 // ---- medya galerisi: tür filtresi + lightbox ----
+let _mediaPromptMap = [];
 const _MG_IMG = new Set(["png", "jpg", "jpeg", "webp", "gif", "bmp"]);
 const _MG_VID = new Set(["mp4", "webm", "mov", "mkv", "avi", "m4v"]);
 const _MG_AUD = new Set(["mp3", "wav", "ogg", "flac", "m4a", "aac"]);
@@ -213,11 +244,13 @@ async function pollJobs() {
     for (const [id, job] of Object.entries(jobs)) {
       const prev = knownJobs[id];
       if (prev === "running" && (job.status === "done" || job.status === "error")) {
+        const kindIcon = job.kind === "image" ? "🖼" : "🎬";
+        const kindLabel = job.kind === "image" ? "görsel" : "video";
         if (appSettings?.ui?.notifications !== false)
-          toast(`<b>🎬 Video ${job.status === "done" ? "hazır" : "hata"}</b><br>
+          toast(`<b>${kindIcon} ${kindLabel} ${job.status === "done" ? "hazır" : "hata"}</b><br>
             <small>${(job.prompt || "").slice(0, 90)}</small>`);
         if (osOk) {
-          new Notification("Marjio — video " + job.status,
+          new Notification(`Marjio — ${kindLabel} ` + job.status,
             {body: (job.prompt || "").slice(0, 80)});
         }
       }
@@ -236,7 +269,11 @@ function videoJobCard(jobId) {
   card.innerHTML = `<div>🎬 Video üretiliyor… <span class="jp">başlatılıyor</span></div>` +
     `<div class="bar"><i></i></div>`;
   const bar = card.querySelector(".bar i");
+  let ticks = 0;
   const poll = setInterval(async () => {
+    // kart DOM'dan düştüyse veya ~20dk geçtiyse interval'i bırak —
+    // sonsuz API poll'u ve closure sızıntısı olmasın
+    if (!card.isConnected || ++ticks > 300) { clearInterval(poll); return; }
     try {
       const j = await api("/api/media/video/" + jobId);
       const pct = j.total ? Math.round(100 * (j.step || 0) / j.total) : null;
