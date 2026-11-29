@@ -413,6 +413,36 @@ def self_improve_history(limit: int = 5):
     return {"items": out}
 
 
+# --- Onarım kuyruğu -------------------------------------------------------------
+
+@router.get("/api/repair-queue")
+def repair_queue_list():
+    from marjio.core.repair_queue import repair_queue as rq  # noqa: PLC0415
+    return {"items": rq.list()}
+
+
+@router.post("/api/repair-queue")
+def repair_queue_add(body: dict):
+    from marjio.core.repair_queue import repair_queue as rq  # noqa: PLC0415
+    prompt = str((body or {}).get("prompt") or "").strip()
+    if not prompt:
+        raise HTTPException(400, "prompt gerekli")
+    item = rq.add(prompt, reason=str(
+        (body or {}).get("reason") or ""))
+    _srv.journal.append(
+        "system", f"Onarım kuyruğuna eklendi: {prompt[:80]}",
+        data={"queue_id": item["id"]})
+    return {"ok": True, "item": item}
+
+
+@router.delete("/api/repair-queue/{iid}")
+def repair_queue_del(iid: str):
+    from marjio.core.repair_queue import repair_queue as rq  # noqa: PLC0415
+    if not rq.remove(iid):
+        raise HTTPException(404, "Kuyruk öğesi yok")
+    return {"ok": True}
+
+
 _BRIEF_CACHE: dict = {"ts": 0.0, "reply": ""}
 _BRIEF_TTL = 600  # sn — brifing hesabı journal taraması yapar, sık poll'e karşı
 

@@ -303,6 +303,69 @@ def _suggestions() -> list[dict]:
     except Exception:
         pass
 
+    # 1c3) Sağlık trendi + hata örüntüsü — tek journal taraması
+    # (60sn öneri önbelleği içinde; ek maliyet sınırlı)
+    try:
+        day_ago = time.time() - 86400
+        week_ago = time.time() - 7 * 86400
+        n_health = n_bad = n_errpat = 0
+        for e in journal.tail(8000):
+            ts = float(e.get("ts") or 0)
+            k = e.get("kind")
+            if k == "health" and ts >= day_ago:
+                n_health += 1
+                if (e.get("data") or {}).get("level") == "bad":
+                    n_bad += 1
+            elif k == "error_pattern" and ts >= week_ago:
+                n_errpat += 1
+        if n_bad >= 3 or (n_health >= 5 and n_bad):
+            items.append({"icon": "🩺",
+                          "text": f"Son 24s'de {n_health} sağlıksız "
+                                  f"tur ({n_bad} kötü) — nedenini "
+                                  "inceleyelim mi?",
+                          "prompt": "son sağlıksız turların nedenini "
+                                    "incele"})
+        if n_errpat >= 2:
+            items.append({
+                "icon": "🛠",
+                "text": f"Son 7 günde {n_errpat} hata örüntüsü — "
+                        "gece onarımına kuyruğa alalım mı?",
+                "action": "onarim_kuyrugu",
+                "repair_prompt":
+                    "Son hata örüntülerini incele (tekrarlayan "
+                    "sağlıksız turlar ve test-watch şüpheli "
+                    "dosyaları). Kök nedeni bul, minimal güvenli "
+                    "düzeltmeyi uygula; test varsa çalıştırıp "
+                    "doğrula. Değişiklikleri açıkla."})
+    except Exception:
+        pass
+
+    # 1c4) GPU doygunluğu → tek tıkla koşul kuralı önerisi
+    try:
+        from marjio.core import loadwatch as _lw
+        st = _lw.hot_stats(7)
+        if st["samples"] >= 100 and st["hot_days"] >= 2 and \
+                st["hot"] / st["samples"] >= 0.15:
+            rules = settings.get("kosullar", "rules", []) or []
+            dup = any(isinstance(r, dict)
+                      and r.get("metrik") == "gpu_util"
+                      and str(r.get("op")) == ">"
+                      and float(r.get("deger") or 0) >= 80
+                      for r in rules)
+            if not dup:
+                items.append({
+                    "icon": "⚙️",
+                    "text": "GPU son 7 günde sık doygun — "
+                            "'gpu_util > 85' kuralı ekleyeyim mi?",
+                    "action": "kosul_ekle",
+                    "kural": {"metrik": "gpu_util", "op": ">",
+                              "deger": 85,
+                              "mesaj": "GPU %85 üstü — ağır işleri "
+                                       "düşün",
+                              "enabled": True}})
+    except Exception:
+        pass
+
     # 1d) Meta-öğrenme — sık hata veren araç varsa görünür uyarı
     try:
         bad = _tool_health(1)

@@ -479,6 +479,10 @@ def _reminder_loop() -> None:
         except Exception:
             pass
         try:
+            _night_shift()
+        except Exception:
+            pass
+        try:
             from marjio.core import dod as _dod  # noqa: PLC0415
             _dod.tick()
         except Exception:
@@ -766,6 +770,22 @@ def _maybe_morning_brief(hour: int | None = None) -> None:
             lines = [str(l) for l in (dg.get("lines") or [])][:4] + lines
     except Exception:  # noqa: BLE001
         pass
+    # Gece vardiyası sonuçları — son ~20 saatin satırları
+    try:
+        npath = DATA / "night_shift.jsonl"
+        if npath.exists():
+            cutoff = time.time() - 20 * 3600
+            rows = []
+            for ln in npath.read_text(encoding="utf-8").splitlines()[-50:]:
+                try:
+                    r = json.loads(ln)
+                except Exception:  # noqa: BLE001
+                    continue
+                if float(r.get("ts") or 0) >= cutoff:
+                    rows.append(str(r.get("line") or ""))
+            lines = rows[:3] + lines
+    except Exception:  # noqa: BLE001
+        pass
     try:
         n_int = sum(1 for j in jobs.list_jobs(limit=50)
                     if j.get("status") == "interrupted")
@@ -858,6 +878,14 @@ def _maybe_nightly_routine(hour: int | None = None) -> None:
             lines.append(f"{n_int} arka plan işi yarıda kaldı")
     except Exception:  # noqa: BLE001
         pass
+    # Haftalık özet — Pazar gecesi digest'e son 7 günün bilançosu
+    try:
+        if date.today().weekday() == 6:
+            wk = _weekly_rollup()
+            if wk:
+                lines.append("Geçen hafta: " + wk)
+    except Exception:  # noqa: BLE001
+        pass
     # Bekleyen onaylar + yarım görevler — brifingin haber vereceği yük
     try:
         n_appr = len(_pending_tools)
@@ -882,6 +910,148 @@ def _maybe_nightly_routine(hour: int | None = None) -> None:
         pass
     journal.append("system", "Gece bakımı tamamlandı",
                    data={"lines": lines})
+
+
+def _weekly_rollup() -> str:
+    """Son 7 günün journal bilançosu — Pazar gece digest satırı."""
+    week_ago = time.time() - 7 * 86400
+    total = errs = unhealthy = 0
+    for e in journal.tail(8000):
+        if float(e.get("ts") or 0) < week_ago:
+            continue
+        total += 1
+        if e.get("kind") == "health":
+            unhealthy += 1
+            continue
+        s = str(e.get("summary") or "").lower()
+        if any(k in s for k in ("hata", "error", "failed",
+                                "başarısız", "exception")):
+            errs += 1
+    if not total:
+        return ""
+    return (f"{total} kayıt · ~{errs} hata sinyali · "
+            f"{unhealthy} sağlıksız tur")
+
+
+def _night_log(line: str) -> None:
+    """Gece vardiyası sonuç satırını sabah brifingi için jsonl'e ekler."""
+    try:
+        with (DATA / "night_shift.jsonl").open("a",
+                                               encoding="utf-8") as f:
+            f.write(json.dumps({"ts": time.time(), "line": line},
+                               ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _night_shift(hour: int | None = None) -> None:
+    """Gece vardiyası — 02:00–05:00 ilk tick'te günde bir kez:
+
+    Ayar-kapılı ağır işler (bench tazeleme + bellek konsolidasyonu)
+    daemon thread'lerde çalışır; scheduler tick'i bloklamaz.
+    Sonuçlar journal'a düşer, sabah brifinginden görünür."""
+    if hour is None:
+        hour = time.localtime().tm_hour
+    if not (2 <= hour < 5):
+        return
+    if not _daily_claim("night_shift"):
+        return
+    # 1) Bench tazeleme — last_bench 7 günden eskiyse ilk 2 aktif
+    #    GGUF modeli sessizce yeniden kıyasla
+    try:
+        if settings.get("night", "bench_refresh", True):
+            lb_ts = 0.0
+            try:
+                lb = json.loads((DATA / "last_bench.json")
+                                .read_text(encoding="utf-8"))
+                lb_ts = float(lb.get("ts") or 0)
+            except Exception:  # noqa: BLE001
+                pass
+            busy = any(j.get("status") == "running"
+                       for j in jobs.list_jobs(limit=50))
+            if not busy and time.time() - lb_ts > 7 * 86400:
+                recs = [m for m in models.all(enabled_only=True)
+                        if getattr(m, "backend", "gguf") == "gguf"]
+                ids = [str(m.id) for m in recs[:2]]
+                if len(ids) >= 2:
+                    def _bench_bg() -> None:
+                        try:
+                            from marjio.server.routes.models import (
+                                _bench_run)  # noqa: PLC0415
+                            res = _bench_run(ids, 64)
+                            ok = sum(1 for r in res if r.get("ok"))
+                            journal.append(
+                                "model",
+                                f"Gece kıyaslaması: {ok}/{len(res)} "
+                                "model başarılı", data={"ids": ids})
+                        except Exception as e:  # noqa: BLE001
+                            journal.append(
+                                "system",
+                                f"Gece kıyaslaması hata: {e}")
+                    threading.Thread(target=_bench_bg, daemon=True,
+                                     name="night-bench").start()
+                    journal.append("model",
+                                   "Gece kıyaslaması kuyruğa alındı",
+                                   data={"models": ids})
+    except Exception:  # noqa: BLE001
+        pass
+    # 2) Bellek konsolidasyonu — budama + birleştirme
+    try:
+        if settings.get("night", "memory_consolidate", True):
+            def _cons_bg() -> None:
+                try:
+                    from marjio.core.memory_consolidation import (
+                        MemoryConsolidator,  # noqa: PLC0415
+                        default_embed_fn)
+                    st = MemoryConsolidator(memory).consolidate(
+                        embed_fn=default_embed_fn(), journal=True)
+                    journal.append("system",
+                                   "Gece bellek konsolidasyonu",
+                                   data={"stats": st})
+                except Exception as e:  # noqa: BLE001
+                    journal.append("system",
+                                   f"Gece konsolidasyon hata: {e}")
+            threading.Thread(target=_cons_bg, daemon=True,
+                             name="night-cons").start()
+    except Exception:  # noqa: BLE001
+        pass
+    # 3) Onarım kuyruğu — kullanıcı onaylı bekleyen görevlerden
+    #    günde en fazla 1 tanesi ajan turuna döner
+    try:
+        if settings.get("night", "repair_queue", True):
+            from marjio.core.repair_queue import (  # noqa: PLC0415
+                repair_queue as _rq)
+            item = _rq.next_pending()
+            if item:
+                def _repair_bg(it: dict = item) -> None:
+                    try:
+                        body = ChatIn(message=it["prompt"])
+                        out = _chat_impl(body)
+                        ok = True
+                        note = str(out.get("reply") or "")[:200]
+                    except Exception as e:  # noqa: BLE001
+                        ok, note = False, str(e)[:200]
+                    _rq.finish(it["id"], ok, note)
+                    _night_log(
+                        "Gece onarımı "
+                        + ("tamamlandı" if ok else "başarısız")
+                        + f": {it['prompt'][:60]}")
+                    reminders.notify(
+                        "🌙 Gece onarımı",
+                        f"{'✓' if ok else '✗'} "
+                        f"{it['prompt'][:80]}\n{note[:300]}",
+                        kind="agent")
+                    journal.append(
+                        "system",
+                        "Gece onarımı "
+                        + ("tamamlandı" if ok else "başarısız"),
+                        data={"queue_id": it["id"], "ok": ok})
+                threading.Thread(target=_repair_bg, daemon=True,
+                                 name="night-repair").start()
+                _night_log("Onarım kuyruğundan görev alındı: "
+                           + item["prompt"][:60])
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _iyilestir_command(arg: str, project_id: str | None = None) -> dict:

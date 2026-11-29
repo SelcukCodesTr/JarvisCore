@@ -345,6 +345,7 @@ function renderMsgEl(m) {
     attachParseBadge(el, m.meta?.unparsed_tool_blocks);
     attachHealthBadge(el, m.meta?.health);
     attachTrace(el, m.meta?.trace);
+    attachProcedure(el, m.meta?.procedure);
     const _mh = {tools: m.meta?.tools, sources: m.meta?.sources,
                  report: m.meta?.report, timeline: m.meta?.timeline};
     attachSteps(el, _mh); attachTimeline(el, _mh); attachResultReport(el, _mh);
@@ -522,6 +523,25 @@ function attachHealthBadge(el, h) {
     "Turda hata sinyali var — ayrıntı günlükte 'Sağlıksız tur' kaydında.";
   d.appendChild(body);
   (el.querySelector(".meta") || el).appendChild(d);
+}
+
+// Prosedürel bellek — turda benzer başarılı iş eşleştiyse "tekrar
+// uygula" çipi; tıklayınca orijinal istek composer'a düşer, recall
+// notu adımları tekrar enjekte eder.
+function attachProcedure(el, proc) {
+  if (!el || !proc || !proc.title || el.querySelector(".proc-chip")) return;
+  const b = document.createElement("button");
+  b.className = "proc-chip";
+  b.style.cssText = "font-size:11px;padding:2px 10px;margin-left:6px;" +
+    "border:1px solid var(--border);border-radius:10px;" +
+    "background:transparent;color:var(--text-dim);cursor:pointer";
+  b.textContent = `🔁 ${String(proc.title).slice(0, 40)}`;
+  b.title = "Benzer iş daha önce başarılı tamamlandı — orijinal " +
+    "isteği tekrar gönderir (adımlar prosedürel bellekten gelir)";
+  b.onclick = () => {
+    if (proc.sample) { $("#input").value = proc.sample; send(); }
+  };
+  (el.querySelector(".meta") || el).appendChild(b);
 }
 
 // PLAN-3.0 Faz 4.1 — karar izi: turun nasıl yönlendirildiği,
@@ -2055,6 +2075,7 @@ function botExtras(bot, r, replyText) {
   attachParseBadge(bot, r.unparsed_tool_blocks);
   attachHealthBadge(bot, r.health);
   attachTrace(bot, r.trace);
+  attachProcedure(bot, r.procedure);
   attachSteps(bot, r);
   attachTimeline(bot, r);
   attachResultReport(bot, r);
@@ -2226,6 +2247,53 @@ async function loadSuggestions() {
         const err = apiErr(res);
         toast(err ? "Yedek hatası: " + err
           : `✓ Yedek: ${res.file} (${res.size_mb} MB)`);
+        loadSuggestions?.();
+        return;
+      }
+      if (s.action === "kosul_ekle" && s.kural) {
+        const k = s.kural;
+        const ok = await uiConfirm(
+          "Koşul kuralı eklensin mi?\n\n" +
+          `${k.metrik} ${k.op} ${k.deger}` +
+          (k.mesaj ? ` — ${k.mesaj}` : ""),
+          {okText: "Kuralı ekle"});
+        if (!ok) return;
+        try {
+          const cur = await api("/api/settings");
+          const rules =
+            (((cur.values || {}).kosullar || {}).rules) || [];
+          const dup = rules.some(r => r && r.metrik === k.metrik &&
+            String(r.op) === String(k.op) &&
+            Number(r.deger) === Number(k.deger));
+          if (dup) { toast("Bu kural zaten var"); return; }
+          rules.push(k);
+          const res = await api("/api/settings/kosullar", {
+            method: "PUT",
+            body: JSON.stringify({rules})});
+          const err = apiErr(res) ||
+            (res.errors && Object.keys(res.errors).length
+             ? JSON.stringify(res.errors) : null);
+          toast(err ? "Kural eklenemedi: " + err
+                    : "✓ Koşul kuralı eklendi — 60sn içinde izlenir");
+          loadSuggestions?.();
+        } catch (e) { toast("Kural eklenemedi: " + e); }
+        return;
+      }
+      if (s.action === "onarim_kuyrugu") {
+        const ok = await uiConfirm(
+          "Onarım görevi gece kuyruğuna eklensin mi?\n\n" +
+          "02:00–05:00 arasında ajan çalıştırır; " +
+          "sonuç sabah brifinginde raporlanır.",
+          {okText: "Kuyruğa ekle"});
+        if (!ok) return;
+        const res = await api("/api/repair-queue", {
+          method: "POST",
+          body: JSON.stringify({
+            prompt: s.repair_prompt || s.prompt || "",
+            reason: "hata örüntüsü önerisi"})});
+        const err = apiErr(res);
+        toast(err ? "Kuyruğa eklenemedi: " + err
+                  : "✓ Onarım gece kuyruğunda — sabah brifinginde raporlar");
         loadSuggestions?.();
         return;
       }

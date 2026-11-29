@@ -7,6 +7,7 @@ const GROUP_LABELS = {
   ui: "Arayüz", system: "Sistem", paths: "Yollar", chat: "Sohbet",
   takvim: "Takvim", kosullar: "Koşullar", ekip: "Ekip",
   whatsapp: "WhatsApp", persona: "Persona", swarm: "Sürü (Swarm)",
+  night: "Gece vardiyası",
 };
 
 async function renderAyarlar() {

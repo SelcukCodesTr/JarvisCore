@@ -259,6 +259,7 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
     used_tools = _ctx["used_tools"]
     touched_files = _ctx["touched_files"]
     agent_artifacts = _ctx["agent_artifacts"]
+    _procedure = _ctx.get("procedure")
 
     if getattr(body, "resume_run_id", None):
         _prog = ""
@@ -455,6 +456,7 @@ def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
             "checkpoint_task": (body.message[:160]
                                if _fin["checkpoint"] else None),
             "needs_input": bool(_fin["agent"].get("needs_input")),
+            "procedure": _procedure,
             "character": ({"level": _fin["char_level"],
                            "leveled": _fin["char_leveled"]}
                           if _fin["char_level"] else None)}
@@ -485,6 +487,8 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
             _meta["tools"] = _tools
         if res.get("artifacts"):
             _meta["artifacts"] = res["artifacts"][:8]
+        if res.get("procedure"):
+            _meta["procedure"] = res["procedure"]
         # N2/O1/O2/O4 — provenance, adım zaman çizelgesi ve sonuç raporu
         for _k in ("run_id", "steps", "timeline", "report", "stopped",
                    "memories", "ctx_used", "ctx_limit", "health"):

@@ -433,6 +433,26 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             help_text="Yedeklerin toplam boyutu bunu aşarsa en "
                       "eskiler silinir (0=kapalı)."),
     },
+    "night": {
+        "bench_refresh": SettingSpec(
+            "bench_refresh", type_="bool", default=True,
+            label="Gece model kıyaslaması",
+            help_text="02:00–05:00 arası boşta: son kıyaslama 7 "
+                      "gündür eskiyse ilk 2 aktif GGUF modeli "
+                      "sessizce yeniden kıyaslar."),
+        "memory_consolidate": SettingSpec(
+            "memory_consolidate", type_="bool", default=True,
+            label="Gece bellek temizliği",
+            help_text="02:00–05:00 arası bellek birleştirme ve "
+                      "budama çalıştırır; sonuç sabah brifingine "
+                      "düşer."),
+        "repair_queue": SettingSpec(
+            "repair_queue", type_="bool", default=True,
+            label="Gece onarım kuyruğu",
+            help_text="Öneri çipleriyle onayladığın onarım görevleri "
+                      "02:00–05:00 arasında sırayla çalışır (günde "
+                      "en fazla 1); sonuç sabah brifingine düşer."),
+    },
     "ekip": {
         "roles": SettingSpec(
             "roles", type_="list", default=[],

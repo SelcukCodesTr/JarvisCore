@@ -359,11 +359,14 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
         pass
     # Prosedürel bellek — benzer başarılı iş varsa model "geçen sefer"
     # diye değinebilir; gerçek zamanlı talimat değil, hafıza notu.
+    # Hit ayrıca resp meta'sına taşınır → UI "tekrar uygula" çipi.
+    _proc_hit = None
     try:
-        _pnote = procedures.recall_note(body.message,
-                                        getattr(body, "project_id", None))
-        if _pnote:
-            rt_lines.append("- " + _pnote)
+        _phit = procedures.recall(body.message,
+                                  getattr(body, "project_id", None))
+        if _phit:
+            _proc_hit = _phit["procedure"]
+            rt_lines.append("- " + procedures.note_for(_phit))
     except Exception:
         pass
     # Niyet grafı — mesajla ilişkili kayıtlı varlıkların kenarları
@@ -426,4 +429,10 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
             "collected_sources": collected_sources,
             "used_tools": used_tools,
             "touched_files": touched_files,
-            "agent_artifacts": agent_artifacts}
+            "agent_artifacts": agent_artifacts,
+            "procedure": (_proc_hit and {
+                "id": _proc_hit.get("id"),
+                "title": _proc_hit.get("title"),
+                "uses": _proc_hit.get("uses"),
+                "sample": str(_proc_hit.get("message_sample")
+                              or "")[:300]})}

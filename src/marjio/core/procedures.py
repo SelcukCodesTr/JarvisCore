@@ -200,12 +200,8 @@ class Procedures:
                 return True
         return False
 
-    def recall_note(self, message: str,
-                    project_id: str | None = None) -> str | None:
-        """Prompt'a eklenecek tek satırlık Türkçe not — recall() sarar."""
-        hit = self.recall(message, project_id)
-        if not hit:
-            return None
+    def note_for(self, hit: dict) -> str:
+        """recall() sonucunu prompt notuna çevirir."""
         p = hit["procedure"]
         steps = p.get("steps") or p.get("plan") or []
         step_txt = "; ".join(steps[:5])
@@ -218,6 +214,12 @@ class Procedures:
             note += (" Eşleşme güçlü — emin değilsen kullanıcıya "
                      "'aynı yolu uygulayayım mı?' diye sor.")
         return note
+
+    def recall_note(self, message: str,
+                    project_id: str | None = None) -> str | None:
+        """Prompt'a eklenecek tek satırlık Türkçe not — recall() sarar."""
+        hit = self.recall(message, project_id)
+        return self.note_for(hit) if hit else None
 
 
 def _award_proc(xp: int, label: str) -> None:
