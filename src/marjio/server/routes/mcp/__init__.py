@@ -16,7 +16,9 @@ router = APIRouter()
 @router.get("/api/mcp")
 def mcp_status():
     """Kayıtlı MCP sunucuları + keşfedilen araçlar."""
-    return {"servers": _mcp.status(), "tools": _mcp.all_tools()}
+    # all_tools() ölü sunucuda ~60sn/blockleyebilir — liste görünümü
+    # için cache'ten oku; tam tarama açık "🔄 Yeniden Tara" ile yapılır.
+    return {"servers": _mcp.status(), "tools": _mcp.cached_tools()}
 
 
 @router.get("/api/mcp/analysis")

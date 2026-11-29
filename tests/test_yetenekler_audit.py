@@ -159,6 +159,37 @@ class TestCustomToolApproval:
             assert seen.get("approved") is False
 
 
+class TestMCPCached:
+    """Envanter uçları MCP spawn/refresh ödemesin — cache'ten okur."""
+
+    def test_cached_tools_no_spawn(self, monkeypatch, tmp_path):
+        from marjio.core.mcp import MCPManager
+        m = MCPManager.__new__(MCPManager)
+        m.path = tmp_path / "mcp.json"
+        m._conns = {}
+        m._probes = {}
+        m._load = lambda: [{"id": "s1", "name": "S", "enabled": True,
+                            "command": "x", "args": [],
+                            "tool_count": 7}]
+        assert m.tool_count_cached() == 7
+        assert m.cached_tools() == []   # conn yok → araç listesi boş
+
+    def test_cached_tools_from_live_conn(self, monkeypatch, tmp_path):
+        from marjio.core.mcp import MCPManager
+        m = MCPManager.__new__(MCPManager)
+        m.path = tmp_path / "mcp.json"
+
+        class _C:
+            tools = [{"name": "t1", "description": "d"}]
+        m._conns = {"s1": _C()}
+        m._probes = {}
+        m._load = lambda: [{"id": "s1", "name": "S", "enabled": True,
+                            "command": "x", "args": []}]
+        tools = m.cached_tools()
+        assert tools[0]["name"] == "t1" and tools[0]["server"] == "s1"
+        assert m.tool_count_cached() == 1
+
+
 class TestJournalDomain:
     def test_domain_published(self, tmp_path, monkeypatch):
         import json as _json

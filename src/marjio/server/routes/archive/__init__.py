@@ -69,7 +69,9 @@ def capabilities():
     for s in skills:
         sk_by[s.get("status", "?")] = sk_by.get(s.get("status", "?"), 0) + 1
     mcp_servers = _mcp.status()
-    mcp_tools = _mcp.all_tools()
+    # all_tools() ölü sunucularda ~60sn/blockleyebilir — envanter
+    # sayfası spawn ödemesin; son bilinen tool_count kullanılır.
+    mcp_tools = _mcp.tool_count_cached()
     return {
         "tools": sorted(_srv._TOOL_MAP.keys()),
         "custom_tools": [{"id": t["id"], "name": t["name"],

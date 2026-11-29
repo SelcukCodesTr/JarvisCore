@@ -265,6 +265,18 @@ class MCPManager:
         if changed:
             self._save(items)
 
+    def _set_tool_count(self, sid: str, n: int) -> None:
+        """Son bilinen araç sayısını kayda yazar — envanter ucu
+        (capabilities) spawn/refresh ödemeden sayıyı gösterebilsin."""
+        items = self._load()
+        changed = False
+        for s in items:
+            if s.get("id") == sid and s.get("tool_count") != n:
+                s["tool_count"] = n
+                changed = True
+        if changed:
+            self._save(items)
+
     def set_enabled(self, sid: str, enabled: bool) -> bool:
         items = self._load()
         for s in items:
@@ -342,6 +354,7 @@ class MCPManager:
                         self._set_fail_ts(cfg["id"], None, 0)
                         conn.fail_ts = 0.0
                         conn.fail_count = 0
+                    self._set_tool_count(cfg["id"], len(tools))
             for t in tools:
                 out.append({"server": cfg["id"],
                             "server_name": cfg.get("name", cfg["id"]),
@@ -411,6 +424,7 @@ class MCPManager:
                 tools = out.get("tools") or []
                 res = {"ok": True, "tools": len(tools),
                        "tool_names": [t.get("name", "") for t in tools][:25]}
+                self._set_tool_count(sid, len(tools))
             except Exception as e:
                 res = {"ok": False, "error": str(e)[:300]}
             finally:
@@ -418,6 +432,38 @@ class MCPManager:
         res["ts"] = time.time()
         self._probes[sid] = res
         return res
+
+    def cached_tools(self) -> list[dict]:
+        """all_tools() ile aynı şekil ama SÜREÇ BAŞLATMAZ/refresh
+        tetiklemez — yalnızca bellekteki conn.tools'tan okur.
+        Sık endpoint'ler (GET /api/mcp) için; ilk tarama 🔄 ile yapılır."""
+        out = []
+        for cfg in self._load():
+            if not cfg.get("enabled"):
+                continue
+            conn = self._conns.get(cfg["id"])
+            for t in (conn.tools if conn else []):
+                out.append({"server": cfg["id"],
+                            "server_name": cfg.get("name", cfg["id"]),
+                            "name": t.get("name", ""),
+                            "description": t.get("description", ""),
+                            "inputSchema": t.get("inputSchema") or {}})
+        return out
+
+    def tool_count_cached(self) -> int:
+        """Son bilinen MCP araç sayısı — süreç spawn ETMEZ, araç
+        listesi çekmez. /api/capabilities gibi sık endpoint'ler
+        için; canlı conn varsa onun tools'u, yoksa kayıttaki
+        tool_count kullanılır."""
+        total = 0
+        for cfg in self._load():
+            if not cfg.get("enabled"):
+                continue
+            conn = self._conns.get(cfg["id"])
+            n = len(conn.tools) if conn and conn.tools \
+                else int(cfg.get("tool_count") or 0)
+            total += n
+        return total
 
     def status(self) -> list[dict]:
         out = []
@@ -428,7 +474,8 @@ class MCPManager:
                         "args": cfg.get("args") or [],
                         "enabled": cfg.get("enabled", True),
                         "connected": bool(conn and conn.alive()),
-                        "tools": len(conn.tools) if conn else 0,
+                        "tools": (len(conn.tools) if conn and conn.tools
+                                  else int(cfg.get("tool_count") or 0)),
                         "probe": self._probes.get(cfg["id"])})
         return out
 
