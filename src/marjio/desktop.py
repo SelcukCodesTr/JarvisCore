@@ -51,6 +51,18 @@ def _boot_log(msg: str) -> None:
         pass
 
 
+def _start_minimized() -> bool:
+    """system.start_minimized ayarı — settings.json'u doğrudan okur
+    (desktop tarafı marjio.core'u import etmez)."""
+    try:
+        import json
+        p = ROOT / "data" / "settings.json"
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return bool((data.get("system") or {}).get("start_minimized"))
+    except Exception:
+        return False
+
+
 def _serve() -> None:
     import traceback
     _t0 = time.perf_counter()
@@ -232,6 +244,20 @@ def main() -> None:
                 pass
             return False  # kapanmayı iptal et
         window.events.closing += _on_closing
+        # start_minimized: ilk gösterimde bir kez gizle — tepsi
+        # "Göster" ile geri açılır. Bayrak tek atımlık: sonraki
+        # gösterimlerde (kullanıcı Göster'e basınca) tekrar gizlemez.
+        if _start_minimized():
+            _auto = {"v": True}
+
+            def _autohide(sender):
+                if _auto["v"]:
+                    _auto["v"] = False
+                    try:
+                        window.hide()
+                    except Exception:
+                        pass
+            window.events.shown += _autohide
 
     # Pencere kapanınca uygulama da kapansın (sunucu thread'i daemon)
     webview.start()

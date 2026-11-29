@@ -480,10 +480,17 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             label="Windows açılışında başlat"),
         "start_minimized": SettingSpec(
             "start_minimized", type_="bool", default=False,
-            label="Küçültülmüş başlat"),
+            label="Küçültülmüş başlat",
+            help_text="Açılışta pencere tepsiye gizlenir; tepsi "
+                      "simgesinden 'Göster' ile açılır. Tepsi "
+                      "simgesi kurulamazsa pencere yine görünür "
+                      "açılır."),
         "journal_keep_days": SettingSpec(
             "journal_keep_days", type_="int", default=30,
-            label="Günlük saklama", options=[7, 30, 90, 365]),
+            label="Günlük saklama", options=[7, 30, 90, 365],
+            help_text="Bundan eski günlük kayıtları gece "
+                      "bakımında budanır (denetim izi için "
+                      "seçenekleri geniş tut)."),
         "backup_interval_days": SettingSpec(
             "backup_interval_days", type_="int", default=0,
             label="Otomatik yedekleme (gün)",
@@ -567,11 +574,18 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
         "model_roots": SettingSpec(
             "model_roots", type_="list", default=None,
             label="Model kökleri",
-            help_text="GGUF taraması yapılacak klasörler (JSON listesi).",
+            help_text="GGUF taraması yapılacak klasörler (her satıra "
+                      "bir yol). Boş = varsayılan C:\\JarvisCore\\models.",
             restart=True),
         "media_root": SettingSpec(
-            "media_root", type_="str", default=r"E:\JarvisCoreModels",
-            label="Medya kökü", restart=True),
+            "media_root", type_="str",
+            default=r"E:\JarvisCoreModels",
+            label="Medya kökü",
+            help_text="Ses/video modelleri, ComfyUI ve çıktıların "
+                      "kökü — media-venv de burada aranır. Yeni kökte "
+                      "runtime\\media-venv ve model dosyaları hazır "
+                      "olmalı.",
+            restart=True),
     },
     "whatsapp": {
         "enabled": SettingSpec(

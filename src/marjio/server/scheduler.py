@@ -1167,6 +1167,19 @@ def _night_shift(hour: int | None = None) -> None:
                 _night_log(f"{pj}: yarım görev — {ts_[0][:60]}")
     except Exception:  # noqa: BLE001
         pass
+    # 6) Günlük saklama — system.journal_keep_days'den eski kayıtları
+    #    aktif dosya + rotasyonlardan budar (byte rotasyonu boyutu,
+    #    bu adım zamanı sınırlar)
+    try:
+        keep_days = int(settings.get("system", "journal_keep_days", 30)
+                        or 0)
+        if keep_days > 0:
+            removed = journal.prune_older_than(keep_days)
+            if removed:
+                _night_log(f"Günlük: {removed} eski kayıt budandı "
+                           f"({keep_days} gün)")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _iyilestir_command(arg: str, project_id: str | None = None) -> dict:

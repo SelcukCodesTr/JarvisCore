@@ -27,6 +27,11 @@ from marjio.core.models import LlamaCppServer
 
 ROOT = Path(__file__).resolve().parents[3]
 MEDIA_CLI = ROOT / "tools" / "media" / "media_cli.py"
+# Varsayılan kök — paths.media_root ayarı kayıtlıysa app.py başlangıçta
+# bu üç ismi (MEDIA_ROOT/OUT_DIR/DEFAULT_PYTHON) yeni köke eşitler;
+# metotlar modül sabitini çağrı anında okuduğu için yeniden başlatma
+# yeterlidir. media_cli alt süreci MARJIO_MEDIA_ROOT env'iyle aynı
+# kökü görür.
 MEDIA_ROOT = Path(r"E:\JarvisCoreModels")
 DEFAULT_PYTHON = MEDIA_ROOT / "runtime" / "media-venv" / "Scripts" / "python.exe"
 OUT_DIR = MEDIA_ROOT / "out"
@@ -167,6 +172,7 @@ class MediaService:
         """media_cli alt sürecine ComfyUI yapılandırmasını ortamdan verir."""
         env = os.environ.copy()
         env.update({
+            "MARJIO_MEDIA_ROOT": str(MEDIA_ROOT),
             "COMFY_URL": self.comfyui_url,
             "COMFY_PORT": str(self.comfyui_port),
             "COMFY_EXTRA_ARGS": self.comfyui_extra_args,
@@ -253,7 +259,7 @@ class MediaService:
     def status(self) -> dict[str, Any]:
         """Hafif durum — alt süreç başlatmadan dosya varlığını yoklar."""
         comfy = self.comfyui_status()  # salt yoklama, Popen yok
-        media_root = Path(r"E:\JarvisCoreModels")
+        media_root = MEDIA_ROOT
         whisper_dir = media_root / "audio" / "whisper"
         whisper = whisper_dir / "large-v3-turbo" / "model.bin"
         # Kurulu whisper varyantları (düşük gecikme için küçük model seçimi)
@@ -297,7 +303,7 @@ class MediaService:
     @staticmethod
     def _image_ready() -> bool:
         """Z-Image-Turbo seti + ComfyUI mevcut mu (dosya varlığı)."""
-        img = Path(r"E:\JarvisCoreModels\image")
+        img = MEDIA_ROOT / "image"
         dm = img / "split_files" / "diffusion_models"
         te = img / "split_files" / "text_encoders"
         va = img / "split_files" / "vae"
@@ -308,7 +314,7 @@ class MediaService:
                    ("qwen_3_4b_fp8_mixed.safetensors",
                     "qwen_3_4b.safetensors"))
         vae = (va / "ae.safetensors").exists()
-        comfy = (Path(r"E:\JarvisCoreModels\runtime\ComfyUI")
+        comfy = (MEDIA_ROOT / "runtime" / "ComfyUI"
                  / "main.py").exists()
         return bool(unet and clip and vae and comfy)
 
@@ -326,7 +332,7 @@ class MediaService:
             # Yerel dizin adıysa yolu ver; değilse faster-whisper'a
             # HF model adı olarak geçir ("large-v3" gibi — ilk
             # kullanımda otomatik indirilir).
-            local = (Path(r"E:\JarvisCoreModels") / "audio" /
+            local = (MEDIA_ROOT / "audio" /
                      "whisper" / model)
             args += ["--model", str(local) if local.exists() else model]
         return self._run(args)

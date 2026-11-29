@@ -400,9 +400,11 @@ MODELS_DIR.mkdir(parents=True, exist_ok=True)
 # Model dosyalarının yaşadığı kök: NVMe (büyük/derin modeller C:'de;
 # E:\JarvisCoreModels\gguf 2026-11'de boşaltıldı — medya dosyaları
 # audio/image/embed/runtime altında E:'de yaşamaya devam ediyor).
-MODEL_ROOTS = [
-    r"C:\JarvisCore\models",
-]
+# paths.model_roots ayarı doluysa onu kullan; boş/None ise varsayılan.
+_mroots = settings.get("paths", "model_roots")
+MODEL_ROOTS = ([str(p) for p in _mroots]
+               if isinstance(_mroots, list) and _mroots
+               else [r"C:\JarvisCore\models"])
 
 # ---------- şemalar ----------
 

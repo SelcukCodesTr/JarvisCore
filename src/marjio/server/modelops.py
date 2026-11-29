@@ -531,6 +531,24 @@ def _apply_settings(group: str, applied: dict) -> list[str]:
         if "autostart" in applied:
             _set_autostart(bool(applied["autostart"]))
     elif group == "paths":
+        # media_root: medya servisinin kök sabitlerini yeni köke
+        # eşitler — metotlar modül globalini çağrı anında okuduğu için
+        # bir sonraki medya işleminde geçerli olur; media_cli alt
+        # süreci de MARJIO_MEDIA_ROOT env'iyle aynı kökü görür.
+        mroot = str(applied.get("media_root") or "").strip()
+        if mroot:
+            import marjio.core.media as _med  # noqa: PLC0415
+            import marjio.core.media_janitor as _mj  # noqa: PLC0415
+            _med.MEDIA_ROOT = Path(mroot)
+            _med.OUT_DIR = _med.MEDIA_ROOT / "out"
+            _med.DEFAULT_PYTHON = (_med.MEDIA_ROOT / "runtime" /
+                                   "media-venv" / "Scripts" /
+                                   "python.exe")
+            media.python = _med._default_python()
+            _mj.MEDIA_ROOT = _med.MEDIA_ROOT
+            _mj.OUT_ROOTS = [_med.MEDIA_ROOT / "out",
+                             _med.MEDIA_ROOT / "audio" / "out",
+                             _med.MEDIA_ROOT / "video" / "out"]
         notes.append("Yol değişiklikleri yeniden başlatmada geçerli")
     return notes
 

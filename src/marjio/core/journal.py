@@ -101,6 +101,45 @@ class Journal:
             return []
         return entries[-n:]
 
+    def prune_older_than(self, days: float) -> int:
+        """`days` günden eski kayıtları aktif dosya + rotasyonlardan
+        siler (system.journal_keep_days — gece bakımında çağrılır).
+        Bozuk satırlar korunur; yeniden yazım tmp+replace ile atomik.
+        Dönen: silinen kayıt sayısı."""
+        cutoff = time.time() - float(days) * 86400
+        from marjio.core.rotate import rotated_paths
+        removed = 0
+        with self._lock:
+            for p in [*rotated_paths(self.path, self._keep), self.path]:
+                try:
+                    lines = p.read_text(encoding="utf-8").splitlines()
+                except OSError:
+                    continue
+                kept: list[str] = []
+                changed = False
+                for line in lines:
+                    s = line.strip()
+                    if not s:
+                        continue
+                    try:
+                        e = json.loads(s)
+                        old = float(e.get("ts") or 0) < cutoff
+                    except (json.JSONDecodeError, TypeError,
+                            ValueError):
+                        old = False          # bozuk satırı koru
+                    if old:
+                        removed += 1
+                        changed = True
+                    else:
+                        kept.append(s)
+                if changed:
+                    tmp = p.with_name(p.name + ".tmp")
+                    tmp.write_text(
+                        "\n".join(kept) + ("\n" if kept else ""),
+                        encoding="utf-8")
+                    tmp.replace(p)
+        return removed
+
     def iter_all(self) -> Iterator[dict[str, Any]]:
         """Aktif dosya + rotasyonlu kopyaları (eskiden yeniye) gezer."""
         from marjio.core.rotate import rotated_paths

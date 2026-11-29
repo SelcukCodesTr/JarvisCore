@@ -277,6 +277,33 @@ def test_apply_settings_keeps_both_when_both_stored(monkeypatch):
     assert srv.media.comfyui_port == 8288
 
 
+def test_apply_settings_paths_rebinds_media_root(monkeypatch):
+    """paths.media_root — medya servisinin kök sabitleri + media_cli
+    env'i + media_janitor OUT_ROOTS yeni köke eşitlenir."""
+    from pathlib import Path
+    import marjio.server.app as srv
+    import marjio.core.media as med
+    import marjio.core.media_janitor as mj
+    old = (med.MEDIA_ROOT, med.OUT_DIR, med.DEFAULT_PYTHON,
+           mj.MEDIA_ROOT, list(mj.OUT_ROOTS), srv.media.python)
+    try:
+        srv._apply_settings("paths", {"media_root": r"D:\Medya"})
+        assert med.MEDIA_ROOT == Path(r"D:\Medya")
+        assert med.OUT_DIR == Path(r"D:\Medya") / "out"
+        assert "media-venv" in str(med.DEFAULT_PYTHON)
+        assert mj.MEDIA_ROOT == Path(r"D:\Medya")
+        assert mj.OUT_ROOTS[0] == Path(r"D:\Medya") / "out"
+        assert srv.media.python              # python yolu yeniden çözüldü
+        # _comfy_env yeni kökü alt sürece de taşır
+        env = srv.media._comfy_env()
+        assert env["MARJIO_MEDIA_ROOT"] == r"D:\Medya"
+    finally:
+        (med.MEDIA_ROOT, med.OUT_DIR, med.DEFAULT_PYTHON,
+         mj.MEDIA_ROOT, srv.media.python) = old[0], old[1], old[2], \
+            old[3], old[5]
+        mj.OUT_ROOTS = old[4]
+
+
 # (e) import sırasında süreç doğmamalı -----------------------------------
 
 def test_importing_app_does_not_spawn_comfyui():

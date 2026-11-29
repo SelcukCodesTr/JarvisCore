@@ -1080,6 +1080,41 @@ class TestLogRotation:
         assert any("kayıt 0 " in s for s in summaries)
         assert any("kayıt 29 " in s for s in summaries)
 
+    def test_journal_prune_older_than(self, tmp_path):
+        """system.journal_keep_days — gece adımı budar: aktif dosya +
+        rotasyonlar taranır, bozuk satırlar korunur."""
+        import json as _json
+        import time as _time
+        from marjio.core.journal import Journal
+        j = Journal(tmp_path / "j.jsonl")
+        now = _time.time()
+        old = now - 40 * 86400
+        (tmp_path / "j.jsonl").write_text("\n".join([
+            _json.dumps({"ts": old, "kind": "system",
+                         "summary": "eski-kayıt"}),
+            _json.dumps({"ts": now, "kind": "system",
+                         "summary": "yeni-kayıt"}),
+            "bozuk-satır",
+        ]) + "\n", encoding="utf-8")
+        # rotasyonlu kopyada da eski kayıt olsun
+        (tmp_path / "j.jsonl.1").write_text(
+            _json.dumps({"ts": old, "kind": "system",
+                         "summary": "rotasyon-eski"}) + "\n",
+            encoding="utf-8")
+        removed = j.prune_older_than(30)
+        assert removed == 2
+        kept = [(_json.loads(l) if l.strip().startswith("{") else l)
+                for l in (tmp_path / "j.jsonl")
+                .read_text(encoding="utf-8").splitlines()]
+        summaries = [e.get("summary") if isinstance(e, dict) else e
+                     for e in kept]
+        assert "eski-kayıt" not in summaries
+        assert "yeni-kayıt" in summaries
+        assert "bozuk-satır" in summaries      # bozuk satır korunur
+        rot = (tmp_path / "j.jsonl.1").read_text(encoding="utf-8")
+        assert "rotasyon-eski" not in rot
+        assert j.prune_older_than(30) == 0    # ikinci çağrı no-op
+
     def test_prune_respects_backup_max_mb(self, client, tmp_path,
                                           monkeypatch):
         import marjio.server.app as srv
