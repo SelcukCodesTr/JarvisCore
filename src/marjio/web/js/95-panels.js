@@ -1386,6 +1386,7 @@ const SOCIAL_META = {
   instagram: {name: "Instagram", icon: "📸",
     hint: "Business/Creator hesap + bağlı Facebook Sayfası şart.",
     guide: [
+      "ÖNERİLEN: 'Hesapla bağla' düğmesiyle OAuth — app kimliği Ayarlar → Hesap Bağla'da bir kez kurulur; token'ları elle uğraşmana gerek yok",
       "Instagram uygulaması → Profil →_profesyonel hesaba geç_ (Business/Creator)",
       "Facebook'ta sayfanı bağla (hesap ayarları → Hesap türü)",
       "developers.facebook.com → Uygulama oluştur → Instagram Graph API ekle",
@@ -1395,6 +1396,7 @@ const SOCIAL_META = {
   youtube: {name: "YouTube", icon: "▶️",
     hint: "Google Cloud projesi + YouTube Data API v3.",
     guide: [
+      "ÖNERİLEN: 'Hesapla bağla' düğmesiyle Google OAuth — tek onayla Gmail + YouTube açılır; app kimliği Ayarlar → Hesap Bağla'da bir kez kurulur (client_id + client_secret gerekli)",
       "console.cloud.google.com → 'Proje oluştur' → APIs & Services → Library → 'YouTube Data API v3' → Etkinleştir",
       "APIs & Services → OAuth consent screen → External → uygulama adı yaz → 'Test kullanıcıları'na kendi Gmail'ini ekle (doğrulama gerekmez, kişisel kanal için yeterli)",
       "APIs & Services → Credentials → 'Create Credentials' → OAuth client ID → Desktop app → Client ID + Secret'i kopyala",
@@ -1404,6 +1406,7 @@ const SOCIAL_META = {
   tiktok: {name: "TikTok", icon: "🎵",
     hint: "Varsayılan UPLOAD = taslak (audit'siz). Public için audit gerek.",
     guide: [
+      "ÖNERİLEN: 'Hesapla bağla' düğmesiyle OAuth — app kimliği Ayarlar → Hesap Bağla'da bir kez kurulur",
       "developers.tiktok.com → Login Kit + Content Posting API ürünlerini ekle",
       "OAuth 2.0 ile access_token + open_id al (token ~24 saat — yenileme ayrı iş)",
       "post_mode=upload → video kullanıcının TikTok uygulamasına taslak düşer",
@@ -1437,6 +1440,68 @@ const SOCIAL_FIELDS = {
   ],
 };
 
+// Sosyal platform → OAuth sağlayıcısı eşlemesi. YouTube, Google
+// OAuth'u üzerinden bağlanır (aynı refresh token YouTube Data API'yi
+// de besler); instagram/tiktok kendi sağlayıcı akışını kullanır.
+const SM_OAUTH = {instagram: "instagram", youtube: "google",
+                  tiktok: "tiktok"};
+
+async function _smOauthConnect(pid) {
+  const op = SM_OAUTH[pid];
+  if (!op) return;
+  const d = await api("/api/oauth/providers");
+  const p = (d.providers || []).find(x => x.id === op);
+  if (!p) { toast("OAuth sağlayıcısı bulunamadı"); return; }
+  if (!p.app_ready) {
+    toast(`${p.name} için önce app kimliği gerekli — Ayarlar'a yönlendiriliyorsun`);
+    openSection("ayarlar");
+    return;
+  }
+  const scopes = (p.scope_tr || []).map(s => "• " + s).join("\n");
+  const ok = await uiConfirm(
+    `${p.name} hesabını Marjio'ya bağla.\n\nKapsam:\n${scopes}\n\n` +
+    "Yetki yalnızca senin hesabın adına işlem yapmak için kullanılır; " +
+    "token'ların bu bilgisayarda DPAPI ile şifrelenir, üçüncü taraflarla " +
+    "paylaşılmaz. İstediğin an kaldırabilirsin.",
+    {okText: "Onaylıyorum, bağla"});
+  if (!ok) return;
+  const r = await api(`/api/oauth/${op}/start`, {method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({open_browser: true})});
+  const err = apiErr(r);
+  if (err) { toast("❌ " + err); return; }
+  toast("🌐 Tarayıcıda onay sayfası açıldı — girişi tamamlayınca panel güncellenir");
+  let n = 0;
+  const iv = setInterval(async () => {
+    n++;
+    try {
+      const st2 = await api("/api/social/status");
+      const cfg = st2 && (st2.accounts || {})[pid]
+        && st2.accounts[pid].configured;
+      if (cfg) {
+        clearInterval(iv);
+        renderSosyal();
+        toast("✅ " + pid + " bağlandı");
+        return;
+      }
+      if (n > 45) {
+        clearInterval(iv);
+        // OAuth bitti ama platform hâlâ configured değil → eksik alan
+        // (örn. YouTube için client_secret) ihtimali; kullanıcıyı bilgilendir.
+        const od2 = await api("/api/oauth/providers").catch(() => null);
+        const pp = od2 && (od2.providers || []).find(x => x.id === op);
+        if (pp && pp.connected) {
+          toast("⚠ " + (pp.name || op) + " bağlandı ama " + pid +
+            " için eksik alan var (client_secret?) — Ayarlar'a bak");
+        } else {
+          toast("Bağlantı zaman aşımına uğradı — tekrar dene");
+        }
+        renderSosyal();
+      }
+    } catch (_) { if (n > 45) clearInterval(iv); }
+  }, 4000);
+}
+
 // Taslak durum filtresi + arka plan paylaşım yoklamaları modül
 // seviyesinde — render yeniden çizilse de filtre/yoklama yaşar.
 let _SM_DRAFT_F = "taslak";
@@ -1452,10 +1517,11 @@ async function renderSosyal() {
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const [st, accs, jr, dr] = await Promise.all([
+    const [st, accs, jr, dr, od] = await Promise.all([
       api("/api/social/status"), api("/api/social/accounts"),
       api("/api/journal?limit=400"),
-      api("/api/social/drafts")]);
+      api("/api/social/drafts"),
+      api("/api/oauth/providers").catch(() => ({providers: []}))]);
     if (!panelAlive(g)) return;
     const esc = escapeHtml;
     const pub = accs.accounts || accs || {};
@@ -1509,6 +1575,19 @@ async function renderSosyal() {
             ? (lp.url ? `<a href="${esc(lp.url)}" target="_blank" rel="noopener">↗</a>` : "✓")
             : "✗ " + esc((lp.error || "").slice(0, 60))}`
         : "henüz paylaşım yok";
+      // OAuth birincil yol — app_ready değilse tıklama Ayarlar'a götürür.
+      const op = SM_OAUTH[pid];
+      const prov = op
+        ? ((od.providers || []).find(x => x.id === op) || null) : null;
+      const oauthRow = op ? `
+        <div style="display:flex;gap:6px;margin:6px 0;flex-wrap:wrap">
+          <button class="sm-oauth" data-p="${pid}" style="flex:1;font-size:12px">🔗 ${a.configured ? "Yeniden bağla" : "Hesapla bağla"}</button>
+          ${(a.configured || info.profile_url)
+            ? `<button class="sm-del" data-p="${pid}" style="font-size:11.5px">Kaldır</button>` : ""}
+        </div>
+        <div style="font-size:10.5px;color:var(--text-dim);margin:-2px 0 6px">${prov && prov.app_ready
+          ? "Tarayıcıda sağlayıcının kendi giriş/onay sayfası açılır — şifren Marjio'ya gelmez."
+          : `⚠ ${esc((prov && prov.name) || op)} app kimliği gerekli — tıklayınca Ayarlar → Hesap Bağla'ya götürür (bir kez kurulur).`}</div>` : "";
       return `<div class="panel-section" style="border-left:3px solid ${a.configured ? "var(--ok, #4caf50)" : "var(--warn, #e0a050)"}">
         <h3>${m.icon} ${m.name}
           ${a.configured
@@ -1518,15 +1597,16 @@ async function renderSosyal() {
         ${info.profile_url ? `<div style="margin:2px 0 6px"><a href="${esc(info.profile_url)}" target="_blank" rel="noopener" style="font-size:12px">${esc(info.profile_url)}</a></div>` : ""}
         ${ta.warn ? `<div style="font-size:11.5px;color:var(--warn,#e0a050);margin:2px 0">⚠ ${esc(ta.warn)}</div>` : ""}
         <div style="font-size:11px;color:var(--text-dim);margin:2px 0">${lastTxt}</div>
-        <details style="margin-bottom:6px"><summary style="font-size:11px;color:var(--text-dim);cursor:pointer">Nasıl bağlanır?</summary>
+        ${oauthRow}
+        <details class="sm-manual"><summary style="font-size:11px;color:var(--text-dim);cursor:pointer">Manuel token girişi (gelişmiş — OAuth önerilir)</summary>
+        <details style="margin:4px 0 6px"><summary style="font-size:11px;color:var(--text-dim);cursor:pointer">Nasıl bağlanır?</summary>
           <ol style="font-size:11.5px;margin:4px 0 4px 18px">${(m.guide || []).map(g => `<li>${esc(g)}</li>`).join("")}</ol></details>
         <div class="readonly-note" style="margin-bottom:6px">${esc(m.hint)}${limTxt ? " · " + esc(limTxt) : ""} · token alanlarını boş bırakmak kaydı korur; metin alanlarını boşaltmak temizler.</div>
         ${fields}
         <div style="display:flex;gap:6px;margin-top:6px">
           <button class="sm-save btn-primary" data-p="${pid}" style="flex:1;font-size:11.5px">Kaydet</button>
           <button class="sm-test" data-p="${pid}" style="font-size:11.5px" title="Kayıtlı kimliği doğrula">Test</button>
-          ${a.configured || info.profile_url ? `<button class="sm-del" data-p="${pid}" style="font-size:11.5px">Kaldır</button>` : ""}
-        </div></div>`;
+        </div></details></div>`;
     }).join("");
     const postRows = posts.map(e => `
       <div class="mem-row"><b>${esc(e.summary || "")}</b>
@@ -1665,6 +1745,9 @@ async function renderSosyal() {
       await api(`/api/social/accounts/${b.dataset.p}`, {method: "DELETE"});
       toast("Kaldırıldı"); renderSosyal();
     });
+    // OAuth bağla — tarayıcı onay akışı (youtube→google, diğerleri kendi sağlayıcısı)
+    p.querySelectorAll(".sm-oauth").forEach(b =>
+      b.onclick = () => _smOauthConnect(b.dataset.p));
     // Taslak stüdyosu aksiyonları
     p.querySelectorAll(".dr-save").forEach(b => b.onclick = async () => {
       const did = b.dataset.d;
