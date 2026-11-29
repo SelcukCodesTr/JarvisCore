@@ -698,10 +698,10 @@ async function renderBildirimler() {
         ${_notGraph}
         ${_mutedHtml}
         ${_repeatHint}
-        <div style="display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap">
-          ${notif.unread ? `<button id="nr-read" style="flex:1 1 150px">${notif.unread} okunmamış — tümünü okundu işaretle</button>` : ""}
-          ${(notif.notifications || []).some(n => n.read) ? `<button id="nt-clear-read" style="flex:1 1 150px">🧹 yalnız okunmuşları sil</button>` : ""}
-          ${(notif.notifications || []).length ? `<button id="nt-clear" style="flex:1 1 150px">🧹 tümünü temizle</button>` : ""}
+        <div class="nt-hbtns" style="display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap">
+          ${notif.unread ? `<button id="nr-read" title="Tüm okunmamışları okundu işaretle (${notif.unread})" style="flex:1 1 45%">✓ okundu (${notif.unread})</button>` : ""}
+          ${(notif.notifications || []).some(n => n.read) ? `<button id="nt-clear-read" title="Yalnızca okunmuş bildirimleri sil" style="flex:1 1 45%">🧹 okunmuşları sil</button>` : ""}
+          ${(notif.notifications || []).length ? `<button id="nt-clear" title="Tüm bildirimleri sil" style="flex:1 1 45%">🧹 tümünü temizle</button>` : ""}
           <button id="nt-test" title="Test bildirimi gönder" style="flex:0 0 auto">🔔 test</button>
           <button id="nt-export" title="Tüm akışı JSON indir" style="flex:0 0 auto">⬇</button>
         </div>
