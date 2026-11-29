@@ -10,6 +10,7 @@ const GROUP_LABELS = {
 };
 
 async function renderAyarlar() {
+  if (activeSec !== "ayarlar") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';

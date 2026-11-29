@@ -3,6 +3,7 @@
 // arasinda global kapsamda paylasilir; yukleme sirasi onemli.
 
 async function renderMedya() {
+  if (activeSec !== "medya") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';

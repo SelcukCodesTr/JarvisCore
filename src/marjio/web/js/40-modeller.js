@@ -144,7 +144,7 @@ async function renderModeller() {
           ${m.alias ? `<small style="color:var(--accent,#6ea8fe);font-weight:normal"> 🏷 ${escapeHtml(m.alias)}</small>` : ""}
           <small style="color:${dead ? "var(--err,#e06c75)" : color};font-weight:normal"> ${dead ? "⛔ pasif" : label}</small></h3>
         <div class="kv"><span title="Takma ad — '/model <ad>' veya sohbette '<ad>' yazınca bu model seçilir; birebir eşleşme diğer adayları ezer">Takma ad</span><b>
-          <input class="mm-alias" data-id="${m.id}" value="${escapeHtml(m.alias || "")}" placeholder="ör. hızlı, kodcu"
+          <input class="mm-alias" data-id="${escapeHtml(m.id)}" value="${escapeHtml(m.alias || "")}" placeholder="ör. hızlı, kodcu"
             style="font-size:11px;width:140px" ${dead ? "disabled" : ""}></b></div>
         ${dead ? `<div class="kv"><span>Neden pasif</span><b>${escapeHtml(m.missing_reason || m.reason || "—")}</b></div>` : ""}
         <div class="kv"><span>Yerleşim</span><b>${escapeHtml(m.reason || "—")}</b></div>
@@ -164,16 +164,16 @@ async function renderModeller() {
         })() : ""}
         ${flags ? `<div class="kv"><span>Durum</span><b>${flags}</b></div>` : ""}
         <div style="display:flex;gap:4px;margin-top:6px;flex-wrap:wrap;align-items:center">
-          ${!dead && !m.active ? `<button class="mm-active" data-id="${m.id}" data-name="${escapeHtml(m.name || m.id)}" style="font-size:11px" title="Bu modeli aktif sohbet modeli yap">⭐ Aktif yap</button>` : ""}
-          ${!dead && m.backend === "gguf" ? `<button class="mm-load" data-id="${m.id}" style="font-size:11px" title="Modele belleğe yükle">⚡ Yükle</button>` : ""}
-          ${!dead && m.backend === "gguf" && m.loaded ? `<button class="mm-unload" data-id="${m.id}" style="font-size:11px" title="Bu modeli bellekten boşalt">⏹ Boşalt</button>` : ""}
-          ${!dead && m.backend === "gguf" && !m.active ? `<button class="mm-bench" data-id="${m.id}" style="font-size:11px" title="Aktif modelle karşılaştır (sırayla yükler, tok/s ölçer)">⚖ Kıyasla</button>` : ""}
-          ${!dead ? `<button class="mm-toggle" data-id="${m.id}" data-on="${m.enabled ? 0 : 1}" style="font-size:11px" title="${m.enabled ? "Envanterde devre dışı bırak" : "Envanterde etkinleştir"}">${m.enabled ? "⏸ Kapat" : "▶ Aç"}</button>` : ""}
-          ${!dead ? `<select class="mm-prof" data-id="${m.id}" style="font-size:10.5px" title="Performans profili">
+          ${!dead && !m.active ? `<button class="mm-active" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name || m.id)}" style="font-size:11px" title="Bu modeli aktif sohbet modeli yap">⭐ Aktif yap</button>` : ""}
+          ${!dead && m.backend === "gguf" ? `<button class="mm-load" data-id="${escapeHtml(m.id)}" style="font-size:11px" title="Modele belleğe yükle">⚡ Yükle</button>` : ""}
+          ${!dead && m.backend === "gguf" && m.loaded ? `<button class="mm-unload" data-id="${escapeHtml(m.id)}" style="font-size:11px" title="Bu modeli bellekten boşalt">⏹ Boşalt</button>` : ""}
+          ${!dead && m.backend === "gguf" && !m.active ? `<button class="mm-bench" data-id="${escapeHtml(m.id)}" style="font-size:11px" title="Aktif modelle karşılaştır (sırayla yükler, tok/s ölçer)">⚖ Kıyasla</button>` : ""}
+          ${!dead ? `<button class="mm-toggle" data-id="${escapeHtml(m.id)}" data-on="${m.enabled ? 0 : 1}" style="font-size:11px" title="${m.enabled ? "Envanterde devre dışı bırak" : "Envanterde etkinleştir"}">${m.enabled ? "⏸ Kapat" : "▶ Aç"}</button>` : ""}
+          ${!dead ? `<select class="mm-prof" data-id="${escapeHtml(m.id)}" style="font-size:10.5px" title="Performans profili">
             ${["hizli", "dengeli", "derin", "izole"].map(pr =>
               `<option value="${pr}"${pr === (m.profile || "dengeli") ? " selected" : ""}>${pr}</option>`).join("")}
           </select>` : ""}
-          <button class="mm-del" data-id="${m.id}" data-name="${escapeHtml(m.name || m.id)}" style="font-size:11px;color:var(--err,#e06c75)" title="Envanter kaydını sil (dosyaya dokunmaz)">🗑</button>
+          <button class="mm-del" data-id="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name || m.id)}" style="font-size:11px;color:var(--err,#e06c75)" title="Envanter kaydını sil (dosyaya dokunmaz)">🗑</button>
         </div>
       </div>`;
     }
@@ -213,7 +213,7 @@ async function renderModeller() {
         <select class="rt-sel" data-cat="${c}" style="font-size:11px">
           <option value="">otomatik</option>
           ${stale ? `<option value="${escapeHtml(cur)}" selected>⚠ ${escapeHtml(cur)} — listede yok</option>` : ""}
-          ${gguf.map(m => `<option value="${m.id}"${m.id === cur ? " selected" : ""}>${escapeHtml(m.name)}</option>`).join("")}
+          ${gguf.map(m => `<option value="${escapeHtml(m.id)}"${m.id === cur ? " selected" : ""}>${escapeHtml(m.name)}</option>`).join("")}
         </select></b></div>`;
     }
     html += `</div>`;
@@ -368,17 +368,20 @@ async function renderModeller() {
         const jid = r.job_id;
         if (!jid) throw new Error("kıyaslama başlatılamadı");
         const t0 = Date.now();
+        let lastDetail = "";
         const tick = setInterval(() => {
           const el = Math.floor((Date.now() - t0) / 1000);
           const bb = p.querySelector(
             `.mm-bench[data-id="${b.dataset.id}"]`);
-          if (bb) bb.textContent =
-            `⚖ ${Math.floor(el / 60)}:${String(el % 60).padStart(2, "0")}`;
+          if (bb) bb.textContent = lastDetail
+            ? "⚖ " + lastDetail.slice(0, 34)
+            : `⚖ ${Math.floor(el / 60)}:${String(el % 60).padStart(2, "0")}`;
         }, 1000);
         let res = null;
         for (let i = 0; i < 900; i++) {          // ~45dk tavan
           await new Promise(r2 => setTimeout(r2, 3000));
           const st = await api(`/api/bench/${jid}`).catch(() => null);
+          if (st && st.detail) lastDetail = st.detail;
           if (st && st.status && st.status !== "running") {
             res = st; break;
           }

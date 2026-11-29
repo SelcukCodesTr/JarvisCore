@@ -8,6 +8,7 @@ let activeStream = null;   // N3 — aktif SSE akışı (AbortController + strea
 let _convShown = 5;   // M7: ilk 5 sohbet, fazlası "daha fazla göster"
 
 async function renderSohbetler() {
+  if (activeSec !== "sohbetler") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
   const _scrollKeep = p.scrollTop;   // yeniden çizimde kaydırma korunur
   p.innerHTML = `

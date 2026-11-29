@@ -279,6 +279,7 @@ async function archOpen(cid) {
 
 // ---------- karantina paneli ----------
 async function renderKarantina() {
+  if (activeSec !== "karantina") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';

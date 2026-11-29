@@ -52,6 +52,7 @@ function _journalResyncRange() {
 }
 
 async function renderGunluk() {
+  if (activeSec !== "gunluk") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';

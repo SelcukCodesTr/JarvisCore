@@ -60,6 +60,11 @@ def _patch(jid: str, **fields: Any) -> None:
         _save(jobs, path)
 
 
+def update(jid: str, **fields: Any) -> None:
+    """Çalışan işin ara durumunu günceller (progress detayı vb.)."""
+    _patch(jid, **fields)
+
+
 def list_jobs(limit: int = 50) -> list[dict[str, Any]]:
     """En yeni işler önce; çalışanlar başta."""
     with _lock:

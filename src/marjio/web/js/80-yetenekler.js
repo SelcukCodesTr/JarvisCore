@@ -17,6 +17,7 @@ function moreBtn(hidden, label, onClick) {
 }
 
 async function renderYetenekler() {
+  if (activeSec !== "yetenekler") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';

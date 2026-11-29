@@ -3,6 +3,7 @@
 // arasinda global kapsamda paylasilir; yukleme sirasi onemli.
 
 async function renderProfil() {
+  if (activeSec !== "profil") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
@@ -113,6 +114,7 @@ async function renderProfil() {
 }
 // ---------- bildirimler: hatırlatmalar + bildirim akışı ----------
 async function renderBildirimler() {
+  if (activeSec !== "bildirimler") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
   const g = panelStart();
   window._editRid = null;
@@ -424,6 +426,7 @@ function detailModal(title, html) {
 
 // ---------- botlar & snapshot'lar ----------
 async function renderBotlar() {
+  if (activeSec !== "botlar") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
@@ -699,6 +702,7 @@ const SOCIAL_FIELDS = {
 };
 
 async function renderSosyal() {
+  if (activeSec !== "sosyal") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
@@ -1154,6 +1158,7 @@ let termHistory = JSON.parse(localStorage.getItem("jc_term_hist") || "[]");
 let termBusy = false;
 
 function renderTerminal() {
+  if (activeSec !== "terminal") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
   const _scrollKeep = p.scrollTop;
   p.innerHTML = `
@@ -1247,6 +1252,7 @@ const RUN_ICON = {running: "🔄", done: "✅", failed: "❌",
                   interrupted: "⏸", resumed: "↻"};
 
 async function renderIsler() {
+  if (activeSec !== "isler") return;   // geç kalan render paneli ezmesin
   const p = $("#panel");
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';

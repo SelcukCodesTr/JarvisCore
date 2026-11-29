@@ -336,18 +336,26 @@ _BENCH_PROMPT = [
      "birden yirmiye kadar Türkçe sayıların İngilizcesi."}]
 
 
-def _bench_run(model_ids: list[str], max_tokens: int) -> list[dict]:
+def _bench_run(model_ids: list[str], max_tokens: int,
+               progress=None) -> list[dict]:
     """Kıyaslama çekirdeği — her modeli sırayla belleğe alır,
     sabit prompt gönderir, süre + token hızını ölçer, önceki
-    modeli geri yükler."""
+    modeli geri yükler. progress(i, name, total) verilirse her
+    model öncesi çağrılır (job detail güncellemesi için)."""
     _invalidate_caches()
     import time as _t
     _lm = getattr(_srv.llm, "loaded_model", None)
     prev_path = _lm() if callable(_lm) else None
     prev_active = _srv._active_model(prefer_chat=True)
     results = []
-    for mid in model_ids:
+    for mi, mid in enumerate(model_ids):
         rec = _srv.models.get(mid)
+        if progress:
+            try:
+                progress(mi + 1, getattr(rec, "name", None) or mid,
+                         len(model_ids))
+            except Exception:
+                pass
         if not rec or rec.backend != "gguf":
             results.append({"id": mid, "ok": False,
                             "error": "gguf model değil veya yok"})
@@ -410,7 +418,12 @@ _BENCH_ORDER: list[str] = []
 
 def _bench_worker(jid: str, model_ids: list[str],
                   max_tokens: int) -> bool:
-    results = _bench_run(model_ids, max_tokens)
+    from marjio.core import jobs as _jobs
+
+    def _prog(i: int, name: str, total: int) -> None:
+        _jobs.update(jid, detail=f"{i}/{total} kıyaslanıyor: {name}")
+
+    results = _bench_run(model_ids, max_tokens, progress=_prog)
     _BENCH_RESULTS[jid] = results
     _BENCH_ORDER.append(jid)
     while len(_BENCH_ORDER) > 5:

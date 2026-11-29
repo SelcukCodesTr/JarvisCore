@@ -27,6 +27,7 @@ async function loadProjects() {
 }
 
 async function renderProjeler() {
+  if (activeSec !== "projeler") return;   // geç kalan render paneli ezmesin
   await loadProjects();
   const p = $("#panel");
   const g = panelStart();
@@ -136,6 +137,7 @@ async function openCockpit(pid) {
   await renderCockpit();
 }
 async function renderCockpit() {
+  if (activeSec !== "projeler") return;
   const body = $("#ck-body");
   body.innerHTML = "Yükleniyor…";
   try {
