@@ -596,10 +596,13 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
         "rules": SettingSpec(
             "rules", type_="list", default=[],
             label="Koşul kuralları",
-            help_text='JSON liste: [{"metrik":"gpu_util","op":">","deger":90,'
-                      '"mesaj":"GPU aşırı yüklü"}] — metrikler: gpu_util, '
-                      'gpu_temp, vram_used_gb, ram_used_pct. Sağlanınca '
-                      'bildirim gönderilir (60sn kontrol).'),
+            help_text='JSON liste: [{"metrik":"gpu_util","op":">",'
+                      '"deger":90,"mesaj":"GPU aşırı yüklü",'
+                      '"enabled":true}] — metrikler: gpu_util, '
+                      'gpu_temp, vram_used_gb, vram_used_pct, '
+                      'ram_used_pct, ram_free_gb, disk_free_gb; '
+                      'op: >,>=,<,<=,==. Sağlanınca bildirim gider '
+                      '(60sn kontrol); enabled:false kuralı duraklatır.'),
     },
     "paths": {
         "model_roots": SettingSpec(

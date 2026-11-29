@@ -331,6 +331,64 @@ async function renderAyarlar() {
       rolesTa.addEventListener("input", check);
       check();
     }
+    // Takvim özel günleri canlı doğrulama — backend _custom_entries
+    // geçersiz kayıtları sessizce atlar; kullanıcı bunu satırda görsün.
+    // Kabul: {"ad":"...","tarih":"MM-DD"|"YYYY-MM-DD"} (. da olur).
+    const daysTa = p.querySelector(
+      '[data-g="takvim"][data-k="custom_days"]');
+    if (daysTa) {
+      const warn = document.createElement("small");
+      warn.style.cssText =
+        "color:var(--text-dim);display:block;font-size:10.5px";
+      daysTa.closest(".set-row")?.querySelector(".sl")
+        ?.appendChild(warn);
+      const _tarihOk = t => {
+        const parts = String(t || "").trim()
+          .replace(/\./g, "-").split("-").map(Number);
+        if (parts.length < 2 || parts.length > 3 ||
+            parts.some(n => !Number.isFinite(n))) return false;
+        const [m, d] = parts.length === 3 ? [parts[1], parts[2]]
+                                          : parts;
+        return m >= 1 && m <= 12 && d >= 1 && d <= 31;
+      };
+      const _dayOk = r =>
+        (r && typeof r === "object" && !Array.isArray(r) &&
+         String(r.ad || "").trim() && _tarihOk(r.tarih));
+      const check = () => {
+        const raw = daysTa.value.trim();
+        if (!raw || raw === "[]") {
+          warn.style.color = "var(--text-dim)";
+          warn.textContent = "Boş — özel gün tanımlı değil; " +
+            "hatırlatmada 'ozel:<ad>' kullanılamaz.";
+          return;
+        }
+        let arr;
+        try { arr = JSON.parse(raw); }
+        catch (e) {
+          warn.style.color = "var(--danger)";
+          warn.textContent = "⚠ Geçersiz JSON — özel günler " +
+            "yüklenmez: " + e.message;
+          return;
+        }
+        if (!Array.isArray(arr)) {
+          warn.style.color = "var(--danger)";
+          warn.textContent = "⚠ Dizi (liste) bekleniyor — " +
+            "özel günler yüklenmez.";
+          return;
+        }
+        const bad = arr.filter(r => !_dayOk(r)).length;
+        warn.style.color = bad ? "var(--accent-warm)"
+                               : "var(--ok, #9ece6a)";
+        warn.textContent = bad
+          ? `⚠ ${bad} gün atlanır (ad + MM-DD/YYYY-MM-DD gerekli ` +
+            `— backend geçersizleri sessizce atlar), kalan ` +
+            `${arr.length - bad} gün kullanılır.`
+          : `${arr.length} özel gün — hatırlatmada 'ozel:<ad>' ` +
+            `olarak kullanılır.`;
+      };
+      daysTa.addEventListener("input", check);
+      check();
+    }
     // n_gpu_layers notu — auto_offload açıkken (varsayılan) bu ayar
     // plan_model tarafından ezilir; kullanıcı nerede olduğunu görsün.
     const _nglRow = p.querySelector(
