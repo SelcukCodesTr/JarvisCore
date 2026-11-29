@@ -17,6 +17,17 @@ async function renderDurum() {
     const flMem = fl.reduce((a, x) => a + (x.MemMB || x.mem_mb || 0), 0);
     const gLive = r.gpu || {};
     p.innerHTML = `
+      <div class="panel-section"><h3>Sağlık Skoru</h3>
+        <div style="display:flex;align-items:center;gap:10px">
+          <span id="dur-score-num" style="font-size:26px;font-weight:700">…</span>
+          <div style="flex:1;min-width:0">
+            <div style="height:8px;background:var(--bg-elev,#333);border-radius:4px;overflow:hidden">
+              <div id="dur-score-fill" style="height:100%;width:0%;transition:width .4s"></div>
+            </div>
+            <div id="dur-score-why" style="font-size:11px;color:var(--text-dim);margin-top:4px"></div>
+          </div>
+        </div>
+      </div>
       <div class="panel-section"><h3>Canlı Durum
         <button id="dur-refresh" title="Yenile"
           style="float:right;background:none;border:none;cursor:pointer;
@@ -85,6 +96,7 @@ async function renderDurum() {
     loadDurIntents();
     loadDurLive();
     loadDurAuto();
+    loadDurScore();
   } catch (e) { p.innerHTML = "Durum alınamadı: " + e; }
 }
 
@@ -97,7 +109,9 @@ async function refreshDurumLive() {
   _durumStamp();
   // saatlik grafik journal'ın tamamını tarar — tool/agent akışında
   // 30sn'de bir tazelemek yeterli
-  if (Date.now() - _dur24hAt > 30000) { _dur24hAt = Date.now(); draw24h(); }
+  if (Date.now() - _dur24hAt > 30000) {
+    _dur24hAt = Date.now(); draw24h(); loadDurScore();
+  }
   drawGpuHist();
   loadDurHealth();
   loadDurLive();
@@ -256,6 +270,76 @@ async function loadDurAuto() {
     out.push('<span style="color:var(--text-dim)">günlük alınamadı</span>');
   }
   el.innerHTML = out.join("");
+}
+
+// Sağlık skoru — 6 bileşenin ağırlıklı toplamı (100 üzerinden) +
+// her düşüşün "neden"i. journal/stats tüm dosyayı tarar → live
+// refresh'te draw24h ile aynı 30sn throttle'a bağlı.
+async function loadDurScore() {
+  const num = $("#dur-score-num"), fill = $("#dur-score-fill"),
+        why = $("#dur-score-why");
+  if (!num) return;
+  try {
+    const [s, g, js, pd] = await Promise.all([
+      api("/api/status").catch(() => null),
+      api("/api/gpu").catch(() => null),
+      api("/api/journal/stats?hours=1").catch(() => null),
+      api("/api/pending").catch(() => null)]);
+    let score = 0;
+    const reasons = [];
+    const gb = mb => mb == null ? null : (mb / 1024).toFixed(1);
+    // 1) Model erişimi — 30p, kritik
+    if (s?.llm?.reachable) score += 30;
+    else reasons.push("model sunucusu kapalı — sohbet çalışmaz");
+    // 2) Boş VRAM — 20p
+    const vf = s?.media?.vram_free_mb ?? s?.resources?.vram_free_mb;
+    if (vf == null) score += 10;
+    else if (vf >= 12288) score += 20;
+    else if (vf >= 9216) { score += 14; reasons.push(`boş VRAM ${gb(vf)} GB — ağır işler yavaşlar`); }
+    else { score += 4; reasons.push(`boş VRAM ${gb(vf)} GB — kritik`); }
+    // 3) Boş RAM — 15p
+    const rf = s?.resources?.ram_free_mb;
+    if (rf == null) score += 8;
+    else if (rf >= 8192) score += 15;
+    else if (rf >= 4096) { score += 9; reasons.push(`boş RAM ${gb(rf)} GB`); }
+    else { score += 3; reasons.push(`boş RAM ${gb(rf)} GB — kritik`); }
+    // 4) GPU sağlığı — 15p (son örnek)
+    const hist = ((g && g.history) || []).filter(p => p.util != null);
+    const last = hist[hist.length - 1];
+    if (!last) score += 10;
+    else {
+      const t = last.temp_c, u = last.util;
+      if (t != null && t >= 85) { score += 2; reasons.push(`GPU ${t}°C — sıcak`); }
+      else if (u >= 95) { score += 5; reasons.push(`GPU %${u} util — doygun`); }
+      else if (t != null && t >= 78) { score += 10; reasons.push(`GPU ${t}°C`); }
+      else score += 15;
+    }
+    // 5) Hata oranı (son 1sa) — 10p
+    if (js && js.entries >= 5) {
+      const er = js.error_rate || 0;
+      if (er === 0) score += 10;
+      else if (er < 0.02) { score += 8; reasons.push(`son 1sa ${js.errors} hata`); }
+      else if (er < 0.05) { score += 5; reasons.push(`son 1sa ${js.errors} hata — yükseliyor`); }
+      else { score += 2; reasons.push(`son 1sa ${js.errors} hata — yüksek`); }
+    } else score += 10;
+    // 6) Bekleyen onay — 10p
+    const pc = (pd && pd.count) || 0;
+    if (pc === 0) score += 10;
+    else if (pc <= 2) { score += 7; reasons.push(`${pc} onay bekliyor`); }
+    else if (pc <= 5) { score += 4; reasons.push(`${pc} onay birikmiş`); }
+    else { score += 1; reasons.push(`${pc} onay bekliyor — kuyruk tıkalı`); }
+    score = Math.max(0, Math.min(100, Math.round(score)));
+    const col = score >= 80 ? "#9ece6a" : score >= 50 ? "#e0a050" : "#e06c75";
+    const icon = score >= 80 ? "🟢" : score >= 50 ? "🟡" : "🔴";
+    num.textContent = `${icon} ${score}`;
+    num.style.color = col;
+    fill.style.width = score + "%";
+    fill.style.background = col;
+    why.innerHTML = reasons.length
+      ? reasons.slice(0, 4).map(escapeHtml).join(" · ")
+      : '<span style="color:#9ece6a">her şey yolunda</span>';
+    why.title = reasons.join("\n");
+  } catch (_) { num.textContent = "—"; }
 }
 
 // J6 — journal kind dağılımı (son N kayıt)
