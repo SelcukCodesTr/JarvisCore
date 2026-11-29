@@ -85,9 +85,10 @@ async function renderModeller() {
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const [d, rt, md, srvBench] = await Promise.all([
+    const [d, rt, md, srvBench, ht] = await Promise.all([
       api("/api/models/manager"), api("/api/routing"),
-      api("/api/models"), api("/api/bench/last").catch(() => null)]);
+      api("/api/models"), api("/api/bench/last").catch(() => null),
+      api("/api/models/health-trend?days=7").catch(() => null)]);
     if (!panelAlive(g)) return;
     // Gece kıyaslaması sunucuya yazar, localStorage'a değil —
     // hangisi daha yeniyse onu göster.
@@ -96,8 +97,25 @@ async function renderModeller() {
                    results: srvBench.results || []};
     }
     const gb = mb => mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : mb + " MB";
+    // VRAM doluluk çubuğu — toplam VRAM donanım raporundan
+    const totVramMb = Math.round(((md.hardware?.gpu?.vram_gb) || 0) * 1024);
+    const freeVram = d.vram_free_mb;
+    let vramBar = "";
+    if (totVramMb > 0 && freeVram != null) {
+      const usedPct = Math.max(0, Math.min(100,
+        Math.round(100 * (totVramMb - freeVram) / totVramMb)));
+      const col = usedPct > 90 ? "#e06c75" : usedPct > 70 ? "#e0a050"
+        : "var(--ok,#4caf50)";
+      vramBar = `<div class="kv"><span>VRAM doluluk</span><b>
+        <span style="display:inline-block;width:110px;height:8px;
+          background:var(--border);border-radius:4px;vertical-align:middle">
+          <span style="display:block;height:100%;width:${usedPct}%;
+            background:${col};border-radius:4px"></span></span>
+        %${usedPct} dolu · ${gb(freeVram)} boş</b></div>`;
+    }
     let html = `<div class="panel-section"><h3>Model Yöneticisi</h3>
       <div class="kv"><span>Boş VRAM</span><b>${d.vram_free_mb != null ? gb(d.vram_free_mb) : "?"}</b></div>
+      ${vramBar}
       <div class="kv"><span>Boş RAM</span><b>${d.ram_free_mb != null ? gb(d.ram_free_mb) : "?"}</b></div>
       <div class="kv"><span>Bağlam</span><b>${d.ctx_size} token</b></div>
       <div style="display:flex;gap:6px;margin-top:6px">
@@ -123,6 +141,25 @@ async function renderModeller() {
         `<div class="kv"><span>${l}</span><b>${n} model</b>
          <small style="color:var(--text-dim)">${d}</small></div>`).join("")}
     </div>`;
+    // Önerilen model — ölçülmüş kıyaslama hızına göre en iyi
+    // "sığan" aday (aktif olan hariç; tok/s yoksa verdict sırası)
+    const _VR = {tam_gpu: 0, cpu_moe: 1, kismi_gpu: 2};
+    const cand = items.filter(m => m.enabled && !m.active &&
+      _VR[m.verdict] != null && !(m.state && m.state !== "ready"));
+    cand.sort((a, b) => (b.bench_tok_s || 0) - (a.bench_tok_s || 0) ||
+      (_VR[a.verdict] - _VR[b.verdict]) ||
+      String(a.name || a.id).localeCompare(String(b.name || b.id)));
+    if (cand.length) {
+      const best = cand[0];
+      const [bl2, bc2] = VERDICT[best.verdict] || [];
+      html += `<div class="panel-section" style="border-left:3px solid var(--ok,#4caf50)">
+        <h3 style="margin:0">⚡ Önerilen: ${escapeHtml(best.name || best.id)}
+          ${best.bench_tok_s ? `<small style="color:var(--text-dim);font-weight:normal"> — ${best.bench_tok_s} tok/s</small>` : ""}</h3>
+        <small style="color:${bc2 || "var(--text-dim)"}">${bl2 || ""}</small>
+        ${best.reason ? `<br><small style="color:var(--text-dim)">${escapeHtml(best.reason)}</small>` : ""}
+        <button class="mm-active" data-id="${escapeHtml(best.id)}" data-name="${escapeHtml(best.name || best.id)}" style="font-size:11px;margin-left:6px" title="Bu modeli aktif sohbet modeli yap">⭐ Aktif yap</button>
+      </div>`;
+    }
     if (lastBench.results.length) {
       const age = _benchAge(lastBench.ts);
       html += `<div class="panel-section" style="border-left:3px solid #e0a050">
@@ -131,6 +168,19 @@ async function renderModeller() {
         ${lastBench.results.map(x => `<div class="kv"><span>${escapeHtml(x.name || x.id)}</span><b>${
           x.ok ? `⚡ ${x.tok_s ?? "?"} tok/s · yükleme ${x.load_s}s` : "❌ " + escapeHtml(x.error || "?")
         }</b></div>`).join("")}
+      </div>`;
+    }
+    // Model sağlık trendi — son 7 günün başarı/gecikme özeti
+    const htItems = (ht && ht.items) || [];
+    if (htItems.length) {
+      html += `<div class="panel-section" style="border-left:3px solid #6ea8fe">
+        <h3 style="margin:0">📈 Model sağlığı <small style="color:var(--text-dim);font-weight:normal">— son 7 gün</small></h3>
+        ${htItems.slice(0, 8).map(t => {
+          const ok = t.ok_rate == null ? null : Math.round(t.ok_rate * 100);
+          const hc = ok == null ? "var(--text-dim)"
+            : ok >= 90 ? "var(--ok,#4caf50)" : ok >= 70 ? "#e0a050" : "#e06c75";
+          return `<div class="kv"><span>${escapeHtml(t.name || t.model)}</span><b style="color:${hc}">${ok == null ? "ölçülmedi" : ok + "%"}${t.avg_lat_ms ? ` · ${Math.round(t.avg_lat_ms)} ms` : ""} <small style="color:var(--text-dim)">(${t.n} deneme)</small></b></div>`;
+        }).join("")}
       </div>`;
     }
     html += `<div class="panel-section" style="display:flex;gap:6px;align-items:center">
@@ -145,6 +195,7 @@ async function renderModeller() {
         m.active ? "⭐ aktif" : "", m.loaded ? "⚡ bellekte" : "",
         dead ? `⛔ pasif (${m.state})` : (m.enabled ? "" : "devre dışı"),
         m.moe ? "MoE" : "",
+        m.bench_tok_s ? `⚡${m.bench_tok_s} tok/s` : "",
         m.layers ? m.layers + " katman" : ""].filter(Boolean).join(" · ");
       html += `<div class="panel-section mm-card" data-s="${escapeHtml(((m.name || "") + " " + (m.id || "") + " " + (m.alias || "") + " " + (m.profile || "") + " " + (m.backend || "")).toLowerCase())}" style="border-left:3px solid ${dead ? "var(--err,#e06c75)" : color}">
         <h3 style="margin:0">${escapeHtml(m.name || m.id)}
@@ -154,7 +205,10 @@ async function renderModeller() {
           <input class="mm-alias" data-id="${escapeHtml(m.id)}" value="${escapeHtml(m.alias || "")}" placeholder="ör. hızlı, kodcu"
             style="font-size:11px;width:140px" ${dead ? "disabled" : ""}></b></div>
         ${dead ? `<div class="kv"><span>Neden pasif</span><b>${escapeHtml(m.missing_reason || m.reason || "—")}</b></div>` : ""}
-        <div class="kv"><span>Yerleşim</span><b>${escapeHtml(m.reason || "—")}</b></div>
+        <div class="kv"><span title="${m.model_mb ? `~${gb(m.model_mb)} ağırlık + ${gb(m.kv_mb || 0)} KV + ${m.layers || "?"} katman — boş VRAM ${d.vram_free_mb != null ? gb(d.vram_free_mb) : "?"}` : "Plan hesaplanamadı"}">Yerleşim</span><b>${escapeHtml(m.reason || "—")}</b></div>
+        ${m.model_mb ? `<div class="kv"><span title="Ağırlık + KV cache + ~2GB çalışma payı; VRAM bütçesi boş VRAM'in %85'i">Tahmini ihtiyaç</span><b>~${gb(m.model_mb + (m.kv_mb || 0))}${m.vram_budget_mb ? ` · VRAM bütçe ${gb(m.vram_budget_mb)}` : ""}</b></div>` : ""}
+        ${!dead && m.verdict === "cpu" ? `<div class="kv"><span>⚠</span><b style="color:#e06c75">RAM'de çalışır — sohbet için yavaş</b></div>` : ""}
+        ${!dead && m.verdict === "kismi_gpu" ? `<div class="kv"><span>💡</span><b style="color:#e0a050">Kısmi GPU — düşük ctx önerilir</b></div>` : ""}
         ${m.model_mb ? `<div class="kv"><span>Ağırlık / KV</span><b>${gb(m.model_mb)} / ${gb(m.kv_mb || 0)}</b></div>` : ""}
         ${m.ngl != null && m.ngl >= 0 ? `<div class="kv"><span>Öneri</span><b>-ngl ${m.ngl === -1 ? "tümü" : m.ngl}${m.cpu_moe ? " + --cpu-moe" : ""}</b></div>` : ""}
         ${rt.models?.[m.id] ? (() => {

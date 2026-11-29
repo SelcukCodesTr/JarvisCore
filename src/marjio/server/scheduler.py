@@ -770,6 +770,21 @@ def _maybe_morning_brief(hour: int | None = None) -> None:
             lines = [str(l) for l in (dg.get("lines") or [])][:4] + lines
     except Exception:  # noqa: BLE001
         pass
+    # Son kıyaslama özeti — gece/az önce koşulduysa en hızlısı
+    try:
+        lb = json.loads((DATA / "last_bench.json")
+                        .read_text(encoding="utf-8"))
+        if time.time() - float(lb.get("ts") or 0) < 20 * 3600:
+            res = [r for r in (lb.get("results") or [])
+                   if r.get("ok") and r.get("tok_s")]
+            if res:
+                best = max(res, key=lambda r: r["tok_s"])
+                lines.append(
+                    f"⚖ Son kıyaslama: en hızlı "
+                    f"{best.get('name') or best.get('id')} — "
+                    f"{best['tok_s']} tok/s")
+    except Exception:  # noqa: BLE001
+        pass
     # Gece vardiyası sonuçları — son ~20 saatin satırları
     try:
         npath = DATA / "night_shift.jsonl"
@@ -956,8 +971,9 @@ def _night_shift(hour: int | None = None) -> None:
         return
     if not _daily_claim("night_shift"):
         return
-    # 1) Bench tazeleme — last_bench 7 günden eskiyse ilk 2 aktif
-    #    GGUF modeli sessizce yeniden kıyasla
+    # 1) Bench tazeleme — aralık GPU sakinliğine uyarlanır
+    #    (sakinse 2 gün, doygunsa 14 gün); Pazar tüm aktif
+    #    modellere genişler (haftalık tam tarama)
     try:
         if settings.get("night", "bench_refresh", True):
             lb_ts = 0.0
@@ -967,12 +983,23 @@ def _night_shift(hour: int | None = None) -> None:
                 lb_ts = float(lb.get("ts") or 0)
             except Exception:  # noqa: BLE001
                 pass
+            try:
+                from marjio.core import loadwatch as _lw  # noqa: PLC0415
+                _hs = _lw.hot_stats(7)
+                _ratio = (_hs["hot"] / _hs["samples"]
+                          if _hs["samples"] else 0.0)
+                interval = (2 if _hs["samples"] >= 100
+                            and _ratio < 0.05
+                            else 14 if _ratio > 0.20 else 7)
+            except Exception:  # noqa: BLE001
+                interval = 7
             busy = any(j.get("status") == "running"
                        for j in jobs.list_jobs(limit=50))
-            if not busy and time.time() - lb_ts > 7 * 86400:
+            if not busy and time.time() - lb_ts > interval * 86400:
                 recs = [m for m in models.all(enabled_only=True)
                         if getattr(m, "backend", "gguf") == "gguf"]
-                ids = [str(m.id) for m in recs[:2]]
+                cap = 4 if date.today().weekday() == 6 else 2
+                ids = [str(m.id) for m in recs[:cap]]
                 if len(ids) >= 2:
                     def _bench_bg() -> None:
                         try:

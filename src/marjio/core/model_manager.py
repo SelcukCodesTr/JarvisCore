@@ -106,8 +106,13 @@ def plan_model(model_path: str, *, ctx_size: int = 8192,
 def manager_report(models_all: list[ModelRecord], *,
                    ctx_size: int = 8192,
                    active_id: str | None = None,
-                   loaded_path: str | None = None) -> dict[str, Any]:
-    """Tüm envanter için plan raporu (UI + API ortak)."""
+                   loaded_path: str | None = None,
+                   bench: dict | None = None) -> dict[str, Any]:
+    """Tüm envanter için plan raporu (UI + API ortak).
+
+    `bench`: model_id -> tok_s haritası (routing.bench_tok_s ile
+    beslenir) — kartlarda "ölçülmüş hız" rozeti için."""
+    bench = bench or {}
     items = []
     for rec in models_all:
         if rec.backend != "gguf":
@@ -136,7 +141,8 @@ def manager_report(models_all: list[ModelRecord], *,
                   "backend": "gguf",
                   "active": rec.id == active_id,
                   "loaded": bool(loaded_path) and
-                            Path(loaded_path).name == Path(rec.path).name})
+                            Path(loaded_path).name == Path(rec.path).name,
+                  "bench_tok_s": bench.get(str(rec.id))})
         items.append(p)
     # Sıralama: hazır→pasif, aktif→yüklü→diğer, verdict, isim.
     _VO = {"tam_gpu": 0, "cpu_moe": 1, "kismi_gpu": 2, "cpu": 3,

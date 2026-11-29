@@ -336,7 +336,7 @@ class TestNightShift:
             def __init__(self, i): self.id = f"m{i}"
         class Inv:
             def all(self, enabled_only=False):
-                return [M(1), M(2), M(3)]
+                return [M(1), M(2)]   # Pazar'da cap=4 olsa bile 2 kalır
         monkeypatch.setattr(srv, "models", Inv())
         calls = []
         monkeypatch.setattr(models_route, "_bench_run",
@@ -504,6 +504,23 @@ class TestLevel4Suggestions:
         items = pro._suggestions()
         assert not any(i.get("action") == "kosul_ekle"
                        for i in items)
+
+
+class TestModelHealthTrendEndpoint:
+    def test_endpoint(self, client, tmp_path, monkeypatch):
+        import marjio.core.routing as R
+        f = tmp_path / "hh.jsonl"
+        f.write_text(
+            '{"ts":%f,"model":"m1","healthy":true,'
+            '"latency_ms":100}\n'
+            '{"ts":%f,"model":"m1","healthy":false,'
+            '"latency_ms":300}\n' % (time.time(), time.time()),
+            encoding="utf-8")
+        monkeypatch.setattr(R, "HEALTH_HIST_FILE", f)
+        r = client.get("/api/models/health-trend?days=7")
+        assert r.status_code == 200
+        items = {i["model"]: i for i in r.json()["items"]}
+        assert items["m1"]["n"] == 2 and items["m1"]["ok_rate"] == 0.5
 
 
 class TestBenchLastEndpoint:

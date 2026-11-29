@@ -21,6 +21,8 @@ HEALTH_FILE = DATA / "model_health.json"
 LATENCY_FILE = DATA / "model_latency.json"
 EVAL_RESULT_FILE = DATA / "routing_eval_results.json"
 PROFILE_FILE = DATA / "routing_profiles.json"
+BENCH_FILE = DATA / "model_bench.json"           # id -> {tok_s, ts}
+HEALTH_HIST_FILE = DATA / "model_health_history.jsonl"
 
 CATEGORIES = ("code", "deep", "vision", "light", "default")
 
@@ -160,6 +162,58 @@ class RoutingTable:
         d.setdefault("models", {})[model_id] = {
             "healthy": bool(healthy), "latency_ms": latency_ms, "ts": time.time()}
         HEALTH_FILE.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        _hist_append({"ts": time.time(), "model": model_id,
+                      "healthy": bool(healthy),
+                      "latency_ms": latency_ms})
+
+    # -- bench hafızası ----------------------------------------------------
+
+    def set_bench(self, model_id: str, tok_s: float | None,
+                  ts: float | None = None) -> None:
+        """Kıyaslama tok/s'ini kalıcı hız hafızasına yazar."""
+        if not tok_s:
+            return
+        try:
+            d = json.loads(BENCH_FILE.read_text(encoding="utf-8")) \
+                if BENCH_FILE.exists() else {}
+        except Exception:
+            d = {}
+        if not isinstance(d, dict):
+            d = {}
+        d[str(model_id)] = {"tok_s": float(tok_s),
+                            "ts": ts or time.time()}
+        try:
+            BENCH_FILE.write_text(
+                json.dumps(d, ensure_ascii=False, indent=1),
+                encoding="utf-8")
+        except Exception:
+            pass
+        global _bench_cache
+        _bench_cache = {"t": 0.0, "data": {}}
+
+    def bench_all(self) -> dict[str, float]:
+        """model_id -> tok/s haritası (son 30 gün, 60sn cache)."""
+        global _bench_cache
+        now = time.time()
+        if now - _bench_cache["t"] > 60:
+            try:
+                d = json.loads(BENCH_FILE.read_text(encoding="utf-8"))
+                _bench_cache["data"] = d if isinstance(d, dict) else {}
+            except Exception:
+                _bench_cache["data"] = {}
+            _bench_cache["t"] = now
+        out: dict[str, float] = {}
+        for mid, rec in _bench_cache["data"].items():
+            try:
+                if now - float(rec.get("ts") or 0) <= 30 * 86400:
+                    out[str(mid)] = float(rec.get("tok_s"))
+            except (TypeError, ValueError, AttributeError):
+                continue
+        return out
+
+    def bench_tok_s(self, model_id: str) -> float | None:
+        """Son 30 günün en iyi kıyaslama hızı (yoksa None)."""
+        return self.bench_all().get(str(model_id))
 
     def health_known(self, model_id: str) -> bool:
         """Model için kayıtlı sağlık probu var mı?"""
@@ -274,10 +328,72 @@ class RoutingTable:
         health = self.get_health(model_id)
         cost = self.model_cost(model_id)
         lat = self.get_latency(model_id) or 500.0
+        # Ölçülmüş hız hafızası — kıyaslamada hızlı olan modele
+        # en fazla +1.5 bonus (80+ tok/s tavan).
+        bench = self.bench_tok_s(model_id)
+        speed = min(float(bench or 0.0), 80.0) / 80.0 * 1.5
         return (self.base_score(category, model_id == preferred)
-                + health * 2.0 + float(burst)
+                + health * 2.0 + float(burst) + speed
                 + self.profile_score(model_id, category) * 2.0
                 - cost / 10.0 - lat / 500.0)
+
+
+_bench_cache: dict = {"t": 0.0, "data": {}}
+
+
+def _hist_append(rec: dict) -> None:
+    """Sağlık probu geçmişini jsonl'e ekler; ~400KB'ta yarıya budar."""
+    try:
+        HEALTH_HIST_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with HEALTH_HIST_FILE.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        if HEALTH_HIST_FILE.stat().st_size > 400_000:
+            lines = HEALTH_HIST_FILE.read_text(
+                encoding="utf-8").splitlines()
+            HEALTH_HIST_FILE.write_text(
+                "\n".join(lines[-2000:]) + "\n", encoding="utf-8")
+    except Exception:  # noqa: BLE001 — geçmiş kaydı opsiyonel
+        pass
+
+
+def health_trend(days: int = 7) -> list[dict]:
+    """Model sağlık geçmişi özeti — model başına deneme, başarı
+    oranı ve ortalama gecikme (son `days` gün)."""
+    cut = time.time() - max(1, int(days)) * 86400
+    per: dict[str, dict] = {}
+    try:
+        with HEALTH_HIST_FILE.open(encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                ts = float(r.get("ts") or 0)
+                mid = str(r.get("model") or "")
+                if ts < cut or not mid:
+                    continue
+                s = per.setdefault(
+                    mid, {"n": 0, "ok": 0, "lat": 0.0, "lat_n": 0})
+                s["n"] += 1
+                s["ok"] += 1 if r.get("healthy") else 0
+                try:
+                    lat = float(r.get("latency_ms") or 0)
+                except (TypeError, ValueError):
+                    lat = 0.0
+                if lat > 0:
+                    s["lat"] += lat
+                    s["lat_n"] += 1
+    except OSError:
+        pass
+    out = []
+    for mid, s in per.items():
+        out.append({
+            "model": mid, "n": s["n"],
+            "ok_rate": round(s["ok"] / s["n"], 3) if s["n"] else None,
+            "avg_lat_ms": (round(s["lat"] / s["lat_n"])
+                           if s["lat_n"] else None)})
+    out.sort(key=lambda x: -x["n"])
+    return out
 
 
 ROUTING = RoutingTable()           # alias (routing.ROUTING bir andık)

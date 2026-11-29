@@ -391,6 +391,11 @@ def _bench_run(model_ids: list[str], max_tokens: int,
         _srv.journal.append("model", f"Benchmark: {rec.name}",
                             data={"tok_s": results[-1].get("tok_s"),
                                   "load_s": round(load_s, 1)})
+        try:
+            from marjio.core.routing import routing as _rt  # noqa: PLC0415
+            _rt.set_bench(mid, results[-1].get("tok_s"))
+        except Exception:  # noqa: BLE001 — hız hafızası opsiyonel
+            pass
     if prev_path:
         try:
             _srv.llm.ensure_model(prev_path)
@@ -500,15 +505,30 @@ def models_manager():
     if _mgr_cache["data"] is not None and now - _mgr_cache["t"] < _MGR_TTL:
         return _mgr_cache["data"]
     from marjio.core.model_manager import manager_report
+    from marjio.core.routing import routing as _rt  # noqa: PLC0415
     active = _srv._active_model(prefer_chat=True)
     data = manager_report(
         _srv.models.all(),
         ctx_size=int(_srv.settings.get("models", "ctx_size", 8192)),
         active_id=active.id if active else None,
-        loaded_path=_srv.llm.loaded_model())
+        loaded_path=_srv.llm.loaded_model(),
+        bench=_rt.bench_all())
     _mgr_cache["t"] = now
     _mgr_cache["data"] = data
     return data
+
+
+@router.get("/api/models/health-trend")
+def models_health_trend(days: int = 7):
+    """Model sağlık geçmişi — model başına başarı oranı + ort.
+    gecikme (son `days` gün; set_health'in jsonl kaydından)."""
+    from marjio.core.routing import health_trend  # noqa: PLC0415
+    names = {getattr(m, "id", None): getattr(m, "name", None)
+             for m in _srv.models.all()}
+    items = health_trend(min(max(days, 1), 30))
+    for it in items:
+        it["name"] = names.get(it["model"]) or it["model"]
+    return {"items": items, "days": days}
 
 
 @router.get("/api/routing")
