@@ -175,6 +175,9 @@ def build_agent(task_root: str = "", max_steps: int = 25):
             "uygula (write_file/edit_file/run_command), en son "
             "doğrula. Her iddia ettiğin dosya/komut için gerçekten "
             "araç çalıştırmış ol — uydurma 'tamamlandı' deme. "
+            "Her adımda en az bir araç ÇAĞIR; sadece metin, plan "
+            "veya komut tarifi üretme — komutları metin olarak "
+            "yazma, run_command/fs_* araçlarıyla ÇALIŞTIR. "
             "Onay gerektiren araç ONAY GEREKLİ dönerse o adımı "
             "atla ve raporda belirt. İş bitince final_answer ile "
             "ne yaptığını özetle."),
@@ -291,10 +294,34 @@ def run(task: str, root: str = "", max_steps: int = 25,
         journal.append("autonomous", f"Otonom görev hatası: {e}",
                        data={"task": task[:300]})
         raise
+    tcs = _tool_call_count(agent)
+    # Sıfır-araç denemesi: model ilk turda metin/plan üretti —
+    # bir kez ZORUNLU-araç talimatıyla tekrar dene (saha vakası:
+    # 'projeyi analiz et' narration döndü, hiçbir şey yapmadı).
+    if tcs == 0:
+        try:
+            agent.instructions = (
+                (agent.instructions or "")
+                + "\n\nÖNCEKİ DENEMEN ARAÇ KULLANMADI — sadece "
+                  "anlatım/plan ürettin ve hiçbir iş yapmadın. "
+                  "BU SEFER ZORUNLU: görevi başlatmadan önce "
+                  "fs_list_dir veya fs_read_file ÇAĞIR; komut "
+                  "tarifi yazma, run_command ile çalıştır. "
+                  "Araç çağırmadan final_answer YASAK.")
+            out2 = agent.run(task)
+            tcs2 = _tool_call_count(agent)
+            if tcs2 > 0 or not str(out).strip():
+                out, tcs = out2, tcs2
+            journal.append("autonomous",
+                           f"Otonom kurtarma retry: {tcs2} araç",
+                           data={"first_tcs": 0, "retry_tcs": tcs2})
+        except Exception as _re:  # noqa: BLE001
+            journal.append("autonomous", "Otonom retry hatası",
+                           data={"error": str(_re)[:200]})
     global last_stats
-    last_stats = {"tool_calls": _tool_call_count(agent)}
+    last_stats = {"tool_calls": tcs}
     journal.append("autonomous", "Otonom görev bitti",
                    data={"task": task[:300],
                          "answer": str(out)[:1000],
-                         "tool_calls": last_stats["tool_calls"]})
+                         "tool_calls": tcs})
     return str(out)
