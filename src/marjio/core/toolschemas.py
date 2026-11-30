@@ -109,6 +109,9 @@ NATIVE_TOOLS: list[dict[str, Any]] = [
          "value": _s("Yazılacak metin (type)"),
          "direction": _s("scroll yönü: down|up|left|right"),
          "amount": _i("scroll pikseli", default=600),
+         "session": _s("Oturum adı — cookie'ler bu adla saklanır; "
+                       "login gibi çok-adımlı akışlarda aynı adı "
+                       "tekrar kullan"),
          "timeout": _i("Saniye", default=60)},
         ["url", "action"]),
     _fn("web_search", "DuckDuckGo ile web araması yap",

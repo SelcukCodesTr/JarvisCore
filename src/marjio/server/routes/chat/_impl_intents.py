@@ -282,7 +282,7 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
                 bargs = {}
         bargs = dict(bargs) if isinstance(bargs, dict) else {}
         for k in ("action", "op", "selector", "text", "value",
-                  "direction", "amount", "url"):
+                  "direction", "amount", "session", "url"):
             if intent.get(k) is not None:
                 bargs.setdefault(k, intent[k])
         intent = {**intent, "arguments": bargs}

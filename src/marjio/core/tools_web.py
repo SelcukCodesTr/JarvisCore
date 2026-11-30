@@ -263,12 +263,16 @@ class ToolsWebMixin:
             direction=str(args.get("direction") or "down"),
             amount=int(args.get("amount") or 0),
             timeout_ms=min(timeout, 60) * 1000,
-            engine=self.engine, approved=approved)
+            engine=self.engine, approved=approved,
+            session=str(args.get("session") or "") or None)
         self.journal.append(
             "tool", f"Tarayıcı eylemi: {act_name} {url[:100]}",
             data={"action": act_name, "url": url,
                   "preview": preview, "ok": res.get("ok"),
-                  "final_url": str(res.get("url") or "")[:200]})
+                  "final_url": str(res.get("url") or "")[:200],
+                  "elapsed_ms": res.get("elapsed_ms"),
+                  "navigated": res.get("navigated"),
+                  "error": str(res.get("error") or "")[:200]})
         return ToolResult(bool(res.get("ok")), "browser_act",
                           d.to_dict(), {**res, "preview": preview})
 

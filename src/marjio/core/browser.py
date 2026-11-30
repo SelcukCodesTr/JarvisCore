@@ -16,6 +16,7 @@ scroll→NETWORK_READ). Yalnız http/https URL.
 from __future__ import annotations
 
 import re
+import time
 from typing import Any
 
 from marjio.policy.model import Action, ActionType
@@ -108,12 +109,36 @@ def _snapshot(page, text_cap: int) -> dict[str, Any]:
     }
 
 
+def _session_path(session: str) -> "Path | None":
+    """Oturum adı → storage_state dosyası. Cookie'ler data/ altında
+    (gitignore'lu); isim sanitize edilir."""
+    from pathlib import Path
+    name = re.sub(r"[^a-zA-Z0-9_-]", "_",
+                  (session or "").strip())[:60]
+    if not name:
+        return None
+    d = Path(__file__).resolve().parents[3] / "data" / "browser_sessions"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+    return d / f"{name}.json"
+
+
 def _open_page(pw, url: str, *, timeout_ms: int, wait_ms: int,
-               engine: Any, approved: bool):
+               engine: Any, approved: bool,
+               session: str | None = None):
     """Tarayıcıyı aç, politikalı rotayla url'e git, wait_ms bekle.
-    (browser, page) veya (None, error-dict) döner."""
+    (browser, context, page) veya (None, error-dict) döner.
+    session verilirse storage_state'ten cookie'ler yüklenir —
+    login gibi çok-adımlı akışlar oturumlar arası kalıcı olur."""
     browser = _launch(pw)
-    page = browser.new_page()
+    sp = _session_path(session) if session else None
+    ctx_kw = {}
+    if sp is not None and sp.exists():
+        ctx_kw["storage_state"] = str(sp)
+    context = browser.new_context(**ctx_kw)
+    page = context.new_page()
     _route_policy(page, engine, approved)
     page.goto(url, timeout=timeout_ms, wait_until="domcontentloaded")
     blocked = _check_final_url(page, engine, approved)
@@ -121,13 +146,29 @@ def _open_page(pw, url: str, *, timeout_ms: int, wait_ms: int,
         browser.close()
         return None, {"ok": False, "error": blocked}
     page.wait_for_timeout(wait_ms)
-    return (browser, page), None
+    return (browser, context, page), None
+
+
+def _save_session(context, session: str | None) -> None:
+    """storage_state'i diske yaz — bir sonraki çağrı cookie'leri
+    geri yükler (login kalıcılığı)."""
+    if not session:
+        return
+    sp = _session_path(session)
+    if sp is None:
+        return
+    try:
+        context.storage_state(path=str(sp))
+    except Exception:
+        pass
 
 
 def observe(url: str, *, timeout_ms: int = 20000, wait_ms: int = 1500,
-            engine: Any = None, approved: bool = False) -> dict[str, Any]:
+            engine: Any = None, approved: bool = False,
+            session: str | None = None) -> dict[str, Any]:
     """URL'yi headless açar; {title, url, text, elements, truncated}
-    döndürür. Playwright yoksa ok=False + error."""
+    döndürür. Playwright yoksa ok=False + error. session verilirse
+    kayıtlı cookie'lerle açılır (login'li sayfa gözlemi)."""
     if not url or not re.match(r"^https?://", url):
         return {"ok": False, "error": "Yalnızca http/https URL desteklenir"}
     try:
@@ -141,15 +182,16 @@ def observe(url: str, *, timeout_ms: int = 20000, wait_ms: int = 1500,
             try:
                 opened, err = _open_page(
                     pw, url, timeout_ms=timeout_ms, wait_ms=wait_ms,
-                    engine=engine, approved=approved)
+                    engine=engine, approved=approved, session=session)
             except Exception as e:
                 return {"ok": False,
                         "error": f"{type(e).__name__}: {e}"[:400]}
             if err:
                 return err
-            browser, page = opened
+            browser, context, page = opened
             try:
                 snap = _snapshot(page, MAX_TEXT)
+                _save_session(context, session)
                 return {"ok": True, **snap}
             finally:
                 browser.close()
@@ -180,12 +222,16 @@ def _resolve_target(page, selector: str, text: str) -> Any:
 def act(url: str, *, action: str, selector: str = "", text: str = "",
         value: str = "", direction: str = "down", amount: int = 0,
         timeout_ms: int = 20000, wait_ms: int = 1200,
-        engine: Any = None, approved: bool = False) -> dict[str, Any]:
+        engine: Any = None, approved: bool = False,
+        session: str | None = None) -> dict[str, Any]:
     """Sayfada tek eylem uygular; sonrası anlık görüntüsü döner.
 
     action: click|type|submit|scroll. click/submit element seçimi
     selector (CSS) veya text (görünen metin) ile; type yalnız
     selector ile (input doldurma). scroll yön + opsiyonel px.
+    session verilirse cookie'ler data/browser_sessions/<ad>.json'a
+    yazılır ve sonraki çağrılarda geri yüklenir — login akışları
+    oturumlar arası çalışır.
     """
     if not url or not re.match(r"^https?://", url):
         return {"ok": False, "error": "Yalnızca http/https URL desteklenir"}
@@ -214,33 +260,51 @@ def act(url: str, *, action: str, selector: str = "", text: str = "",
             try:
                 opened, err = _open_page(
                     pw, url, timeout_ms=timeout_ms, wait_ms=wait_ms,
-                    engine=engine, approved=approved)
+                    engine=engine, approved=approved, session=session)
             except Exception as e:
                 return {"ok": False,
                         "error": f"{type(e).__name__}: {e}"[:400]}
             if err:
                 return err
-            browser, page = opened
+            browser, context, page = opened
             try:
+                t_act = time.monotonic()
+                start_url = page.url
                 detail = ""
                 if action in ("click", "submit"):
                     loc = _resolve_target(page, selector, text)
                     if loc is None:
+                        # Otonom düzeltme: sayfa zaten açık — güncel
+                        # element anlık görüntüsünü hatayla birlikte
+                        # döndür; model observe turu harcamadan doğru
+                        # selector/metni seçip tekrar dener.
+                        snap = _snapshot(page, 1500)
                         return {"ok": False, "action": action,
                                 "url": page.url,
+                                "title": snap["title"],
                                 "error": "Hedef element bulunamadı — "
-                                         "selector/metin uyuşmadı; "
-                                         "browser_observe ile güncel "
-                                         "elementleri kontrol et."}
+                                         "selector/metin uyuşmadı.",
+                                "elements": snap["elements"],
+                                "text": snap["text"],
+                                "hint": "Aşağıdaki güncel elementlerden "
+                                        "doğru selector/metni seçip "
+                                        "tekrar dene."}
                     detail = (selector or text or "")[:120]
                     loc.click(timeout=5000)
                 elif action == "type":
                     loc = _resolve_target(page, selector, "")
                     if loc is None:
+                        snap = _snapshot(page, 1500)
                         return {"ok": False, "action": action,
                                 "url": page.url,
+                                "title": snap["title"],
                                 "error": f"Selector bulunamadı: "
-                                         f"{selector!r}"}
+                                         f"{selector!r}",
+                                "elements": snap["elements"],
+                                "text": snap["text"],
+                                "hint": "Aşağıdaki güncel elementlerden "
+                                        "doğru input selector'ünü seçip "
+                                        "tekrar dene."}
                     detail = f"{selector} ← {value[:40]!r}"
                     loc.fill(value or "", timeout=5000)
                 else:  # scroll
@@ -251,9 +315,18 @@ def act(url: str, *, action: str, selector: str = "", text: str = "",
                     detail = f"{direction} {px}px"
                 page.wait_for_timeout(600)
                 snap = _snapshot(page, MAX_ACT_TEXT)
+                elapsed = int((time.monotonic() - t_act) * 1000)
+                navigated = snap["url"] != start_url
                 return {"ok": True, "action": action, "detail": detail,
+                        "elapsed_ms": elapsed,
+                        "navigated": navigated,
+                        "redirected_from": (start_url
+                                            if navigated else ""),
                         **snap}
             finally:
+                # Oturum kalıcılığı — başarı/hata fark etmez,
+                # sayfa yüklenirken set edilen cookie'ler de saklanır
+                _save_session(context, session)
                 browser.close()
     except Exception as e:
         return {"ok": False, "action": action,

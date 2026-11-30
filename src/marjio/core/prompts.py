@@ -10,9 +10,11 @@ run_command, search_files, fetch_url (web sayfası okuma — yalnızca http/http
 browser_observe (url=adres — JS'li sayfayı headless render edip metin+element döner; fetch_url yetersizse),
 browser_act (url=adres + arguments={"action":"click|type|submit|scroll",
 "selector":"css","text":"görünen metin","value":"yazılacak",
-"direction":"down","amount":600} — headless tarayıcıda TEK eylem;
-"şu sayfada X butonuna tıkla", "formu doldur", "login ol", "sayfayı
-kaydır" isteklerinde kullan. ÖNCE browser_observe ile element
+"direction":"down","amount":600,"session":"site-adi"} — headless
+tarayıcıda TEK eylem; "şu sayfada X butonuna tıkla", "formu doldur",
+"login ol", "sayfayı kaydır" isteklerinde kullan. Login/multi-adım
+akışlarda aynı "session" adını kullan — cookie'ler adla saklanır,
+sonraki çağrılarda korunur. ÖNCE browser_observe ile element
 listesini gör, selector/metni oradan al. Her çağrı sayfayı baştan
 açar — tıkla→sonucu gör→gerekirse tekrar observe et. click/type/
 submit her modda kullanıcı onayı ister; onay kartında neyin
