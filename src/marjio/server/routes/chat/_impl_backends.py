@@ -613,6 +613,27 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                 "system", "DoD denetimi",
                 data={k: v for k, v in _dod.items()
                       if v not in (False, None, 0, "")})
+        # Teşhis: eylem isteğinde sıfır-araç + zayıf final — modelin
+        # neden teslim etmediğini görünür kıl (finish_reason,
+        # parse-edilemeyen blok, boşluk). Gelecekteki 'boş yanıt'
+        # vakalarının kök nedenini ayırt eder.
+        try:
+            from marjio.core import stall_detect as _sd
+            _weak = (not agent.get("tools")
+                     and (not str(agent.get("reply") or "").strip()
+                          or _sd.is_action_request(
+                              str(body.message or ""))))
+            if _weak:
+                journal.append(
+                    "system", "Sıfır-araç teşhisi",
+                    data={"finish_reason": agent.get("finish_reason"),
+                          "unparsed_blocks":
+                              agent.get("unparsed_tool_blocks"),
+                          "reply_len": len(str(agent.get("reply") or "")),
+                          "native": _native_flags.get(
+                              _native_key(), _native_default)})
+        except Exception:
+            pass
         reply, used = agent["reply"], f"llama.cpp:{active.name}"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"

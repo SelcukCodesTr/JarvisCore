@@ -966,6 +966,13 @@ def run_agent(messages: list[dict[str, str]], model_call,
             if _rep and on_event:
                 on_event({"type": "degenerate",
                           "detail": "tekrarlayan blok kırpıldı"})
+            # Boş final — "boş yanıt" sessizliği yerine dürüst
+            # açıklama (saha: model nudgelara rağmen metin üretmedi).
+            if not final_reply.strip():
+                final_reply = (
+                    "⚠ Model bu turda yanıt metni üretemedi "
+                    "(muhtemelen üretim kesildi veya filtrelendi). "
+                    "Mesajı tekrar gönderin ya da farklı model deneyin.")
             return {"reply": final_reply,
                     "unparsed_tool": unparsed or None,
                     "unparsed_tool_blocks": dropped,

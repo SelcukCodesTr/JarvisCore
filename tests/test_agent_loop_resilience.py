@@ -357,7 +357,9 @@ class TestEmptyReply:
         out = run_agent([{"role": "user", "content": "x"}], model,
                         lambda t: "x")
         assert out["final"]
-        assert out["reply"] == ""
+        # Boş final artık dürüst uyarı metni döner — sessiz 'boş yanıt'
+        # yerine kullanıcıya ne olduğu söylenir.
+        assert "üretemedi" in out["reply"]
 
 
 class TestCompressAgentMessages:
