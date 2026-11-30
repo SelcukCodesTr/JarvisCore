@@ -540,6 +540,21 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
     except Exception:
         _skill_txt = ""
     _extra = "\n\n".join(x for x in (mcp_tools_txt, _skill_txt) if x)
+    # Güncel sohbet özeti — history penceresi (son ~10 mesaj) ve
+    # compaction eski turları düşürünce model komutları/eylemleri
+    # unutuyordu. Rolling digest ham mesajlardan her tur yeniden
+    # üretilir; compaction'dan bağımsız çalışır.
+    try:
+        if conv_id:
+            from marjio.core import convrecall as _cr  # noqa: PLC0415
+            _rd = _cr.rolling_digest(
+                (conversations.get(conv_id) or {}).get("messages"))
+            if _rd:
+                mem_ctx = (mem_ctx + "\n\nBU SOHBETİN GÜNCEL ÖZETİ "
+                           "(son turlardan — komutlarını ve "
+                           "yaptıklarını hatırla):\n" + _rd).strip()
+    except Exception:  # noqa: BLE001
+        pass
     messages = model_messages(body.message, history=history,
                               project_name=proj_name,
                               project_root=proj_root,

@@ -94,6 +94,21 @@ def _index_digest(conv_id: str, bucket: int, seg: list[dict[str, Any]],
         return False
 
 
+def rolling_digest(messages: list[dict[str, Any]],
+                   limit_msgs: int = 30) -> str:
+    """Son N mesajın kompakt özeti — HER TUR bağlama girer.
+
+    ``history()`` penceresi (son ~10 mesaj) ve context compaction
+    eski turları düşürdüğünde model 'komutları/neyi yaptığını'
+    unutur; bu digest ham mesaj listesinden her seferinde yeniden
+    üretildiği için compaction'dan etkilenmez. Deterministiktir,
+    LLM çağrısı yok. Dönen metin ~800 karakteri geçmez."""
+    msgs = _clean_msgs(messages)[-limit_msgs:]
+    if len(msgs) < 4:
+        return ""
+    return _seg_digest("bu-sohbet", msgs)
+
+
 def _clean_msgs(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [m for m in (messages or [])
             if isinstance(m, dict)
