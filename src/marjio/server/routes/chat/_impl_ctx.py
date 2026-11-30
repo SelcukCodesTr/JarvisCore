@@ -456,6 +456,45 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
             rt_lines.append("BAĞLI HESAPLAR:\n" + "\n".join(_conn_lines))
     except Exception:
         pass
+    # FAZ 3 — yetenek-keşif: eylem isteğinde araç envanteriyle
+    # mesajı eşleştir; güçlü aday varsa "yapamıyorum" demeden önce
+    # modelin envanteri kontrol etmesini sağla. Dedektör kapısı:
+    # yalnız eylem istekleri (soru/sohbet/yazı metni muaf).
+    try:
+        from marjio.core import capabilitymatch as _cm  # noqa: PLC0415
+        from marjio.core import stall_detect as _sd  # noqa: PLC0415
+        from marjio.core.orc_agent import (  # noqa: PLC0415
+            _is_action_request as _act_req)
+        # Önce ucuz eşleşme; aday çıkarsa eylem kapısını kontrol et —
+        # soru/sohbet turlarında embed çağrısı boşa gitmesin.
+        _extra_tools = []
+        try:
+            _extra_tools = [
+                {"name": t.get("name"),
+                 "description": t.get("description") or ""}
+                for t in customtools.list_tools()
+                if t.get("enabled", True)]
+        except Exception:  # noqa: BLE001
+            pass
+        _sug = _cm.suggest(body.message, extra_tools=_extra_tools,
+                           limit=3)
+        if (_sug and (_act_req(body.message)
+                      or _sd.is_action_request(body.message))):
+            # Güçlü tek aday veya belirgin fark — belirsiz beraberlikte
+            # sustur ("proje analiz et" → project_status yanlış adayı)
+            if _sug and (_sug[0]["score"] >= 4.0
+                         or (len(_sug) == 1
+                             or _sug[0]["score"] - _sug[1]["score"]
+                             >= 1.0)):
+                _sl = "; ".join(
+                    f"{s['name']} — {s['hint'][:80]}"
+                    for s in _sug)
+                rt_lines.append(
+                    "ARAÇ ADAYI (istekle en alakalı yetenek — "
+                    "uygunsa kullan; 'yapamıyorum' demeden önce "
+                    "bunu değerlendir): " + _sl)
+    except Exception:  # noqa: BLE001 — öneri katmanı opsiyonel
+        pass
     runtime_ctx = "\n".join(rt_lines)
 
     try:
