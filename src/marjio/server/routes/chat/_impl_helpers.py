@@ -267,7 +267,33 @@ def _format_tool_result_raw(result) -> str:
                 + (f"\n\n…(kısaltıldı)" if d.get("text_truncated") else "")
                 + (f"\n\nEtkin elementler ({len(els)}):\n{el_txt}"
                    if els else ""))
-    return "Tamam."
+    if result.tool == "gmail":
+        act = str(d.get("action") or "")
+        if act == "send":
+            return ("✉️ E-posta gönderildi"
+                    + (f" (id: {d['id']})" if d.get("id") else ""))
+        if act in ("list", "search"):
+            msgs = d.get("messages") or []
+            if not msgs:
+                return "📥 E-posta bulunamadı."
+            rows = "\n".join(
+                f"- {m.get('date','')} | {m.get('from','')} | "
+                f"{m.get('subject','')} — {str(m.get('snippet',''))[:120]}"
+                for m in msgs[:20])
+            return f"📥 {len(msgs)} e-posta:\n{rows}"
+        if act == "read":
+            return (f"📧 Konu: {d.get('subject','')}\n"
+                    f"Kimden: {d.get('from','')} → {d.get('to','')}\n"
+                    f"Tarih: {d.get('date','')}\n\n"
+                    f"{str(d.get('body',''))[:5000]}")
+        return json.dumps(d, ensure_ascii=False, default=str)[:2000]
+    # Bilinmeyen araçlar (mcp:*, customtools, gmail-dışı servisler) —
+    # veri sözlüğünü modele göster; "Tamam." çıktısı modelin sonucu
+    # doğrulamasını imkânsız kılıyordu.
+    try:
+        return json.dumps(d, ensure_ascii=False, default=str)[:3000]
+    except Exception:
+        return "Tamam."
 
 
 def _verify_python(path: str) -> str | None:

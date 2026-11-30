@@ -465,3 +465,103 @@ class TestDegenerateRepetition:
                              "finish_reason": "stop"},
                   lambda t: "x", on_event=events.append)
         assert any(e.get("type") == "degenerate" for e in events)
+
+
+class TestDoD:
+    """Tanım-odanın denetimi — sayılı teslimat eksikse tur kapanmaz."""
+
+    def test_requested_unit(self):
+        from marjio.core.orc_agent import (_dod_requested,
+                                           _dod_delivery_key)
+        assert _dod_requested("3 dosya oluştur") == 3
+        assert _dod_requested("2 sayfa hazırla") == 2
+        assert _dod_requested("şu dosyaları yaz: a.py, b.py") == 0
+        assert _dod_requested("1) index.html\n2) about.html\n3) contact.html") == 3
+        assert _dod_requested("merhaba nasılsın") == 0
+        assert _dod_delivery_key(
+            "write_file", {"path": "a.txt"}, "✅ Yazıldı: a.txt") == "a.txt"
+        assert _dod_delivery_key(
+            "write_file", {"path": "a.txt"},
+            "İşlem başarısız: disk dolu") is None
+        assert _dod_delivery_key(
+            "list_dir", {"path": "."}, "ok") is None
+        assert _dod_delivery_key(
+            "gmail", {"arguments": {"action": "send"}},
+            "✉️ gönderildi") == "gmail:send"
+        assert _dod_delivery_key(
+            "gmail", {"arguments": {"action": "list"}},
+            "ok") is None
+
+    def test_dod_nudge_completes_missing(self):
+        calls = {"n": 0}
+        dispatched = []
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"write_file","path":"a.txt",'
+                        '"content":"A"}\n```')
+            if calls["n"] == 3:
+                return ('```tool\n{"tool":"write_file","path":"b.txt",'
+                        '"content":"B"}\n```\n'
+                        '```tool\n{"tool":"write_file","path":"c.txt",'
+                        '"content":"C"}\n```')
+            return "Bitti, 3 dosya hazır."
+
+        def dispatch(tc):
+            dispatched.append(tc["path"])
+            return f"✅ Yazıldı: {tc['path']}"
+
+        out = run_agent(
+            [{"role": "user",
+              "content": "3 dosya oluştur: a.txt b.txt c.txt"}],
+            model, dispatch)
+        assert sorted(dispatched) == ["a.txt", "b.txt", "c.txt"]
+        assert out["final"]
+        assert calls["n"] == 4  # tool turu + final + nudge + tool + final
+
+    def test_dod_no_nudge_when_complete(self):
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"write_file","path":"a.txt",'
+                        '"content":"A"}\n```\n'
+                        '```tool\n{"tool":"write_file","path":"b.txt",'
+                        '"content":"B"}\n```\n'
+                        '```tool\n{"tool":"write_file","path":"c.txt",'
+                        '"content":"C"}\n```')
+            return "Bitti, 3 dosya hazır."
+
+        run_agent([{"role": "user",
+                    "content": "3 dosya oluştur: a.txt b.txt c.txt"}],
+                  model, lambda t: "✅ Yazıldı")
+        assert calls["n"] == 2  # nudge'suz: tool turu + final
+
+    def test_dod_pending_suppresses_nudge(self):
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"write_file","path":"a.txt",'
+                        '"content":"A"}\n```')
+            return "1 dosya yazıldı, diğerleri onay bekliyor."
+
+        run_agent([{"role": "user",
+                    "content": "3 dosya oluştur"}],
+                  model, lambda t: "⚠ Onay gerekiyor (yüksek risk)")
+        assert calls["n"] == 2  # onay varken DoD dürtmez
+
+    def test_dod_ignores_non_delivery_request(self):
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            return "İşte 3 film önerisi: A, B, C."
+
+        out = run_agent([{"role": "user", "content": "3 film öner"}],
+                        model, lambda t: "x")
+        assert calls["n"] == 1
+        assert out["final"]

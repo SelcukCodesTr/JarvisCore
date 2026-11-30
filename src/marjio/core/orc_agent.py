@@ -119,6 +119,70 @@ def _is_promise_only(text: str) -> bool:
     return False
 
 
+# --- DoD (tanım-odanın) denetimi -------------------------------------
+# Kullanıcı listeli/sayımlı teslimat istediğinde ("3 dosya oluştur",
+# "1) a 2) b 3) c") model bir kısmını yapıp "bittim" diyebiliyor.
+# Tur-sonu finalden önce istenen teslimat sayısı ile üretilen çıktı
+# karşılaştırılır; eksik varsa bir kez aynı turda tamamlama notu
+# verilir. Onay bekleyen teslimat varsa dürtülmez (kullanıcı kararı
+# olmadan tamamlanamaz).
+_DOD_DELIVERY_TOOLS = {
+    "write_file", "edit_file", "multi_edit", "apply_patch",
+    "create_dir", "delete_path", "gmail",
+}
+_DOD_REQ_RE = re.compile(
+    r"(\d{1,2})\s*(?:dosya|madde|sayfa|konu|ad[ıi]m|paragraf|sat[ıi]r|"
+    r"öge|oge|mail|e-?posta|mesaj|site|video|görsel|gorsel|bölüm|bolum|"
+    r"madde)",
+    re.IGNORECASE)
+_DOD_LIST_RE = re.compile(
+    r"^\s*(?:\d{1,2}[.)]|[-*•])\s+\S", re.MULTILINE)
+_DOD_ACTION_RE = re.compile(
+    r"\b(yaz|oluştur|olustur|hazırla|hazirla|gönder|gonder|üret|uret|"
+    r"ekle|düzenle|duzenle|sil|indir|kur|yap|tamamla|bitir|derle|"
+    r"hazırlar|yazar|gönderir|oluşturur|yapar|ekler|düzenler|"
+    r"tamamlar|bitirir)\w*\b",
+    re.IGNORECASE)
+_DOD_FAIL_RE = re.compile(
+    r"(Onay gerekiyor|İşlem başarısız|Araç hatası|bulunamadı|"
+    r"\berror\b|\bfailed\b)", re.IGNORECASE)
+_DOD_PENDING_RE = re.compile(r"Onay gerekiyor", re.IGNORECASE)
+
+
+def _dod_requested(text: str) -> int:
+    """Kullanıcı mesajındaki sayılabilir teslimat adedi (0 = sayısız/
+    liste yok — DoD devreye girmez)."""
+    t = text or ""
+    m = _DOD_REQ_RE.search(t)
+    if m:
+        return min(int(m.group(1)), 8)
+    items = _DOD_LIST_RE.findall(t)
+    return min(len(items), 8) if len(items) >= 2 else 0
+
+
+def _dod_delivery_key(name: str, tc: dict, out: Any) -> str | None:
+    """Araç çağrısı 'teslimat' sayılırsa tekil anahtar döner; aksi
+    halde None. Onay/hata çıktıları teslimat sayılmaz."""
+    if name not in _DOD_DELIVERY_TOOLS:
+        return None
+    s = str(out or "")
+    if _DOD_FAIL_RE.search(s) or _DOD_PENDING_RE.search(s):
+        return None
+    if name == "gmail":
+        args = tc.get("arguments") or {}
+        if not isinstance(args, dict):
+            args = {}
+        act = str(args.get("action") or tc.get("action") or "")
+        if act.lower() not in ("send", "gonder", "yaz"):
+            return None
+        return "gmail:send"
+    if name == "apply_patch":
+        return "apply_patch"
+    return str(tc.get("path")
+               or (tc.get("arguments") or {}).get("path")
+               or name)
+
+
 # -ayım/-eyim ile biten isimler (sayım, dayım, çayım...) fiil sanılmasın
 _ACK_NOUN_FALSE = {
     "sayım", "sayim", "dayım", "dayim", "kıyım", "kiyim",
@@ -322,6 +386,17 @@ def run_agent(messages: list[dict[str, str]], model_call,
     empty_retried = False
     unparsed_retried = False
     ack_nudged = False
+    dod_nudged = False
+    delivered: set[str] = set()
+    pending_blocked = False
+    # DoD sayımı için orijinal kullanıcı isteği — sondaki user
+    # mesajı ("[SİSTEM..." notları hariç; prep_notlar/devam notları
+    # köşeli parantezle başlar).
+    orig_user = next(
+        (str(m.get("content") or "") for m in reversed(messages)
+         if m.get("role") == "user"
+         and not str(m.get("content") or "").lstrip().startswith("[")),
+        "")
     tool_names: list[str] = []
     tool_outputs: list[dict[str, str]] = []
     tool_durations: list[int] = []
@@ -483,6 +558,32 @@ def run_agent(messages: list[dict[str, str]], model_call,
                               "delay": 0,
                               "error": "söz verip turu bitirdi"})
                 continue
+            # DoD denetimi — sayılı/listeli teslimat istenmiş, model
+            # bir kısmını üretmiş ve final'e gidiyor: eksikleri aynı
+            # turda tamamlama notu (bir kez; onay bekleyen varsa yok).
+            if (not dod_nudged and not pending_blocked
+                    and _DOD_ACTION_RE.search(orig_user)):
+                _req = _dod_requested(orig_user)
+                if _req >= 2 and len(delivered) < _req:
+                    dod_nudged = True
+                    messages.append({"role": "assistant",
+                                     "content": raw})
+                    messages.append({"role": "user", "content":
+                        f"[SİSTEM: DoD] Kullanıcı {_req} teslimat "
+                        f"istedi; bu turda {len(delivered)} tanesi "
+                        "araca yansıdı. Eksikleri AYNI TURDA tamamla "
+                        "— her madde için ayrı araç çağrısı üret "
+                        "(write_file/edit_file/apply_patch/gmail). "
+                        "Gerçekten tamamlanamayan madde varsa 'bittim' "
+                        "deme; hangisinin neden eksik kaldığını açıkça "
+                        "söyle.]"})
+                    if on_event:
+                        on_event({"type": "retry",
+                                  "attempt": "dod-nudge",
+                                  "delay": 0,
+                                  "error": f"{len(delivered)}/{_req} "
+                                           "teslimat"})
+                    continue
             unparsed = ""
             if dropped:
                 m = _TOOL_FENCE_RE.search(raw)
@@ -526,6 +627,12 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 o = f"Araç hatası ({name or 'bilinmeyen'}): {e}"
             _ms = int((_perf() - _t0) * 1000)
             exec_total += 1
+            _os = str(o or "")
+            if _DOD_PENDING_RE.search(_os):
+                pending_blocked = True
+            _dk = _dod_delivery_key(name, tc, o)
+            if _dk:
+                delivered.add(_dk)
             tool_outputs.append({"tool": name or "araç",
                                  "text": str(o)[:800]})
             tool_durations.append(_ms)
