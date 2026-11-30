@@ -149,6 +149,16 @@ def run(task: str, root: str = "", max_steps: int = 25,
     Dönüş: final_answer metni (job detail'e yazılır)."""
     from . import journal
     agent = build_agent(task_root=root, max_steps=max_steps)
+    # UI işlerinde craft-skill kuralları (animasyon/typography) ajan
+    # talimatlarına eklenir — kullanıcı 'animasyon' demek zorunda değil.
+    try:
+        from . import skillpacks as _sp
+        _sk = _sp.instructions_for_task(task)
+        if _sk:
+            agent.instructions = ((agent.instructions or "")
+                                  + "\n\n" + _sk[:1800])
+    except Exception:  # noqa: BLE001
+        pass
     journal.append("autonomous", f"Otonom görev başladı: {task[:120]}",
                    data={"task": task[:500], "root": root,
                          "jid": jid})

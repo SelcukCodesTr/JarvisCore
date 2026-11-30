@@ -194,6 +194,32 @@ def match(query: str) -> dict[str, Any] | None:
     return best if best_score >= 3 else None
 
 
+_UI_RE = re.compile(
+    r"(html|css|javascript|typescript|react|vue|svelte|angular|"
+    r"site|web|sayfa|landing|blog|arayüz|arayuz|ui|frontend|"
+    r"tasarım|design|portfolyo|dashboard|kurumsal|web sitesi)",
+    re.IGNORECASE)
+# UI işi algılanınca craft-skill tetikleyicileri sorguya eklenir —
+# kullanıcı 'animasyon' demese bile motion/typography kuralları
+# (emil-design-taste vb.) devreye girer.
+_UI_BOOST = (" animasyon motion easing transition hover efekti "
+             "mikro etkileşim popover tooltip tasarım detayı "
+             "ui polish polish")
+
+
+def instructions_for_task(query: str, limit: int = 2) -> str:
+    """Görev bağlamıyla skill enjeksiyonu.
+
+    ``instructions_for`` yalnız kullanıcı mesajındaki tetikleyicilere
+    bakar; 'site yap' gibi UI işlerinde craft kuralları kullanıcı
+    'animasyon' demeden de devreye girmeli. UI sinyali varsa boost
+    terimleri eklenir; değilse birebir aynı davranış."""
+    q = query or ""
+    if _UI_RE.search(q):
+        q = q + _UI_BOOST
+    return instructions_for(q, limit=limit)
+
+
 def instructions_for(query: str, limit: int = 2) -> str:
     """Eşleşen paketlerin talimatlarını sistem bağlamı için biçimler."""
     q = _fold(query)

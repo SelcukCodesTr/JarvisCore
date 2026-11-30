@@ -536,7 +536,7 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
     # Faz 20 — SKILL.md paketleri: eşleşen beceri talimatları
     # extra_system'e eklenir (pasif bilgi; araçlar yine politika kapılı)
     try:
-        _skill_txt = skillpacks.instructions_for(body.message)
+        _skill_txt = skillpacks.instructions_for_task(body.message)
     except Exception:
         _skill_txt = ""
     _extra = "\n\n".join(x for x in (mcp_tools_txt, _skill_txt) if x)
