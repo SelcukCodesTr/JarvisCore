@@ -75,7 +75,9 @@ def main() -> None:
     per_action = defaultdict(lambda: Counter())
     errs = Counter()
     nav_n = 0
+    site_n = 0
     elapsed = []
+    site_pairs = Counter()
     for e in acts:
         d = e.get("data") or {}
         a = str(d.get("action") or "?")
@@ -83,6 +85,10 @@ def main() -> None:
         per_action[a]["ok" if ok else "fail"] += 1
         if d.get("navigated"):
             nav_n += 1
+        if d.get("site_changed"):
+            site_n += 1
+            site_pairs[f"{str(d.get('url') or '')[:60]} → "
+                       f"{str(d.get('final_url') or '')[:60]}"] += 1
         if d.get("elapsed_ms"):
             elapsed.append(int(d["elapsed_ms"]))
         if not ok:
@@ -98,6 +104,31 @@ def main() -> None:
     print(f"\nTOPLAM: {total_ok}/{total_n} başarılı "
           f"(%{100*total_ok/total_n:.0f})")
     print(f"yönlendirilen eylem: {nav_n}")
+    # Çapraz-site navigasyon — "serbest gezinme" sınırını kodla
+    # zorlamanın maliyet/fayda analizi bu orana göre yapılır:
+    # düşükse aynı-site kuralı güvenli, yüksekse (login/arama
+    # ağırlıklı) kural sisteme zarar verir.
+    if total_n:
+        pct = 100 * site_n / total_n
+        print(f"çapraz-site navigasyon: {site_n}/{total_n} (%{pct:.0f})")
+        if site_pairs:
+            print("  site çiftleri:")
+            for pair, n in site_pairs.most_common(5):
+                print(f"    {n:3d}  {pair}")
+        if site_n >= 3:
+            if pct < 5:
+                print("\n  ÖNERİ: çapraz-site <%5 — aynı-site (eTLD+1)"
+                      " navigasyon kuralı kodla zorlanabilir; login/"
+                      "SSO akışları büyük ihtimalle korunur.")
+            elif pct > 20:
+                print("\n  ÖNERİ: çapraz-site >%20 — aynı-site kuralı "
+                      "meşru akışları (arama→sonuç, OAuth, SSO) kırar; "
+                      "onay kapısı + route policy yeterli görünüyor, "
+                      "kural KOYMA.")
+            else:
+                print("\n  ÖNERİ: çapraz-site %5-20 bandı — karar "
+                      "için site çiftlerini incele; bilinçli akışlar "
+                      "(login/arama) mı yoksa savrulma mı?")
     if elapsed:
         elapsed.sort()
         print(f"elapsed_ms: medyan={elapsed[len(elapsed)//2]} "

@@ -32,6 +32,28 @@ _SCROLL_DIRS = {
     "right": (600, 0), "left": (-600, 0),
 }
 
+# İki-parçalı TLD'ler — site karşılaştırmasında 3 etiket sayılır
+_SLD = {"co.uk", "org.uk", "ac.uk", "gov.uk", "com.tr", "org.tr",
+        "net.tr", "gov.tr", "com.au", "co.jp", "or.jp", "com.br",
+        "co.in", "com.cn", "co.kr", "com.mx"}
+
+
+def _site(url: str) -> str:
+    """URL → kabaca site anahtarı (son 2 etiket; bileşik TLD'de 3).
+    Telemetri için yeterli — public-suffix listesi değil."""
+    try:
+        from urllib.parse import urlparse
+        host = (urlparse(url or "").hostname or "").lower()
+    except Exception:
+        return ""
+    parts = [p for p in host.split(".") if p]
+    if len(parts) <= 2:
+        return host
+    tail = ".".join(parts[-2:])
+    if tail in _SLD and len(parts) >= 3:
+        return ".".join(parts[-3:])
+    return tail
+
 
 def available() -> bool:
     try:
@@ -390,9 +412,11 @@ def act(url: str, *, action: str, selector: str = "", text: str = "",
                 pic = _maybe_shot(page, shot)
                 elapsed = int((time.monotonic() - t_act) * 1000)
                 navigated = snap["url"] != start_url
+                site_changed = _site(snap["url"]) != _site(start_url)
                 return {"ok": True, "action": action, "detail": detail,
                         "elapsed_ms": elapsed,
                         "navigated": navigated,
+                        "site_changed": site_changed,
                         "redirected_from": (start_url
                                             if navigated else ""),
                         **snap,

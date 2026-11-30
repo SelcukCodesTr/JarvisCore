@@ -277,6 +277,7 @@ class ToolsWebMixin:
                   "final_url": str(res.get("url") or "")[:200],
                   "elapsed_ms": res.get("elapsed_ms"),
                   "navigated": res.get("navigated"),
+                  "site_changed": res.get("site_changed"),
                   "error": str(res.get("error") or "")[:200]})
         return ToolResult(bool(res.get("ok")), "browser_act",
                           d.to_dict(), {**res, "preview": preview})
