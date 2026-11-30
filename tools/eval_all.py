@@ -8,6 +8,7 @@ Alt script'ler:
   eval_fallback.py   → eskalasyon/probe/DoD korelasyonu (Faz 4)
   eval_capability.py → yetenek önerisi isabeti (Faz 3)
   eval_browser.py    → browser_act başarı/hata telemetrisi (Faz 5)
+  eval_policy.py     → onay yükü / mod dağılımı / oto-onay (politika)
 
 eval_stall yavaş olabilir (canlı bge-m3 embedder çağrıları) —
 --skip-stall ile atlanabilir.
@@ -52,6 +53,8 @@ def main() -> None:
         _run("eval_capability.py")
     if "browser" not in skip:
         _run("eval_browser.py")
+    if "policy" not in skip:
+        _run("eval_policy.py")
 
 
 if __name__ == "__main__":

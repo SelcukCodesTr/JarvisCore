@@ -283,8 +283,16 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             "mode", type_="str", default="kisitli",
             label="Yetki modu",
             options=["yasak", "kisitli", "serbest"],
-            help_text="yasak = hiçbir dış etki; kısıtlı = onaylı; "
-                      "serbest = onaysız (finans engeli her zaman aktif)."),
+            help_text="yasak = yalnızca yerel okuma/planlama, ağ ve "
+                      "yazma kapalı; kısıtlı = riskli eylemler onay "
+                      "ister; serbest = kısıtlı + write_local için "
+                      "öğrenen otonomi (aynı klasöre ≥5 onay/0 red "
+                      "→ otomatik; /guven ve proje trust=high da "
+                      "write_local'i açar). Her modda: finans engeli, "
+                      "sistem konumu red-line, tehlikeli komutlar ve "
+                      "EXTERNAL_SEND/ACCOUNT_ACTION/SOCIAL_POST/"
+                      "SYSTEM_CHANGE/INSTALL/DOWNLOAD/DELETE_LOCAL "
+                      "daima onay ister — serbest bile bunları açmaz."),
         "require_approval_run_command": SettingSpec(
             "require_approval_run_command", type_="bool", default=True,
             label="Komut çalıştırmada onay iste",
