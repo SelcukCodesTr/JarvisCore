@@ -163,20 +163,31 @@ def _tool_reply(msg: str, project_id: str | None = None,
     except Exception:
         _has_pend = False
     if _has_pend:
-        if low in ("onayla", "onaylıyorum", "onay ver", "onay veriyorum",
-                   "evet", "evet onayla", "olur", "kabul",
-                   "lütfen onayla", "onaylıyorum yap", "tamam onayla"):
+        # Red ÖNCE — 'onaylama/vazgeçme' kalıbı 'onayla' önekiyle
+        # çakışır; ret kontrolü approve'dan önce gelmeli.
+        if re.search(
+                r"(?<!\w)(?:iptal\w*|vazgeç\w*|vazgec\w*|hayır|hayir|"
+                r"reddet\w*|onaylama\w*|yapma\w*|dur\b|iptal\s+et\w*)",
+                low):
+            if _swarm_pending_drop():
+                return {"reply": "🧩 Plan iptal edildi — alt görevler "
+                                 "çalıştırılmadı.", "backend": "arac"}
+            return {"reply": _reject_pending(), "backend": "arac"}
+        # Cümle-içi onay — saha vakası: 'WebPage'i sil. onaylıyorum'
+        # gibi birleşik mesajlarda onay ifadesi sonda/ara gelir;
+        # birebir eşleşme yetmez. Onay kalıbı herhangi bir yerde
+        # geçiyorsa bekleyen işlem onaylanır (kalan metin yeni talep
+        # olarak zaten pending'in konusu olur).
+        if re.search(
+                r"(?<!\w)(?:onayla(?!ma\b)\w*|onaylıyorum|onay\s*ver\w*|"
+                r"onay\s+veriyorum|evet|olur|kabul\w*|tamam\s+onay\w*|"
+                r"lütfen\s+onayla\w*|evet\s+onayla\w*)",
+                low):
             pend = _swarm_pending_take()
             if pend is not None:
                 return _swarm_execute(pend["task"], pend["subs"],
                                       pend["conv_id"], pend["project_id"])
             return {"reply": _approve_pending(), "backend": "arac"}
-        if low in ("iptal", "vazgeç", "vazgec", "hayır", "hayir",
-                   "reddet", "iptal et", "onaylama", "yapma", "dur"):
-            if _swarm_pending_drop():
-                return {"reply": "🧩 Plan iptal edildi — alt görevler "
-                                 "çalıştırılmadı.", "backend": "arac"}
-            return {"reply": _reject_pending(), "backend": "arac"}
 
     parts = msg.strip().split(None, 1)
     cmd = parts[0].lower() if parts else ""
