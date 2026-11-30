@@ -45,25 +45,37 @@ function _artSlidesOf(content) {
     }).slice(0, 60);
 }
 
-// html eserine element-seçici enjekte et (sandbox iframe → postMessage)
+// html eserine görsel düzenleyici enjekte et (sandbox iframe →
+// postMessage). Tek tıkla seçim (sohbette düzenlet), çift tıkla
+// metin düzenleme, sürükleme = taşıma (CSS `translate` — GSAP
+// transform'unu ezmez), sağ-alt 26px köşe = boyutlandırma.
+// Her kayıt artedit → PUT → yeni sürüm.
 function _artCanvasDoc(content) {
   const picker = `<script>(function(){
 var st=document.createElement('style');
 st.textContent='*{cursor:crosshair!important} :hover{outline:2px dashed #8ab4f8!important}';
 document.head&&document.head.appendChild(st);
+var sel=null,drag=null,moved=false,skipClick=false,editing=null;
+function clearSel(){if(sel){sel.style.outline='';sel=null;}}
+function save(){parent.postMessage({type:'artedit',
+ html:'<!DOCTYPE html>\\n'+document.documentElement.outerHTML},'*');}
 document.addEventListener('click',function(e){
+ if(skipClick){skipClick=false;return;}
  e.preventDefault();e.stopPropagation();
- var el=e.target;el.style.outline='3px solid #f0b35e';
- setTimeout(function(){el.style.outline=''},1200);
+ if(editing)return;
+ var el=e.target;
+ clearSel();
+ el.style.outline='2px solid #f0b35e';
+ sel=el;
  parent.postMessage({type:'artpick',tag:el.tagName.toLowerCase(),
   id:el.id||'',cls:String(el.className||'').slice(0,80),
   text:(el.textContent||'').trim().slice(0,120),
   html:(el.outerHTML||'').slice(0,600)},'*');
-var editing=null;
+},true);
 document.addEventListener('dblclick',function(e){
+ if(editing)return;
  e.preventDefault();e.stopPropagation();
  var el=e.target;
- if(editing&&editing!==el){editing.contentEditable='false';editing=null;}
  el.contentEditable='true';el.focus();
  var r=document.createRange();r.selectNodeContents(el);
  var s=getSelection();s.removeAllRanges();s.addRange(r);
@@ -72,11 +84,38 @@ document.addEventListener('dblclick',function(e){
  el.addEventListener('blur',function h(){
   el.removeEventListener('blur',h);
   el.contentEditable='false';el.style.outline='';
-  if(editing===el)editing=null;
-  parent.postMessage({type:'artedit',
-   html:'<!DOCTYPE html>\\n'+document.documentElement.outerHTML},'*');
+  editing=null;save();
  },{once:true});
-},true);})();</script>`;
+},true);
+document.addEventListener('mousedown',function(e){
+ if(!sel||editing)return;
+ var r=sel.getBoundingClientRect();
+ var corner=e.clientX>r.right-26&&e.clientY>r.bottom-26;
+ var t=(sel.style.translate||'').split(' ');
+ drag={mode:corner?'resize':'move',ox:e.clientX,oy:e.clientY,
+       bx:parseFloat(t[0])||0,by:parseFloat(t[1])||0,
+       w:sel.offsetWidth,h:sel.offsetHeight};
+ moved=false;
+},true);
+document.addEventListener('mousemove',function(e){
+ if(!drag||!sel)return;
+ var dx=e.clientX-drag.ox,dy=e.clientY-drag.oy;
+ if(Math.abs(dx)+Math.abs(dy)>3)moved=true;
+ if(!moved)return;
+ if(drag.mode==='move'){
+   sel.style.translate=(drag.bx+dx)+'px '+(drag.by+dy)+'px';
+ }else{
+   sel.style.width=Math.max(24,drag.w+dx)+'px';
+   sel.style.height=Math.max(24,drag.h+dy)+'px';
+   sel.style.boxSizing='border-box';
+ }
+},true);
+document.addEventListener('mouseup',function(){
+ if(!drag)return;
+ if(moved&&sel){skipClick=true;save();}
+ drag=null;moved=false;
+},true);
+})();</script>`;
   const html = String(content || "");
   if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, picker + "</body>");
   return html + picker;
@@ -287,7 +326,8 @@ async function renderEserDetay(p, g) {
         style="width:100%;height:380px;border:1px solid var(--border);
         border-radius:8px;background:#fff"></iframe>
         <div style="font-size:10.5px;color:var(--text-dim);margin-top:4px">
-        🎨 Tuval: tıkla → sohbette düzenlet · çift tıkla → yerinde yaz</div>`;
+        🎨 Tuval: tıkla → sohbette düzenlet · çift tıkla → yerinde yaz ·
+        sürükle → taşı · sağ-alt köşe → boyutlandır</div>`;
     }
     if (a.kind === "slides") {
       const sl = (_artSlides || [])[Math.min(_artSlide, (_artSlides || []).length - 1)] || {};
