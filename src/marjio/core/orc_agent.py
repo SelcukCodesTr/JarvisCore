@@ -17,6 +17,7 @@ from typing import Any
 
 from .orc_parse import _TOOL_FENCE_RE, parse_model_tool_calls,     strip_tool_blocks
 from .toolschemas import native_to_tc, norm_native_call
+from . import stall_detect
 
 MAX_TOOL_ROUNDS = 8   # çok sayfalı işler (site iskeleti vb.) tek
                       # checkpoint'e düşmesin; yine de sınırlı kalır
@@ -597,10 +598,26 @@ def run_agent(messages: list[dict[str, str]], model_call,
             # oluşturuyorum:" diye biten tur da yarım sayılır —
             # promise dedektörü exec_total'dan bağımsız çalışır.
             _zero_tool = exec_total == 0
-            _hit = ((_is_ack_only(raw) or _is_promise_only(raw)
-                     or _is_action_request(orig_user))
-                    if _zero_tool
-                    else _is_promise_only(raw))
+            # Onay bekleyen teslimat varken "kalan işi tamamla" dürtmesi
+            # anlamsız — model onay gelmeden o işi yapamaz (DoD denetimi
+            # de aynı nedenle pending_blocked'a bakar).
+            _hit = False
+            if not pending_blocked:
+                # Anlamsal dedektör (bge-m3) öncelikli — istek/yanıt
+                # SINIFINI ölçer, kalıp ezberi yok. Embed sunucusu
+                # soğuksa veya karar belirsizse None döner → regex
+                # üçlüsüne düşer.
+                _sem = stall_detect.semantic_verdict(
+                    orig_user, reply_text or raw, exec_total)
+                if _sem == "nudge":
+                    _hit = True
+                elif _sem == "ok":
+                    _hit = False
+                else:
+                    _hit = ((_is_ack_only(raw) or _is_promise_only(raw)
+                             or _is_action_request(orig_user))
+                            if _zero_tool
+                            else _is_promise_only(raw))
             if not ack_nudged and _hit:
                 ack_nudged = True
                 _nudge = (_ACK_NUDGE if _zero_tool else
