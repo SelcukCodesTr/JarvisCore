@@ -65,7 +65,11 @@ _ACK_ACT_RE = re.compile(
     r"ediyorum|sonuçland[ıi]r[ıi]yorum|sonuclandiriyorum|getiriyorum|"
     r"listeleyerek|tarayarak|okuyarak|araştırarak|arastirarak|"
     r"yazarak|oluştur|olustur|yapacağım|yapacagim|edeceğim|edecegim|"
-    r"başlayacağım|baslayacagim|inceliyorum|inceliyoruz)\b",
+    r"başlayacağım|baslayacagim|inceliyorum|inceliyoruz|"
+    # -eyim/-ayım ve -acağım gelecek/istek kipi — modelin "kontrol
+    # edeyim", "sorgulayayım", "bakacağım" söz-verme kalıpları
+    r"\w*(?:ey[ıi]m|ay[ıi]m|acağ[ıi]m|acag[ıi]m|eceğ[ıi]m|eceg[ıi]m|"
+    r"yacağ[ıi]m|yacag[ıi]m))\b",
     re.IGNORECASE)
 _ACK_NUDGE = (
     "[SİSTEM: Kullanıcı eylem istedi ama sen yalnızca 'yapacağım' "
@@ -76,13 +80,23 @@ _ACK_NUDGE = (
     "verme.]")
 
 
+# -ayım/-eyim ile biten isimler (sayım, dayım, çayım...) fiil sanılmasın
+_ACK_NOUN_FALSE = {
+    "sayım", "sayim", "dayım", "dayim", "kıyım", "kiyim",
+    "çayım", "cayim", "yayım", "yayim",
+}
+
+
 def _is_ack_only(text: str) -> bool:
     """Yanıt salt 'söz veriyorum' onayı mı? (araçsız tur kapatmaya
     çalışan tek satırlık taahhütler)"""
     t = (text or "").strip()
     if not t or len(t) > 260 or "\n\n" in t:
         return False
-    return bool(_ACK_OPEN_RE.search(t) and _ACK_ACT_RE.search(t))
+    if not _ACK_OPEN_RE.search(t):
+        return False
+    return any(m.group(0).strip().lower() not in _ACK_NOUN_FALSE
+               for m in _ACK_ACT_RE.finditer(t))
 
 def _collapse_repeats(text: str) -> tuple[str, bool]:
     """Ardışık tekrar eden paragraf bloklarını kırpar.

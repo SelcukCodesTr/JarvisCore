@@ -436,6 +436,17 @@ class TestRunAgent:
         assert not _is_ack_only("Tamam, kontrol ettim — her şey yolunda.")
         assert not _is_ack_only("")
         assert not _is_ack_only("Tamam. " + "x" * 300)
+        # -eyim/-ayım/-acağım kipi söz-verme kalıpları (saha vakası:
+        # "tekrar kontrol edeyim ... sorgulayayım" araçsız turu bitirdi)
+        assert _is_ack_only(
+            "Tamam, tekrar kontrol edeyim — araçlar arasında mail "
+            "gönderimi için bir araç tanımlı olup olmadığını "
+            "sorgulayayım.")
+        assert _is_ack_only("Tamam, bakacağım şimdi.")
+        assert _is_ack_only("Peki, halledeceğim.")
+        # -ayım ile biten isimler fiil sanılmasın
+        assert not _is_ack_only("Tamam, sayım tutuyorum, 5 dosya var.")
+        assert not _is_ack_only("Tabi, çayımı içerken bakarım.")
 
 class TestVerifyClaims:
     def test_claim_without_tools_warns(self):
