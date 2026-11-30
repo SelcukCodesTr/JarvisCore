@@ -197,8 +197,8 @@ def test_level_history_recorded_on_levelup():
 def test_swarm_slots_blocked_by_low_form(tmp_path, monkeypatch):
     """Mimar+ ama form<40 → paralel yine de kapalı."""
     _set_xp(500)                       # Mimar
-    ch._norm(ch._load())["form"] = 30
-    ch._save(ch._norm(ch._load()))
+    _d = ch._norm(ch._load()); _d["form"] = 30
+    ch._save(_d)
     from marjio.server.routes.chat import _impl_team as tm
     assert tm._swarm_parallel_slots() == 1
 

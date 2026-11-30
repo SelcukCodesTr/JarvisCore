@@ -395,6 +395,42 @@ _MIN_SCORE_SEMANTIC = 0.55
 _MIN_SCORE_HASH = 0.1
 _ENTITY_TOKEN_RE = re.compile(r"[\w-]+[\\/][\w./\\-]+|[\w-]+\.\w{1,6}\b")
 
+# Domain cezası — anlamsal eşik ~0.55 bandında "isbank finans engeli"
+# gibi alakasız anılar yine de geçebiliyordu (saha şikayeti). Sorgu ve
+# anı metni arasında içerik-kelimesi örtüşmesi yoksa (kaba leksikal
+# kontrol — embedding'in kaçırdığı keskin domain ayrımını yakalar)
+# eşik yükseltilir. Yalnızca ceza, asla boost yok.
+_DOMAIN_STOP = frozenset({
+    "bir", "ve", "ile", "için", "icin", "gibi", "kadar", "daha",
+    "çok", "cok", "mi", "mı", "mu", "mü", "ne", "bu", "şu", "su",
+    "da", "de", "ki", "ama", "veya", "ya", "hem", "ise", "gibi",
+    "olan", "olarak", "the", "and", "for", "with", "that", "this",
+    "you", "are", "was", "were", "have", "has", "not", "but"})
+
+
+def _content_tokens(text: str) -> set[str]:
+    """Sorgu/anı metninden içerik kelimeleri (≥4 harf, stopword'süz,
+    Türkçe katlamalı)."""
+    return {t for t in _TOKEN_RE.findall(
+        (text or "").lower().translate(_FOLD))
+        if len(t) >= 4 and t not in _DOMAIN_STOP}
+
+
+def _domain_penalty(query: str, text: str) -> float:
+    """Sorgu↔anım içerik örtüşmesi yoksa 1.0, varsa 0.0.
+
+    Örtüşme = sorgunun içerik kelimelerinin en az ~%15'i anı
+    metninde geçiyor. Sorgu çok kısaysa (≤2 içerik kelimesi)
+    karar verilemez → ceza yok."""
+    q = _content_tokens(query)
+    if len(q) < 3:
+        return 0.0
+    m = _content_tokens(text)
+    if not m:
+        return 0.0
+    overlap = len(q & m) / len(q)
+    return 1.0 if overlap < 0.15 else 0.0
+
 
 def min_relevant_score() -> float:
     """Aktif embedding moduna göre alaka eşiği (semantic 0.55 /
@@ -437,7 +473,15 @@ def relevant_hits(hits: list[dict], query: str, *,
                           str(h.get("text") or ""),
                           str(h.get("project_id") or "")):
             thr = max(thr, min_score * 1.8)
-        if h.get("ref") in seen_refs or hs <= thr:
+        # Domain cezası — embedding benzerliği yüksek ama sorguyla
+        # içerik-kelimesi örtüşmesi olmayan anılar (örn. "isbank
+        # finans engeli" notu web-site sohbetine düşmesin) eşik
+        # üstü bandda tutulur; leksikal bağlam varsa ceza yok.
+        if hs <= thr or (
+                _domain_penalty(query, str(h.get("text") or ""))
+                and hs <= min_score * 1.45):
+            continue
+        if h.get("ref") in seen_refs:
             continue
         dk = htxt[:60]
         if dk in dup:

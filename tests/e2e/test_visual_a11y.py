@@ -5,8 +5,10 @@ Katman 3: kararlı UI bölgelerinin screenshot baseline'ları
 (`baselines/*.png`) ile pixel-diff karşılaştırması. Dinamik veri
 içeren paneller (durum, journal, eser listesi) kapsam dışı — yalnızca
 statik krom: rail, composer, kısayol kartı. Baseline'lar bu makinenin
-font/render çıktısına özgüdür; kasıtlı UI değişikliğinde
-`--update-snapshots` ile yenilenir.
+font/render çıktısına özgüdür — başka makinede/CI'da ilk koşuda
+baseline yoksa otomatik oluşur (skip), font farkı yüzünden sürekli
+kırmızıya düşerse `baselines/*.png` silinip yeniden koşulur
+(kasıtlı UI değişikliğinde de aynı yol).
 
 Katman 4: axe-core ihlal taraması. İlk koşuda bulunan ihlaller
 `a11y_baseline.json`'a "bilinen borç" olarak işlenir; test yalnızca

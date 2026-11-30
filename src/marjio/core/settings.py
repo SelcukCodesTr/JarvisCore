@@ -570,6 +570,15 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             help_text="Doluysa her yedek bu klasöre de kopyalanır "
                       "(örn. ikinci disk D:\\MarjioYedek). Boş = "
                       "yalnızca data/backups/."),
+        "lan_hosts": SettingSpec(
+            "lan_hosts", type_="list", default=[],
+            label="LAN'a açık hostlar",
+            help_text="Her satıra bir IP/host (örn. 192.168.1.10 veya "
+                      "DESKTOP-ABC). Doluysa bu adreslerden gelen "
+                      "istekler de kabul edilir — eser link'lerini "
+                      "aynı ağdaki cihazlarla paylaşmak için. Boş = "
+                      "yalnızca localhost. DİKKAT: token yoksa API "
+                      "ağdaki herkese açık olur."),
         "timed_modes": SettingSpec(
             "timed_modes", type_="list", default=[],
             label="Zamanlanmış mod",

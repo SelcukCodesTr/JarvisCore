@@ -143,11 +143,31 @@ def _scope_allows(scope: str, method: str, path: str) -> bool:
 _SCOPES = _api_scopes()
 
 
+def _allowed_hosts() -> set[str]:
+    """Host guard izin listesi — localhost + kullanıcı tanımlı LAN
+    hostları (`system.lan_hosts` ayarı / MARJIO_LAN_HOSTS env,
+    virgülle ayrılmış). Eser link'lerinin aynı ağdan paylaşımı için;
+    boş varsayılan = yalnızca localhost."""
+    extra = set(_LOCAL_HOSTS)
+    try:
+        cfg = settings.get("system", "lan_hosts", []) or []
+        if isinstance(cfg, str):
+            cfg = [cfg]
+        extra.update(str(h).strip().lower()
+                     for h in cfg if str(h).strip())
+    except Exception:
+        pass
+    env = os.environ.get("MARJIO_LAN_HOSTS", "")
+    extra.update(h.strip().lower()
+                 for h in env.split(",") if h.strip())
+    return extra
+
+
 @app.middleware("http")
 async def _local_guard(request, call_next):
     from urllib.parse import urlparse
     host = urlparse("//" + request.headers.get("host", "")).hostname or ""
-    if host.lower() not in _LOCAL_HOSTS:
+    if host.lower() not in _allowed_hosts():
         return JSONResponse({"detail": "Yetkisiz host"}, status_code=403)
     tok = (request.headers.get("x-marjio-token")
            or request.query_params.get("token")

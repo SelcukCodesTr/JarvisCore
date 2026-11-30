@@ -221,3 +221,39 @@ class TestNoiseFilter:
         hits[0]["kind"] = "note"
         rel = vm.relevant_hits(hits, "soru")
         assert [h["ref"] for h in rel] == ["r2"]
+
+
+class TestDomainPenalty:
+    """Leksikal örtüşmesiz anılar orta-bant skorda elenir —
+    'isbank finans engeli' anısının web-site sohbetine düşmesi
+    saha şikayetiydi."""
+
+    Q = "kişisel web sitesi portföy sayfası nasıl görünür olsun"
+
+    def test_unrelated_domain_mid_band_dropped(self, semantic):
+        hits = [_hit(0.70, "isbank finans engeli nedeniyle işlem "
+                          "yapılamadı, ekstre bekleniyor")]
+        assert vm.relevant_hits(hits, self.Q) == []
+
+    def test_strong_semantic_still_passes(self, semantic):
+        hits = [_hit(0.85, "isbank finans engeli nedeniyle işlem "
+                          "yapılamadı, ekstre bekleniyor")]
+        assert [h["ref"] for h in vm.relevant_hits(hits, self.Q)] == ["r1"]
+
+    def test_lexical_overlap_no_penalty(self, semantic):
+        hits = [_hit(0.60, "portföy sayfası kişisel web sitesi "
+                          "için hazırlanmıştı")]
+        assert [h["ref"] for h in vm.relevant_hits(hits, self.Q)] == ["r1"]
+
+    def test_short_query_no_penalty(self, semantic):
+        hits = [_hit(0.60, "isbank finans engeli nedeniyle işlem "
+                          "yapılamadı")]
+        assert [h["ref"] for h in vm.relevant_hits(hits, "soru")] == ["r1"]
+
+    def test_domain_penalty_helper(self):
+        assert vm._domain_penalty(
+            self.Q, "isbank finans engeli nedeniyle işlem yapılamadı") == 1.0
+        assert vm._domain_penalty(
+            self.Q, "portföy sayfası kişisel web sitesi için") == 0.0
+        # Kısa sorgu (≤2 içerik kelimesi) kararsız → ceza yok
+        assert vm._domain_penalty("roadmap", "isbank finans engeli") == 0.0

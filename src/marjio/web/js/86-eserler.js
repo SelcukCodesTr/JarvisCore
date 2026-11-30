@@ -537,7 +537,18 @@ function artNewForm() {
 function _artPresent() {
   const slides = _artSlides || [];
   if (!slides.length) return;
-  let i = 0;
+  let i = 0, dir = 1;
+  if (!document.getElementById("ap-anim")) {
+    const st = document.createElement("style");
+    st.id = "ap-anim";
+    st.textContent =
+      "@keyframes apInR{from{opacity:0;transform:translateX(46px)}" +
+      "to{opacity:1;transform:none}}" +
+      "@keyframes apInL{from{opacity:0;transform:translateX(-46px)}" +
+      "to{opacity:1;transform:none}}" +
+      "#ap-body{animation-duration:.28s;animation-timing-function:ease-out}";
+    document.head.appendChild(st);
+  }
   const ov = document.createElement("div");
   ov.style.cssText = "position:fixed;inset:0;z-index:9999;" +
     "background:#0b0e14;color:#e8eaed;display:flex;" +
@@ -545,14 +556,18 @@ function _artPresent() {
   const onKey = e => {
     if (e.key === "Escape") { cleanup(); return; }
     if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
-      e.preventDefault(); if (i < slides.length - 1) { i++; render(); }
+      e.preventDefault(); go(1);
     } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
-      e.preventDefault(); if (i > 0) { i--; render(); }
+      e.preventDefault(); go(-1);
     }
   };
   const cleanup = () => {
     window.removeEventListener("keydown", onKey);
     ov.remove();
+  };
+  const go = d => {
+    if (d > 0 && i < slides.length - 1) { i++; dir = 1; render(); }
+    else if (d < 0 && i > 0) { i--; dir = -1; render(); }
   };
   const render = () => {
     const s = slides[i] || {};
@@ -562,7 +577,8 @@ function _artPresent() {
         border-radius:6px;padding:4px 12px;cursor:pointer">✕ Esc</button>
       <div style="position:absolute;top:14px;left:16px;font-size:12px;
         color:#5f6368">${i + 1} / ${slides.length}</div>
-      <div style="max-width:880px;padding:0 48px;text-align:center">
+      <div id="ap-body" style="max-width:880px;padding:0 48px;
+        text-align:center;animation-name:${dir > 0 ? "apInR" : "apInL"}">
         <div style="font-size:34px;font-weight:700;margin-bottom:26px;
           line-height:1.25">${escapeHtml(s.title || "")}</div>
         <ul style="list-style:none;padding:0;margin:0;font-size:20px;
@@ -574,15 +590,15 @@ function _artPresent() {
           color:#80868b;font-style:italic">📝 ${escapeHtml(s.notes)}</div>` : ""}
       </div>
       <div style="position:absolute;bottom:16px;font-size:11.5px;
-        color:#5f6368">← → gezin · Boşluk ileri · Esc kapat · tıkla ileri</div>`;
+        color:#5f6368">← → gezin · sol/sağ tık geri/ileri · Esc kapat</div>`;
     ov.querySelector("#ap-x").onclick = cleanup;
     ov.onclick = e => {
       if (e.target.closest("#ap-x")) return;
-      if (i < slides.length - 1) { i++; render(); }
+      // Sol üçte = geri, gerisi = ileri
+      go(e.clientX < window.innerWidth / 3 ? -1 : 1);
     };
   };
   window.addEventListener("keydown", onKey);
-  ov.onclick = e => { if (i < slides.length - 1) { i++; render(); } };
   document.body.appendChild(ov);
   render();
 }

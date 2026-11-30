@@ -72,24 +72,30 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
         # ve mem_ctx'i EZİYORDU (AGENTS.md kuralları siliniyordu).
         notes: list[str] = []
         try:
-            from marjio.core import vectormem as _vm_dec  # noqa: PLC0415
-            _dhits = _vm_dec.search(
+            from marjio.core import vectormem as _vm  # noqa: PLC0415
+            _dhits = _vm.search(
                 body.message, k=6, kind="decision",
                 project_id=body.project_id)
-            notes = [h["text"][:200] for h in _vm_dec.relevant_hits(
+            notes = [h["text"][:200] for h in _vm.relevant_hits(
                 _dhits, body.message, max_hits=4)]
         except Exception:  # noqa: BLE001 — vektör katmanı opsiyonel
             notes = []
         if not notes:
             # embedder/indeks yoksa eski davranışa yakın fallback —
             # gürültü kayıtlar (pytest fixture'ı, ölü proje kökü)
-            # buradan da elenir.
-            notes = [e["content"][:200] for e in memory.recall(
-                body.project_id, kind="decision", limit=8)
-                if not _vm.is_noise_entry(
-                    str(e.get("kind") or ""),
-                    str(e.get("content") or ""),
-                    str(e.get("project_id") or ""))][:2]
+            # buradan da elenir. Vektör importu da başarısızsa
+            # filtresiz eski davranışa düşülür.
+            try:
+                from marjio.core import vectormem as _vmf  # noqa: PLC0415
+                notes = [e["content"][:200] for e in memory.recall(
+                    body.project_id, kind="decision", limit=8)
+                    if not _vmf.is_noise_entry(
+                        str(e.get("kind") or ""),
+                        str(e.get("content") or ""),
+                        str(e.get("project_id") or ""))][:2]
+            except Exception:  # noqa: BLE001
+                notes = [e["content"][:200] for e in memory.recall(
+                    body.project_id, kind="decision", limit=8)][:2]
         else:
             _latest_l = [e for e in memory.recall(
                 body.project_id, kind="decision", limit=8)
