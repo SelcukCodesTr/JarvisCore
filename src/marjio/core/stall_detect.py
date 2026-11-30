@@ -39,6 +39,18 @@ _REQUEST_PROTOS: dict[str, list[str]] = {
         "bu scripti çalıştır",
         "değişiklikleri kaydet",
         "okunmamış maillerimi listele",
+        "şu klasördeki dağınık dosyaları toparla",
+        "bugünkü hareketleri kontrol et ve raporla",
+        "şu siteyi ziyaret edip içeriğini çıkar",
+        "bu resmi düzenle",
+        "veritabanını yedekle",
+        "toplantı notlarını dosyaya yaz",
+        "şu komutu terminalde çalıştır",
+        "dosyaları başka klasöre taşı",
+        "bu hatayı gider ve doğrula",
+        "şu adrese bildirim gönder",
+        "ayarları varsayılana döndür",
+        "projeyi derle ve hataları göster",
     ],
     "question": [
         "bu hata neden oluşuyor",
@@ -55,6 +67,18 @@ _REQUEST_PROTOS: dict[str, list[str]] = {
         "mail atabilir misin",
         "mümkün mü bu",
         "yapabilir misin",
+        "bu kod ne yapıyor",
+        "hangi yöntemi kullanmalıyım",
+        "sonuç ne olacak",
+        "neden böyle davrandı",
+        "hangi ayarı değiştirmeliyim",
+        "bu durumda ne önerirsin",
+        "aklıma bir şey takıldı soracağım",
+        "açıklar mısın bu konuyu",
+        "fiyatı ne kadar",
+        "kaç dakika sürer",
+        "neden hata verdi",
+        "bu doğru mu",
     ],
     "chat": [
         "selam nasılsın",
@@ -65,6 +89,23 @@ _REQUEST_PROTOS: dict[str, list[str]] = {
         "iyi geceler",
         "nasıl hissediyorsun",
         "merhaba",
+        "selam",
+        "naber",
+        "nasılsın",
+        "iyi günler",
+        "tamamdır",
+        "anladım",
+        "süper",
+        "harika",
+        "iyi akşamlar",
+        "biraz sessizlik oldu ama buradayım",
+        "model adı ne",
+        "hangi modeldesin",
+        "kendini tanıt",
+        "bugün hava nasıl",
+        "saate bakar mısın",
+        "kahve molası veriyorum",
+        "devam edelim mi",
     ],
     "write_text": [
         "bir hikaye yaz",
@@ -77,6 +118,20 @@ _REQUEST_PROTOS: dict[str, list[str]] = {
         "mail taslağı hazırla",
         "başlık öner",
         "bana bir liste çıkar",
+        "bir makale yaz",
+        "eposta metni hazırla",
+        "kısa bir özet çıkar",
+        "şarkı sözü yaz",
+        "kapak yazısı hazırla",
+        "bu konu hakkında kompozisyon yaz",
+        "renk paleti öner",
+        "isim öner bana",
+        "bir sunum metni oluştur",
+        "hikaye devam ettir",
+        "bu listeyi maddeler halinde yaz",
+        "taslak metin hazırla",
+        "bir proje fikri anlat",
+        "günlük yazısı yaz",
     ],
 }
 
@@ -96,6 +151,20 @@ _REPLY_PROTOS: dict[str, list[str]] = {
         "araştırıyorum",
         "hallediyorum",
         "sonuçlandırıyorum",
+        "bakıyorum hemen",
+        "şimdi bakıyorum",
+        "kontrol ediyorum",
+        "birazdan hallederim",
+        "hemen ilgileniyorum",
+        "şu anda yapıyorum",
+        "inceleyip dönüyorum",
+        "bekle biraz bakıyorum",
+        "şimdi hallediyorum",
+        "sırayla yapacağım",
+        "işe başlıyorum",
+        "tamam bakıyorum",
+        "gidiyorum bakıyorum",
+        "çalıştırıyorum şimdi",
     ],
     "plan": [
         "adım 1: dosyaları listele",
@@ -106,6 +175,23 @@ _REPLY_PROTOS: dict[str, list[str]] = {
         "sıralı olarak: 1. 2. 3.",
         "yapılacaklar: önce şunu",
         "adım 1 tamam adım 2",
+        "şöyle ilerleyeceğim",
+        "önce şunu, ardından bunu yapacağım",
+        "adımlarım şöyle olacak",
+        "1. adım: inceleme",
+        "önce analiz edeceğim, sonra",
+        "sırasıyla gideceğiz",
+        "planım şu",
+        "aşamalar halinde ilerleyeceğim",
+        "önce bir bakacağım sonra karar",
+        "sırayla: önce şunu sonra",
+        "yapılacaklar listesi",
+        "şu aşamaları takip edeceğim",
+        "önce kontrol, sonra uygulama",
+        "birkaç adımda halledeceğim",
+        "şöyle yapacağım: 1)",
+        "plan şu",
+        "aşama aşama gideceğim",
     ],
     "result": [
         "tamamlandı",
@@ -117,6 +203,26 @@ _REPLY_PROTOS: dict[str, list[str]] = {
         "bitti",
         "sonuç olarak",
         "hazır",
+        "dosya oluşturuldu",
+        "işlem tamam",
+        "başarıyla gönderildi",
+        "sonuçlar aşağıda",
+        "şunları buldum",
+        "yaptım, işte",
+        "tamam, oluşturdum",
+        "analiz sonucu",
+        "dosya bulunamadı",
+        "hata oluştu çünkü",
+        "işte rapor",
+        "sonuçları listeledim",
+        "şöyle oldu",
+        "tamamdır",
+        "hazır, kontrol et",
+        "şu dosyayı yazdım",
+        "gönderdim",
+        "liste şu şekilde",
+        "yaptım",
+        "sonuç:",
     ],
     "question_back": [
         "hangisini tercih edersin",
@@ -127,6 +233,26 @@ _REPLY_PROTOS: dict[str, list[str]] = {
         "onaylıyor musun",
         "ne yapmamı istersin",
         "hangi adres",
+        "nasıl yardımcı olabilirim",
+        "bir şey mi var",
+        "neyi kastettin",
+        "hangi dosyayı düzenleyeyim",
+        "hangi klasöre",
+        "neyi yapmamı istersiniz",
+        "hangi modeli kullanayım",
+        "başka bir şey ister misin",
+        "nasıl devam edeyim",
+        "ne demek istedin",
+        "hangi seçeneği istersin",
+        "bunu mu demek istedin",
+        "sorun nedir",
+        "ne lazım",
+        "hangi formatta",
+        "ne zaman istersin",
+        "nerede kaydedeyim",
+        "kaç tane istiyorsun",
+        "hangi gün olsun",
+        "nasıl bir isim verelim",
     ],
 }
 
@@ -136,7 +262,10 @@ _MIN_MARGIN = 0.02
 _REPLY_TAIL = 1500  # yanıt sınıflandırması sonda odaklı (kapanış
                     # sinyali sondadır; uzun teslimat ortada kaybolur)
 
-_centroids: dict[str, dict[str, list[float]]] = {}
+# Sınıf başına prototip vektörleri — sınıflandırma max-cosine
+# (en yakın prototip) ile yapılır; centroid ortalaması farklı
+# anlamlı prototipleri bulandırıp margin'leri eziyordu.
+_proto_vecs: dict[str, dict[str, list[list[float]]]] = {}
 
 
 def _embedder_ready() -> bool:
@@ -171,10 +300,11 @@ def _embed(texts: list[str]) -> list[list[float]] | None:
         return None
 
 
-def _centroids_for(kind: str) -> dict[str, list[float]] | None:
-    """Sınıf başına ortalama vektör (tek batch embed ile üretilir,
-    süreç boyu cache'lenir)."""
-    cached = _centroids.get(kind)
+def _protos_for(kind: str
+                ) -> dict[str, list[list[float]]] | None:
+    """Sınıf başına prototip vektör listesi (tek batch embed ile
+    üretilir, süreç boyu cache'lenir)."""
+    cached = _proto_vecs.get(kind)
     if cached is not None:
         return cached
     protos = _REQUEST_PROTOS if kind == "request" else _REPLY_PROTOS
@@ -182,15 +312,12 @@ def _centroids_for(kind: str) -> dict[str, list[float]] | None:
     vecs = _embed(texts)
     if vecs is None or len(vecs) != len(texts):
         return None
-    out: dict[str, list[float]] = {}
+    out: dict[str, list[list[float]]] = {}
     i = 0
     for label, ps in protos.items():
-        group = vecs[i:i + len(ps)]
+        out[label] = vecs[i:i + len(ps)]
         i += len(ps)
-        dim = len(group[0])
-        out[label] = [sum(v[d] for v in group) / len(group)
-                      for d in range(dim)]
-    _centroids[kind] = out
+    _proto_vecs[kind] = out
     return out
 
 
@@ -210,8 +337,8 @@ def classify(text: str, kind: str = "request"
     t = (text or "").strip()
     if not t:
         return None
-    cents = _centroids_for(kind)
-    if cents is None:
+    pv = _protos_for(kind)
+    if pv is None:
         return None
     if kind == "reply" and len(t) > _REPLY_TAIL:
         t = t[-_REPLY_TAIL:]
@@ -219,8 +346,10 @@ def classify(text: str, kind: str = "request"
     if not vecs:
         return None
     v = vecs[0]
+    # max-pool: sınıf skoru = en yakın prototiple cosine
     ranked = sorted(
-        ((_cosine(v, c), label) for label, c in cents.items()),
+        ((max(_cosine(v, p) for p in ps), label)
+         for label, ps in pv.items()),
         reverse=True)
     (s1, l1), (s2, l2) = ranked[0], ranked[1]
     return l1, s1, s1 - s2
@@ -287,7 +416,7 @@ def semantic_verdict(user_text: str, reply_text: str,
 
 def _reset_cache() -> None:
     """Testler için — centroid/health cache'ini temizler."""
-    _centroids.clear()
+    _proto_vecs.clear()
     _health["ts"] = 0.0
     _health["ok"] = False
 
