@@ -64,3 +64,87 @@ def verdicts(claims: list[str], fs_root: str) -> dict[str, str]:
         except OSError:
             out[c] = "unresolved"
     return out
+
+
+# ------------------------------------------------------------------
+# Soyut teslim iddiaları — claimcheck 'claim_patterns' + tycho
+# 'freshness/provenance' deseninin uyarlaması: dosya adı taşımayan
+# iddialar ('testler geçti', 'commit attım') araç-çıktısı kanıtına
+# bağlanır. tool_outputs listesi ÇALIŞMA SIRASINI korur — yeşil
+# test koşusundan SONRA yazma aracı çalıştıysa kanıt bayattır
+# (STALE), tycho'nun test_freshness kontrolünün tur-içi karşılığı.
+# ------------------------------------------------------------------
+
+_TYPED_CLAIMS: list[tuple[re.Pattern, str]] = [
+    # (iddia kalıbı, kanıt türü)
+    (re.compile(r"\btest\w*\b[^.\n]{0,40}\b(geçti|basarili|başarılı|"
+                r"pass\w*)\b|\bpytest\b[^.\n]{0,40}\bpassed\b|"
+                r"\btüm testler\b[^.\n]{0,20}\b(geçti|tamam)\b",
+                re.IGNORECASE), "tests_passed"),
+    (re.compile(r"\bcommit\w*\b[^.\n]{0,30}\b(attım|attim|ledim|"
+                r"yaptım|yaptim|var|ettim)\b|\bgit\s+commit\b[^.\n]"
+                r"{0,30}\b(başarılı|basarili|oldu|tamam)\b",
+                re.IGNORECASE), "committed"),
+]
+
+_PASS_RE = re.compile(r"(\d+\s+passed|\bPASSED\b|\bOK\b|"
+                      r"\bsuccess(?:ful|fully)?\b|tests?\s+passed)",
+                      re.IGNORECASE)
+_FAIL_RE = re.compile(r"(\d+\s+failed|\bFAILED\b|\berrors?\b|"
+                      r"\btraceback\b|\bFAIL\b)", re.IGNORECASE)
+_COMMIT_RE = re.compile(r"commit\s+[0-9a-f]{7,40}|"
+                        r"\[[\w.-]+\s+[0-9a-f]{7,40}\]",
+                        re.IGNORECASE)
+_WRITE_TOOLS = {"write_file", "edit_file", "multi_edit",
+                "apply_patch", "create_dir", "delete_path"}
+_RUN_TOOLS = {"run_command", "shell", "bash", "terminal"}
+
+
+def typed_claims(reply: str) -> list[tuple[str, str]]:
+    """Final yanıttaki soyut teslim iddialarını (metin, tür) olarak
+    döner — dosya adı taşımayan 'testler geçti', 'commit attım'
+    tipi kalıplar."""
+    t = reply or ""
+    if not t:
+        return []
+    out: list[tuple[str, str]] = []
+    for rx, kind in _TYPED_CLAIMS:
+        m = rx.search(t)
+        if m:
+            out.append((re.sub(r"\s+", " ", m.group(0)).strip()[:80],
+                        kind))
+    return out[:4]
+
+
+def typed_evidence(kind: str, tool_outputs: list) -> str:
+    """İddia türü için kanıt durumunu döner:
+
+    - ``covered``   — uygun araç çıktısı var ve bayat değil
+    - ``stale``     — kanıt var ama sonrasında yazma aracı çalıştı
+                      (tycho freshness: yeşil koşu eski kodu kapsıyor)
+    - ``missing``   — hiç kanıt yok
+    """
+    outs = [o for o in (tool_outputs or []) if isinstance(o, dict)]
+    if kind == "tests_passed":
+        idx_pass = idx_fail = -1
+        for i, o in enumerate(outs):
+            if str(o.get("tool") or "") not in _RUN_TOOLS:
+                continue
+            txt = str(o.get("text") or "")
+            if _PASS_RE.search(txt) and not _FAIL_RE.search(txt):
+                idx_pass = i
+            elif _FAIL_RE.search(txt):
+                idx_fail = max(idx_fail, i)
+        if idx_pass < 0 or idx_pass < idx_fail:
+            return "missing"
+        for o in outs[idx_pass + 1:]:
+            if str(o.get("tool") or "") in _WRITE_TOOLS:
+                return "stale"
+        return "covered"
+    if kind == "committed":
+        for o in outs:
+            if str(o.get("tool") or "") in _RUN_TOOLS \
+                    and _COMMIT_RE.search(str(o.get("text") or "")):
+                return "covered"
+        return "missing"
+    return "missing"

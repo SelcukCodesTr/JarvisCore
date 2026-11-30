@@ -1265,3 +1265,45 @@ class TestClaimVerify:
         f.write_text("x", encoding="utf-8")
         v = verdicts([str(f)], "")
         assert v[str(f)] == "exists"
+
+
+class TestTypedClaims:
+    """claimverify typed-evidence — claimcheck/tycho desenleri."""
+
+    def test_tests_passed_covered(self):
+        from marjio.core.claimverify import typed_claims, typed_evidence
+        reply = "Tüm testler geçti, iş tamam."
+        claims = typed_claims(reply)
+        assert claims and claims[0][1] == "tests_passed"
+        outs = [{"tool": "run_command",
+                 "text": "pytest -q\n===== 75 passed in 14s ====="}]
+        assert typed_evidence("tests_passed", outs) == "covered"
+
+    def test_tests_passed_missing_and_stale(self):
+        from marjio.core.claimverify import typed_evidence
+        assert typed_evidence("tests_passed", []) == "missing"
+        # yeşil koşudan SONRA yazma → kanıt bayat (tycho freshness)
+        outs = [
+            {"tool": "run_command", "text": "75 passed"},
+            {"tool": "write_file", "text": "x.py yazıldı"},
+        ]
+        assert typed_evidence("tests_passed", outs) == "stale"
+        # write ÖNCE, test SONRA → taze kanıt
+        outs2 = [
+            {"tool": "write_file", "text": "x.py yazıldı"},
+            {"tool": "run_command", "text": "75 passed"},
+        ]
+        assert typed_evidence("tests_passed", outs2) == "covered"
+        # fail içeren çıktı kanıt sayılmaz
+        outs3 = [{"tool": "run_command",
+                  "text": "3 failed, 72 passed"}]
+        assert typed_evidence("tests_passed", outs3) == "missing"
+
+    def test_committed_claim(self):
+        from marjio.core.claimverify import typed_claims, typed_evidence
+        claims = typed_claims("Değişiklikleri commit ettim.")
+        assert claims and claims[0][1] == "committed"
+        good = [{"tool": "run_command",
+                 "text": "[main a1b2c3d] fix: x\n 1 file changed"}]
+        assert typed_evidence("committed", good) == "covered"
+        assert typed_evidence("committed", []) == "missing"

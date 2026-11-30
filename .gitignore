@@ -46,3 +46,6 @@ tools/whatsapp-baileys/auth/
 
 # OAuth app kimlik bilgileri (client_secret içerir — makineye özel)
 src/marjio/core/oauth_apps.default.json
+
+# vendored research repos (not shipped)
+.vendor/

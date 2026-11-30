@@ -1004,6 +1004,18 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 _uncovered = [c for c in _claims
                               if not _dod_claim_covered(
                                   c, delivered, tool_outputs)]
+                # Soyut iddialar (testler geçti / commit attım) —
+                # dosya adı taşımadıkları için isim-eşleşmesine
+                # girmezler; claimverify typed-evidence kapısı.
+                from marjio.core import claimverify as _cv
+                for _txt, _kind in _cv.typed_claims(
+                        reply_text or raw):
+                    _ev = _cv.typed_evidence(_kind, tool_outputs)
+                    if _ev != "covered":
+                        _uncovered.append(
+                            _txt + (" (kanıt bayat — sonrasında "
+                                    "dosya yazıldı)" if _ev == "stale"
+                                    else ""))
                 if _uncovered:
                     dod_stats["claim_nudge"] += 1
                     messages.append({"role": "assistant",
@@ -1098,7 +1110,18 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 _unc = [c for c in _claims
                         if not _dod_claim_covered(
                             c, delivered, tool_outputs)]
-                if _unc:
+                # Soyut iddialar — claimverify typed-evidence:
+                # 'testler geçti' için yeşil koşu, 'commit' için sha'lı
+                # git çıktısı; koşudan sonra yazma olduysa STALE.
+                from marjio.core import claimverify as _cv
+                _typed_bad = []
+                for _txt, _kind in _cv.typed_claims(final_reply):
+                    _ev = _cv.typed_evidence(_kind, tool_outputs)
+                    if _ev != "covered":
+                        _typed_bad.append(
+                            _txt + (" — kanıt bayat" if _ev == "stale"
+                                    else ""))
+                if _unc or _typed_bad:
                     from marjio.core.claimverify import verdicts
                     _verd = verdicts(_unc, fs_root)
                     _contra = [c for c in _unc
@@ -1119,6 +1142,10 @@ def run_agent(messages: list[dict[str, str]], model_call,
                             "⚠ Bu turda teslimat aracı çalışmadı — "
                             "doğrulanamadı: "
                             + ", ".join(_unver[:3]))
+                    if _typed_bad:
+                        _warn.append(
+                            "⚠ Araç çıktısıyla desteklenmedi: "
+                            + ", ".join(_typed_bad[:3]))
                     final_reply += "\n\nDoğrulama: " + " | ".join(_warn)
             return {"reply": final_reply,
                     "unparsed_tool": unparsed or None,
