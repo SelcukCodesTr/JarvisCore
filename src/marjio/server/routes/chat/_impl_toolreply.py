@@ -70,7 +70,7 @@ SLASH_COMMANDS = [
     "/plan-duzelt", "/plan-düzelt", "/planduzelt",
     "/isler", "/jobs", "/gorevler", "/mcp", "/mcp-durum",
     "/surum", "/version", "/v", "/guven", "/neden", "/why",
-    "/karakter",
+    "/karakter", "/otonom",
 ]
 
 # UI slash menüsü açıklamaları — alias → kısa Türkçe açıklama.
@@ -112,6 +112,7 @@ SLASH_COMMAND_INFO = {
     "/guven": "Oturum güveni aç/kapat", "/neden": "Karar izi (trace)",
     "/why": "Karar izi (trace)",
     "/karakter": "Karakter kartı",
+    "/otonom": "Otonom ajan görevi (arka plan)",
 }
 
 # 2.3.5 — modelin uydurduğu slash komutlarını temizleyen bekçi.

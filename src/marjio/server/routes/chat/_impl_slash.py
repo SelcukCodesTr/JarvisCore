@@ -113,6 +113,8 @@ _HELP_TEXT = """Komutlar (sohbetten, model gerekmez):
       `/hatirlat Haftalik brifing | zincir 09:00`
 
 • `/isler` — arka plan işlerini listele (indirme/üretim kuyruğu).
+• `/otonom <görev>` — otonom ajan (smolagents): görevi arka planda
+  adım adım kendi araçlarıyla yapar; `/isler` ile izle.
 • `/mcp` — MCP sunucularının bağlantı/araç durumunu göster.
 • `/surum` — uygulama sürümünü göster.
 • `/neden` — son turun karar izini göster (rota, bağlam, araçlar,
@@ -347,6 +349,32 @@ def _h_slash_info(cmd, arg, project_id):
             t = it["text"].replace("\n", " ")[:80]
             lines.append(f"{i}. {t}")
         return {"reply": "\n".join(lines), "backend": "pano"}
+    if cmd == "/otonom":
+        # Otonom ajan (smolagents + ToolLayer) — arka plan işi;
+        # durum /isler veya /api/jobs üzerinden izlenir.
+        if not arg:
+            return _slash_usage(
+                "`/otonom <görev>` — örn: `/otonom README'yi incele "
+                "ve TODO.md oluştur` (arka planda çalışır, "
+                "`/isler` ile izle)")
+        root = ""
+        if project_id:
+            p = workspaces.get(project_id)
+            if p:
+                root = str(p.get("root_path") or "")
+        try:
+            from marjio.core import autonomous, jobs
+            jid = jobs.start("autonomous", arg[:120], autonomous.run,
+                             arg, root=root)
+        except Exception as e:  # noqa: BLE001
+            return {"reply": f"Otonom ajan başlatılamadı: {e}",
+                    "backend": "arac"}
+        journal.append("system", "Otonom görev (slash)",
+                       data={"jid": jid, "task": arg[:200]})
+        return {"reply": f"🤖 Otonom ajan görevi başladı (`{jid}`) — "
+                         "arka planda adım adım çalışacak. Durum: "
+                         "`/isler` veya `/api/jobs`.",
+                "backend": "arac", "job_id": jid}
     return None
 
 
