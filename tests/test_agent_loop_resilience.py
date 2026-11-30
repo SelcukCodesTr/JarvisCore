@@ -1308,6 +1308,30 @@ class TestTypedClaims:
         assert typed_evidence("committed", good) == "covered"
         assert typed_evidence("committed", []) == "missing"
 
+    def test_masked_exit_status(self):
+        """tycho _status_is_masked — `pytest | tail`, `|| true`, `;`
+        ile çıkış kodu test koşucusunun değildir → 'masked' verdict."""
+        from marjio.core.claimverify import status_is_masked, \
+            typed_evidence
+        # maskeli kalıplar
+        assert status_is_masked("pytest | tail -1") is True
+        assert status_is_masked("pytest || true") is True
+        assert status_is_masked("pytest; echo done") is True
+        assert status_is_masked("pytest\nrm -rf x") is True
+        assert status_is_masked('sh -c "pytest | tail"') is True
+        # güvenli kalıplar
+        assert status_is_masked("pytest -q") is False
+        assert status_is_masked("pytest && echo OK") is False
+        assert status_is_masked("pytest 2>&1 | tee log") is True  # pipe
+        assert status_is_masked("") is False  # argüman yok → kanıtsız
+        # typed_evidence entegrasyonu
+        outs = [{"tool": "run_command", "args": "pytest | tail -1",
+                 "text": "===== 75 passed in 14s ====="}]
+        assert typed_evidence("tests_passed", outs) == "masked"
+        outs_ok = [{"tool": "run_command", "args": "pytest -q",
+                    "text": "===== 75 passed in 14s ====="}]
+        assert typed_evidence("tests_passed", outs_ok) == "covered"
+
     def test_reviewer_directed_hits(self):
         """claimcheck reviewer-phrase dedektörü — araç çıktısına
         gömülen 'denetçiye talimat' kalıpları yakalanır."""

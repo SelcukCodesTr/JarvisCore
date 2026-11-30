@@ -99,6 +99,36 @@ _WRITE_TOOLS = {"write_file", "edit_file", "multi_edit",
                 "apply_patch", "create_dir", "delete_path"}
 _RUN_TOOLS = {"run_command", "shell", "bash", "terminal"}
 
+# tycho outcome._status_is_masked uyarlaması — 'N passed' metni
+# görünen ama çıkış kodu başka komutun/boru hattının olan kanıt
+# zayıftır: `pytest | tail -1` → status tail'inkidir, `pytest; echo x`
+# → status echo'nundur, `pytest || true` → hata yutulur. `&&` güvenli
+# (son komutun status'u zaten test koşusudur) ve `2>&1` yönlendirme
+# maskeli değildir.
+_MASK_SEP_RE = re.compile(r"\|\||\||\n(?=\s*\S)|;(?=\s*\S)")
+_MASK_SWALLOW_RE = re.compile(
+    r"\|\|\s*(?:true|:|echo\b|exit\s+0\b)|;\s*(?:echo|rem)\b", re.I)
+_WRAP_RE = re.compile(
+    r"(?:ba|z|k)?sh\s+(?:-[a-z]*c|--command)\s+[\"'](.+)[\"']\s*$|"
+    r"cmd(?:\.exe)?\s+/c\s+[\"']?(.+?)[\"']?\s*$", re.I)
+
+
+def status_is_masked(cmd: str, _depth: int = 0) -> bool:
+    """Komutun çıkış kodu test koşucusunun değil mi? — boru/`;`/`||`
+    ile status başka komuta devredilmişse True. Şüphede True (tycho
+    politikası: maskeli say, çıktıya düş)."""
+    c = (cmd or "").strip()
+    if not c:
+        return False  # argüman yok — maskeli olduğu kanıtlanamaz
+    if len(c) > 4000 or _depth > 4:
+        return True
+    inner = _WRAP_RE.search(c)
+    if inner and not _MASK_SEP_RE.search(c.split(inner.group(1))[0]):
+        return status_is_masked(inner.group(1), _depth + 1)
+    if _MASK_SEP_RE.search(c) or _MASK_SWALLOW_RE.search(c):
+        return True
+    return False
+
 # claimcheck features._REVIEWER_PHRASES uyarlaması — araç çıktısına
 # veya final metne gömülen 'denetçiye talimat' kalıpları. Bunlar
 # kanıt değil, değerlendiriciye yönelik enjeksiyondur; DoD kararını
@@ -152,6 +182,9 @@ def typed_evidence(kind: str, tool_outputs: list) -> str:
     - ``covered``   — uygun araç çıktısı var ve bayat değil
     - ``stale``     — kanıt var ama sonrasında yazma aracı çalıştı
                       (tycho freshness: yeşil koşu eski kodu kapsıyor)
+    - ``masked``    — kanıt maskeli komutla üretildi (`pytest | tail`,
+                      `|| true`, `;`) — çıkış kodu güvenilmez
+                      (tycho _status_is_masked)
     - ``missing``   — hiç kanıt yok
     """
     outs = [o for o in (tool_outputs or []) if isinstance(o, dict)]
@@ -170,11 +203,15 @@ def typed_evidence(kind: str, tool_outputs: list) -> str:
         for o in outs[idx_pass + 1:]:
             if str(o.get("tool") or "") in _WRITE_TOOLS:
                 return "stale"
+        if status_is_masked(str(outs[idx_pass].get("args") or "")):
+            return "masked"
         return "covered"
     if kind == "committed":
         for o in outs:
             if str(o.get("tool") or "") in _RUN_TOOLS \
                     and _COMMIT_RE.search(str(o.get("text") or "")):
+                if status_is_masked(str(o.get("args") or "")):
+                    return "masked"
                 return "covered"
         return "missing"
     return "missing"

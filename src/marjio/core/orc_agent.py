@@ -1018,7 +1018,10 @@ def run_agent(messages: list[dict[str, str]], model_call,
                         _uncovered.append(
                             _txt + (" (kanıt bayat — sonrasında "
                                     "dosya yazıldı)" if _ev == "stale"
-                                    else ""))
+                                    else " (kanıt maskeli — çıkış "
+                                         "kodu güvenilmez; maskesiz "
+                                         "komutla tekrar koştur)"
+                                    if _ev == "masked" else ""))
                 if _uncovered:
                     dod_stats["claim_nudge"] += 1
                     messages.append({"role": "assistant",
@@ -1123,7 +1126,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     if _ev != "covered":
                         _typed_bad.append(
                             _txt + (" — kanıt bayat" if _ev == "stale"
-                                    else ""))
+                                    else " — kanıt maskeli"
+                                    if _ev == "masked" else ""))
                 if _unc or _typed_bad:
                     from marjio.core.claimverify import verdicts
                     _verd = verdicts(_unc, fs_root)
@@ -1224,14 +1228,17 @@ def run_agent(messages: list[dict[str, str]], model_call,
             _dk = _dod_delivery_key(name, tc, o)
             if _dk:
                 delivered.add(_dk)
-            tool_outputs.append({"tool": name or "araç",
-                                 "text": str(o)[:800]})
             _ea = tc.get("arguments")
             if not isinstance(_ea, dict):
                 # düz ```tool formatı: argümanlar tc'nin tepesinde
                 _ea = {k: (str(v)[:300] if not isinstance(v, (int, float,
                         bool, type(None))) else v)
                        for k, v in tc.items() if k != "tool"}
+            tool_outputs.append({"tool": name or "araç",
+                                 "text": str(o)[:800],
+                                 # komut/satır argümanı — claimverify
+                                 # masked-exit denetimi için (tycho)
+                                 "args": str(_ea)[:200]})
             exec_records.append({"tool": name or "araç",
                                  "arguments": _ea,
                                  "output": str(o)[:800]})
