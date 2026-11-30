@@ -122,14 +122,18 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
     try:
         from marjio.core import vectormem as _vm  # noqa: PLC0415
         _vm.sync_memories_async(memory)  # arka plan — sohbeti bloklamaz
-        _vm_hits = _vm.search(body.message, k=4,
+        _vm_hits = _vm.search(body.message, k=6,
                               project_id=body.project_id or None)
         if _vm_hits:
             _seen = {e.get("id") for e in memory.recall(
                 body.project_id, limit=500)}
-            _rel = [h for h in _vm_hits
-                    if h.get("ref") not in _seen
-                    and h.get("score", 0) > 0.1]
+            # FAZ 2 — alaka filtresi vectormem.relevant_hits'te
+            # (saf fonksiyon; semantic/hash eşik + dedup + varlık
+            # örtüşmesi orada test edilir).
+            _rel = _vm.relevant_hits(
+                _vm_hits, body.message,
+                exclude_refs={e.get("id") for e in memory.recall(
+                    body.project_id, limit=500)})
             if _rel:
                 _pnames: dict[str, str] = {}
 
@@ -149,7 +153,7 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
                     f"- [hafıza {h['score']:.2f}] {h['text'][:200]}"
                     + (f" · {_pname(h['project_id'])}"
                        if h.get("project_id") else "")
-                    for h in _rel)
+                    for h in _rel[:4])
                 mem_ctx = (mem_ctx + "\n" + _vctx).strip() \
                     if mem_ctx else _vctx
                 # Çapraz proje öğrenme — aynı konu başka projede de
@@ -162,7 +166,9 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
                         _xother = [h for h in _xhits
                                    if h.get("project_id")
                                    and h["project_id"] != body.project_id
-                                   and h.get("score", 0) > 0.25][:2]
+                                   and h.get("score", 0)
+                                   > max(_vm.min_relevant_score()
+                                         * 0.8, 0.25)][:2]
                         if _xother:
                             _xctx = ("Çapraz proje benzerliği — bu "
                                      "konu başka projelerde de geçiyor "

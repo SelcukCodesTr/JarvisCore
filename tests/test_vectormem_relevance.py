@@ -1,0 +1,84 @@
+"""vectormem.relevant_hits — Faz 2 bellek alaka filtresi.
+
+Semantic (bge-m3) modda eşik 0.55, hashing fallback'te 0.1;
+dedup + exclude_refs + dosya-tokeni örtüşme esnekliği test edilir.
+"""
+import pytest
+
+from marjio.core import vectormem as vm
+
+
+def _hit(score, text, ref="r1", **kw):
+    return {"id": ref, "score": score, "kind": "note",
+            "text": text, "ref": ref,
+            "project_id": kw.get("project_id", "")}
+
+
+@pytest.fixture
+def semantic(monkeypatch):
+    monkeypatch.setattr(vm, "_dim", 1024)
+    return vm
+
+
+@pytest.fixture
+def hashing(monkeypatch):
+    monkeypatch.setattr(vm, "_dim", vm._FALLBACK_DIM)
+    return vm
+
+
+class TestThresholds:
+    def test_semantic_drops_noise_band(self, semantic):
+        """0.52 bandındaki pytest-gürültüsü elenir."""
+        hits = [_hit(0.52, "pytest fixture notu"),
+                _hit(0.61, "mail gönderme kararı")]
+        rel = vm.relevant_hits(hits, "hava nasıl")
+        assert [h["text"] for h in rel] == ["mail gönderme kararı"]
+
+    def test_hash_mode_keeps_low_scores(self, hashing):
+        hits = [_hit(0.15, "eski not"), _hit(0.05, "çok alakasız")]
+        rel = vm.relevant_hits(hits, "herhangi bir soru")
+        assert len(rel) == 1 and rel[0]["score"] == 0.15
+
+    def test_boundary_score_exclusive(self, semantic):
+        """score <= eşik elenir; eşik üstü kalır."""
+        hits = [_hit(0.55, "tam eşik"), _hit(0.551, "az üstü"),
+                _hit(0.60, "üstü")]
+        rel = vm.relevant_hits(hits, "soru")
+        assert [h["text"] for h in rel] == ["az üstü", "üstü"]
+
+
+class TestDedupAndExclude:
+    def test_duplicate_texts_collapse(self, semantic):
+        hits = [_hit(0.61, "gizli not"),
+                _hit(0.60, "gizli not"),
+                _hit(0.59, "gizli not")]
+        rel = vm.relevant_hits(hits, "not")
+        assert len(rel) == 1
+
+    def test_exclude_refs(self, semantic):
+        hits = [_hit(0.61, "zaten recall'da", ref="a"),
+                _hit(0.60, "yeni anı", ref="b")]
+        rel = vm.relevant_hits(hits, "soru", exclude_refs={"a"})
+        assert [h["ref"] for h in rel] == ["b"]
+
+    def test_max_hits(self, semantic):
+        hits = [_hit(0.61 - i * 0.01, f"anı {i}") for i in range(6)]
+        rel = vm.relevant_hits(hits, "soru", max_hits=3)
+        assert len(rel) == 3
+
+
+class TestEntityOverlap:
+    def test_file_token_relaxes_threshold(self, semantic):
+        """Sorguda dosya adı geçiyorsa 0.45-0.55 bandı da kabul."""
+        hits = [_hit(0.50, "toplanti.md için alınan karar"),
+                _hit(0.52, "alakasız pytest notu")]
+        rel = vm.relevant_hits(hits, "toplanti.md'deki hatayı düzelt")
+        texts = [h["text"] for h in rel]
+        assert "toplanti.md için alınan karar" in texts
+        assert "alakasız pytest notu" not in texts
+
+    def test_common_words_do_not_relax(self, semantic):
+        """'dosya' gibi sık kelimeler eşiği gevşetmez."""
+        hits = [_hit(0.52, "dosya ile ilgili eski not")]
+        rel = vm.relevant_hits(hits, "dosya oluştur lütfen")
+        assert rel == []

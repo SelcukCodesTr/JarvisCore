@@ -308,6 +308,68 @@ def index_async(kind: str, text: str, **kw: Any) -> None:
                      daemon=True, name="vectormem-index").start()
 
 
+def using_semantic_embeddings() -> bool:
+    """Gerçek bge-m3 embedding mi aktif? False = hashing fallback
+    (skor dağılımı farklı — alaka eşikleri buna göre seçilir).
+    Boyut henüz tespit edilmediyse False döner (muhafazakâr)."""
+    return _dim is not None and _dim != _FALLBACK_DIM
+
+
+# Faz 2 — alaka filtresi eşikleri. bge-m3 cosine'da alakasız
+# gürültü ~0.5 bandında ("pytest anısı" her soruya 0.52 ile
+# düşüyordu); anlamlı eşik ~0.55. Hashing fallback'te skor
+# dağılımı farklı — eski 0.1 korunur.
+_MIN_SCORE_SEMANTIC = 0.55
+_MIN_SCORE_HASH = 0.1
+_ENTITY_TOKEN_RE = re.compile(r"[\w-]+[\\/][\w./\\-]+|[\w-]+\.\w{1,6}\b")
+
+
+def min_relevant_score() -> float:
+    """Aktif embedding moduna göre alaka eşiği (semantic 0.55 /
+    hash 0.1)."""
+    return (_MIN_SCORE_SEMANTIC if using_semantic_embeddings()
+            else _MIN_SCORE_HASH)
+
+
+def relevant_hits(hits: list[dict], query: str, *,
+                  exclude_refs: set[str] | None = None,
+                  min_score: float | None = None,
+                  max_hits: int | None = None) -> list[dict]:
+    """search() sonuçlarını alaka süzgecinden geçirir.
+
+    - ``score <= eşik`` elenir (semantic 0.55 / hash 0.1)
+    - ``exclude_refs``'teki kayıtlar atlanır (memory.recall
+      kapsamındakiler zaten bağlamda)
+    - metni ilk 60 karakteri aynı olan kopyalar tek slota iner
+      ("gizli not" x4 israfı)
+    - sorgudaki dosya/yol token'ı anı metninde geçiyorsa eşik %18
+      esner — "toplanti.md'deki hata" gibi varlık-soru eşleşmeleri
+      0.5 bandında da değerlidir
+    """
+    if min_score is None:
+        min_score = min_relevant_score()
+    seen_refs = exclude_refs or set()
+    qtoks = set(_ENTITY_TOKEN_RE.findall(query or ""))
+    out: list[dict] = []
+    dup: set[str] = set()
+    for h in hits:
+        hs = h.get("score", 0)
+        htxt = (h.get("text") or "").lower()
+        thr = (min_score * 0.82
+               if any(t.lower() in htxt for t in qtoks)
+               else min_score)
+        if h.get("ref") in seen_refs or hs <= thr:
+            continue
+        dk = htxt[:60]
+        if dk in dup:
+            continue
+        dup.add(dk)
+        out.append(h)
+        if max_hits is not None and len(out) >= max_hits:
+            break
+    return out
+
+
 def search(query: str, *, k: int = 5, kind: str | None = None,
            project_id: str | None = None) -> list[dict]:
     """Benzer kayıtları döner: [{id, score, kind, text, ...}]."""
