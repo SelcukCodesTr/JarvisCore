@@ -76,7 +76,33 @@ _TOOL_MAP = {
         (b.arguments or {}).get("code", ""),
         description=(b.arguments or {}).get("description", ""),
         approved=b.approved),
+    "artifact_create": lambda t, b: t.artifact_create(
+        **_art_args(b, "title", "kind", "content", "conversation_id",
+                    "project_id", "note"), approved=b.approved),
+    "artifact_update": lambda t, b: t.artifact_update(
+        **_art_args(b, "artifact_id", "content", "title", "note"),
+        approved=b.approved),
+    "artifact_list": lambda t, b: t.artifact_list(
+        conversation_id=str((b.arguments or {}).get(
+            "conversation_id") or ""), approved=b.approved),
+    "artifact_get": lambda t, b: t.artifact_get(
+        artifact_id=str((b.arguments or {}).get(
+            "artifact_id") or (b.arguments or {}).get("id") or ""),
+        approved=b.approved),
 }
+
+
+def _art_args(b, *keys: str) -> dict:
+    """artifact_* araçları argümanlarını arguments nesnesinden alır;
+    'id' → 'artifact_id' takma adını da destekler."""
+    a = b.arguments or {}
+    if not isinstance(a, dict):
+        a = {}
+    out = {k: a[k] for k in keys if k in a and a[k] is not None}
+    if "artifact_id" in keys and "artifact_id" not in out \
+            and "id" in a:
+        out["artifact_id"] = a["id"]
+    return out
 
 
 def _quarantine_tool(b) -> Any:

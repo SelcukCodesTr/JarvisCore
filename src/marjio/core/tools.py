@@ -31,6 +31,7 @@ from marjio.policy.model import (Action, ActionType, Decision,
 from .tools_base import (  # noqa: F401 — geriye dönük uyumluluk
     MAX_READ_BYTES, MAX_WRITE_BYTES, MAX_OUTPUT,
     ToolResult, _parse_unified, _apply_hunks)
+from .tools_artifacts import ToolsArtifactsMixin
 from .tools_code import ToolsCodeMixin
 from .tools_web import ToolsWebMixin
 
@@ -66,7 +67,7 @@ def _git_exe() -> str | None:
 
 
 
-class ToolLayer(ToolsWebMixin, ToolsCodeMixin):
+class ToolLayer(ToolsWebMixin, ToolsCodeMixin, ToolsArtifactsMixin):
     """Politika kapılı dosya/komut/araç katmanı."""
 
     def __init__(self, engine: PolicyEngine, journal: Journal) -> None:

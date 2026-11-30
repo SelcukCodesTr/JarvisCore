@@ -287,6 +287,30 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
                 bargs.setdefault(k, intent[k])
         intent = {**intent, "arguments": bargs}
 
+    # artifact_*: flat alanlar → arguments nesnesi (toolmap _art_args
+    # oradan okur); 'id' → 'artifact_id' takma adı da desteklenir.
+    if str(tool).startswith("artifact_"):
+        _akey = {"artifact_create": ("title", "kind", "content",
+                                     "conversation_id", "project_id",
+                                     "note"),
+                 "artifact_update": ("artifact_id", "content", "title",
+                                     "note"),
+                 "artifact_list": ("conversation_id",),
+                 "artifact_get": ("artifact_id",)}.get(str(tool), ())
+        rargs = intent.get("arguments")
+        if isinstance(rargs, str):
+            try:
+                rargs = json.loads(rargs)
+            except Exception:
+                rargs = {}
+        rargs = dict(rargs) if isinstance(rargs, dict) else {}
+        for k in _akey:
+            if intent.get(k) is not None:
+                rargs.setdefault(k, intent[k])
+        if intent.get("id") is not None and "artifact_id" not in rargs:
+            rargs.setdefault("artifact_id", intent["id"])
+        intent = {**intent, "arguments": rargs}
+
     # --- deterministik durum/soru niyetleri (model'siz, gerçek veri) ----
     _r = _h_det_status(intent)
     if _r is not None:

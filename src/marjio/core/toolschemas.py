@@ -180,6 +180,24 @@ NATIVE_TOOLS: list[dict[str, Any]] = [
                            "code": _s("Python kodu"),
                            "description": _s("Ne işe yarar")}}},
         ["arguments"]),
+    _fn("artifact_create", "Sohbette kalıcı ESER oluştur — uzun "
+                           "belge/rapor/taslak/dashboard konuşma "
+                           "yanında yaşar, sonra düzenlenebilir. "
+                           "'bunu belge/eser olarak kaydet' isteklerinde",
+        {"title": _s("Eser başlığı"),
+         "kind": _s("markdown|html|code|text (varsayılan markdown)"),
+         "content": _s("Eserin tam içeriği")},
+        ["title", "content"]),
+    _fn("artifact_update", "Var olan eseri güncelle — content "
+                           "yazılırsa yeni sürüm açılır",
+        {"artifact_id": _s("Eser kimliği (artifact_list'ten)"),
+         "content": _s("Yeni içerik (opsiyonel)"),
+         "title": _s("Yeni başlık (opsiyonel)")},
+        ["artifact_id"]),
+    _fn("artifact_list", "Kayıtlı eserleri listele (id+başlık+tür)",
+        {"conversation_id": _s("Bu sohbete ait olanlar (opsiyonel)")}),
+    _fn("artifact_get", "Eserin içeriğini getir (düzenleme/okuma için)",
+        {"artifact_id": _s("Eser kimliği")}, ["artifact_id"]),
     # --- _dispatch_intent'in isimle yönettiği pseudo-araçlar ---
     _fn("ask_user", "Belirsizliği tek netleştirici soruyla kullanıcıya "
                     "sor — turu sonlandırır, cevap sonraki mesajda gelir",

@@ -33,6 +33,7 @@ _TOOL_ACTION = {
     "write_file": "write_local", "edit_file": "write_local",
     "apply_patch": "write_local", "create_dir": "write_local",
     "append_file": "write_local",
+    "artifact_create": "write_local", "artifact_update": "write_local",
 }
 
 

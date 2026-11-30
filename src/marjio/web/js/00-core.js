@@ -94,6 +94,7 @@ const SECTIONS = {
   durum: () => renderDurum(), modeller: () => renderModeller(), medya: () => renderMedya(), projeler: () => renderProjeler(),
   ayarlar: () => renderAyarlar(), gunluk: () => renderGunluk(),
   karantina: () => renderKarantina(), yetenekler: () => renderYetenekler(),
+  eserler: () => renderEserler(),
   profil: () => renderProfil(), bildirimler: () => renderBildirimler(),
   botlar: () => renderBotlar(), sosyal: () => renderSosyal(),
   isler: () => renderIsler(), terminal: () => renderTerminal(),
