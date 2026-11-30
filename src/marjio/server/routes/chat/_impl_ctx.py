@@ -460,6 +460,8 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
     # mesajı eşleştir; güçlü aday varsa "yapamıyorum" demeden önce
     # modelin envanteri kontrol etmesini sağla. Dedektör kapısı:
     # yalnız eylem istekleri (soru/sohbet/yazı metni muaf).
+    # _cap_suggest: tur sonunda isabet ölçümü için döndürülür.
+    _cap_suggest: list[dict] = []
     try:
         from marjio.core import capabilitymatch as _cm  # noqa: PLC0415
         from marjio.core import stall_detect as _sd  # noqa: PLC0415
@@ -504,6 +506,7 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
                     "ARAÇ ADAYI (istekle en alakalı yetenek — "
                     "uygunsa kullan; 'yapamıyorum' demeden önce "
                     "bunu değerlendir): " + _sl)
+                _cap_suggest = _sug
     except Exception:  # noqa: BLE001 — öneri katmanı opsiyonel
         pass
     runtime_ctx = "\n".join(rt_lines)
@@ -532,6 +535,7 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
 
     return {"messages": messages, "proj_root": proj_root,
             "_mem_used": _mem_used,
+            "_cap_suggest": _cap_suggest,
             "collected_sources": collected_sources,
             "used_tools": used_tools,
             "touched_files": touched_files,

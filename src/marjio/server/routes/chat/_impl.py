@@ -404,6 +404,21 @@ def _chat_impl_inner(body: ChatIn, on_delta=None, cancel=None):
     t_load_ms = _bk["t_load_ms"]
     vision_note = _bk["vision_note"]
 
+    # FAZ 3 telemetri — yetenek önerisinin isabeti: önerilen araç
+    # gerçekten çağrıldı mı? eval_capability.py bu kayıtları okur.
+    try:
+        _sug_names = [s.get("name") for s in _ctx.get("_cap_suggest") or []]
+        if _sug_names:
+            _called = {str(t) for t in used_tools}
+            _hit = [n for n in _sug_names if n in _called]
+            journal.append(
+                "system", "Yetenek önerisi",
+                data={"suggested": _sug_names, "called": sorted(_called),
+                      "hit": bool(_hit), "hits": _hit,
+                      "message": body.message[:160]})
+    except Exception:  # noqa: BLE001 — telemetri opsiyonel
+        pass
+
     _fin = _finish_turn(
         body=body, active=active, messages=messages, reply=reply,
         used=used, review_call=_review_call,
