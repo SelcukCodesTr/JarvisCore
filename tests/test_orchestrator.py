@@ -408,7 +408,9 @@ class TestRunAgent:
             return ("Tamam, kontrol ettim — klasörde 3 dosya var "
                     "ve hepsi python.")
 
-        out = run_agent([{"role": "user", "content": "analiz et"}],
+        # eylem-isteği olmayan mesaj: genel kural devreye girmez,
+        # yalnız ack/promise dedektörleri test edilir
+        out = run_agent([{"role": "user", "content": "selam, nasılsın"}],
                         model, lambda t: "x")
         assert out["final"] and n["i"] == 1
 
@@ -423,7 +425,7 @@ class TestRunAgent:
                     "altında 40 dosya bulunuyor. Sonuç olarak proje "
                     "orta ölçekli ve test kapsamı iyi durumda.")
 
-        out = run_agent([{"role": "user", "content": "analiz et"}],
+        out = run_agent([{"role": "user", "content": "selam, nasılsın"}],
                         model, lambda t: "x")
         assert out["final"] and n["i"] == 1
 

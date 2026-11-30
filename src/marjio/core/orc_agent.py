@@ -148,6 +148,51 @@ _DOD_FAIL_RE = re.compile(
     r"\berror\b|\bfailed\b)", re.IGNORECASE)
 _DOD_PENDING_RE = re.compile(r"Onay gerekiyor", re.IGNORECASE)
 
+# Genel "eylem isteği" dedektörü — ack/promise desenleri modelin
+# söz-verme KALIPLARINA bağlıydı; model yeni bir kalıp bulunca yine
+# kaçıyordu (saha: "hangi iş verirsem duraksıyor"). Bunun yerine
+# kullanıcı mesajındaki eylem fiili + sıfır araç çağrısı yeterli.
+# Soru-öncüllü açıklama istekleri ("nasıl yapılır", "neden", "anlat")
+# metin cevabı meşru olduğu için muaf.
+_ACTION_VERB_RE = re.compile(
+    r"\b(oluştur|olustur|hazırla|hazirla|gönder|gonder|üret|"
+    r"uret|ekle|düzenle|duzenle|sil|indir|kur|yap|başlat|baslat|"
+    r"çalıştır|calistir|göster|goster|aç|ac|kapat|taşı|tasi|kopyala|"
+    r"paylaş|paylas|bağla|bagla|takip|izle|dinle|oynat|çal|"
+    r"analiz|incele|listele|ara|bul|değiştir|degistir|güncelle|"
+    r"kaydet|yükle|yukle|çek|tamamla|bitir|derle|denetle|kontrol|"
+    r"hesapla|simüle|test et|kurulum|deploy|montaj|yapıştır|yapistir|"
+    r"hazırlar|yapar|gönderir|oluşturur|ekler|düzenler|tamamlar|"
+    r"gönderelim|yapalım|yazalım|olusturalım)\w*\b",
+    re.IGNORECASE)
+# "yaz" tek başına eylem sayılmaz — "hikâye/şiir/metin yaz" metin
+# üretimidir, araç gerektirmez. Nesne bağlamı aranır: mail/dosya/
+# kod/site gibi dünya-nesnesi + yaz → eylem.
+_WRITE_OBJ_RE = re.compile(
+    r"\b(mail|e-?posta|eposta|mesaj|dosya|kod|site|sayfa|"
+    r"klas[oö]r|proje|uygulama|config|json|html?|py|txt|patch|"
+    r"readme|belge|dok[uü]man|script|sql|test|rapor|özet|ozet|"
+    r"plan|liste|şema|sema|arayüz|arayuz)\b[^.\n]{0,40}?\byaz",
+    re.IGNORECASE)
+_QUESTION_LEAD_RE = re.compile(
+    r"^\s*(nasıl|neden|niçin|nicin|ne zaman|kim|hangi|mümkün|mümken|"
+    r"anlat|açıkla|acikla|nedir|ne\b|kaç|kac|örnek|ornek|tavsiye|"
+    r"öner|oneri|fikir|bilgi|açıklama|aciklama|fark|anlamı|anlami|"
+    r"nedeni|sebebi)\b",
+    re.IGNORECASE)
+
+
+def _is_action_request(text: str) -> bool:
+    """Kullanıcı mesajı dünya-eylemi istiyor mu? (dosya/sistem/web/
+    hesap işi — metinle cevaplanabilecek soru/açıklama değil)"""
+    t = (text or "").strip()
+    if not t:
+        return False
+    if _QUESTION_LEAD_RE.search(t):
+        return False
+    return bool(_ACTION_VERB_RE.search(t)
+                or _WRITE_OBJ_RE.search(t))
+
 
 def _dod_requested(text: str) -> int:
     """Kullanıcı mesajındaki sayılabilir teslimat adedi (0 = sayısız/
@@ -541,17 +586,32 @@ def run_agent(messages: list[dict[str, str]], model_call,
                               "attempt": "tool-format-retry",
                               "delay": 0, "error": "parse edilemedi"})
                 continue
-            # Araçsız turda salt-söz onayı — "tamam, analiz ediyorum"
-            # deyip bitirmek yerine bir kez gerçek işe zorla.
-            # (exec_total==0: turda zaten araç çalıştıysa sondaki
-            # özet/onay meşrudur, dürtülmez.)
-            if (not ack_nudged and exec_total == 0
-                    and (_is_ack_only(raw)
-                         or _is_promise_only(raw))):
+            # Araçsız turda söz/plan yakalama — üç dedektör:
+            # (a) kısa ack ("tamam, ediyorum"), (b) uzun plan vaadi
+            # ("Adım 1... oluşturuyorum:"), (c) GENEL kural: kullanıcı
+            # eylem istedi ve bu turda HİÇ araç çalışmadıysa yanıt
+            # içeriği ne olursa olsun bir kez düzeltme — modelin yeni
+            # söz-verme kalıpları üretmesi engellenemez, bu yüzden
+            # kalıp değil İSTEK+SONUÇ eşleşmesi ölçülür.
+            # Ayrıca: araç çalıştıktan SONRA bile "şimdi X'i
+            # oluşturuyorum:" diye biten tur da yarım sayılır —
+            # promise dedektörü exec_total'dan bağımsız çalışır.
+            _zero_tool = exec_total == 0
+            _hit = ((_is_ack_only(raw) or _is_promise_only(raw)
+                     or _is_action_request(orig_user))
+                    if _zero_tool
+                    else _is_promise_only(raw))
+            if not ack_nudged and _hit:
                 ack_nudged = True
-                messages.append({"role": "assistant", "content": raw})
+                _nudge = (_ACK_NUDGE if _zero_tool else
+                          "[SİSTEM: Kalan işi aynı turda tamamla — "
+                          "'şimdi yapıyorum' deyip turu bitirme; "
+                          "her eksik madde için araç çağrısı üret. "
+                          "Hepsi bittiyse kısa sonuç özeti ver.")
+                messages.append({"role": "assistant",
+                                 "content": raw})
                 messages.append({"role": "user",
-                                 "content": _ACK_NUDGE})
+                                 "content": _nudge})
                 if on_event:
                     on_event({"type": "retry",
                               "attempt": "ack-nudge",

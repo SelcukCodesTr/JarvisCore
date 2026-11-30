@@ -565,3 +565,101 @@ class TestDoD:
                         model, lambda t: "x")
         assert calls["n"] == 1
         assert out["final"]
+
+
+class TestActionRequestNudge:
+    """Genel kural: eylem isteği + sıfır araç → bir kez düzeltme.
+
+    ack/promise desenleri modelin söz-verme KALIPLARINA bağlıydı;
+    yeni kalıplar kaçıyordu. Artık istek+sonuç eşleşmesi ölçülür.
+    """
+
+    def test_is_action_request_unit(self):
+        from marjio.core.orc_agent import _is_action_request
+        assert _is_action_request("proje klasörünü analiz et")
+        assert _is_action_request("bana mail yaz")
+        assert _is_action_request("şu dosyaları oluştur")
+        assert _is_action_request("siteyi incele")
+        # soru/açıklama istekleri muaf
+        assert not _is_action_request("nasıl mail gönderilir?")
+        assert not _is_action_request("neden çalışmadı?")
+        assert not _is_action_request("bana bu konuda bilgi ver")
+        assert not _is_action_request("merhaba nasılsın")
+        assert not _is_action_request("")
+
+    def test_plain_reply_on_action_request_nudged(self):
+        """Model ack deseni kurmadan düz metinle bitirse bile
+        eylem isteğinde bir kez araç çağrısına zorlanır."""
+        calls = {"n": 0}
+        dispatched = []
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                # ne ack ne promise — sıradan bilgilendirici metin
+                return ("Proje klasöründe birden fazla dosya bulunuyor. "
+                        "Genellikle main.py giriş noktası olur ve "
+                        "yanında config dosyaları yer alır. Detaylı "
+                        "inceleme için dosya listesine bakmak gerekir.")
+            if calls["n"] == 2:
+                return ('```tool\n{"tool":"list_dir","path":"."}\n```')
+            return "İnceledim, klasörde 5 dosya var."
+
+        def dispatch(tc):
+            dispatched.append(tc["tool"])
+            return "ok"
+
+        out = run_agent(
+            [{"role": "user", "content": "proje klasörünü analiz et"}],
+            model, dispatch)
+        assert dispatched == ["list_dir"]
+        assert calls["n"] == 3  # metin + nudge + tool + final
+        assert out["final"]
+
+    def test_question_request_not_nudged(self):
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            return "Gmail'de mail göndermek için Gmail API veya SMTP "
+            "kullanılır; Marjio'da bağlı hesap varsa gmail aracı "
+            "çağrılabilir."
+
+        run_agent([{"role": "user",
+                    "content": "nasıl mail gönderilir?"}],
+                  model, lambda t: "x")
+        assert calls["n"] == 1  # açıklama sorusu → metin yeterli
+
+    def test_promise_after_tools_nudged(self):
+        """1 dosya yazıp 'şimdi diğerlerini oluşturuyorum:' diye
+        bitiren tur da yarım sayılır (exec_total>0)."""
+        calls = {"n": 0}
+        dispatched = []
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"write_file","path":"a.txt",'
+                        '"content":"A"}\n```')
+            if calls["n"] == 2:
+                # araç çalıştı ama sonda eylem vaadi — yarım tur
+                return ("a.txt hazır. Şimdi b.txt'yi oluşturuyorum:")
+            if calls["n"] == 3:
+                return ('```tool\n{"tool":"write_file","path":"b.txt",'
+                        '"content":"B"}\n```')
+            return "İki dosya da hazır."
+
+        def dispatch(tc):
+            dispatched.append(tc["path"])
+            return "✅ Yazıldı"
+
+        # sayısız istek ("iki dosya" sayılmaz — _DOD_REQ_RE 'iki'yi
+        # yakalamaz) → DoD tetiklenmez ama promise-after-tools
+        # nudge'u devreye girer
+        out = run_agent([{"role": "user",
+                          "content": "şu iki dosyayı oluştur: "
+                                     "a.txt ve b.txt"}],
+                        model, dispatch)
+        assert sorted(dispatched) == ["a.txt", "b.txt"]
+        assert calls["n"] == 4  # tool + promise + nudge + tool + final
+        assert out["final"]
