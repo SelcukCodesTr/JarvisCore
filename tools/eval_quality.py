@@ -12,8 +12,10 @@ Kullanım (sunucu :8765 + llama-server :8085 çalışıyor olmalı):
     py -3.12 tools/eval_quality.py --cases data/eval_cases.json
     py -3.12 tools/eval_quality.py --no-judge     # jüri'siz (sadece kayıt)
 
-Vaka dosyası: data/eval_cases.json → {"cases": [{id, kind, prompt,
-criteria: [...]}]}. Sonuç: data/eval/quality-<ts>.json + konsol.
+Vaka dosyası: tools/eval/eval_cases.json (sürümlü tohum seti;
+data/ gitignore'lu olduğundan kullanıcı vakaları --cases ile
+verilir) → {"cases": [{id, kind, prompt, criteria: [...]}]}.
+Sonuç: data/eval/quality-<ts>.json + konsol.
 
 Not: jüri, yüklü olan modelin kendisidir (llama-server /v1/chat/
 completions) — öz-değerlendirme yanlılığı olabilir; farklı model
@@ -29,7 +31,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CASES_FILE = ROOT / "data" / "eval_cases.json"
+CASES_FILE = ROOT / "tools" / "eval" / "eval_cases.json"
 EVAL_DIR = ROOT / "data" / "eval"
 
 JUDGE_SYS = """Sen katı ama adil bir çıktı değerlendiricisisin. Sana bir
