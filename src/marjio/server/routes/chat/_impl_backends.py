@@ -406,7 +406,10 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                                final_tools={"ask_user"},
                                tool_schemas=openai_tools(),
                                should_stop=_should_stop,
-                               judge_call=_judge_call)
+                               judge_call=(_judge_call
+                                           if settings.get(
+                                               "chat", "dod_judge",
+                                               True) else None))
             ag["load_ms"] = load_ms
             return ag
 

@@ -226,6 +226,14 @@ def classify(text: str, kind: str = "request"
     return l1, s1, s1 - s2
 
 
+def is_action_request(text: str) -> bool:
+    """İstek güvenilir biçimde 'action' sınıfında mı? (embed yoksa
+    False — çağıran regex yedeğine düşer)."""
+    cls = classify(text, "request")
+    return bool(cls and cls[0] == "action"
+                and cls[1] >= _MIN_SCORE and cls[2] >= _MIN_MARGIN)
+
+
 def _confident(cls: tuple[str, float, float] | None) -> bool:
     return (cls is not None and cls[1] >= _MIN_SCORE
             and cls[2] >= _MIN_MARGIN)

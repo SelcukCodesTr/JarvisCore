@@ -740,45 +740,73 @@ class TestDodJudge:
         assert out["final"]
 
     def test_judge_gate_skips_non_action(self):
+        """Soru/sohbet/yazı istekleri muaf — teslimat kavramı yok."""
         judged = {"n": 0}
-
-        def model(m):
-            return ('```tool\n{"tool":"list_dir","path":"."}\n```'
-                    if m else "sonuç")
-
         calls = {"n": 0}
 
-        def model2(m):
+        def model(m):
             calls["n"] += 1
-            if calls["n"] == 1:
-                return ('```tool\n{"tool":"list_dir","path":"."}\n```')
-            return "İşte analiz sonucu."
+            return "Cevap: önce X'e bakın, sonra Y'yi çalıştırın."
 
         out = run_agent(
-            [{"role": "user", "content": "klasörü analiz et"}],
-            model2, lambda t: "ok",
+            [{"role": "user",
+              "content": "nasıl yapılır bu hata"}],
+            model, lambda t: "ok",
             judge_call=lambda msgs: judged.__setitem__(
                 "n", judged["n"] + 1) or self._judge_false(msgs))
-        assert judged["n"] == 0       # 'analiz et' teslimat niyeti
-        assert out["final"]           # değil — jüri kapısı kapalı
+        assert judged["n"] == 0
+        assert calls["n"] == 1
+        assert out["final"]
 
-    def test_judge_gate_skips_when_delivered(self):
+    def test_judge_fires_even_when_delivered(self):
+        """Limit kaldırıldı — teslimat VAR olsa bile jüri çalışır:
+        'yazdı ama eksik/yanlış' durumu da yakalanır."""
         judged = {"n": 0}
         calls = {"n": 0}
 
         def model(m):
             calls["n"] += 1
-            if calls["n"] == 1:
+            n = calls["n"]
+            if n == 1:
                 return ('```tool\n{"tool":"write_file","path":"a.txt",'
                         '"content":"A"}\n```')
-            return "a.txt oluşturuldu."
+            if n == 2:
+                return "a.txt oluşturuldu."
+            if n == 3:
+                return ('```tool\n{"tool":"write_file","path":"b.txt",'
+                        '"content":"B"}\n```')
+            return "a.txt ve b.txt hazır."
 
         out = run_agent(
-            [{"role": "user", "content": "a.txt oluştur"}],
+            [{"role": "user",
+              "content": "şu iki dosyayı oluştur: a.txt ve b.txt"}],
             model, lambda t: "✅ Yazıldı",
             judge_call=lambda msgs: judged.__setitem__(
                 "n", judged["n"] + 1) or self._judge_false(msgs))
-        assert judged["n"] == 0       # teslimat vardı, şüphe yok
+        assert judged["n"] == 1       # teslimat olsa da jüri çalıştı
+        assert calls["n"] == 4        # jüri itmesiyle b.txt de yazıldı
+        assert out["final"]
+
+    def test_judge_zero_tool_last_resort(self):
+        """Araçsız turda ack-nudge sonrası hâlâ sözle bitiren modele
+        jüri son hakem olur (exec_total==0 da kapsanır)."""
+        judged = {"n": 0}
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            # ne ack ne promise deseni — düz metin (dedektörler
+            # ancak genel eylem-isteği kuralıyla yakalar)
+            return "Dosya işlemi hakkında bilgi verebilirim."
+
+        out = run_agent(
+            [{"role": "user", "content": "a.txt dosyasını oluştur"}],
+            model, lambda t: "ok",
+            judge_call=lambda msgs: judged.__setitem__(
+                "n", judged["n"] + 1) or self._judge_false(msgs))
+        assert judged["n"] == 1
+        # ack/action nudge + jüri nudge'su sonrası final metin
+        assert calls["n"] >= 3
         assert out["final"]
 
     def test_judge_gate_pending_suppressed(self):

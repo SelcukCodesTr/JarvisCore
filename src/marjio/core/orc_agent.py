@@ -219,9 +219,10 @@ _DOD_JUDGE_SYS = (
     '{"fulfilled": true/false, "missing": "eksik kalan işin kısa '
     'listesi; yoksa boş string"}\n'
     "Kurallar: araç çıktısında karşılığı olmayan 'yaptım' iddiası "
-    "fulfilled=false sayılır. Kullanıcı netleştirme sorusuna cevap "
-    "bekliyorsa fulfilled=true. Emin değilsen fulfilled=true de — "
-    "yanlış alarm üretme.")
+    "fulfilled=false sayılır. Eylem isteyen istekte HİÇ araç "
+    "çalışmadıysa ve yanıt yalnızca söz/plan ise fulfilled=false. "
+    "Kullanıcı netleştirme sorusuna cevap bekliyorsa fulfilled=true. "
+    "Emin değilsen fulfilled=true de — yanlış alarm üretme.")
 
 
 def _dod_judge(judge_call, user_text: str, reply: str,
@@ -710,43 +711,39 @@ def run_agent(messages: list[dict[str, str]], model_call,
                                   "error": f"{len(delivered)}/{_req} "
                                            "teslimat"})
                     continue
-            # DoD-2 — LLM-jüri: sayım-DoD'sinin göremediği şüpheli
-            # turlarda bağımsız denetim. Kapı dar tutulur (maliyet):
-            # eylem+teslimat niyeti olan istekte araçlar çalıştı ama
-            # teslimat üreten araç HİÇ yoksa ya da sayılı işte eksik
-            # kaldıysa → modele tek seferlik 'istek karşılandı mı?'
-            # sorusu. judge_call yoksa no-op; onay bekleyen varken
-            # 'eksik' hükmü yanlış olurdu.
+            # DoD-2 — LLM-jüri: eylem isteği olan HER turda bağımsız
+            # denetim (kullanıcı kararı: dar kapı 'teslimat var ama
+            # eksik/yanlış/sığ' durumlarını kaçırıyordu). Yalnızca
+            # soru/sohbet/yazı istekleri muaf — teslimat kavramı
+            # yok. pending_blocked'da 'eksik' hükmü yanlış olurdu.
+            # Tur başına en fazla bir kez; araçsız turlarda da
+            # çalışır (son çare hakemi).
             if (not judge_used and judge_call is not None
-                    and not pending_blocked and exec_total > 0
-                    and _is_action_request(orig_user)
-                    and _DOD_ACTION_RE.search(orig_user)):
-                _req_now = _dod_requested(orig_user)
-                if (not delivered
-                        or (_req_now >= 2
-                            and len(delivered) < _req_now)):
-                    judge_used = True
-                    _missing = _dod_judge(
-                        judge_call, orig_user, reply_text or raw,
-                        tool_outputs)
-                    if _missing:
-                        messages.append({"role": "assistant",
-                                         "content": raw})
-                        messages.append({"role": "user",
-                                         "content":
-                            "[SİSTEM: DoD-Jüri] Bağımsız denetim "
-                            "isteği tam karşılanmadı saydı — eksik: "
-                            f"{_missing}. Kalan işleri AYNI TURDA "
-                            "araç çağrılarıyla tamamla; gerçekten "
-                            "yapılamıyorsa nedenini açıkça söyle, "
-                            "'bitti' deme."})
-                        if on_event:
-                            on_event({"type": "retry",
-                                      "attempt": "dod-judge",
-                                      "delay": 0,
-                                      "error": f"eksik: "
-                                               f"{_missing[:120]}"})
-                        continue
+                    and not pending_blocked
+                    and (_is_action_request(orig_user)
+                         or stall_detect.is_action_request(orig_user))):
+                judge_used = True
+                _missing = _dod_judge(
+                    judge_call, orig_user, reply_text or raw,
+                    tool_outputs)
+                if _missing:
+                    messages.append({"role": "assistant",
+                                     "content": raw})
+                    messages.append({"role": "user",
+                                     "content":
+                        "[SİSTEM: DoD-Jüri] Bağımsız denetim "
+                        "isteği tam karşılanmadı saydı — eksik: "
+                        f"{_missing}. Kalan işleri AYNI TURDA "
+                        "araç çağrılarıyla tamamla; gerçekten "
+                        "yapılamıyorsa nedenini açıkça söyle, "
+                        "'bitti' deme."})
+                    if on_event:
+                        on_event({"type": "retry",
+                                  "attempt": "dod-judge",
+                                  "delay": 0,
+                                  "error": f"eksik: "
+                                           f"{_missing[:120]}"})
+                    continue
             unparsed = ""
             if dropped:
                 m = _TOOL_FENCE_RE.search(raw)
