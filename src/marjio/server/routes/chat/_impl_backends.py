@@ -57,6 +57,58 @@ for _n in ('_activity', '_activity_done', '_dispatch_intent',
     globals()[_n] = _ImplObjectProxy(_n)
 
 
+def _native_probe(model_rec) -> bool | None:
+    """Native-tools desteğini model başına tek seferlik probe'la.
+
+    Sonuç ``data/native_probe.json``'da kalıcı — restart'ta yeniden
+    sormaz. True = sunucu tools payload'unu kabul etti; False =
+    kesin desteklenmiyor (_native_unsupported); None = probe
+    yapılamadı (transport hatası — karar verme, lazy yol çalışsın).
+    """
+    key = str(getattr(model_rec, "id", None) or model_rec.name)
+    try:
+        cache_file = journal.path.parent / "native_probe.json"
+    except Exception:  # noqa: BLE001
+        cache_file = None
+    cache: dict = {}
+    if cache_file is not None:
+        try:
+            loaded = json.loads(
+                cache_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cache = loaded
+        except Exception:  # noqa: BLE001 — dosya yok/bozuksa sıfırdan
+            pass
+    hit = cache.get(key)
+    if isinstance(hit, dict) and "ok" in hit:
+        return bool(hit["ok"])
+    try:
+        r = llm.chat([{"role": "user", "content": "ping"}],
+                     tools=openai_tools())
+    except Exception:  # noqa: BLE001
+        return None
+    if r.get("ok"):
+        ok = True
+    elif _native_unsupported(str(r.get("error") or "")):
+        ok = False
+    else:
+        return None   # model/transport hatası — destek hakkında sus
+    if cache_file is not None:
+        cache[key] = {"ok": ok, "ts": time.time()}
+        try:
+            cache_file.write_text(
+                json.dumps(cache, ensure_ascii=False, indent=1),
+                encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        journal.append("model", "Native-tools probu",
+                       data={"model": key, "ok": ok})
+    except Exception:  # noqa: BLE001
+        pass
+    return ok
+
+
 def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
     """Backend seçimi + ajan döngüsü.
 
@@ -374,6 +426,17 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
             journal.append("model",
                            f"Model yüklendi (on-demand): {model_rec.name}",
                            data={"model_id": model_rec.id, "ensure": ens})
+            # Native-tools probu — disk-cache'li tek seferlik
+            # ping; destek yoksa ilk ajan turu boşa gitmez
+            # (metin protokolüyle direkt başlar). Probe None dönerse
+            # lazy yol devreye girer.
+            _pkey = _native_key()
+            if _native_default and _pkey not in _native_flags:
+                _probed = _native_probe(model_rec)
+                # None (belirsiz) → varsayılanı yaz: bu oturumda
+                # tekrar probe edilmez, lazy yol zaten devrede.
+                _native_flags[_pkey] = (
+                    _probed if _probed is not None else _native_default)
             # Faz 2 — plan-first: çok adımlı iş isteklerinde ajana
             # başlamadan önce tek bir plan turu atılır; çıkan plan
             # bağlama not olarak eklenir (adım-adım + doğrulama
