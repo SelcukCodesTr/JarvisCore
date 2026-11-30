@@ -79,7 +79,8 @@ function doRedo(){var op=redoSt.pop();if(!op)return;
 function tr(el){var p=(el.style.translate||'').split(' ');
  return[parseFloat(p[0])||0,parseFloat(p[1])||0];}
 function setTr(el,x,y){el.style.translate=x+'px '+y+'px';}
-function paint(el,on){el.style.outline=on?'2px solid #f0b35e':'';}
+function paint(el,on,col){el.style.outline=on?
+ '2px solid '+(col||'#f0b35e'):'';}
 function clearSel(){sels.forEach(function(el){paint(el,false);});
  sels=[];hideBar();}
 function isUI(t){return t&&t.closest&&t.closest('[data-marjio-ui]');}
@@ -106,6 +107,7 @@ function showBar(){
    '<button data-a="up" title="Onceki kardes">⤒</button>'+
    '<button data-a="dn" title="Sonraki kardes">⤓</button>'+
    '<button data-a="cp" title="Kopyala">⧉</button>'+
+   '<button data-a="bake" title="Gorsel kaymayi duzene isle (margin)">📌</button>'+
    '<button data-a="del" title="Sil">🗑</button>'+
    '<button data-a="x" title="Secimi birak">✕</button>';
   bar.querySelectorAll('button').forEach(function(b){
@@ -143,6 +145,24 @@ function barAct(a){
   par.insertBefore(cl,el.nextSibling);
   pushOp('kopya',function(){cl.parentNode&&cl.remove();},
    function(){par.insertBefore(cl,el.nextSibling);});
+  saveHtml();
+ }else if(a==='bake'){
+  // translate → margin: gorsel kayma gercek akıs duzenine donusur
+  var rec=sels.map(function(el){var t=tr(el);
+   return{el:el,ot:el.style.translate||'',nt:'',
+    oml:el.style.marginLeft||'',nml:'',
+    omt:el.style.marginTop||'',nmt:'',tx:t[0],ty:t[1]};});
+  rec.forEach(function(r){var el=r.el;
+   var ml=parseFloat(el.style.marginLeft)||0;
+   var mt=parseFloat(el.style.marginTop)||0;
+   r.nml=(ml+r.tx)+'px';r.nmt=(mt+r.ty)+'px';r.nt='';
+   el.style.marginLeft=r.nml;el.style.marginTop=r.nmt;
+   el.style.translate='';});
+  pushOp('yerles',
+   function(){rec.forEach(function(r){r.el.style.translate=r.ot;
+    r.el.style.marginLeft=r.oml;r.el.style.marginTop=r.omt;});},
+   function(){rec.forEach(function(r){r.el.style.translate=r.nt;
+    r.el.style.marginLeft=r.nml;r.el.style.marginTop=r.nmt;});});
   saveHtml();
  }else if(a==='del'){
   var nx3=el.nextSibling;
@@ -214,6 +234,28 @@ function groupBBox(){
   l=Math.min(l,q.left);t=Math.min(t,q.top);
   r=Math.max(r,q.right);b=Math.max(b,q.bottom);});
  return{l:l,c:(l+r)/2,r:r,t:t,m:(t+b)/2,b:b};}
+// ── reparenting: surukleme sirasinda baska konteynere birakma ──
+// INLINE etiketler kap olamaz; el zincirinde yukari ilk blok
+// seviychesi host olur. Secimle iliskili dugumler (kendisi,
+// atasi, torunu) hedef OLAMAZ.
+var INLINE={a:1,span:1,b:1,i:1,em:1,strong:1,code:1,label:1,
+ small:1,sub:1,sup:1,u:1,s:1,mark:1,abbr:1,cite:1,q:1,time:1};
+function dropHostAt(x,y){
+ var h=document.elementFromPoint(x,y);
+ if(!h||!sels.length)return null;
+ var s=sels[0];
+ if(h===s||s.contains(h))return null;
+ var el=h,host=null;
+ while(el&&el!==document.documentElement){
+  if(el===s||s.contains(el)||el.contains(s))return null;
+  var tag=el.tagName.toLowerCase();
+  if(!INLINE[tag]&&el!==document.body){host=el;break;}
+  el=el.parentNode;
+ }
+ if(!host)host=document.body;
+ // ayni ebeveyn = reparent degil, sadece cevrili tasima
+ if(host===s.parentNode)return null;
+ return host;}
 // mousedown oncesi stil anlik goruntusu — undo icin eski degerler
 function styleSnap(list){return list.map(function(el){
  return{el:el,
@@ -232,6 +274,7 @@ document.addEventListener('mousedown',function(e){
   var s=sels[0],r=s.getBoundingClientRect();
   var corner=e.clientX>r.right-26&&e.clientY>r.bottom-26;
   var t=(s.style.translate||'').split(' ');
+  s.style.pointerEvents='none';   // dropHostAt alttaki elementi gorsun
   drag={mode:corner?'resize':'move',ox:e.clientX,oy:e.clientY,
         bx:parseFloat(t[0])||0,by:parseFloat(t[1])||0,
         base:{l:r.left,c:r.left+r.width/2,r:r.right,
@@ -265,6 +308,13 @@ document.addEventListener('mousemove',function(e){
  }
  if(drag.mode==='move'){
   setTr(drag.el,drag.bx+dx*k,drag.by+dy*k);
+  // reparent adayı — imlecin altındaki ilk blok konteyner
+  var dh=dropHostAt(e.clientX,e.clientY);
+  if(dh!==drag.dropHost){
+   if(drag.dropHost)paint(drag.dropHost,false);
+   drag.dropHost=dh;
+   if(dh)paint(dh,true,'#7ee2a8');
+  }
  }else if(drag.mode==='resize'){
   var s2=drag.el;
   s2.style.width=Math.max(24,(drag.w+dx)*k)+'px';
@@ -280,11 +330,29 @@ document.addEventListener('mouseup',function(){
  hideGuides();
  if(moved&&sels.length){
   skipClick=true;
-  var post=styleSnap(sels);
-  var preFn=styleApply(drag.pre),postFn=styleApply(post);
-  pushOp('surukle',preFn,postFn);
-  saveHtml();
+  if(drag.mode==='move'&&drag.dropHost){
+   // GERÇEK REPARENT — DOM'da baska konteynere tasinir,
+   // cevrili translate sifirlanir (dogal konuma oturur)
+   var s=drag.el,host=drag.dropHost;
+   if(drag.dropHost)paint(drag.dropHost,false);
+   var par=s.parentNode,nx=s.nextSibling;
+   var pt=s.style.translate||'';
+   s.style.pointerEvents='';
+   host.appendChild(s);
+   s.style.translate='';
+   pushOp('tasi',
+    function(){if(par)par.insertBefore(s,nx);s.style.translate=pt;},
+    function(){host.appendChild(s);s.style.translate='';});
+   saveHtml();
+  }else{
+   var post=styleSnap(sels);
+   var preFn=styleApply(drag.pre),postFn=styleApply(post);
+   pushOp('surukle',preFn,postFn);
+   if(drag.el)drag.el.style.pointerEvents='';
+   saveHtml();
+  }
  }
+ if(drag&&drag.el)drag.el.style.pointerEvents='';
  drag=null;moved=false;
 },true);
 document.addEventListener('keydown',function(e){
@@ -554,8 +622,9 @@ async function renderEserDetay(p, g) {
         border-radius:8px;background:#fff"></iframe>
         <div style="font-size:10.5px;color:var(--text-dim);margin-top:4px">
         🎨 Tuval: tıkla/shift+tıkla seç · sürükle taşı (kılavuzlu) ·
-        köşe boyutlandır · ok tuşları mikro-hizala · seçim çubuğu:
-        ⤒⤓ kardeş taşı ⧉ kopyala 🗑 sil · Ctrl+Z/Ctrl+Y geri-al/yinele</div>`;
+        başka kutunun üstüne bırak = taşı (yeşil) · köşe boyutlandır ·
+        📌 kaymayı margin'e işle · ⤒⤓⧉🗑 araç çubuğu · ok tuşları ·
+        Ctrl+Z/Ctrl+Y geri-al/yinele</div>`;
     }
     if (a.kind === "slides") {
       const sl = (_artSlides || [])[Math.min(_artSlide, (_artSlides || []).length - 1)] || {};
