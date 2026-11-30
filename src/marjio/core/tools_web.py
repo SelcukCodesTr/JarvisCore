@@ -290,3 +290,70 @@ class ToolsWebMixin:
             return ToolResult(False, "web_search", d.to_dict(),
                               {"error": str(e)})
 
+
+    def gmail(self, arguments: dict | None = None, *,
+              approved: bool = False) -> ToolResult:
+        """Gmail okuma/gönderme — Google OAuth ile bağlı hesap.
+
+        arguments: {"action": "list"|"read"|"send"|"search",
+                    "to","subject","body","cc","bcc","message_id",
+                    "query","max_results","label_ids"}
+        list/search/read → NETWORK_READ; send → EXTERNAL_SEND
+        (yüksek risk — onay akışından geçer).
+        """
+        from marjio.core import gmail as _gmail
+        args = dict(arguments or {})
+        action = str(args.get("action") or args.get("op")
+                     or "").strip().lower()
+        if action in ("send", "gonder", "yaz"):
+            atype = ActionType.EXTERNAL_SEND
+        else:
+            atype = ActionType.NETWORK_READ
+        act = Action(type=atype,
+                     url=f"gmail:{action or 'list'}",
+                     approved=approved)
+        d, early = self._gate(act)
+        if early:
+            return early
+        try:
+            if action in ("", "list", "inbox", "okut", "oku"):
+                res = _gmail.list_messages(
+                    query=str(args.get("query") or ""),
+                    max_results=int(args.get("max_results") or 10),
+                    label_ids=str(args.get("label_ids") or "INBOX"))
+                kind = "list"
+            elif action == "search":
+                res = _gmail.list_messages(
+                    query=str(args.get("query") or args.get("q") or ""),
+                    max_results=int(args.get("max_results") or 10),
+                    label_ids=str(args.get("label_ids") or ""))
+                kind = "search"
+            elif action == "read":
+                res = _gmail.read_message(
+                    str(args.get("message_id") or args.get("id") or ""))
+                kind = "read"
+            elif action in ("send", "gonder", "yaz"):
+                res = _gmail.send_message(
+                    to=str(args.get("to") or ""),
+                    subject=str(args.get("subject") or ""),
+                    body=str(args.get("body") or args.get("content") or ""),
+                    cc=str(args.get("cc") or ""),
+                    bcc=str(args.get("bcc") or ""))
+                kind = "send"
+            else:
+                return ToolResult(
+                    False, "gmail", d.to_dict(),
+                    {"error": f"Bilinmeyen gmail action: {action!r} — "
+                              "list|read|search|send kullan."})
+            self.journal.append("tool", f"Gmail {kind}",
+                                data={"action": kind})
+            return ToolResult(True, "gmail", d.to_dict(),
+                              {"action": kind, **(res if isinstance(res, dict)
+                                                  else {"result": res})})
+        except _gmail.GmailError as e:
+            return ToolResult(False, "gmail", d.to_dict(),
+                              {"error": str(e)})
+        except Exception as e:
+            return ToolResult(False, "gmail", d.to_dict(),
+                              {"error": str(e)})
+

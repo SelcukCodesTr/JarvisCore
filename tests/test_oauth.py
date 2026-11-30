@@ -14,6 +14,11 @@ def oauth_files(tmp_path, monkeypatch):
     monkeypatch.setattr(oauth, "APPS_FILE", tmp_path / "oauth_apps.json")
     monkeypatch.setattr(oauth, "PENDING_FILE",
                         tmp_path / "oauth_pending.json")
+    # Pakete gömülü gerçek app kimlikleri testleri etkilemesin —
+    # varsayılan dosya boş bir yola yönlendirilir; testler kendi
+    # _DEFAULTS_FILE'ını ayrıca patch'leyebilir.
+    monkeypatch.setattr(oauth, "_DEFAULTS_FILE",
+                        tmp_path / "oauth_apps.default.json")
     return tmp_path
 
 
@@ -86,6 +91,18 @@ class TestProviderRegistry:
                     assert name in SERVICES, (pid, name)
                 else:
                     assert name in PLATFORMS, (pid, name)
+
+
+class TestBundledDefaults:
+    """oauth_apps.default.json — fixture dışında gerçek dosya."""
+
+    def test_google_bundled_ready(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(oauth, "APPS_FILE",
+                            tmp_path / "oauth_apps.json")
+        creds = oauth.app_creds("google")
+        assert creds.get("client_id", "").endswith(
+            "apps.googleusercontent.com")
+        assert oauth.app_ready("google")
 
 
 class TestAppCreds:

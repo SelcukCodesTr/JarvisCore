@@ -401,6 +401,33 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
             rt_lines.append("- " + _tnote)
     except Exception:
         pass
+    # Bağlı hesaplar — OAuth ile açılan servisler modelin "hesabım
+    # bağlı" demesini ve ilgili aracı kullanmasını sağlar.
+    try:
+        from marjio.core import connections as _conns, gmail as _gm
+        _conn_lines = []
+        try:
+            _g = _conns.ConnectionStore().get("google")
+            if isinstance(_g, dict) and _g.get("account_id"):
+                _who = _g.get("display_name") or _g.get("email") or ""
+                _conn_lines.append(
+                    "- Google hesabı BAĞLI"
+                    + (f" ({_who})" if _who else "")
+                    + " → gmail aracı kullanılabilir "
+                      "(list/search/read/send)")
+        except Exception:
+            pass
+        if _gm.is_connected():
+            pass  # google zaten yukarıda listelendi
+        else:
+            _conn_lines.append(
+                "- Google hesabı bağlı DEĞİL — mail isteğinde "
+                  "gmail aracını çağırma, kullanıcıyı Ayarlar → "
+                  "Hesap Bağla'ya yönlendir")
+        if _conn_lines:
+            rt_lines.append("BAĞLI HESAPLAR:\n" + "\n".join(_conn_lines))
+    except Exception:
+        pass
     runtime_ctx = "\n".join(rt_lines)
 
     try:

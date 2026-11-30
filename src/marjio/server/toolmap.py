@@ -34,6 +34,8 @@ _TOOL_MAP = {
                                         approved=b.approved),
     "git": lambda t, b: t.git(b.path or ".", b.sub or "status",
                               extra=b.extra or "", approved=b.approved),
+    "gmail": lambda t, b: t.gmail(
+        (b.arguments or None), approved=b.approved),
     "web_search": lambda t, b: t.web_search(
         b.query or b.pattern or "", approved=b.approved),
     "multi_edit": lambda t, b: t.multi_edit(b.path or "",

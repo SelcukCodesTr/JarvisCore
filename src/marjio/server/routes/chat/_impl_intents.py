@@ -254,6 +254,23 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
                          fargs.pop("desc", "") or "")
         intent = {**intent, "arguments": fargs}
 
+    # gmail: model flat alanlar (to/subject/body...) veya arguments
+    # nesnesi üretebilir — forge_tool'daki gibi tek biçime indir.
+    if tool == "gmail":
+        gargs = intent.get("arguments")
+        if isinstance(gargs, str):
+            try:
+                gargs = json.loads(gargs)
+            except Exception:
+                gargs = {}
+        gargs = dict(gargs) if isinstance(gargs, dict) else {}
+        for k in ("action", "op", "to", "subject", "body", "content",
+                  "cc", "bcc", "message_id", "id", "query", "q",
+                  "max_results", "label_ids"):
+            if intent.get(k) is not None:
+                gargs.setdefault(k, intent[k])
+        intent = {**intent, "arguments": gargs}
+
     # --- deterministik durum/soru niyetleri (model'siz, gerçek veri) ----
     _r = _h_det_status(intent)
     if _r is not None:

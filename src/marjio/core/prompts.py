@@ -10,6 +10,12 @@ run_command, search_files, fetch_url (web sayfası okuma — yalnızca http/http
 browser_observe (url=adres — JS'li sayfayı headless render edip metin+element döner; fetch_url yetersizse),
 git (path=repo, sub=status|diff|log|show|branch — salt-okunur),
 web_search (query=arama metni — DuckDuckGo sonuç listesi),
+gmail (BAĞLI GOOGLE HESABI — e-posta okuma/gönderme; arguments={
+"action":"list|read|search|send","to":"alıcı","subject":"konu",
+"body":"içerik","message_id":"id","query":"Gmail arama sözdizimi",
+"max_results":N,"label_ids":"INBOX"} — "mail at/gönder/yaz",
+"maillerimi oku", "okunmamış mailler" isteklerinde kullan; send
+politikası gereği onay ister, onay akışına bırak),
 multi_edit (path + edits=[{old,new,replace_all}] — çoklu değişiklik),
 grep_code (path=kök, pattern=regex, file_glob=desen — içerik araması),
 python_exec (code=python kodu — kısa snippet çalıştırma),

@@ -100,6 +100,16 @@ NATIVE_TOOLS: list[dict[str, Any]] = [
         ["url"]),
     _fn("web_search", "DuckDuckGo ile web araması yap",
         {"query": _s("Arama metni")}, ["query"]),
+    _fn("gmail", "Bağlı Google hesabı üzerinden Gmail: mail listesi/"
+                "arama/okuma/gönderme",
+        {"action": _s("list|read|search|send"),
+         "to": _s("Alıcı adresi (send)"),
+         "subject": _s("Konu (send)"),
+         "body": _s("İçerik (send)"),
+         "message_id": _s("Okunacak mesaj id (read)"),
+         "query": _s("Gmail arama sözdizimi — is:unread, from:, "
+                     "subject:, newer_than:7d (list/search)")},
+        ["action"]),
     _fn("git", "Git deposunda salt-okunur komut (status|diff|log|show|"
                "branch)",
         {"path": _s("Repo yolu", default="."),
