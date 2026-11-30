@@ -384,7 +384,7 @@ def act(url: str, *, action: str, selector: str = "", text: str = "",
                                         "doğru selector/metni seçip "
                                         "tekrar dene."}
                     detail = (selector or text or "")[:120]
-                    loc.click(timeout=5000)
+                    loc.click(timeout=10000)
                 elif action == "type":
                     loc = _resolve_target(page, selector, "")
                     if loc is None:
@@ -400,7 +400,7 @@ def act(url: str, *, action: str, selector: str = "", text: str = "",
                                         "doğru input selector'ünü seçip "
                                         "tekrar dene."}
                     detail = f"{selector} ← {value[:40]!r}"
-                    loc.fill(value or "", timeout=5000)
+                    loc.fill(value or "", timeout=10000)
                 else:  # scroll
                     dx, dy = _SCROLL_DIRS.get(
                         direction, _SCROLL_DIRS["down"])

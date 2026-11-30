@@ -34,15 +34,21 @@ async function renderProfil() {
       ? new Date((j.first_activity_ts || j.born_ts) * 1000)
           .toLocaleDateString("tr-TR") : "?";
     const t = j.tests || {};
-    // Testler — son koşu + kırmızı koşu sayısı (kümülatif toplam
-    // hedefli/mini koşuları da içerir, tek başına yanıltıcıydı)
+    // Testler — son koşu + tam-süit sağlığı. Mini/hedefli koşular
+    // sayılmaz; kırmızı = yalnız tam süitte fail olan koşular,
+    // yeşil seri = üst üste yeşil tam-süit sayısı.
     const tl = t.last;
+    const suiteTxt = t.full_runs
+      ? ` · ${t.full_runs} tam süit` +
+        (t.green_streak ? ` · ${t.green_streak} yeşil seri`
+                        : ` · ${t.full_red || 0} kırmızı`)
+      : "";
     const testTxt = tl && tl.total != null
       ? `son koşu ${tl.passed}/${tl.total} ✓${tl.failed ? ` (${tl.failed}✗)` : ""}` +
         `${tl.ts ? " · " + new Date(tl.ts * 1000).toLocaleString("tr-TR",
           {day: "2-digit", month: "2-digit", hour: "2-digit",
            minute: "2-digit"}) : ""}` +
-        ` · ${t.runs} koşu · ${t.red_runs || 0} kırmızı`
+        suiteTxt
       : (t.runs ? `${t.passed}/${t.total} ✓ (${t.failed}✗, ${t.runs} koşu)`
                 : "kayıt yok");
     const fmtDur = ts => ts ? new Date(ts * 1000).toLocaleDateString("tr-TR") : "—";

@@ -66,7 +66,12 @@ def _test_stats() -> dict:
     from marjio.server import app as _srv  # noqa: PLC0415 — tembel
     path = _srv.DATA / "test_history.jsonl"
     total = passed = failed = runs = red = 0
+    full_runs = full_red = 0
+    green_streak = 0
     last: dict[str, Any] | None = None
+    # "Tam süit" eşiği — hedefli/mini koşular (total<500) sayaçları
+    # şişiriyordu; kırmızı/yeşil seri yalnız gerçek süitlerde sayılır
+    _FULL_MIN = 500
     try:
         for line in path.read_text(encoding="utf-8").splitlines()[-200:]:
             try:
@@ -79,11 +84,21 @@ def _test_stats() -> dict:
             failed += r.get("failed", 0) + r.get("errors", 0)
             if (r.get("failed", 0) + r.get("errors", 0)) > 0:
                 red += 1
+            if r.get("total", 0) >= _FULL_MIN:
+                full_runs += 1
+                if (r.get("failed", 0) + r.get("errors", 0)) > 0:
+                    full_red += 1
+                    green_streak = 0
+                else:
+                    green_streak += 1
             last = r
     except OSError:
         pass
     _TESTS_CACHE.update(ts=time.time(),
                         stats={"runs": runs, "total": total,
                                "passed": passed, "failed": failed,
-                               "red_runs": red, "last": last})
+                               "red_runs": red, "last": last,
+                               "full_runs": full_runs,
+                               "full_red": full_red,
+                               "green_streak": green_streak})
     return _TESTS_CACHE["stats"]
