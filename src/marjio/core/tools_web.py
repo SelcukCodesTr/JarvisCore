@@ -202,6 +202,76 @@ class ToolsWebMixin:
         return ToolResult(bool(res.get("ok")), "browser_observe",
                           d.to_dict(), res)
 
+    # browser_act eylem → politika tipi. click/type hesap-eylemi
+    # (ACCOUNT_ACTION — her modda onay), submit form gönderimi
+    # (EXTERNAL_SEND — her modda onay), scroll salt-okuma
+    # (NETWORK_READ — YASAK modda zaten kapalı).
+    _BROWSER_ACT_TYPES = {
+        "click": ActionType.ACCOUNT_ACTION,
+        "type": ActionType.ACCOUNT_ACTION,
+        "submit": ActionType.EXTERNAL_SEND,
+        "scroll": ActionType.NETWORK_READ,
+    }
+
+    def browser_act(self, url: str, *, approved: bool = False,
+                    timeout: int = 60,
+                    arguments: dict | None = None) -> ToolResult:
+        """Headless tarayıcıda TEK eylem — Faz 5 tam-otomasyon.
+
+        arguments: {"action": "click|type|submit|scroll",
+                    "selector": "css", "text": "görünen metin",
+                    "value": "yazılacak", "direction": "down|up|left|right",
+                    "amount": px}
+        Her çağrı bağımsız oturumdur — model önce browser_observe ile
+        elementleri görür, sonra act ile tek adım atar. Mutasyonlar
+        (click/type/submit) her modda onay ister; onay kartı
+        selector/metin önizlemesini gösterir.
+        """
+        from marjio.core import browser
+        args = dict(arguments or {})
+        # flat-arg toleransı — model url'yi arguments içine de koyabilir
+        url = str(url or args.get("url") or "").strip()
+        act_name = str(args.get("action") or args.get("op")
+                       or "").strip().lower()
+        atype = self._BROWSER_ACT_TYPES.get(act_name)
+        if atype is None:
+            return ToolResult(False, "browser_act", {}, {
+                "error": f"Bilinmeyen action: {act_name!r} — "
+                         "click|type|submit|scroll kullan."})
+        # Onay önizlemesi — hangi elemente/ne yazılacağı karta düşer
+        sel = str(args.get("selector") or "")[:120]
+        txt = str(args.get("text") or "")[:80]
+        val = str(args.get("value") or "")[:40]
+        if act_name in ("click", "submit"):
+            preview = f"{act_name} → {sel or txt or '?'}"
+        elif act_name == "type":
+            preview = f"type {sel or '?'} ← {val!r}"
+        else:
+            preview = (f"scroll {args.get('direction') or 'down'} "
+                       f"{args.get('amount') or 600}px")
+        action = Action(type=atype, url=url, detail=preview,
+                        approved=approved)
+        d, early = self._gate(action)
+        if early:
+            # Onay kartı önizlemesi result data'sına da düşsün
+            if isinstance(early.data, dict):
+                early.data["preview"] = preview
+            return early
+        res = browser.act(
+            url, action=act_name,
+            selector=sel, text=txt, value=val,
+            direction=str(args.get("direction") or "down"),
+            amount=int(args.get("amount") or 0),
+            timeout_ms=min(timeout, 60) * 1000,
+            engine=self.engine, approved=approved)
+        self.journal.append(
+            "tool", f"Tarayıcı eylemi: {act_name} {url[:100]}",
+            data={"action": act_name, "url": url,
+                  "preview": preview, "ok": res.get("ok"),
+                  "final_url": str(res.get("url") or "")[:200]})
+        return ToolResult(bool(res.get("ok")), "browser_act",
+                          d.to_dict(), {**res, "preview": preview})
+
 
     def web_search(self, query: str, *, approved: bool = False,
                    max_results: int = 8) -> ToolResult:

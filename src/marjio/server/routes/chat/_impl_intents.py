@@ -271,6 +271,22 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
                 gargs.setdefault(k, intent[k])
         intent = {**intent, "arguments": gargs}
 
+    # browser_act: flat alanlar (action/selector/text/value/...) →
+    # arguments nesnesi; url ToolCallIn alanı olarak kalır.
+    if tool == "browser_act":
+        bargs = intent.get("arguments")
+        if isinstance(bargs, str):
+            try:
+                bargs = json.loads(bargs)
+            except Exception:
+                bargs = {}
+        bargs = dict(bargs) if isinstance(bargs, dict) else {}
+        for k in ("action", "op", "selector", "text", "value",
+                  "direction", "amount", "url"):
+            if intent.get(k) is not None:
+                bargs.setdefault(k, intent[k])
+        intent = {**intent, "arguments": bargs}
+
     # --- deterministik durum/soru niyetleri (model'siz, gerçek veri) ----
     _r = _h_det_status(intent)
     if _r is not None:

@@ -98,6 +98,19 @@ NATIVE_TOOLS: list[dict[str, Any]] = [
         {"url": _s("Adres"),
          "timeout": _i("Saniye", default=60)},
         ["url"]),
+    _fn("browser_act", "Headless tarayıcıda TEK eylem — önce "
+                       "browser_observe ile elementleri gör. "
+                       "click/type/submit her zaman onay ister",
+        {"url": _s("Sayfa adresi"),
+         "action": _s("click|type|submit|scroll"),
+         "selector": _s("CSS seçici (click/type/submit)"),
+         "text": _s("Görünen metin — selector yoksa click/submit'de "
+                    "kullanılır"),
+         "value": _s("Yazılacak metin (type)"),
+         "direction": _s("scroll yönü: down|up|left|right"),
+         "amount": _i("scroll pikseli", default=600),
+         "timeout": _i("Saniye", default=60)},
+        ["url", "action"]),
     _fn("web_search", "DuckDuckGo ile web araması yap",
         {"query": _s("Arama metni")}, ["query"]),
     _fn("gmail", "Bağlı Google hesabı üzerinden Gmail: mail listesi/"

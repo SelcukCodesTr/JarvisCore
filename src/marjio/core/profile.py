@@ -81,10 +81,11 @@ _TOOL_TIERS: dict[str, str] = {
     "web_search": "business", "linkcheck": "business",
     "custom": "business", "mcp_call": "business",
     "knowledge_ingest": "business", "knowledge_search": "business",
-    # pro — sosyal yayın, sistem değişikliği, self-forging, karantina
+    # pro — sosyal yayın, sistem değişikliği, self-forging, karantina,
+    # tarayıcı eylemi (dışa etki — her mutasyon onaylı)
     "social_post": "pro", "content_post": "pro",
     "system_install": "pro", "forge_tool": "pro",
-    "quarantine_file": "pro",
+    "quarantine_file": "pro", "browser_act": "pro",
 }
 # custom:<ad> öneki business sayılır (özel araçlar genişletilebilirlik)
 _TOOL_PREFIX_TIERS = (("custom:", "business"),)

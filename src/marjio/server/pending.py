@@ -242,8 +242,19 @@ def _pending_summary() -> list[dict]:
                                 f" → {plats}",
                         **why})
         else:
+            tool_name = kw.get("tool")
+            if tool_name == "browser_act":
+                # Faz 5 — onay kartında neyin tıklanacağı/yazılacağı
+                args = kw.get("arguments") or {}
+                sel = args.get("selector") or args.get("text") or "?"
+                val = (f" ← {str(args.get('value'))[:30]!r}"
+                       if args.get("action") == "type" else "")
+                desc = (f"🖱 {args.get('action','?')} {sel}{val} "
+                        f"@ {str(kw.get('url') or '')[:80]}")[:120]
+            else:
+                desc = (kw.get("path") or kw.get("command")
+                        or kw.get("url") or "")[:120]
             out.append({"kind": "tool", "idx": i,
-                        "tool": kw.get("tool"),
-                        "desc": (kw.get("path") or kw.get("command")
-                                 or kw.get("url") or "")[:120], **why})
+                        "tool": tool_name,
+                        "desc": desc, **why})
     return out

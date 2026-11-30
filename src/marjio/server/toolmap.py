@@ -28,6 +28,9 @@ _TOOL_MAP = {
                                          timeout=b.timeout),
     "browser_observe": lambda t, b: t.browser_observe(
         b.url or "", approved=b.approved, timeout=b.timeout),
+    "browser_act": lambda t, b: t.browser_act(
+        b.url or "", approved=b.approved, timeout=b.timeout,
+        arguments=b.arguments),
     "edit_file": lambda t, b: t.edit_file(b.path or "", b.old or "",
                                         b.new or "",
                                         replace_all=b.replace_all,

@@ -106,6 +106,7 @@ class IntentGraph:
         for t in ("run_command", "read_file", "write_file", "list_dir",
                   "search_files", "web_search", "web_fetch", "edit_file",
                   "delete_path", "ask_user", "browser_observe",
+                  "browser_act",
                   "stt", "tts", "image_generate", "video_generate"):
             out.append({"id": f"tool:{t}", "label": t, "type": "tool",
                         "match": t.replace("_", " ")})
