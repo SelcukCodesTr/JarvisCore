@@ -400,6 +400,15 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       "düşer. Ek bir model çağrısı sürer. Ayar hiç "
                       "değiştirilmediyse Usta+ seviyede varsayılan "
                       "açık çalışır."),
+        "autonomous_rescue": SettingSpec(
+            "autonomous_rescue", type_="bool", default=True,
+            label="Otonom kurtarma (smolagents)",
+            help_text="Birincil ajan döngüsü eylem isteğinde SIFIR "
+                      "araçla zayıf final döndürürse istek ikinci "
+                      "motora (smolagents ToolCallingAgent) devredilir "
+                      "— 'yazdığım ne ise yapılsın' garantisi. "
+                      "Ek model çağrıları sürer; kapalıysa eski "
+                      "davranış (uyarı metni) kalır."),
     },
     "swarm": {
         "forced_profile": SettingSpec(
