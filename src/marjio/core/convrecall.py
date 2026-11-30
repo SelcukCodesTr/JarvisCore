@@ -34,7 +34,8 @@ _MAX_PAIRS = 7        # digest'e giren en fazla alım çifti
 _last_bucket: dict[str, int] = {}
 
 
-def _seg_digest(conv_id: str, seg: list[dict[str, Any]]) -> str:
+def _seg_digest(conv_id: str, seg: list[dict[str, Any]],
+                max_pairs: int = _MAX_PAIRS) -> str:
     """Mesaj segmentinden kompakt Türkçe digest üretir — alımlı
     istek/yanıt çiftleri: 'K: soru → C: sonuç'."""
     pairs: list[str] = []
@@ -59,7 +60,7 @@ def _seg_digest(conv_id: str, seg: list[dict[str, Any]]) -> str:
     if cur_q:
         pairs.append((cur_q[:80], ""))
     lines = []
-    for q, a in pairs[-_MAX_PAIRS:]:
+    for q, a in pairs[-max_pairs:]:
         lines.append(f"K: {q}" + (f" → C: {a}" if a else ""))
     head = (f"Sohbet özeti ({len(seg)} mesaj, {conv_id[:8]}):\n"
             + "\n".join(lines))
@@ -94,19 +95,77 @@ def _index_digest(conv_id: str, bucket: int, seg: list[dict[str, Any]],
         return False
 
 
-def rolling_digest(messages: list[dict[str, Any]],
-                   limit_msgs: int = 30) -> str:
-    """Son N mesajın kompakt özeti — HER TUR bağlama girer.
+# Kullanıcı mesajında geçerse 'kalıcı talimat' sayılan işaretler —
+# modelin en çok unuttuğu şeyler: yasaklar, kurallar, tercihler.
+_INSTR_MARKERS = (
+    "yapma", "istemiyorum", "olmasın", "olsun", "şöyle", "böyle",
+    "kural", "asla", "mutlaka", "önemli", "dikkat", "hatırla",
+    "unatma", "her zaman", "yasak", "izin verme", "sorma",
+    "bırakma", "ekleme", "kaldırma", "değiştirme", "seçenek",
+    "silme", "yazma", "okuma", "kullanma", "tercih", "demedim",
+    "yanlış", "not:", "seç", "bırak",
+)
 
-    ``history()`` penceresi (son ~10 mesaj) ve context compaction
-    eski turları düşürdüğünde model 'komutları/neyi yaptığını'
-    unutur; bu digest ham mesaj listesinden her seferinde yeniden
-    üretildiği için compaction'dan etkilenmez. Deterministiktir,
-    LLM çağrısı yok. Dönen metin ~800 karakteri geçmez."""
-    msgs = _clean_msgs(messages)[-limit_msgs:]
+
+def _fold_tr(s: str) -> str:
+    return (s or "").lower().replace("ı", "i").replace("İ", "i")
+
+
+def _rolling_digest_v2(msgs: list[dict[str, Any]],
+                       limit_msgs: int) -> str:
+    """Tüm sohbetin özeti — üç bölüm:
+    BAŞLANGIÇ (ilk istekler) + KALICI TALİMATLAR (tüm geçmişte
+    işaretli kullanıcı mesajları) + SON TURLAR (son çiftler)."""
+    users = [m for m in msgs if m.get("role") == "user"]
+    parts: list[str] = [f"Sohbet özeti ({len(msgs)} mesaj):"]
+
+    first = []
+    for m in users[:3]:
+        c = " ".join(str(m.get("content") or "").split())[:110]
+        if c:
+            first.append(f"K: {c}")
+    if first:
+        parts.append("BAŞLANGIÇTA: " + " | ".join(first))
+
+    instr: list[str] = []
+    seen: set[str] = set()
+    for m in reversed(users):
+        c = " ".join(str(m.get("content") or "").split())
+        low = _fold_tr(c)
+        if not any(k in low for k in _INSTR_MARKERS):
+            continue
+        key = low[:60]
+        if key in seen:
+            continue
+        seen.add(key)
+        instr.append("- " + c[:150])
+        if len(instr) >= 4:
+            break
+    if instr:
+        parts.append("KALICI TALİMATLAR (bağlayıcı — her istekte "
+                     "geçerli):\n" + "\n".join(reversed(instr)))
+
+    tail = _seg_digest("son", msgs[-limit_msgs:], max_pairs=12)
+    tail_body = tail.split(":\n", 1)[-1] if ":\n" in tail else tail
+    parts.append("SON TURLAR:\n" + tail_body)
+    # Bağlam enjeksiyonu indekse gitmez — 1400 yerine 2200 tavan
+    # (SON TURLAR'ın kesilmemesi için; ~600 token/tur).
+    return "\n".join(parts)[:2200]
+
+
+def rolling_digest(messages: list[dict[str, Any]],
+                   limit_msgs: int = 40) -> str:
+    """Tüm sohbetin kompakt özeti — HER TUR bağlama girer.
+
+    ``_rolling_digest_v2`` üç bölüm üretir: BAŞLANGIÇ (ilk
+    istekler), KALICI TALİMATLAR (tüm geçmişteki kural/yasak
+    mesajları), SON TURLAR (son çiftler). Ham mesajlardan her tur
+    yeniden üretilir — compaction'dan bağımsız. Deterministiktir,
+    ~1400 karakteri geçmez."""
+    msgs = _clean_msgs(messages)
     if len(msgs) < 4:
         return ""
-    return _seg_digest("bu-sohbet", msgs)
+    return _rolling_digest_v2(msgs, limit_msgs)
 
 
 def _clean_msgs(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:

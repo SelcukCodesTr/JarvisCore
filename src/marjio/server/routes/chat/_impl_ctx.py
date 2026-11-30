@@ -551,8 +551,9 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
                 (conversations.get(conv_id) or {}).get("messages"))
             if _rd:
                 mem_ctx = (mem_ctx + "\n\nBU SOHBETİN GÜNCEL ÖZETİ "
-                           "(son turlardan — komutlarını ve "
-                           "yaptıklarını hatırla):\n" + _rd).strip()
+                           "— BAĞLAYICIDIR: ilk komutların, kalıcı "
+                           "talimatların ve son turların burada; "
+                           "bunlara aykırı davranma:\n" + _rd).strip()
     except Exception:  # noqa: BLE001
         pass
     messages = model_messages(body.message, history=history,
