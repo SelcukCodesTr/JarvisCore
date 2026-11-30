@@ -663,3 +663,166 @@ class TestActionRequestNudge:
         assert sorted(dispatched) == ["a.txt", "b.txt"]
         assert calls["n"] == 4  # tool + promise + nudge + tool + final
         assert out["final"]
+
+
+class TestDodJudge:
+    """DoD-2 — LLM-jüri: şüpheli eylem turlarında bağımsız denetim.
+
+    Sayım-DoD'si '3 dosya' desenini bilir; sayısız işlerde modelin
+    'bitti' iddiası ölçülmezdi. judge_call yalnızca dar kapıdan
+    geçer: eylem+teslimat niyeti + araçlar çalıştı + (teslimat
+    aracı hiç yok | sayılı işte eksik). Tur başına en fazla bir kez.
+    """
+
+    def _judge_false(self, msgs):
+        return '{"fulfilled": false, "missing": "b.txt yazılmadı"}'
+
+    def _judge_true(self, msgs):
+        return '{"fulfilled": true, "missing": ""}'
+
+    def test_judge_finds_missing_then_completes(self):
+        calls = {"n": 0}
+        judged = {"n": 0}
+        dispatched = []
+
+        def model(m):
+            calls["n"] += 1
+            n = calls["n"]
+            if n == 1:
+                return ('```tool\n{"tool":"list_dir","path":"."}\n```')
+            if n == 2:
+                # teslimat aracı hiç çalışmadı — 'bitti' iddiası
+                return "İnceledim, klasör hazır."
+            if n == 3:
+                return ('```tool\n{"tool":"write_file","path":"a.txt",'
+                        '"content":"A"}\n```')
+            return "a.txt oluşturuldu, klasör hazır."
+
+        def dispatch(tc):
+            dispatched.append(tc["tool"])
+            if tc["tool"] == "list_dir":
+                return "📁 a.txt, readme.md"
+            return "✅ Yazıldı: a.txt"
+
+        def judge(msgs):
+            judged["n"] += 1
+            return self._judge_false(msgs)
+
+        out = run_agent(
+            [{"role": "user",
+              "content": "şu dosyayı oluştur: a.txt"}],
+            model, dispatch, judge_call=judge)
+        assert judged["n"] == 1       # jüri bir kez çalıştı
+        assert "write_file" in dispatched  # jüri itmesiyle teslimat
+        assert calls["n"] == 4
+        assert out["final"]
+
+    def test_judge_fulfilled_no_extra_turn(self):
+        calls = {"n": 0}
+        judged = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"list_dir","path":"."}\n```')
+            return "İnceledim, 2 dosya var."
+
+        def judge(msgs):
+            judged["n"] += 1
+            return self._judge_true(msgs)
+
+        out = run_agent(
+            [{"role": "user",
+              "content": "klasörü analiz et ve dosya oluştur: a.txt"}],
+            model, lambda t: "ok", judge_call=judge)
+        assert judged["n"] == 1
+        assert calls["n"] == 2        # jüri temiz → ekstra tur yok
+        assert out["final"]
+
+    def test_judge_gate_skips_non_action(self):
+        judged = {"n": 0}
+
+        def model(m):
+            return ('```tool\n{"tool":"list_dir","path":"."}\n```'
+                    if m else "sonuç")
+
+        calls = {"n": 0}
+
+        def model2(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"list_dir","path":"."}\n```')
+            return "İşte analiz sonucu."
+
+        out = run_agent(
+            [{"role": "user", "content": "klasörü analiz et"}],
+            model2, lambda t: "ok",
+            judge_call=lambda msgs: judged.__setitem__(
+                "n", judged["n"] + 1) or self._judge_false(msgs))
+        assert judged["n"] == 0       # 'analiz et' teslimat niyeti
+        assert out["final"]           # değil — jüri kapısı kapalı
+
+    def test_judge_gate_skips_when_delivered(self):
+        judged = {"n": 0}
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"write_file","path":"a.txt",'
+                        '"content":"A"}\n```')
+            return "a.txt oluşturuldu."
+
+        out = run_agent(
+            [{"role": "user", "content": "a.txt oluştur"}],
+            model, lambda t: "✅ Yazıldı",
+            judge_call=lambda msgs: judged.__setitem__(
+                "n", judged["n"] + 1) or self._judge_false(msgs))
+        assert judged["n"] == 0       # teslimat vardı, şüphe yok
+        assert out["final"]
+
+    def test_judge_gate_pending_suppressed(self):
+        judged = {"n": 0}
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"list_dir","path":"."}\n```')
+            return "İnceledim."
+
+        out = run_agent(
+            [{"role": "user",
+              "content": "klasörü analiz et ve dosya oluştur: a.txt"}],
+            model, lambda t: "⚠ Onay gerekiyor (yüksek risk)",
+            judge_call=lambda msgs: judged.__setitem__(
+                "n", judged["n"] + 1) or self._judge_false(msgs))
+        assert judged["n"] == 0       # onay beklerken jüri susar
+        assert out["final"]
+
+    def test_no_judge_call_unchanged(self):
+        """judge_call=None → davranış bugünküyle aynı (no-op)."""
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"list_dir","path":"."}\n```')
+            return "bitti"
+
+        out = run_agent(
+            [{"role": "user", "content": "klasörü analiz et"}],
+            model, lambda t: "ok")
+        assert calls["n"] == 2
+        assert out["final"]
+
+    def test_dod_judge_unit_parse(self):
+        from marjio.core.orc_agent import _dod_judge
+        assert _dod_judge(lambda m: '{"fulfilled": true, "missing": ""}',
+                          "x", "y", []) == ""
+        assert _dod_judge(
+            lambda m: '{"fulfilled": false, "missing": "a.txt eksik"}',
+            "x", "y", []) == "a.txt eksik"
+        assert _dod_judge(lambda m: "bozuk json", "x", "y", []) == ""
+        assert _dod_judge(lambda m: (_ for _ in ()).throw(IOError()),
+                          "x", "y", []) == ""

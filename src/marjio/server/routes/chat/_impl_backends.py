@@ -324,6 +324,16 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                 except Exception:
                     pass
 
+        def _judge_call(msgs):
+            """DoD-jüri için akışsız tek seferlik çağrı — _llm_call
+            stream yolunda metni kullanıcıya sızdırırdı (reflection
+            emsaliyle aynı neden)."""
+            try:
+                r = llm.chat(msgs)
+                return r.get("reply", "") if r.get("ok") else ""
+            except Exception:
+                return ""
+
         _plan_done = [False]
 
         def _run_gguf(model_rec):
@@ -395,7 +405,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                                max_rounds=_rounds, on_event=_agent_event,
                                final_tools={"ask_user"},
                                tool_schemas=openai_tools(),
-                               should_stop=_should_stop)
+                               should_stop=_should_stop,
+                               judge_call=_judge_call)
             ag["load_ms"] = load_ms
             return ag
 
