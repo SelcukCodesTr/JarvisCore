@@ -205,7 +205,74 @@ def _autonomous_rescue(agent: dict, body) -> dict:
     except Exception as _re:  # noqa: BLE001
         journal.append("system", "Otonom kurtarma başarısız",
                        data={"error": str(_re)[:200]})
+    # Son çare — model bağımsız kural-niyet yürütücüsü: smolagents
+    # de araç üretemediyse yaygın dosya/komut işlerini
+    # rule_intent + _dispatch_intent ile deterministik yapar.
+    # Onay gerektiren işler pending'e düşer (akış yine kullanıcıda).
+    if not agent.get("autonomous_rescue"):
+        try:
+            _rule_fallback(body, agent)
+        except Exception:  # noqa: BLE001
+            pass
     return agent
+
+
+def _rule_fallback(body, agent: dict) -> bool:
+    """Kural-niyet deterministik yürütücü — son çare katmanı.
+
+    smolagents'in iki denemesi de araçsız kaldığında çalışır.
+    Aday metinler: orijinal mesaj + (devamsa) son kullanıcı
+    istekleri tek tek. İlk eşleşen rule_intent _dispatch_intent
+    ile yürütülür; çıkan cevap agent['reply']'a '⚙️' önekiyle
+    yazılır. Başarılıysa True."""
+    try:
+        from marjio.core.orc_rules import rule_intent as _ri  # noqa: PLC0415
+        from ._impl_intents import _dispatch_intent as _disp  # noqa: PLC0415
+    except Exception:  # noqa: BLE001
+        return False
+    msg = str(getattr(body, "message", "") or "")
+    candidates = [msg]
+    if _is_continuation(msg):
+        try:
+            from marjio.server import app as _srv  # noqa: PLC0415
+            cid = getattr(body, "conversation_id", "") or ""
+            hist = _srv.conversations.history(cid, limit=40) or []
+            reqs = []
+            for h in reversed(hist):
+                if h.get("role") != "user":
+                    continue
+                u = str(h.get("content") or "").strip()
+                if u and not _is_continuation(u):
+                    reqs.append(u)
+                    if len(reqs) >= 3:
+                        break
+            candidates = list(reversed(reqs)) + [msg]
+        except Exception:  # noqa: BLE001
+            pass
+    pid = getattr(body, "project_id", None)
+    for cand in candidates:
+        try:
+            intent = _ri(cand)
+        except Exception:  # noqa: BLE001
+            continue
+        if not intent or intent.get("tool") in (
+                None, "prepare_project", "ask_user"):
+            continue
+        out = _disp(intent, pid, user_text=cand)
+        rep = str((out or {}).get("reply") or "")
+        if not rep:
+            continue
+        agent["reply"] = ("_⚙️ Kural yürütücüsü (model'siz) "
+                          "işi sonuçlandırdı:_\n\n" + rep)
+        agent["tools"] = list(agent.get("tools") or []) \
+            + ["rule-engine"]
+        agent["autonomous_rescue"] = "rule"
+        journal.append("system", "Kural yürütücüsü devreye girdi",
+                       data={"tool": intent.get("tool"),
+                             "task": cand[:150],
+                             "pending": "Onay" in rep})
+        return True
+    return False
 
 
 def _native_probe(model_rec) -> bool | None:
