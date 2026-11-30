@@ -170,7 +170,8 @@ _DOD_REQ_RE = re.compile(
 _DOD_CREATE_VERB = (
     r"oluştur\w*|yarat\w*|yaz\w*|kaydet\w*|ekle\w*|düzelt\w*|"
     r"güncelle\w*|hazırla\w*|üret\w*|yap\w*|kodla\w*|çiz\w*|"
-    r"tasarla\w*|derle\w*|planla\w*")
+    r"tasarla\w*|derle\w*|planla\w*|uygula\w*|ilerle\w*|devam\w*|"
+    r"başla\w*|basla\w*|sürdür\w*|surdur\w*")
 _DOD_CREATE_NOUN = (
     r"dosya\w*|belge\w*|doküman\w*|rapor\w*|roadmap\w*|plan\w*|"
     r"site\w*|sayfa\w*|sunum\w*|slayt\w*|tablo\w*|şema\w*|"
@@ -208,6 +209,7 @@ _ACTION_VERB_RE = re.compile(
     r"analiz|incele|listele|ara|bul|değiştir|degistir|güncelle|"
     r"kaydet|yükle|yukle|çek|tamamla|bitir|derle|denetle|kontrol|"
     r"hesapla|simüle|test et|kurulum|deploy|montaj|yapıştır|yapistir|"
+    r"uygula|ilerle|devam|sürdür|surdur|başla|basla|"
     r"hazırlar|yapar|gönderir|oluşturur|ekler|düzenler|tamamlar|"
     r"gönderelim|yapalım|yazalım|olusturalım)\w*\b",
     re.IGNORECASE)
@@ -686,8 +688,9 @@ def run_agent(messages: list[dict[str, str]], model_call,
     dod_stats: dict[str, Any] = {
         "ack_nudge": False, "count_nudge": False,
         "items_nudge": False, "judge_fired": False,
-        "create_nudge": False, "claim_nudge": False,
-        "judge_missing": None, "requested": 0, "delivered": 0}
+        "create_nudge": 0, "claim_nudge": 0,
+        "judge_missing": None, "requested": 0, "delivered": 0,
+        "claim_unverified": False}
     delivered: set[str] = set()
     pending_blocked = False
     # DoD sayımı için orijinal kullanıcı isteği — sondaki user
@@ -960,7 +963,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
             # sayılmaz). run_command dosya üretebildiği için muaf;
             # başarısız yazma girişimi de nudge üretmez (hata zaten
             # kullanıcıya gitti).
-            if (not dod_stats["create_nudge"] and not pending_blocked
+            if (dod_stats["create_nudge"] < 2 and not pending_blocked
                     and (_is_action_request(orig_user)
                          or stall_detect.is_action_request(orig_user))
                     and not delivered
@@ -968,7 +971,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
                                 or n == "run_command"
                                 for n in tool_names)
                     and _DOD_CREATE_RE.search(orig_user or "")):
-                dod_stats["create_nudge"] = True
+                dod_stats["create_nudge"] += 1
                 messages.append({"role": "assistant",
                                  "content": raw})
                 messages.append({"role": "user",
@@ -992,7 +995,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
             # anahtarlarında veya yazma-araç çıktılarında yoksa
             # halüsinasyondur. Jüri'den ÖNCE deterministik kapı —
             # isim-bazlı eşleşme yüzeysel değildir.
-            if (not dod_stats["claim_nudge"] and not pending_blocked
+            if (dod_stats["claim_nudge"] < 2 and not pending_blocked
                     and (_is_action_request(orig_user)
                          or stall_detect.is_action_request(orig_user))
                     and (reply_text or raw)):
@@ -1001,7 +1004,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
                               if not _dod_claim_covered(
                                   c, delivered, tool_outputs)]
                 if _uncovered:
-                    dod_stats["claim_nudge"] = True
+                    dod_stats["claim_nudge"] += 1
                     messages.append({"role": "assistant",
                                      "content": raw})
                     messages.append({"role": "user",
@@ -1081,6 +1084,23 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "⚠ Model bu turda yanıt metni üretemedi "
                     "(muhtemelen üretim kesildi veya filtrelendi). "
                     "Mesajı tekrar gönderin ya da farklı model deneyin.")
+            # DoD-5 — nudgelar tükendikten sonra bile kanıtsız teslim
+            # iddiası kaldıysa kullanıcıya sessizce yutturulmaz; tur-
+            # bazlı kanıt yoksa uyarı eklenir (saha: model aynı sahte
+            # 'uygulama %100' kartını ısrarla tekrarlıyordu).
+            if (_is_action_request(orig_user)
+                    and not pending_blocked):
+                _claims = _dod_reply_claims(final_reply)
+                _unc = [c for c in _claims
+                        if not _dod_claim_covered(
+                            c, delivered, tool_outputs)]
+                if _unc:
+                    dod_stats["claim_unverified"] = True
+                    final_reply += (
+                        "\n\n⚠ Doğrulama: "
+                        + ", ".join(_unc[:3])
+                        + " için bu turda teslimat aracı çalışmadı — "
+                          "yukarıdaki teslim iddiası doğrulanamadı.")
             return {"reply": final_reply,
                     "unparsed_tool": unparsed or None,
                     "unparsed_tool_blocks": dropped,

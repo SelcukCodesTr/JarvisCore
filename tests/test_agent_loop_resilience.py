@@ -938,8 +938,10 @@ class TestDodItems:
               "content": "a.txt içindeki hatayı düzelt"}],
             model, lambda t: "içerik")
         # isim-DoD dürtmedi; DoD-3 create-nudge ateşlendi
-        # ('düzelt' + 'hata' kalıbı, yazma aracı yok) → +1 tur.
-        assert calls["n"] == 3
+        # ('düzelt' + 'hata' kalıbı, yazma aracı yok) → +2 tur
+        # (create-nudge artık iki atış hakkı var).
+        assert calls["n"] == 4
+        assert out["dod"]["create_nudge"] == 2
         assert out["final"]
 
 
@@ -1046,9 +1048,10 @@ class TestCreateNudge:
             [{"role": "user",
               "content": "kendine bir roadmap oluştur ve uygula"}],
             model, lambda t: "ok", on_event=events.append)
-        assert calls["n"] == 3          # tur + dürtme + final
+        assert calls["n"] == 4          # tur + 2 dürtme + final
         assert seen_nudge["hit"]
         assert out["final"]
+        assert out["dod"]["create_nudge"] == 2
         assert any(e.get("attempt") == "dod-create"
                    for e in events if e.get("type") == "retry")
 
@@ -1148,3 +1151,60 @@ class TestCreateNudge:
             model, lambda t: "ok")
         assert out["final"]
         assert not out["dod"].get("claim_nudge")
+
+    def test_apply_verb_triggers_create_nudge(self):
+        """'roadmap uygula' da oluşturma-isteği sayılır — saha vakası:
+        model 'uygula' fiilini kaçırıp sahte ilerleme kartı basıyordu."""
+        calls = {"n": 0}
+        seen = {"hit": False}
+
+        def model(m):
+            calls["n"] += 1
+            for msg in m:
+                if "DoD-Oluşturma" in str(msg.get("content") or ""):
+                    seen["hit"] = True
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"list_dir","path":"."}\n```')
+            return "Uyguladım."
+
+        out = run_agent(
+            [{"role": "user",
+              "content": "roadmap'u uygula ve projeyi ilerlet"}],
+            model, lambda t: "ok")
+        assert seen["hit"]
+        assert out["final"]
+
+    def test_devam_is_action_request(self):
+        """'devam et' eylem isteğidir — sıfır-araç teşhisi ve DoD
+        kapıları artık bunu da kapsar."""
+        from marjio.core.orc_agent import _is_action_request
+        assert _is_action_request("devam et")
+        assert _is_action_request("roadmap'a devam et")
+        # ama soru/açıklama önekleri hâlâ muaf
+        assert not _is_action_request("nasıl devam ederim?")
+
+    def test_persistent_fake_claim_gets_warning(self):
+        """Model ısrarla kanıtsız teslim iddia ederse nudgeler (2 atış)
+        tükenir ve final yanıta doğrulama uyarısı eklenir — sahte
+        'uygulama %100' kartı kullanıcıya sessizce yutturulmaz."""
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                # bir dosya yaz → create-nudge'i susturur; ama
+                # ROADMAP iddiası her turda kanıtsız kalır
+                return ('```tool\n{"tool":"write_file",'
+                        '"path":"not.md","content":"x"}\n```')
+            return ("Roadmap Uygulama %100 — ROADMAP.md "
+                    "oluşturdum, her şey tamam.")
+
+        out = run_agent(
+            [{"role": "user",
+              "content": "roadmap uygula ve not oluştur"}],
+            model, lambda t: "yazıldı: not.md")
+        assert out["final"]
+        assert out["dod"].get("claim_nudge") == 2
+        assert out["dod"].get("claim_unverified")
+        assert "Doğrulama" in out["reply"]
+        assert "ROADMAP.md" in out["reply"]
