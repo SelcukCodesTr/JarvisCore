@@ -63,13 +63,20 @@ def build_agent(task_root: str = "", max_steps: int = 25):
     o kullanılır (kullanıcı model değiştirdikçe ajan da onu sürer).
     """
     from smolagents import LiteLLMModel, ToolCallingAgent, tool
-    from .models import llm
+    # llm nesnesi server/app global'i (LlamaCppServer örneği) —
+    # core.models facade'inde yok; tembel import ile çözülür.
+    try:
+        from marjio.server import app as _srv  # noqa: PLC0415
+        _base = str(getattr(_srv.llm, "base_url", "")
+                    or "http://127.0.0.1:8085")
+    except Exception:  # noqa: BLE001
+        _base = "http://127.0.0.1:8085"
 
     def _model_name() -> str:
         try:
             import urllib.request
             with urllib.request.urlopen(
-                    f"{llm.base_url}/v1/models", timeout=5) as r:
+                    f"{_base}/v1/models", timeout=5) as r:
                 data = json.loads(r.read().decode("utf-8"))
             ids = [m.get("id") for m in data.get("data", [])]
             if ids:
@@ -82,45 +89,73 @@ def build_agent(task_root: str = "", max_steps: int = 25):
 
     @tool
     def fs_list_dir(path: str = ".") -> str:
-        """Dizini listeler. Göreli yol proje köküne bağlanır."""
+        """Dizini listeler.
+
+        Args:
+            path: Liste'lenecek dizin; göreli yol proje köküne bağlanır.
+        """
         from .tools import tools as _tl
         return _result_text(_tl.list_dir(_abs(path, root)))
 
     @tool
     def fs_read_file(path: str, max_chars: int = 12000) -> str:
-        """Dosya okur; ilk max_chars karakterini döner."""
+        """Dosya okur.
+
+        Args:
+            path: Okunacak dosya; göreli yol proje köküne bağlanır.
+            max_chars: Döndürülecek en fazla karakter sayısı.
+        """
         from .tools import tools as _tl
         return _result_text(_tl.read_file(_abs(path, root)))[:max_chars]
 
     @tool
     def fs_write_file(path: str, content: str) -> str:
-        """Dosya yazar/üzerine yazar (proje köküne göreli olabilir)."""
+        """Dosya yazar/üzerine yazar.
+
+        Args:
+            path: Hedef dosya; göreli yol proje köküne bağlanır.
+            content: Dosyaya yazılacak tam içerik.
+        """
         from .tools import tools as _tl
         return _result_text(_tl.write_file(_abs(path, root), content))
 
     @tool
     def fs_create_dir(path: str) -> str:
-        """Dizin oluşturur."""
+        """Dizin oluşturur.
+
+        Args:
+            path: Oluşturulacak dizin; göreli yol proje köküne bağlanır.
+        """
         from .tools import tools as _tl
         return _result_text(_tl.create_dir(_abs(path, root)))
 
     @tool
     def fs_edit_file(path: str, old: str, new: str) -> str:
-        """Dosyada old→new metin değişimi yapar (tam eşleşme)."""
+        """Dosyada metin değişimi yapar.
+
+        Args:
+            path: Düzenlenecek dosya; göreli yol proje köküne bağlanır.
+            old: Değiştirilecek tam eşleşen metin.
+            new: yerine yazılacak metin.
+        """
         from .tools import tools as _tl
         return _result_text(_tl.edit_file(_abs(path, root), old, new))
 
     @tool
     def run_command(command: str, cwd: str = "") -> str:
-        """Kabuk komutu çalıştırır (test, build, git vb.). Politika
-        onay gerektirirse ONAY GEREKLİ döner."""
+        """Kabuk komutu çalıştırır (test, build, git vb.).
+
+        Args:
+            command: Çalıştırılacak komut satırı.
+            cwd: Çalışma dizini; boşsa proje kökü kullanılır.
+        """
         from .tools import tools as _tl
         wd = _abs(cwd, root) if cwd else (_abs(".", root) or None)
         return _result_text(_tl.run_command(command, cwd=wd))
 
     model = LiteLLMModel(
         model_id=f"openai/{_model_name()}",
-        api_base=f"{llm.base_url}/v1",
+        api_base=f"{_base}/v1",
         api_key="marjio-local",
         temperature=0.2,
     )
