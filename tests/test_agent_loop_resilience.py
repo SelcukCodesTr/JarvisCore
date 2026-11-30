@@ -935,3 +935,44 @@ class TestDodItems:
             model, lambda t: "içerik")
         assert calls["n"] == 2   # isim-DoD dürtmedi
         assert out["final"]
+
+
+class TestStepEvents:
+    """Canlı akış şeridi — tool_start/tool_done SSE olayları."""
+
+    def test_tool_start_and_done_events(self):
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"read_file",'
+                        '"path":"a.txt"}\n```')
+            return "Okudum, içerik şöyle."
+
+        events = []
+        out = run_agent(
+            [{"role": "user", "content": "a.txt oku"}],
+            model, lambda t: "içerik", on_event=events.append)
+        assert out["final"]
+        starts = [e for e in events if e.get("type") == "tool_start"]
+        dones = [e for e in events if e.get("type") == "tool_done"]
+        assert len(starts) == 1 and starts[0]["tool"] == "read_file"
+        assert "path=a.txt" in starts[0]["args"]
+        assert len(dones) == 1 and dones[0]["tool"] == "read_file"
+        assert dones[0]["duration_ms"] >= 0
+
+    def test_tool_start_without_args(self):
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return '```tool\n{"tool":"list_dir"}\n```'
+            return "Tamam."
+
+        events = []
+        run_agent([{"role": "user", "content": "listele"}],
+                  model, lambda t: "ok", on_event=events.append)
+        starts = [e for e in events if e.get("type") == "tool_start"]
+        assert starts and starts[0]["args"] == ""

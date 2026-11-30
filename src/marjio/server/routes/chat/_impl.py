@@ -209,7 +209,8 @@ def _plan_first_needed(text: str) -> bool:
     return len(clauses) >= 3
 
 
-def _chat_impl_inner(body: ChatIn, on_delta=None, cancel=None):
+def _chat_impl_inner(body: ChatIn, on_delta=None, cancel=None,
+                     on_event=None):
     """Sohbet akışı: model sunucusu çalışıyorsa ona iletir, değilse
     politika-farkında kural tabanlı yanıt verir.
 
@@ -393,6 +394,7 @@ def _chat_impl_inner(body: ChatIn, on_delta=None, cancel=None):
         "used_tools": used_tools, "touched_files": touched_files,
         "agent_artifacts": agent_artifacts,
         "_ar": _ar, "_ar_finish": _ar_finish,
+        "on_event": on_event,
         "img_paths": img_paths, "project_ctx": project_ctx,
         "ost": ost, "st": st})
     if _bk.get("early") is not None:
@@ -643,13 +645,14 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
         pass
     return res
 
-def _chat_impl(body: ChatIn, on_delta=None, cancel=None):
+def _chat_impl(body: ChatIn, on_delta=None, cancel=None, on_event=None):
     """Proje kapsamı — tur boyunca journal.append çağrılarına
     data.project_id enjekte edilir (sağlık skoru/pulse/sıcak dosya
     bunları sayar)."""
     from marjio.core.journal import project_scope as _ps
     with _ps(getattr(body, "project_id", None)):
-        return _chat_impl_inner(body, on_delta=on_delta, cancel=cancel)
+        return _chat_impl_inner(body, on_delta=on_delta, cancel=cancel,
+                                on_event=on_event)
 
 def _honest_error(e: Exception) -> dict:
     """P4 — hata mesajında neden + kullanıcının yapabileceği şey."""
@@ -728,8 +731,10 @@ def chat_stream(body: ChatIn):
     def worker():
         tok = _req_mode_token(body)
         try:
-            res = _srv._chat_impl(body, on_delta=lambda c: emit({"delta": c}),
-                                  cancel=cancel)
+            res = _srv._chat_impl(
+                body, on_delta=lambda c: emit({"delta": c}),
+                on_event=lambda ev: emit({"step": ev}),
+                cancel=cancel)
             if cancel.is_set():
                 res["stopped"] = True
                 res["reply"] = (res.get("reply") or "") + \

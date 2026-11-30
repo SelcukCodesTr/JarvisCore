@@ -140,8 +140,15 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
     ost = ctx["ost"]
     st = ctx["st"]
 
+    on_event = ctx.get("on_event")
+
     def _agent_event(ev):
         agentruns.record_event((_ar or {}).get("id"), ev)
+        if on_event is not None:
+            try:
+                on_event(ev)
+            except Exception:  # noqa: BLE001 — SSE köprüsü asla ajanı düşürmez
+                pass
         if ev["type"] == "llm":
             _activity("llm", f"Model düşünüyor: {_llm_label['name']} "
                              f"(tur {ev['round']}/{ev['max_rounds']})")

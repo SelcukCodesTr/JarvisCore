@@ -148,6 +148,17 @@
   .msg.bot { align-self: flex-start; background: var(--bg-panel);
              border: 1px solid var(--border); border-left: 3px solid var(--accent); }
   .msg .meta { font-size: 11px; color: var(--text-dim); margin-top: 6px; }
+  /* Canlı akış şeridi — ajan olayları (tur/araç/plan) mesaj altında */
+  .flow-strip { margin-top: 8px; padding-top: 6px;
+    border-top: 1px dashed var(--border);
+    display: flex; flex-direction: column; gap: 2px; }
+  .flow-step { font-size: 11px; line-height: 1.5; color: var(--text-dim);
+    font-family: Consolas, "Courier New", monospace;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .flow-step.pending { color: var(--accent); }
+  .flow-step.done { color: var(--ok); }
+  .flow-step.warn { color: #e8c15a; }
+  .flow-strip.done .flow-step.pending { color: var(--text-dim); opacity: .55; }
   .char-levelup { color: #e8c15a; font-weight: 600; }
   /* Seviye atlama kutlaması — ortada beliren altın kart */
   .lv-celebrate { position: fixed; inset: 0; z-index: 10000;

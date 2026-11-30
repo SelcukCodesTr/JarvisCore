@@ -917,6 +917,29 @@ def run_agent(messages: list[dict[str, str]], model_call,
             name = str(tc.get("tool") or "")
             if name and name not in tool_names:
                 tool_names.append(name)
+            if on_event:
+                _ea = tc.get("arguments")
+                if isinstance(_ea, str):
+                    try:
+                        _ea = json.loads(_ea)
+                    except Exception:
+                        _ea = None
+                if not isinstance(_ea, dict):
+                    _ea = {k: v for k, v in tc.items()
+                           if k != "tool" and k != "arguments"}
+                _sum = ""
+                if isinstance(_ea, dict) and _ea:
+                    for _k in ("path", "file", "url", "command",
+                               "query", "dir", "session", "selector"):
+                        if _ea.get(_k):
+                            _sum = f"{_k}={str(_ea[_k])[:80]}"
+                            break
+                    else:
+                        _sum = str(_ea)[:120]
+                elif _ea is not None and not isinstance(_ea, dict):
+                    _sum = str(_ea)[:120]
+                on_event({"type": "tool_start", "tool": name or "araç",
+                          "round": rounds + 1, "args": _sum})
             _t0 = _perf()
             try:
                 o = dispatch(tc)

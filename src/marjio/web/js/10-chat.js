@@ -2876,6 +2876,59 @@ async function _sendNow() {
       const bot = addMsg("", "bot");
       const node = bot.firstChild;
       let acc = "", buf = "", final = null, errInfo = null;
+      // Canlı akış şeridi — ajan olayları (tur/araç/plan) metnin
+      // altında akar; delta güncellemeleri node.textContent'i ezer ama
+      // bu ayrı container'a yazıldığı için korunur.
+      const flow = document.createElement("div");
+      flow.className = "flow-strip";
+      node.insertAdjacentElement("afterend", flow);
+      const pendingSteps = [];
+      const flowStep = (ev) => {
+        if (!flow.isConnected || !ev || !ev.type) return;
+        const t = ev.type;
+        const add = (text, cls) => {
+          const ln = document.createElement("div");
+          ln.className = "flow-step" + (cls ? " " + cls : "");
+          ln.textContent = text;
+          flow.appendChild(ln);
+          while (flow.children.length > 40) flow.firstChild.remove();
+        };
+        if (t === "tool_start") {
+          const ln = document.createElement("div");
+          ln.className = "flow-step pending";
+          ln.textContent = "▸ " + (ev.tool || "araç") +
+            (ev.args ? " · " + ev.args : "");
+          flow.appendChild(ln);
+          pendingSteps.push({tool: ev.tool, el: ln});
+          while (flow.children.length > 40) flow.firstChild.remove();
+        } else if (t === "tool_done") {
+          let hit = null;
+          for (let i = pendingSteps.length - 1; i >= 0; i--) {
+            if (pendingSteps[i].tool === ev.tool) {
+              hit = pendingSteps.splice(i, 1)[0]; break;
+            }
+          }
+          const txt = "✓ " + (ev.tool || "araç") +
+            (ev.duration_ms != null ? " · " + ev.duration_ms + "ms" : "");
+          if (hit) {
+            hit.el.className = "flow-step done";
+            hit.el.textContent = txt;
+          } else add(txt, "done");
+        } else {
+          const m = {
+            llm: ev.round
+              ? `⟳ tur ${ev.round}/${ev.max_rounds} — model düşünüyor`
+              : "⟳ model düşünüyor",
+            retry: `↻ yeniden deneme ${ev.attempt || ""}`.trim(),
+            continuation: `… devam turu ${ev.n || ""}/${ev.max || ""}`.trim(),
+            plan: `📋 plan: ${(ev.steps || []).length} adım`,
+            degenerate: "⚠ " + (ev.detail || "tekrar kırpıldı"),
+          };
+          if (m[t]) add(m[t],
+            (t === "retry" || t === "degenerate") ? "warn" : "");
+        }
+        if (stickBottom) messages.scrollTop = messages.scrollHeight;
+      };
       // Sessizlik bekçisi — sunucu ~15sn'de bir ping basar; 2dk+ hiçbir
       // event gelmezse istek takılmış olabilir (model yüklemesi
       // takılması vb.). Not düşülür; ⏹ akışı kesip gönderi kuyruğunu
@@ -2907,6 +2960,7 @@ async function _sendNow() {
             lastEvt = Date.now();
             let d; try { d = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
             if (d.start && d.stream_id && activeStream) activeStream.stream_id = d.stream_id;
+            if (d.step) flowStep(d.step);
             if (d.type === "error") {
               errInfo = d;
               const card = document.createElement("div");
@@ -2933,6 +2987,7 @@ async function _sendNow() {
       }
       const replyText = stripToolBlocks(
         (final && final.reply) || acc || "(boş yanıt)");
+      flow.classList.add("done");
       if (bot.isConnected) {
         bot.dataset.full = replyText;
         node.textContent = replyText;
