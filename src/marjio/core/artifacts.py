@@ -9,7 +9,7 @@ Her eser `data/artifacts/<id>/` altında yaşar:
     content.<ext>  → güncel içerik
     versions/v<N>.<ext> → sürüm anlık görüntüleri (son 10 saklanır)
 
-Türler (kind): markdown, html, code, text. İçerik düz metindir —
+Türler (kind): markdown, html, code, text, slides. İçerik düz metindir —
 politika kapısından geçmez çünkü uygulama içi veri alanıdır
 (data/); yine de araç katmanı WRITE_LOCAL gate'inden geçirir.
 """
@@ -32,6 +32,7 @@ KINDS = {
     "html": (".html", "text/html"),
     "code": (".txt", "text/plain"),
     "text": (".txt", "text/plain"),
+    "slides": (".json", "application/json"),
 }
 _SLUG_RE = re.compile(r"[^a-z0-9_-]+")
 

@@ -122,8 +122,12 @@ onayından geçer. Kullanıcı açıkça istemedikçe forge etme.
 artifact_create — KALICI ESER: kullanıcı "bunu belge/rapor/destek/
 tasarım olarak kaydet", "esere dönüştür", "bunun bir kopyasını
 sakla" dediğinde veya teslimat sohbet dışı yaşamalıysa kullan.
-{"tool":"artifact_create","title":"<başlık>","kind":"markdown|html|code|text",
+{"tool":"artifact_create","title":"<başlık>","kind":"markdown|html|code|text|slides",
 "content":"<tam içerik>"}
+kind=slides için content JSON liste olmalı:
+[{"title":"...","bullets":["..."],"notes":"..."}]
+(md/html/txt/docx/pdf/pptx dışa aktarımı panelden yapılır; pptx
+dışa aktarımı slayt listesinden üretilir.)
 Eser data/artifacts altında sürümlü saklanır; artifact_list ile
 id bulunur, artifact_update ile yeni sürüm açılır, artifact_get
 ile okunur. Kısa cevaplar için KULLANMA — eser yalnızca gerçekten

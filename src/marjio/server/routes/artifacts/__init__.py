@@ -87,4 +87,24 @@ def artifacts_version(aid: str, v: int):
     return {"version": v, "content": content}
 
 
+@router.get("/api/artifacts/{aid}/export")
+def artifacts_export(aid: str, format: str = "md"):
+    """Eseri dosya olarak indirir — md/html/txt/docx/pdf/pptx."""
+    from fastapi.responses import Response  # noqa: PLC0415
+    from marjio.core import artifact_export  # noqa: PLC0415
+    try:
+        data, filename, mime = artifact_export.export(aid, format)
+    except KeyError:
+        raise HTTPException(404, "eser bulunamadı")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    _srv.journal.append("artifacts",
+                        f"Eser dışa aktarıldı: {aid} → {format}",
+                        data={"id": aid, "format": format})
+    return Response(
+        content=data, media_type=mime,
+        headers={"Content-Disposition":
+                 f'attachment; filename="{filename}"'})
+
+
 from marjio.server import app as _srv  # noqa: E402 — C16: tembel import

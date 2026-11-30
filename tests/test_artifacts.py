@@ -98,3 +98,44 @@ class TestArtifactTools:
     def test_get_missing(self, tools, store):
         r = tools.artifact_get(artifact_id="yok-boyle")
         assert not r.ok
+
+
+class TestArtifactExport:
+    def test_raw_formats(self, store):
+        from marjio.core import artifact_export
+        r = artifacts.create("R", "markdown", "# Başlık\n- madde")
+        aid = r["id"]
+        data, fn, mime = artifact_export.export(aid, "md")
+        assert fn == "R.md" and "Başlık".encode() in data
+        data, fn, mime = artifact_export.export(aid, "html")
+        assert mime.startswith("text/html")
+
+    def test_office_formats(self, store):
+        pytest.importorskip("docx")
+        pytest.importorskip("pptx")
+        pytest.importorskip("reportlab")
+        from marjio.core import artifact_export
+        r = artifacts.create("Sunum", "slides",
+                             '[{"title":"G","bullets":["a"]}]')
+        aid = r["id"]
+        for fmt, magic in (("docx", b"PK"), ("pdf", b"%PDF"),
+                           ("pptx", b"PK")):
+            data, fn, mime = artifact_export.export(aid, fmt)
+            assert data[:2] == magic[:2] or data[:4] == magic[:4]
+            assert fn.endswith("." + fmt)
+
+    def test_parse_slides_markdown_fallback(self, store):
+        from marjio.core import artifact_export
+        md = "# Kapak\nalt bilgi\n---\n# Plan\n- a\n- b"
+        slides = artifact_export.parse_slides(md, "markdown")
+        assert len(slides) == 2
+        assert slides[0]["title"] == "Kapak"
+        assert "a" in slides[1]["bullets"]
+
+    def test_export_missing_and_bad_format(self, store):
+        from marjio.core import artifact_export
+        with pytest.raises(KeyError):
+            artifact_export.export("yok", "md")
+        r = artifacts.create("T", "text", "x")
+        with pytest.raises(ValueError):
+            artifact_export.export(r["id"], "exe")
