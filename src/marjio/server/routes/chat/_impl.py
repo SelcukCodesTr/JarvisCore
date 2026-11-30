@@ -635,6 +635,18 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
                 extra=_vm_extra)
         except Exception:  # noqa: BLE001 — indeksleme opsiyonel
             pass
+        # Sohbet digest'i — her ~10 mesajda segment özeti
+        # kind="chat_digest" olarak vektör indeksine düşer; uzun
+        # konuşmalar "geçen sefer ne istedin" sorularına tek parça
+        # cevap verir (deterministik, LLM'siz).
+        try:
+            from marjio.core import convrecall as _cr  # noqa: PLC0415
+            _cr.rollup_if_due(
+                conv_id,
+                (conversations.get(conv_id) or {}).get("messages")
+                or [], body.project_id or "")
+        except Exception:  # noqa: BLE001
+            pass
         if body.project_id:
             memory.remember(
                 body.project_id, "note",
