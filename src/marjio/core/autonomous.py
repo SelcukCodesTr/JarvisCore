@@ -1,0 +1,164 @@
+"""Otonom ajan — smolagents ToolCallingAgent + LiteLLMModel → llama.cpp.
+
+Marjio ToolLayer araçlarını smolagents ``@tool`` fonksiyonlarına
+köprüler; ``jobs.start`` ile arka plan işi olarak koşar. Politika
+kapıları korunur — onay gerektiren araç ``pending_approval`` döner,
+ajan bunu kullanıcıya raporlar (onay akışı yine mevcut pending
+sisteminden geçer).
+
+Kullanım::
+
+    from marjio.core import autonomous, jobs
+    jid = jobs.start("autonomous", "roadmap uygula", autonomous.run,
+                     "roadmap'deki ilk 3 maddeyi uygula",
+                     root="C:/proje")
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from . import jobs  # noqa: F401  (yeniden-export kolaylığı)
+
+
+def _result_text(r: Any) -> str:
+    """ToolResult → ajana gidecek metin."""
+    try:
+        if getattr(r, "ok", False):
+            data = getattr(r, "data", None) or {}
+            if isinstance(data, dict):
+                for k in ("text", "content", "output", "stdout",
+                          "message"):
+                    if data.get(k):
+                        return str(data[k])[:6000]
+                return json.dumps(data, ensure_ascii=False)[:6000]
+            return str(data)[:6000]
+        data = getattr(r, "data", None) or {}
+        if isinstance(data, dict):
+            if data.get("pending_approval"):
+                return ("ONAY GEREKLİ — işlem kullanıcı onayı "
+                        "bekliyor; bu adımı atlayıp raporla.")
+            return ("ARAÇ HATASI: "
+                    + str(data.get("error")
+                          or data.get("reason") or data)[:800])
+        return f"ARAÇ HATASI: {data}"[:800]
+    except Exception:  # noqa: BLE001
+        return str(r)[:6000]
+
+
+def _abs(path: str, root: str) -> str:
+    """Göreli yolu proje köküne bağlar; mutlak yollar aynen."""
+    p = Path(str(path)).expanduser()
+    if not p.is_absolute() and root:
+        p = Path(root) / p
+    return str(p)
+
+
+def build_agent(task_root: str = "", max_steps: int = 25):
+    """smolagents agent + ToolLayer köprülü araç seti döner.
+
+    Model: llama.cpp'nin OpenAI-uyumlu /v1 ucu (127.0.0.1:8085).
+    Model adı /v1/models'ten dinamik alınır — aktif model her neyse
+    o kullanılır (kullanıcı model değiştirdikçe ajan da onu sürer).
+    """
+    from smolagents import LiteLLMModel, ToolCallingAgent, tool
+    from .models import llm
+
+    def _model_name() -> str:
+        try:
+            import urllib.request
+            with urllib.request.urlopen(
+                    f"{llm.base_url}/v1/models", timeout=5) as r:
+                data = json.loads(r.read().decode("utf-8"))
+            ids = [m.get("id") for m in data.get("data", [])]
+            if ids:
+                return str(ids[0])
+        except Exception:  # noqa: BLE001
+            pass
+        return "local-model"
+
+    root = task_root or ""
+
+    @tool
+    def fs_list_dir(path: str = ".") -> str:
+        """Dizini listeler. Göreli yol proje köküne bağlanır."""
+        from .tools import tools as _tl
+        return _result_text(_tl.list_dir(_abs(path, root)))
+
+    @tool
+    def fs_read_file(path: str, max_chars: int = 12000) -> str:
+        """Dosya okur; ilk max_chars karakterini döner."""
+        from .tools import tools as _tl
+        return _result_text(_tl.read_file(_abs(path, root)))[:max_chars]
+
+    @tool
+    def fs_write_file(path: str, content: str) -> str:
+        """Dosya yazar/üzerine yazar (proje köküne göreli olabilir)."""
+        from .tools import tools as _tl
+        return _result_text(_tl.write_file(_abs(path, root), content))
+
+    @tool
+    def fs_create_dir(path: str) -> str:
+        """Dizin oluşturur."""
+        from .tools import tools as _tl
+        return _result_text(_tl.create_dir(_abs(path, root)))
+
+    @tool
+    def fs_edit_file(path: str, old: str, new: str) -> str:
+        """Dosyada old→new metin değişimi yapar (tam eşleşme)."""
+        from .tools import tools as _tl
+        return _result_text(_tl.edit_file(_abs(path, root), old, new))
+
+    @tool
+    def run_command(command: str, cwd: str = "") -> str:
+        """Kabuk komutu çalıştırır (test, build, git vb.). Politika
+        onay gerektirirse ONAY GEREKLİ döner."""
+        from .tools import tools as _tl
+        wd = _abs(cwd, root) if cwd else (_abs(".", root) or None)
+        return _result_text(_tl.run_command(command, cwd=wd))
+
+    model = LiteLLMModel(
+        model_id=f"openai/{_model_name()}",
+        api_base=f"{llm.base_url}/v1",
+        api_key="marjio-local",
+        temperature=0.2,
+    )
+    agent = ToolCallingAgent(
+        tools=[fs_list_dir, fs_read_file, fs_write_file,
+               fs_create_dir, fs_edit_file, run_command],
+        model=model,
+        max_steps=max_steps,
+        instructions=(
+            "Sen Marjio'nun otonom ajanısın. Görevi adım adım "
+            "tamamla: önce keşfet (list_dir/read_file), sonra "
+            "uygula (write_file/edit_file/run_command), en son "
+            "doğrula. Her iddia ettiğin dosya/komut için gerçekten "
+            "araç çalıştırmış ol — uydurma 'tamamlandı' deme. "
+            "Onay gerektiren araç ONAY GEREKLİ dönerse o adımı "
+            "atla ve raporda belirt. İş bitince final_answer ile "
+            "ne yaptığını özetle."),
+    )
+    return agent
+
+
+def run(task: str, root: str = "", max_steps: int = 25,
+        jid: str | None = None) -> str:
+    """Otonom görevi çalıştırır; jobs.start worker'ı için.
+
+    Dönüş: final_answer metni (job detail'e yazılır)."""
+    from . import journal
+    agent = build_agent(task_root=root, max_steps=max_steps)
+    journal.append("autonomous", f"Otonom görev başladı: {task[:120]}",
+                   data={"task": task[:500], "root": root,
+                         "jid": jid})
+    try:
+        out = agent.run(task)
+    except Exception as e:  # noqa: BLE001
+        journal.append("autonomous", f"Otonom görev hatası: {e}",
+                       data={"task": task[:300]})
+        raise
+    journal.append("autonomous", "Otonom görev bitti",
+                   data={"task": task[:300],
+                         "answer": str(out)[:1000]})
+    return str(out)

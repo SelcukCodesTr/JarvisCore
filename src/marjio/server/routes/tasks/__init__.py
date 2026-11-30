@@ -82,4 +82,26 @@ def delete_task(pid: str, tid: str):
         raise HTTPException(404, "Görev bulunamadı")
     return {"ok": True}
 
+@router.post("/api/tasks/autonomous")
+def autonomous_start(body: dict):
+    """Otonom ajan görevi — smolagents + ToolLayer köprüsü, arka
+    plan işi (jobs). Durum /api/jobs üzerinden izlenir."""
+    task = str(body.get("task") or "").strip()
+    if not task:
+        raise HTTPException(400, "task gerekli")
+    from marjio.core import autonomous, jobs
+    root = str(body.get("root") or "")
+    # Proje bağlamı verilmişse kökünü kullan
+    if not root and body.get("project_id"):
+        p = _srv.workspaces.get(body["project_id"]) or {}
+        root = str(p.get("root_path") or "")
+    jid = jobs.start("autonomous", task[:120], autonomous.run,
+                     task, root=root,
+                     max_steps=int(body.get("max_steps") or 25))
+    _srv.journal.append("system", "Otonom görev kuyruğa alındı",
+                        data={"jid": jid, "task": task[:200],
+                              "root": root})
+    return {"ok": True, "jid": jid}
+
+
 from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)
