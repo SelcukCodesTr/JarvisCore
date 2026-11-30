@@ -117,3 +117,59 @@ class TestDeleteChat:
     def test_no_client_returns_zero(self, monkeypatch):
         monkeypatch.setattr(vm, "_ensure_collection", lambda: False)
         assert vm.delete_chat("abc123") == 0
+
+
+class TestDeleteConvTs:
+    """Mesaj-bazlı temizlik — ts ile eşleşen chat point'leri silinir."""
+
+    class _P:
+        def __init__(self, pid, payload):
+            self.id = pid
+            self.payload = payload
+
+    def test_ts_match_deletes_pair(self, monkeypatch):
+        monkeypatch.setattr(vm, "_ensure_collection", lambda: True)
+        monkeypatch.setattr(vm, "_collection_name",
+                            lambda: "jc_vectors_d1024")
+        points = [
+            self._P("p1", {"kind": "chat", "conv_id": "c1",
+                           "u_ts": "111.0", "a_ts": "112.0"}),
+            self._P("p2", {"kind": "chat", "conv_id": "c1",
+                           "u_ts": "113.0", "a_ts": "114.0"}),
+            self._P("p3", {"kind": "chat", "conv_id": "c2",
+                           "u_ts": "111.0", "a_ts": "112.0"}),
+        ]
+        deleted = []
+
+        class FakeClient:
+            def scroll(self, *a, **k):
+                return points, None
+
+            def delete(self, coll, points_selector):
+                deleted.extend(points_selector)
+
+        monkeypatch.setattr(vm, "_client", FakeClient())
+        # c1'in 111.0 ts'li mesajı silindi → p1 gider, p2 kalır;
+        # conv_id filtresi sayesinde c2'deki aynı ts'li p3 de kalır
+        n = vm.delete_conv_ts("c1", {111.0})
+        assert n == 1
+        assert deleted == ["p1"]
+
+
+class TestForgetByTag:
+    def test_removes_tagged_entries(self, tmp_path):
+        from marjio.core.memory import MemoryStore
+        ms = MemoryStore(tmp_path / "m.json")
+        e1 = ms.remember("p1", "note", "sohbet notu",
+                         source="chat", tags=["conv:c1"])
+        e2 = ms.remember("p1", "decision", "karar notu")
+        n = ms.forget_by_tag("conv:c1")
+        assert n == 1
+        ids = {e["id"] for e in ms.recall("p1", limit=50)}
+        assert e1["id"] not in ids and e2["id"] in ids
+
+    def test_no_match_returns_zero(self, tmp_path):
+        from marjio.core.memory import MemoryStore
+        ms = MemoryStore(tmp_path / "m.json")
+        ms.remember("p1", "note", "not", tags=["conv:c1"])
+        assert ms.forget_by_tag("conv:yok") == 0

@@ -82,6 +82,30 @@ class MemoryStore:
                 break
         return out
 
+    def forget_by_tag(self, tag: str) -> int:
+        """``tags`` içinde ``tag`` taşıyan tüm kayıtları siler
+        (vektör indekslerini de temizler). Silinen sayıyı döner —
+        sohbet silme akışında conv:<cid> etiketli notlar için."""
+        removed: list[dict] = []
+        with self._lock:
+            data = self._load()
+            entries = data.get("entries", [])
+            keep = [e for e in entries
+                    if tag not in (e.get("tags") or [])]
+            removed = [e for e in entries
+                       if tag in (e.get("tags") or [])]
+            if not removed:
+                return 0
+            data["entries"] = keep
+            self._save(data)
+        for e in removed:
+            try:
+                from marjio.core import vectormem  # noqa: PLC0415
+                vectormem.forget_memory(e["id"])
+            except Exception:  # noqa: BLE001
+                pass
+        return len(removed)
+
     def forget(self, entry_id: str) -> bool:
         with self._lock:
             data = self._load()

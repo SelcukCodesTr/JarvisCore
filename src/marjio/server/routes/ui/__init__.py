@@ -151,9 +151,22 @@ def conv_truncate(cid: str, body: TruncIn):
     konuşma listesi kaynağı kısalır."""
     if not _srv.conversations.get(cid):
         raise HTTPException(404, "Sohbet bulunamadı")
+    # Kırpılacak mesajların ts'leri — vektör anıları bunlarla eşleşir
+    _c = _srv.conversations.get(cid) or {}
+    _msgs = _c.get("messages") or []
+    _upto = max(0, min(int(body.upto), len(_msgs) - 1)) \
+        if _msgs else 0
+    _dead_ts = {m.get("ts") for m in _msgs[_upto + 1:]
+                if m.get("ts")}
     removed = _srv.conversations.truncate(cid, body.upto)
     if removed is None:
         raise HTTPException(404, "Sohbet bulunamadı")
+    if _dead_ts:
+        try:
+            from marjio.core import vectormem as _vm  # noqa: PLC0415
+            _vm.delete_conv_ts(cid, _dead_ts)
+        except Exception:  # noqa: BLE001
+            pass
     _srv.journal.append("system",
                         f"Sohbet kırpıldı: {removed} mesaj silindi")
     return {"ok": True, "removed": removed}
@@ -186,6 +199,11 @@ def conv_delete(cid: str):
         _vm.delete_chat(cid)
     except Exception:  # noqa: BLE001 — temizlik opsiyonel
         pass
+    # Proje hafızasındaki conv:<cid> etiketli sohbet notlarını da sil
+    try:
+        _srv.memory.forget_by_tag(f"conv:{cid}")
+    except Exception:  # noqa: BLE001
+        pass
     return {"ok": True}
 
 
@@ -207,10 +225,21 @@ def conv_edit_message(cid: str, idx: int, body: MsgEditIn):
 @router.delete("/api/conversations/{cid}/messages/{idx}")
 def conv_delete_message(cid: str, idx: int):
     """Tek mesajı siler — ara mesajlarda sonraki bağlam etkilenebilir."""
-    if not _srv.conversations.get(cid):
+    _c = _srv.conversations.get(cid)
+    if not _c:
         raise HTTPException(404, "Sohbet bulunamadı")
+    _msgs = _c.get("messages") or []
+    _ts = (_msgs[idx].get("ts")
+           if 0 <= idx < len(_msgs) else None)
     if not _srv.conversations.delete_message(cid, idx):
         raise HTTPException(404, "Mesaj bulunamadı")
+    # Vektör anısı: mesajın ait olduğu user+assistant çiftini ts ile sil
+    if _ts:
+        try:
+            from marjio.core import vectormem as _vm  # noqa: PLC0415
+            _vm.delete_conv_ts(cid, {_ts})
+        except Exception:  # noqa: BLE001
+            pass
     return {"ok": True}
 
 

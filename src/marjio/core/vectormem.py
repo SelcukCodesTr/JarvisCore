@@ -506,6 +506,45 @@ def delete_chat(conv_id: str) -> int:
         return 0
 
 
+def delete_conv_ts(conv_id: str, ts_values: set[float]) -> int:
+    """Mesaj-bazlı temizlik: ``conv_id``'li chat point'lerinden
+    payload'undaki ``u_ts``/``a_ts`` değerleri ``ts_values`` içinde
+    olanları siler. Tek mesaj silme ve truncate akışları için —
+    ref içerik-hash'li olduğundan index'siz eşleşemez, ts kararlı
+    tek bağdır."""
+    if not conv_id or not ts_values or not _ensure_collection():
+        return 0
+    try:
+        from qdrant_client.models import (  # noqa: PLC0415
+            FieldCondition, Filter, MatchValue)
+        flt = Filter(must=[
+            FieldCondition(key="kind", match=MatchValue(value="chat")),
+            FieldCondition(key="conv_id",
+                           match=MatchValue(value=conv_id))])
+        want = {str(t) for t in ts_values}
+        ids = []
+        offset = None
+        while True:
+            pts, offset = _client.scroll(
+                _collection_name(), scroll_filter=flt, limit=256,
+                offset=offset, with_payload=True, with_vectors=False)
+            for p in pts:
+                pay = p.payload or {}
+                # conv_id'yi de doğrula — filtre zaten kısıtlar ama
+                # payload'suz/eski kayıtlar için ikinci hat
+                if (str(pay.get("conv_id") or "") == conv_id
+                        and (str(pay.get("u_ts") or "") in want
+                             or str(pay.get("a_ts") or "") in want)):
+                    ids.append(p.id)
+            if offset is None:
+                break
+        if ids:
+            _client.delete(_collection_name(), points_selector=ids)
+        return len(ids)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 _backfilled_dims: set[int] = set()
 _sync_started = False
 

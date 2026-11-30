@@ -596,11 +596,26 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
             _ref = "chat:" + conv_id + ":" + _hl.md5(
                 (body.message + "|" + reply).encode(
                     "utf-8", "ignore")).hexdigest()[:12]
+            # Mesaj-bazlı temizlik için kararlı bağ: mesaj ts'leri
+            # (index'ler silme/kırpmada kayar; ts sabittir).
+            _vm_extra = {"conv_id": conv_id}
+            try:
+                _cm = (conversations.get(conv_id) or {}).get(
+                    "messages") or []
+                if len(_cm) >= 2:
+                    _u = next((m for m in reversed(_cm[:-1])
+                               if m.get("role") == "user"), None)
+                    if _u is not None:
+                        _vm_extra["u_ts"] = _u.get("ts")
+                        _vm_extra["a_ts"] = _cm[-1].get("ts")
+            except Exception:
+                pass
             _vm2.index_async(
                 "chat",
                 f"Kullanıcı: {body.message[:400]}\n"
                 f"Marjio: {reply[:800]}",
-                project_id=body.project_id or "", ref=_ref)
+                project_id=body.project_id or "", ref=_ref,
+                extra=_vm_extra)
         except Exception:  # noqa: BLE001 — indeksleme opsiyonel
             pass
         if body.project_id:
@@ -608,7 +623,7 @@ def _persist_chat(body: ChatIn, res: dict) -> dict:
                 body.project_id, "note",
                 f"Kullanıcı: {body.message}\n"
                 f"Marjio: {(res.get('reply') or '')[:500]}",
-                source="chat")
+                source="chat", tags=[f"conv:{conv_id}"])
     except Exception:
         pass
     return res
