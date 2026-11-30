@@ -733,7 +733,7 @@ class TestDodJudge:
 
         out = run_agent(
             [{"role": "user",
-              "content": "klasörü analiz et ve dosya oluştur: a.txt"}],
+              "content": "klasörü analiz et"}],
             model, lambda t: "ok", judge_call=judge)
         assert judged["n"] == 1
         assert calls["n"] == 2        # jüri temiz → ekstra tur yok
@@ -784,7 +784,9 @@ class TestDodJudge:
             judge_call=lambda msgs: judged.__setitem__(
                 "n", judged["n"] + 1) or self._judge_false(msgs))
         assert judged["n"] == 1       # teslimat olsa da jüri çalıştı
-        assert calls["n"] == 4        # jüri itmesiyle b.txt de yazıldı
+        # isim-DoD önce b.txt'i yakalayıp dürter (çağrı 3-4),
+        # jüri de kendi turunda son bir denetim yapar (çağrı 5)
+        assert calls["n"] == 5
         assert out["final"]
 
     def test_judge_zero_tool_last_resort(self):
@@ -854,3 +856,82 @@ class TestDodJudge:
         assert _dod_judge(lambda m: "bozuk json", "x", "y", []) == ""
         assert _dod_judge(lambda m: (_ for _ in ()).throw(IOError()),
                           "x", "y", []) == ""
+
+
+class TestDodItems:
+    """İsim-bazlı DoD — 'a.txt, b.txt oluştur' listelerinde her adın
+    araç kanıtı aranır; sayım-DoD'sinin yakalayamadığı virgüllü
+    listeleri kapatır. Deterministik — LLM maliyeti yok."""
+
+    def test_items_extraction(self):
+        from marjio.core.orc_agent import _dod_items
+        assert _dod_items("a.txt, b.txt ve c.txt oluştur") == \
+            ["a.txt", "b.txt", "c.txt"]
+        assert _dod_items("`rapor.md` dosyasını yaz") == ["rapor.md"]
+        # bağlam işaretli dosya girdi sayılır — teslimat değil
+        assert _dod_items("a.txt içindeki hatayı düzelt") == []
+        # eylem fiili yoksa isim aranmaz
+        assert _dod_items("a.txt nedir") == []
+
+    def test_item_missing_evidence(self):
+        from marjio.core.orc_agent import _dod_item_missing
+        recs = [
+            {"tool": "write_file",
+             "arguments": {"path": "C:/x/a.txt"}, "output": "ok"},
+            {"tool": "write_file",
+             "arguments": {"path": "b.txt"}, "output": "ok"},
+        ]
+        assert _dod_item_missing(["a.txt", "b.txt", "c.txt"],
+                                 recs) == ["c.txt"]
+        assert _dod_item_missing(["a.txt"], []) == ["a.txt"]
+
+    def test_dod_items_nudge_completes(self):
+        """Model 2/3 dosyayı yazıp 'bitti' derse eksik isimler aynı
+        turda tamamlanır — jüri'siz, deterministik."""
+        calls = {"n": 0}
+        dispatched = []
+
+        def model(m):
+            calls["n"] += 1
+            n = calls["n"]
+            if n == 1:
+                return ('```tool\n{"tool":"write_file","path":"a.txt",'
+                        '"content":"A"}\n```\n'
+                        '```tool\n{"tool":"write_file","path":"b.txt",'
+                        '"content":"B"}\n```')
+            if n == 2:
+                return "a.txt ve b.txt hazır, bitti."
+            if n == 3:
+                return ('```tool\n{"tool":"write_file","path":"c.txt",'
+                        '"content":"C"}\n```')
+            return "Üç dosya da hazır."
+
+        def dispatch(tc):
+            dispatched.append(tc["path"])
+            return "✅ Yazıldı"
+
+        out = run_agent(
+            [{"role": "user",
+              "content": "a.txt, b.txt ve c.txt dosyalarını oluştur"}],
+            model, dispatch)
+        assert sorted(dispatched) == ["a.txt", "b.txt", "c.txt"]
+        assert out["final"]
+
+    def test_dod_items_context_file_not_deliverable(self):
+        """'a.txt içindeki hatayı düzelt' — a.txt girdi, teslimat
+        değil → isim-DoD tetiklenmez."""
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"read_file","path":"a.txt"}\n'
+                        '```')
+            return "Hatayı buldum ve düzelttim."
+
+        out = run_agent(
+            [{"role": "user",
+              "content": "a.txt içindeki hatayı düzelt"}],
+            model, lambda t: "içerik")
+        assert calls["n"] == 2   # isim-DoD dürtmedi
+        assert out["final"]

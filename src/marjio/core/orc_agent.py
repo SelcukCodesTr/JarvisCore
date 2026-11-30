@@ -18,6 +18,7 @@ from typing import Any
 from .orc_parse import _TOOL_FENCE_RE, parse_model_tool_calls,     strip_tool_blocks
 from .toolschemas import native_to_tc, norm_native_call
 from . import stall_detect
+from .orc_claims import _fold
 
 MAX_TOOL_ROUNDS = 8   # çok sayfalı işler (site iskeleti vb.) tek
                       # checkpoint'e düşmesin; yine de sınırlı kalır
@@ -140,7 +141,8 @@ _DOD_LIST_RE = re.compile(
     r"^\s*(?:\d{1,2}[.)]|[-*•])\s+\S", re.MULTILINE)
 _DOD_ACTION_RE = re.compile(
     r"\b(yaz|oluştur|olustur|hazırla|hazirla|gönder|gonder|üret|uret|"
-    r"ekle|düzenle|duzenle|sil|indir|kur|yap|tamamla|bitir|derle|"
+    r"ekle|düzenle|duzenle|güncelle|guncelle|değiştir|degistir|sil|"
+    r"indir|kur|yap|tamamla|bitir|derle|denetle|kontrol|"
     r"hazırlar|yazar|gönderir|oluşturur|yapar|ekler|düzenler|"
     r"tamamlar|bitirir)\w*\b",
     re.IGNORECASE)
@@ -275,6 +277,70 @@ def _dod_delivery_key(name: str, tc: dict, out: Any) -> str | None:
     return str(tc.get("path")
                or (tc.get("arguments") or {}).get("path")
                or name)
+
+
+# İsim-bazlı DoD — sayım-DoD'si "3 dosya" desenini bilir; "a.txt,
+# b.txt ve c.txt oluştur" gibi isimli listelerde HER ADIN kanıtı
+# aranır. Bağlam işaretleri ("'deki", "içindeki", "okuyup") dosyayı
+# girdi sayar — teslimat değil.
+_DOD_ITEM_RES = [
+    re.compile(r"`([^`\n]{2,80})`"),
+    re.compile(r"[A-Za-z]:[\\/][^\s,;\"'`<>()\[\]{}|]+"),
+    re.compile(
+        r"(?<![\w.])([\w./\\-]+\.(?:py|txt|md|json|js|ts|tsx|jsx|html?|"
+        r"css|bat|ps1|sh|yml|yaml|toml|ini|cfg|log|csv|xml|png|jpe?g|"
+        r"gif|mp4|webm|zip|db|sqlite3?|sql|env|gitignore))\b",
+        re.IGNORECASE),
+]
+_DOD_CTX_MARK_RE = re.compile(
+    r"(?:'deki|'daki|'teki|'taki|'ndeki|'de|içindeki|icindeki|"
+    r"içinden|okuyup|bulunan|mevcut|eski)\s*$", re.IGNORECASE)
+
+
+def _dod_items(user_text: str) -> list[str]:
+    """Kullanıcı mesajından teslimat adayı isimleri çıkarır
+    (backtick, mutlak yol, dosya-uzantılı token). Bağlam işaretli
+    olanlar ("a.txt'deki hata") elenir."""
+    t = user_text or ""
+    if not _DOD_ACTION_RE.search(t):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for rx in _DOD_ITEM_RES:
+        for m in rx.finditer(t):
+            item = (m.group(1) if m.groups() else m.group(0)).strip()
+            item = item.strip("`'\".,;:!?()[]{}")
+            if len(item) < 3 or "//" in item or item.lower() in seen:
+                continue
+            # Bağlam işareti adın hemen öncesindeyse girdi sayılır
+            prefix = t[max(0, m.start() - 15):m.start()]
+            if rx is _DOD_ITEM_RES[2] and _DOD_CTX_MARK_RE.search(prefix):
+                continue
+            seen.add(item.lower())
+            out.append(item)
+    return out[:10]
+
+
+def _dod_item_missing(items: list[str],
+                      exec_records: list[dict]) -> list[str]:
+    """Her isim için kanıt ara: araç ARGÜMANLARI + çıktılar (folded,
+    basename toleranslı). Kanıtı olmayanlar döner."""
+    if not items or not exec_records:
+        return items[:]
+    hay_parts = []
+    for r in exec_records:
+        hay_parts.append(json.dumps(r.get("arguments") or {},
+                                    ensure_ascii=False))
+        hay_parts.append(str(r.get("output") or ""))
+    hay = _fold("\n".join(hay_parts))
+    missing = []
+    for it in items:
+        key = _fold(it.replace("/", "\\")).replace("\\", "/")
+        base = key.rsplit("/", 1)[-1]
+        if key in hay or (base and base in hay):
+            continue
+        missing.append(it)
+    return missing
 
 
 # -ayım/-eyim ile biten isimler (sayım, dayım, çayım...) fiil sanılmasın
@@ -482,7 +548,14 @@ def run_agent(messages: list[dict[str, str]], model_call,
     unparsed_retried = False
     ack_nudged = False
     dod_nudged = False
+    dod_items_nudged = False
     judge_used = False
+    # DoD telemetrisi — tur sonu result'a eklenir; agentruns
+    # event'leri (retry: dod-*) ile birlikte oran analizi sağlar.
+    dod_stats: dict[str, Any] = {
+        "ack_nudge": False, "count_nudge": False,
+        "items_nudge": False, "judge_fired": False,
+        "judge_missing": None, "requested": 0, "delivered": 0}
     delivered: set[str] = set()
     pending_blocked = False
     # DoD sayımı için orijinal kullanıcı isteği — sondaki user
@@ -496,6 +569,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
     tool_names: list[str] = []
     tool_outputs: list[dict[str, str]] = []
     tool_durations: list[int] = []
+    exec_records: list[dict[str, Any]] = []  # isim-DoD kanıtı için
 
     def _append_tool_results(results: list[tuple[str, Any]],
                              raw_text: str,
@@ -670,6 +744,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
                             else _is_promise_only(raw))
             if not ack_nudged and _hit:
                 ack_nudged = True
+                dod_stats["ack_nudge"] = True
                 _nudge = (_ACK_NUDGE if _zero_tool else
                           "[SİSTEM: Kalan işi aynı turda tamamla — "
                           "'şimdi yapıyorum' deyip turu bitirme; "
@@ -693,6 +768,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 _req = _dod_requested(orig_user)
                 if _req >= 2 and len(delivered) < _req:
                     dod_nudged = True
+                    dod_stats["count_nudge"] = True
+                    dod_stats["requested"] = _req
                     messages.append({"role": "assistant",
                                      "content": raw})
                     messages.append({"role": "user", "content":
@@ -711,6 +788,39 @@ def run_agent(messages: list[dict[str, str]], model_call,
                                   "error": f"{len(delivered)}/{_req} "
                                            "teslimat"})
                     continue
+            # İsim-bazlı DoD — "a.txt, b.txt ve c.txt oluştur" gibi
+            # isimli listelerde her adın araç kanıtı aranır; LLM
+            # maliyeti yok, deterministik. Sayım-DoD'sinin yakalayamadığı
+            # virgüllü/adsız-dize listelerini kapatır.
+            if (not dod_items_nudged and not pending_blocked
+                    and _is_action_request(orig_user)):
+                _items = _dod_items(orig_user)
+                if _items:
+                    _missing_items = _dod_item_missing(
+                        _items, exec_records)
+                    if _missing_items:
+                        dod_items_nudged = True
+                        dod_stats["items_nudge"] = True
+                        messages.append({"role": "assistant",
+                                         "content": raw})
+                        messages.append({"role": "user",
+                                         "content":
+                            "[SİSTEM: DoD] İstenen teslimatlardan "
+                            "şunların araç kanıtı yok: "
+                            + ", ".join(f"`{i}`" for i in
+                                        _missing_items[:6])
+                            + ". Her biri için AYNI TURDA ayrı araç "
+                            "çağrısı üret (write_file/edit_file/"
+                            "apply_patch); yapılamıyorsa nedenini "
+                            "açıkla."})
+                        if on_event:
+                            on_event({"type": "retry",
+                                      "attempt": "dod-items",
+                                      "delay": 0,
+                                      "error": "eksik: "
+                                               + ",".join(
+                                                   _missing_items[:6])})
+                        continue
             # DoD-2 — LLM-jüri: eylem isteği olan HER turda bağımsız
             # denetim (kullanıcı kararı: dar kapı 'teslimat var ama
             # eksik/yanlış/sığ' durumlarını kaçırıyordu). Yalnızca
@@ -723,10 +833,12 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     and (_is_action_request(orig_user)
                          or stall_detect.is_action_request(orig_user))):
                 judge_used = True
+                dod_stats["judge_fired"] = True
                 _missing = _dod_judge(
                     judge_call, orig_user, reply_text or raw,
                     tool_outputs)
                 if _missing:
+                    dod_stats["judge_missing"] = _missing[:200]
                     messages.append({"role": "assistant",
                                      "content": raw})
                     messages.append({"role": "user",
@@ -766,7 +878,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "final": True, "tools": tool_names,
                     "tool_outputs": tool_outputs,
                     "tool_durations": tool_durations,
-                    "finish_reason": res.get("finish_reason")}
+                    "finish_reason": res.get("finish_reason"),
+                    "dod": {**dod_stats, "delivered": len(delivered)}}
         # Bu turdaki TÜM araç çağrılarını çalıştır — OpenCode'un
         # aynı step'te paralel tool fiber'larının sıralı karşılığı.
         # Bozuk çağrı diğerlerini durdurmaz; hatası araç çıktısı olur.
@@ -795,6 +908,15 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 delivered.add(_dk)
             tool_outputs.append({"tool": name or "araç",
                                  "text": str(o)[:800]})
+            _ea = tc.get("arguments")
+            if not isinstance(_ea, dict):
+                # düz ```tool formatı: argümanlar tc'nin tepesinde
+                _ea = {k: (str(v)[:300] if not isinstance(v, (int, float,
+                        bool, type(None))) else v)
+                       for k, v in tc.items() if k != "tool"}
+            exec_records.append({"tool": name or "araç",
+                                 "arguments": _ea,
+                                 "output": str(o)[:800]})
             tool_durations.append(_ms)
             results.append((name or "araç", o))
             if on_event:

@@ -513,6 +513,16 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                               "tools": agent.get("tools")})
             except Exception:
                 pass
+        # DoD telemetrisi — nudge/jüri kararları journal'a düşer;
+        # tools/eval_stall.py ve ajan-run oran analizi buradan beslenir
+        _dod = agent.get("dod") or {}
+        if any(_dod.get(k) for k in
+               ("ack_nudge", "count_nudge", "items_nudge",
+                "judge_fired")):
+            journal.append(
+                "system", "DoD denetimi",
+                data={k: v for k, v in _dod.items()
+                      if v not in (False, None, 0, "")})
         reply, used = agent["reply"], f"llama.cpp:{active.name}"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
