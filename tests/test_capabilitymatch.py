@@ -53,6 +53,15 @@ class TestSuggest:
                           "description": "docker image build al"}])
         assert any(x["name"] == "docker-build" for x in s)
 
+    def test_mcp_style_name_candidate(self):
+        # "mcp:sunucu:araç" adları : ile bölünüp token'lara ayrılır
+        s = cm.suggest(
+            "context7 kütüphane dokümanı getir",
+            extra_tools=[{"name": "mcp:context7:resolve-library-id",
+                          "description": "kütüphane id çözümle"}])
+        assert any(x["name"] == "mcp:context7:resolve-library-id"
+                   for x in s)
+
     def test_min_score_filters_weak(self):
         # tek zayıf eşleşme eşiğin altında kalır
         assert cm.suggest("proje klasörünü analiz et",

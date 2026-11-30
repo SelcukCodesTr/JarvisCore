@@ -476,6 +476,17 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
                 if t.get("enabled", True)]
         except Exception:  # noqa: BLE001
             pass
+        # MCP araçları da aday envanterine girer — all_tools()
+        # describe_for_prompt'taki çağrıyla aynı 300sn önbelleği
+        # paylaşır, ek maliyet yok denecek kadar az.
+        try:
+            _extra_tools += [
+                {"name": f"mcp:{t.get('server')}:{t.get('name')}",
+                 "description": (t.get("description") or "")
+                 .split("\n")[0]}
+                for t in _mcp.all_tools()]
+        except Exception:  # noqa: BLE001
+            pass
         _sug = _cm.suggest(body.message, extra_tools=_extra_tools,
                            limit=3)
         if (_sug and (_act_req(body.message)

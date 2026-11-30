@@ -247,14 +247,24 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
         # Native function calling: şemalar gönderilir; sunucu
         # desteklemiyorsa (payload hatası) oturum boyunca metin
         # protokolüne düşülür — TOOL_CONTRACT zaten sistemde.
-        _native_on = [bool(settings.get("models", "native_tools", True))]
+        # Bayrak MODEL başına: eskalasyonda fallback'in native-tool
+        # desteği birincilden bağımsız probe edilir (chat template
+        # farkı olabilir); tek bayrak eskalasyonda yanlış devreyi
+        # kapatıyordu.
+        _native_default = bool(
+            settings.get("models", "native_tools", True))
+        _native_flags: dict[str, bool] = {}
+
+        def _native_key() -> str:
+            return str(getattr(active, "id", None) or active.name)
 
         def _llm_call(msgs, tools=None):
             _activity("llm", f"Model düşünüyor: {active.name}")
             _t_call = time.perf_counter()
             _call_ok = False
             try:
-                use_tools = tools if _native_on[0] else None
+                use_tools = (tools if _native_flags.get(
+                    _native_key(), _native_default) else None)
                 if on_delta is not None:
                     parts = []
                     buf = ""
@@ -306,11 +316,12 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                             "tool_calls": r.get("tool_calls") or []}
                 err = str(r.get("error") or "bilinmeyen hata")
                 if use_tools and _native_unsupported(err):
-                    _native_on[0] = False
+                    _native_flags[_native_key()] = False
                     journal.append(
                         "model",
                         "Native tools desteklenmiyor — metin "
-                        "protokolüne düşüldü")
+                        "protokolüne düşüldü",
+                        data={"model": _native_key()})
                     return _llm_call(msgs)   # tools'suz tek seferlik
                 return {"error": err,
                         "text": f"Model hatası: {err}"}
@@ -528,6 +539,10 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
             used += f"+{agent['tool_calls']}arac"
         if escalated:
             used += f" ⤴esk:{escalated}"
+        # Protokol görünürlüğü — native tools bu modelde kapalıysa
+        # (sunucu reddetti) etiket metin protokolünü gösterir.
+        if not _native_flags.get(_native_key(), _native_default):
+            used += " [metin protokolü]"
         # ikinci göz için akışsız çağrı (stream'u tekrar tetikleme)
         _review_call = lambda msgs: (
             lambda r: r["reply"] if r.get("ok")

@@ -149,7 +149,8 @@ def _tool_keywords(name: str, desc: str) -> set[str]:
     """Araç için anahtar-kelime kümesi: ad parçaları + açıklama
     token'ları + elle alias'lar."""
     kws: set[str] = set()
-    for part in re.split(r"[_\s]+", name.lower()):
+    # MCP adları "mcp:sunucu:araç" biçiminde — : de ayraç sayılır
+    for part in re.split(r"[_\s:.\-]+", name.lower()):
         if len(part) >= 3:
             kws.add(part)
     kws.update(_tokens(desc or ""))
@@ -235,7 +236,8 @@ def suggest(message: str, *, extra_tools: list[dict] | None = None,
             continue
         s = 0.0
         matched_qtoks = 0
-        name_parts = set(re.split(r"[_\s]+", c["name"].lower()))
+        name_parts = set(
+            re.split(r"[_\s:.\-]+", c["name"].lower()))
         cname = c["name"].lower()
         for qt in qset:
             # token araç adına gömülüyse güçlü sinyal ("mail"⊂"gmail")
