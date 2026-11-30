@@ -50,7 +50,7 @@ from ._impl_intents_builtin import (  # noqa: F401
 )
 
 def _dispatch_intent(intent: dict, project_id: str | None = None,
-                     user_text: str = ""):
+                     user_text: str = "", on_preview=None):
     """Orkestratör/kural niyetini çalıştırılabilir sonuca çevirir."""
     global _pending_tools
     tool = intent.get("tool")
@@ -300,6 +300,15 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
                "arguments", "timeout", "source", "title", "project_id",
                "k", "semantic", "job_id")}
         body = ToolCallIn(tool=tool, **kw)
+        if on_preview is not None:
+            try:
+                from ._impl_preview import tool_preview  # noqa: PLC0415
+                pv = tool_preview(tool, intent)
+                if pv:
+                    on_preview({"type": "preview", "tool": tool,
+                                "preview": pv})
+            except Exception:  # noqa: BLE001 — önizleme asla akışı bozmaz
+                pass
         result = _TOOL_MAP[tool](tools, body)
         reply_txt = _format_tool_result(result)
         if result.data.get("pending_approval"):

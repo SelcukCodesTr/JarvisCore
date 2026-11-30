@@ -200,7 +200,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
         _activity("tool", f"Araç çalışıyor: {t}")
         try:
             res = _dispatch_intent(tc, body.project_id,
-                                   user_text=body.message)
+                                   user_text=body.message,
+                                   on_preview=_agent_event)
             for s in res.get("sources") or []:
                 if s.get("url") and all(
                         x.get("url") != s["url"] for x in collected_sources):

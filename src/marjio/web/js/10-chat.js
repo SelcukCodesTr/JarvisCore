@@ -2883,6 +2883,29 @@ async function _sendNow() {
       flow.className = "flow-strip";
       node.insertAdjacentElement("afterend", flow);
       const pendingSteps = [];
+      const previewLabel = (tool, pv) => {
+        const icons = {write_file: "✏️", edit_file: "✏️", multi_edit: "✏️",
+          apply_patch: "🩹", run_command: "💻", browser_act: "🌐",
+          browser_observe: "👁", delete_path: "🗑", delete_file: "🗑",
+          create_dir: "📁", gmail: "✉️"};
+        let label = (icons[tool] || "👁") + " " + (tool || "araç");
+        if (pv.path) label += " · " + String(pv.path).split(/[\\/]/).pop();
+        if (pv.kind === "diff" && pv.diff) {
+          let add = 0, del = 0;
+          for (const ln of String(pv.diff).split("\n")) {
+            if (ln.startsWith("+") && !ln.startsWith("+++")) add++;
+            else if (ln.startsWith("-") && !ln.startsWith("---")) del++;
+          }
+          label += ` (+${add}/−${del})`;
+        } else if (pv.kind === "cmd" && pv.command) {
+          label += " · " + String(pv.command).slice(0, 60);
+        } else if (pv.kind === "browser" && pv.url) {
+          label += " · " + String(pv.url).slice(0, 60);
+        } else if (pv.kind === "send" && pv.to) {
+          label += " · → " + String(pv.to).slice(0, 60);
+        }
+        return label;
+      };
       const flowStep = (ev) => {
         if (!flow.isConnected || !ev || !ev.type) return;
         const t = ev.type;
@@ -2914,6 +2937,69 @@ async function _sendNow() {
             hit.el.className = "flow-step done";
             hit.el.textContent = txt;
           } else add(txt, "done");
+        } else if (t === "preview" && ev.preview) {
+          const pv = ev.preview;
+          const det = document.createElement("details");
+          det.className = "flow-preview";
+          const cap = document.createElement("summary");
+          cap.textContent = previewLabel(ev.tool, pv);
+          det.appendChild(cap);
+          const body = document.createElement("div");
+          body.className = "flow-preview-body";
+          if (pv.kind === "diff" && pv.diff) {
+            const pre = document.createElement("pre");
+            pre.className = "pv-diff";
+            for (const ln of String(pv.diff).split("\n")) {
+              const row = document.createElement("div");
+              row.className = ln.startsWith("+") && !ln.startsWith("+++")
+                ? "pv-add" : ln.startsWith("-") && !ln.startsWith("---")
+                ? "pv-del" : ln.startsWith("@@") ? "pv-hunk" : "";
+              row.textContent = ln;
+              pre.appendChild(row);
+            }
+            body.appendChild(pre);
+            if (pv.pseudo) {
+              const nt = document.createElement("div");
+              nt.className = "pv-note";
+              nt.textContent = "(uygulanacak değişikliğin özeti — " +
+                "tam diff dosya yazılınca oluşur)";
+              body.appendChild(nt);
+            }
+            if (pv.truncated) {
+              const nt = document.createElement("div");
+              nt.className = "pv-note"; nt.textContent = "(kısaltıldı)";
+              body.appendChild(nt);
+            }
+          } else if (pv.kind === "cmd" && pv.command) {
+            const pre = document.createElement("pre");
+            pre.className = "pv-cmd";
+            pre.textContent = "$ " + pv.command +
+              (pv.cwd ? "\n# cwd: " + pv.cwd : "");
+            body.appendChild(pre);
+          } else if (pv.kind === "browser") {
+            const pre = document.createElement("pre");
+            pre.className = "pv-cmd";
+            pre.textContent = `🌐 ${pv.url || "(url yok)"}\n` +
+              `eylem: ${pv.action || "?"}` +
+              (pv.selector ? ` · seçici: ${pv.selector}` : "") +
+              (pv.text ? ` · metin: ${pv.text}` : "");
+            body.appendChild(pre);
+          } else if (pv.kind === "send") {
+            const pre = document.createElement("pre");
+            pre.className = "pv-cmd";
+            pre.textContent = `✉️ ${pv.tool}\nkime: ${pv.to || "?"}\n` +
+              `konu: ${pv.subject || "(konu yok)"}`;
+            body.appendChild(pre);
+          } else {
+            const pre = document.createElement("pre");
+            pre.className = "pv-cmd";
+            pre.textContent = `${pv.tool || ""} ${pv.path || ""} ` +
+              `${pv.note || ""}`.trim();
+            body.appendChild(pre);
+          }
+          det.appendChild(body);
+          flow.appendChild(det);
+          while (flow.children.length > 40) flow.firstChild.remove();
         } else {
           const m = {
             llm: ev.round

@@ -159,6 +159,22 @@
   .flow-step.done { color: var(--ok); }
   .flow-step.warn { color: #e8c15a; }
   .flow-strip.done .flow-step.pending { color: var(--text-dim); opacity: .55; }
+  /* Araç önizlemesi — küçültülebilir diff/komut bloğu */
+  .flow-preview { font-size: 11px; }
+  .flow-preview summary { cursor: pointer; color: var(--accent);
+    list-style: none; }
+  .flow-preview summary::before { content: "▸ "; color: var(--text-dim); }
+  .flow-preview[open] summary::before { content: "▾ "; }
+  .flow-preview-body { margin: 3px 0 4px 14px; }
+  .pv-diff, .pv-cmd { margin: 0; padding: 6px 8px; border-radius: 6px;
+    background: var(--bg); border: 1px solid var(--border);
+    font-family: Consolas, "Courier New", monospace; font-size: 11px;
+    line-height: 1.45; white-space: pre-wrap; word-break: break-all;
+    max-height: 220px; overflow-y: auto; }
+  .pv-diff .pv-add { color: var(--ok); background: rgba(78,201,138,.07); }
+  .pv-diff .pv-del { color: var(--danger); background: rgba(224,96,96,.07); }
+  .pv-diff .pv-hunk { color: var(--accent); opacity: .8; }
+  .pv-note { color: var(--text-dim); font-size: 10px; margin-top: 3px; }
   .char-levelup { color: #e8c15a; font-weight: 600; }
   /* Seviye atlama kutlaması — ortada beliren altın kart */
   .lv-celebrate { position: fixed; inset: 0; z-index: 10000;
