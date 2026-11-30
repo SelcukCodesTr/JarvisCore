@@ -43,3 +43,6 @@ tools/remove_ue*.ps1
 # WhatsApp baileys koprusu
 node_modules/
 tools/whatsapp-baileys/auth/
+
+# OAuth app kimlik bilgileri (client_secret içerir — makineye özel)
+src/marjio/core/oauth_apps.default.json
