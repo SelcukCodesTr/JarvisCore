@@ -18,6 +18,34 @@ from typing import Any
 from . import llama_gguf as _llg
 
 
+def _http_err_text(e: Exception) -> str:
+    """HTTPError gövdesini de hataya ekle.
+
+    llama-server 400'leri asıl nedeni (ctx taşması, chat-template
+    uyumsuzluğu, bozuk tool şeması) response body'sinde taşır;
+    str(HTTPError) yalnız 'HTTP Error 400: Bad Request' der —
+    gövde okunmazsa _is_overflow_error kör kalır ve bağlam
+    sıkıştırma+retry yerine kör eskalasyona düşülür."""
+    txt = str(e)
+    try:
+        import urllib.error
+        if isinstance(e, urllib.error.HTTPError):
+            body = e.read().decode("utf-8", "replace")[:400]
+            try:
+                err = json.loads(body).get("error")
+                msg = err.get("message") if isinstance(err, dict) \
+                    else err
+                if msg:
+                    return f"{txt} — {str(msg)[:300]}"
+            except Exception:
+                pass
+            if body.strip():
+                return f"{txt} — {body.strip()[:300]}"
+    except Exception:
+        pass
+    return txt
+
+
 def _norm_tool_call(c: dict[str, Any]) -> dict[str, Any]:
     """OpenAI tool_call → {"id","name","arguments"} normalize.
 
@@ -702,7 +730,7 @@ class LlamaCppServer:
                                      for c in tcs]
             return out
         except Exception as e:
-            return {"ok": False, "error": str(e)}
+            return {"ok": False, "error": _http_err_text(e)}
 
     def chat_stream(self, messages: list[dict[str, str]], *,
                     temperature: float = 0.7,
@@ -785,4 +813,4 @@ class LlamaCppServer:
                 yield "\x00TOOLS\x00" + json.dumps(
                     norm, ensure_ascii=False)
         except Exception as e:
-            yield f"\n\n[akış hatası: {e}]"
+            yield f"\n\n[akış hatası: {_http_err_text(e)}]"
