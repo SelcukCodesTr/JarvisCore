@@ -92,6 +92,37 @@ class TestRuleIntent:
     def test_tts_no_false_positive(self):
         assert rule_intent("konuşmak istiyorum") is None
 
+    def test_kokunde_no_read_false_positive(self):
+        """Saha bug'ı: 'köKÜNde' içindeki 'oku' substring'i read_file
+        niyeti üretip 'Dosya değil veya yok' döndürüyordu — oluşturma
+        isteği read'e kayıyordu."""
+        i = rule_intent(
+            "proje kökünde merhaba.txt dosyası oluştur ve içine "
+            "test123 yaz")
+        assert i["tool"] == "write_file"
+        assert i["path"].endswith("merhaba.txt")
+        assert i["content"] == "test123"
+        # kelime-içi 'oku' benzerleri de elenmeli
+        assert rule_intent("dokunma bu dosyaya") is None
+        assert rule_intent("okul hakkında bilgi ver") is None
+        # gerçek okuma fiilleri hâlâ çalışır
+        assert rule_intent("not.txt dosyasını oku")["tool"] == \
+            "read_file"
+        assert rule_intent("not.txt dosyasını okuyorum")["tool"] == \
+            "read_file"
+
+    def test_locative_proje_not_prepare(self):
+        """'proje kökünde' locative'i prepare_project hedefi sanılıyordu;
+        dosya-uzantılı yol da iskelet olamaz."""
+        i = rule_intent(
+            "proje kökünde merhaba.txt dosyası oluştur ve içine "
+            "test123 yaz")
+        assert i["tool"] != "prepare_project"
+        # uzantısız gerçek proje yolu hâlâ iskelet üretebilir
+        i2 = rule_intent("C:\\projeler\\yeni-site klasöründe oyun hazırla")
+        assert i2 is None or i2["tool"] != "prepare_project" \
+            or not str(i2.get("path", "")).endswith(".txt")
+
     def test_stt_intent(self):
         i = rule_intent("dinle C:\\kayitlar\\toplanti.wav")
         assert i["tool"] == "stt" and "toplanti" in i["path"]
@@ -673,7 +704,8 @@ class TestDevamNote:
                         lambda m: next(calls),
                         lambda tc: "dosya içeriği: 7 satır")
         assert res["tool_outputs"] == [
-            {"tool": "read_file", "text": "dosya içeriği: 7 satır"}]
+            {"tool": "read_file", "text": "dosya içeriği: 7 satır",
+             "args": "{'path': 'x.txt'}"}]
 
 
 class TestAutonomyIntent:

@@ -26,6 +26,22 @@ from .orc_rules_install import (  # noqa: F401
     _MODELISH_TOKENS, _SYS_INSTALL_ALIASES, _SYS_INSTALL_ALIAS_RE,
     _model_name_ok, _system_install_rule)
 
+
+def _verb_hit(low: str, verb: str) -> bool:
+    """Fiil eşleşmesi — sol sınır korumalı. Düz ``in`` kontrolü
+    "köKÜNde"/"dokun" içindeki "oku" gibi kelime-içi substring'leri
+    de yakalıyordu (saha: 'proje kökünde X.txt oluştur' → read_file
+    niyeti → 'Dosya değil veya yok'). Sondaki boşluklu fiiller
+    ('ac ') literal boşluk ister; 'oku' + '\\w*' çekimleri
+    (okuyorum/okur) yakalar, 'okul' isim-fiil çakışmasını
+    lookahead ile eler."""
+    if verb.endswith(" "):
+        return re.search(r"(?<!\w)" + re.escape(verb), low) is not None
+    if verb == "oku":
+        return re.search(r"(?<!\w)oku(?!l)", low) is not None
+    return re.search(r"(?<!\w)" + re.escape(verb) + r"\w*",
+                     low) is not None
+
 def rule_intent(message: str) -> dict[str, Any] | None:
     """Belirgin komut kalıplarını araç çağrısına çevirir.
 
@@ -269,7 +285,7 @@ def rule_intent(message: str) -> dict[str, Any] | None:
                           r"secili\s+proje)\b")
 
     for v in list_verbs:
-        if v in low:
+        if _verb_hit(low, v):
             _lp = _find_path(msg)
             # "süreçleri/process'leri listele" dosya listeleme değil —
             # açık yol yoksa modele bırak (sistem sorgusu).
@@ -278,7 +294,7 @@ def rule_intent(message: str) -> dict[str, Any] | None:
             path = _lp or ("." if not _HERE_RE.search(low) else "")
             return {"tool": "list_dir", "path": path}
     for v in read_verbs:
-        if v in low:
+        if _verb_hit(low, v):
             path = _find_path(msg) or ("" if _HERE_RE.search(low) else None)
             if path is not None:
                 return {"tool": "read_file", "path": path}
@@ -351,7 +367,14 @@ def rule_intent(message: str) -> dict[str, Any] | None:
     if not is_q and re.search(r"\b(hazirla\w*|olustur\w*|yap\b|gelistir\w*|kodla\w*)\b", low) \
             and re.search(r"\b(proje|oyun|uygulama|site|bot|script|program)\b", low):
         path = _find_path(msg)
-        if path:
+        # "proje kökünde/içinde/altına X oluştur" — proje locative
+        # tamamlayıcı, hedef değil; dosya isteklerini iskelete
+        # kaptırma. Ayrıca uzantılı yol (x.txt) proje kökü olamaz.
+        _loc = re.search(
+            r"\b(proje|oyun|uygulama|site|bot|script|program)\s+"
+            r"\w*(?:nde|nda|nden|ndan|te|ta|den|dan|na|ne)\b", low)
+        if (path and not _loc
+                and not re.search(r"\.[a-z0-9]{1,6}$", path, re.I)):
             return {"tool": "prepare_project", "path": path,
                     "brief": msg[:500]}
 
@@ -438,8 +461,27 @@ def rule_intent(message: str) -> dict[str, Any] | None:
                     r"anlat|goster|göster|icin|için|olarak|bir|su|şu))*[\s,;.!]*$",
                     "", tail, flags=re.I)
                 content = tail[:4000]
-            # içerik boşsa veya sadece emir dolgusuysa kural-niyet
+            # "içine/icerine <içerik> yaz" kalıbı — içerik nesne
+            # konumunda durur, tail-kesme ilk fiilde durduğu için
+            # "test123"ü kaçırıp "dosyası" gibi dolgu bırakıyordu.
+            _ic = re.search(
+                r"(?:icine|içine|icindekini|içindekini|dosyasina|"
+                r"dosyaya|dosyasinin)\s+(.+?)\s*"
+                r"(?:yaz|yazdir|yazdır|kaydet|ekle|olustur|oluştur|"
+                r"guncelle|güncelle|duzenle|düzenle)\b", msg, re.I)
+            # içerik boşsa veya sadece emir/dosya dolgusuysa kural-niyet
             # ÜRETME — model halletsin ("sonucu X'e yaz" → sayıyı model bilir)
+            if content and re.fullmatch(
+                    r"(?:ve|olarak|icin|için|bir|su|şu|onu|bunu|yaz|"
+                    r"kaydet|olustur|oluştur|ekle|guncelle|güncelle|"
+                    r"duzenle|düzenle|yazdir|yazdır|diye|de|da|mi|mı|"
+                    r"lütfen|lutfen|bana|şimdi|simdi|tamam|olsun|"
+                    r"dosya\w*|klasor\w*|klasör\w*|icerik\w*|içerik\w*|"
+                    r"\s)+", content, flags=re.I):
+                content = ""
+            if _ic and (not content
+                        or len(content.strip()) < 3):
+                content = _ic.group(1).strip()[:4000]
             if content and not re.fullmatch(
                     r"(?:ve|olarak|icin|için|bir|su|şu|onu|bunu|yaz|"
                     r"kaydet|olustur|oluştur|ekle|guncelle|güncelle|"
