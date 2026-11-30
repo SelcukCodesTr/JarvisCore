@@ -477,9 +477,13 @@ def relevant_hits(hits: list[dict], query: str, *,
         # içerik-kelimesi örtüşmesi olmayan anılar (örn. "isbank
         # finans engeli" notu web-site sohbetine düşmesin) eşik
         # üstü bandda tutulur; leksikal bağlam varsa ceza yok.
-        if hs <= thr or (
-                _domain_penalty(query, str(h.get("text") or ""))
-                and hs <= min_score * 1.45):
+        # İstisna: chat/chat_digest kayıtları kullanıcının KENDİ
+        # sözleriyle yazılmıştır — ceza "kendi geçmişini hatıramama"
+        # üretirdi; muaf tutulur.
+        _kind = str(h.get("kind") or "")
+        _pen = (_kind not in ("chat", "chat_digest")
+                and _domain_penalty(query, str(h.get("text") or "")))
+        if hs <= thr or (_pen and hs <= min_score * 1.45):
             continue
         if h.get("ref") in seen_refs:
             continue

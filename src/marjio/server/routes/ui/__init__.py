@@ -91,6 +91,23 @@ def conv_import(body: ConvImportIn):
     return {"ok": True, "imported": n}
 
 
+@router.post("/api/conversations/digest-backfill")
+def conv_digest_backfill():
+    """Mevcut sohbet arşivinin digest'lerini geriye dönük üretir —
+    convrecall backfill; ref determinizmi sayesinde tekrar
+    çağrıda upsert olur (güvenle tekrar çalıştırılabilir)."""
+    try:
+        from marjio.core import convrecall as _cr  # noqa: PLC0415
+        out = _cr.backfill(_srv.conversations)
+        _srv.journal.append(
+            "system",
+            f"Sohbet digest backfill: {out['digests']} özet / "
+            f"{out['convs']} konuşma")
+        return {"ok": True, **out}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, f"Backfill başarısız: {e}")
+
+
 @router.get("/api/conversations/{cid}")
 def conv_get(cid: str):
     c = _srv.conversations.get(cid)
