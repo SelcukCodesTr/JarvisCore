@@ -32,12 +32,21 @@ def _log(msg: str) -> None:
         pass
 
 
-def _spawn(args: list[str], env: dict) -> None:
+def _spawn(args: list[str], env: dict,
+           detached: bool = True) -> None:
+    flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    if detached:
+        # Headless süreçler (uvicorn, worker) konsolsuz yetim kalır.
+        flags |= (getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                  | getattr(subprocess, "DETACHED_PROCESS", 0))
+    # detached=False iken DETACHED+NO_WINDOW bayrakları KULLANILMAZ:
+    # pywebview penceresi window station'a ihtiyaç duyar — bu
+    # bayraklarla spawn edilen marjio.desktop anında ölüyordu
+    # (2026-11-30 restart'ta yaşandı: "bırakıldı" log'u sonrası
+    # süreç yoktu, port dinlenmiyordu).
     subprocess.Popen(
         args, cwd=str(ROOT), env=env,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) |
-        getattr(subprocess, "DETACHED_PROCESS", 0) |
-        getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        creationflags=flags,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -108,8 +117,12 @@ def _respawn(env: dict) -> None:
     env["PYTHONIOENCODING"] = "utf-8"
 
     if env.get("MARJIO_SURFACE") == "desktop":
-        # Masaüstü kullanıcısı — pencereyi geri aç
-        _spawn([sys.executable, "-m", "marjio.desktop"], env)
+        # Masaüstü kullanıcısı — pencereyi geri aç. pythonw.exe
+        # konsol penceresi açmaz; DETACHED bayrağı kullanılmaz
+        # (pywebview window-station ister — _spawn notuna bak).
+        pyw = Path(sys.executable).with_name("pythonw.exe")
+        exe = str(pyw) if pyw.exists() else sys.executable
+        _spawn([exe, "-m", "marjio.desktop"], env, detached=False)
     else:
         # Tarayıcı kullanıcısı — yalnızca sunucuyu ayağa kaldır;
         # beklenmedik pywebview penceresi açılmasın.
