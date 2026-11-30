@@ -2882,6 +2882,23 @@ async function _sendNow() {
       const flow = document.createElement("div");
       flow.className = "flow-strip";
       node.insertAdjacentElement("afterend", flow);
+      // Aşama çipleri — Plan → Araçlar → Sentez → Tamam; olay
+      // akışından türetilir (ayrı backend durumu yok).
+      const PHASES = ["Plan", "Araçlar", "Sentez", "Tamam"];
+      const phaseEl = document.createElement("div");
+      phaseEl.className = "phase-chips";
+      phaseEl.innerHTML = PHASES.map(p =>
+        `<span class="phase-chip">${p}</span>`).join("");
+      flow.insertAdjacentElement("beforebegin", phaseEl);
+      let phaseIdx = -1, toolCount = 0, fileCount = 0;
+      const setPhase = (i) => {
+        if (i <= phaseIdx) return;
+        phaseIdx = i;
+        [...phaseEl.children].forEach((c, j) => {
+          c.className = "phase-chip" +
+            (j < i ? " done" : j === i ? " active" : "");
+        });
+      };
       const pendingSteps = [];
       const previewLabel = (tool, pv) => {
         const icons = {write_file: "✏️", edit_file: "✏️", multi_edit: "✏️",
@@ -2917,6 +2934,8 @@ async function _sendNow() {
           while (flow.children.length > 40) flow.firstChild.remove();
         };
         if (t === "tool_start") {
+          setPhase(1);
+          toolCount++;
           const ln = document.createElement("div");
           ln.className = "flow-step pending";
           ln.textContent = "▸ " + (ev.tool || "araç") +
@@ -2939,6 +2958,7 @@ async function _sendNow() {
           } else add(txt, "done");
         } else if (t === "preview" && ev.preview) {
           const pv = ev.preview;
+          if (pv.kind === "diff") fileCount++;
           const det = document.createElement("details");
           det.className = "flow-preview";
           const cap = document.createElement("summary");
@@ -3000,14 +3020,19 @@ async function _sendNow() {
           det.appendChild(body);
           flow.appendChild(det);
           while (flow.children.length > 40) flow.firstChild.remove();
+        } else if (t === "plan") {
+          setPhase(0);
+          add(`📋 plan: ${(ev.steps || []).length} adım`);
         } else {
+          if (t === "llm" && toolCount > 0) setPhase(2);
+          const ctx = ev.ctx_est
+            ? ` · ~${Math.round(ev.ctx_est / 1000)}k ctx` : "";
           const m = {
             llm: ev.round
-              ? `⟳ tur ${ev.round}/${ev.max_rounds} — model düşünüyor`
-              : "⟳ model düşünüyor",
+              ? `⟳ tur ${ev.round}/${ev.max_rounds} — model düşünüyor${ctx}`
+              : `⟳ model düşünüyor${ctx}`,
             retry: `↻ yeniden deneme ${ev.attempt || ""}`.trim(),
             continuation: `… devam turu ${ev.n || ""}/${ev.max || ""}`.trim(),
-            plan: `📋 plan: ${(ev.steps || []).length} adım`,
             degenerate: "⚠ " + (ev.detail || "tekrar kırpıldı"),
           };
           if (m[t]) add(m[t],
@@ -3074,6 +3099,20 @@ async function _sendNow() {
       const replyText = stripToolBlocks(
         (final && final.reply) || acc || "(boş yanıt)");
       flow.classList.add("done");
+      setPhase(3);
+      // Tur sonu mini-özet — akışta biriken sayaçlar + final trace
+      const _tr = (final && final.trace) || {};
+      const _ctx = _tr.ctx_used && _tr.ctx_limit
+        ? `ctx %${Math.round(100 * _tr.ctx_used / _tr.ctx_limit)}` : "";
+      const _hl = (final && final.health) || {};
+      const _hi = _hl.level === "ok" ? "🟢" : _hl.level === "bad" ? "🔴"
+        : _hl.level ? "🟡" : "";
+      const _sum = document.createElement("div");
+      _sum.className = "flow-summary";
+      _sum.textContent =
+        `📊 ${toolCount} araç · ${fileCount} dosya · ${_ctx} ${_hi}`
+          .replace(/\s+/g, " ").trim();
+      flow.appendChild(_sum);
       if (bot.isConnected) {
         bot.dataset.full = replyText;
         node.textContent = replyText;

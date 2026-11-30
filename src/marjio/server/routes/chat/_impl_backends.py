@@ -146,6 +146,14 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
         agentruns.record_event((_ar or {}).get("id"), ev)
         if on_event is not None:
             try:
+                if ev.get("type") == "llm":
+                    # Canlı bağlam göstergesi — _est_tokens ile aynı
+                    # kaba tahmin (~3 karakter/token); altın
+                    # değil, yön gösterimi.
+                    ev = {**ev,
+                          "ctx_est": sum(
+                              len(str(m.get("content", "")))
+                              for m in messages) // 3}
                 on_event(ev)
             except Exception:  # noqa: BLE001 — SSE köprüsü asla ajanı düşürmez
                 pass

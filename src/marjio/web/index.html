@@ -175,6 +175,16 @@
   .pv-diff .pv-del { color: var(--danger); background: rgba(224,96,96,.07); }
   .pv-diff .pv-hunk { color: var(--accent); opacity: .8; }
   .pv-note { color: var(--text-dim); font-size: 10px; margin-top: 3px; }
+  /* Aşama çipleri + tur sonu özeti */
+  .phase-chips { display: flex; gap: 4px; margin-bottom: 4px;
+    flex-wrap: wrap; }
+  .phase-chip { font-size: 10px; padding: 1px 8px; border-radius: 10px;
+    border: 1px solid var(--border); color: var(--text-dim); }
+  .phase-chip.active { border-color: var(--accent); color: var(--accent); }
+  .phase-chip.done { border-color: var(--ok); color: var(--ok); }
+  .flow-summary { font-size: 11px; color: var(--text-dim);
+    margin-top: 5px; padding-top: 5px;
+    border-top: 1px solid var(--border); }
   .char-levelup { color: #e8c15a; font-weight: 600; }
   /* Seviye atlama kutlaması — ortada beliren altın kart */
   .lv-celebrate { position: fixed; inset: 0; z-index: 10000;
