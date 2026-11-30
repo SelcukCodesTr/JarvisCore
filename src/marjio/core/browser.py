@@ -15,6 +15,7 @@ scroll→NETWORK_READ). Yalnız http/https URL.
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from typing import Any
@@ -87,9 +88,10 @@ def _snapshot(page, text_cap: int) -> dict[str, Any]:
         "() => document.body ? document.body.innerText : ''")
     els = page.evaluate("""() => {
       const out = [];
-      document.querySelectorAll('a,button,input,select,textarea,' +
-        '[role=button],[role=link]')
-        .forEach(el => {
+      const SEL = 'a,button,input,select,textarea,' +
+        '[role=button],[role=link]';
+      const walk = (root) => {
+        root.querySelectorAll(SEL).forEach(el => {
           const t = (el.innerText || el.value ||
                      el.getAttribute('aria-label') ||
                      el.placeholder || el.name || '').trim();
@@ -99,13 +101,34 @@ def _snapshot(page, text_cap: int) -> dict[str, Any]:
             tag + (href ? ' ' + href.slice(0,120) : '') +
             ' :: ' + t.slice(0,80));
         });
+        // Shadow DOM köklerini de gez — component kütüphanelerinde
+        // butonlar/input'lar shadowRoot içinde kalır
+        root.querySelectorAll('*').forEach(el => {
+          if (el.shadowRoot) walk(el.shadowRoot);
+        });
+      };
+      walk(document);
       return out.slice(0, %d);
     }""" % MAX_ELEMENTS)
+    # iframe'ler — aynı-origin frame'lerin metni okunur; çapraz
+    # kaynaklılar sadece url/title döner (erişim denemesi güvenli)
+    frames = []
+    for fr in list(page.frames)[1:6]:
+        try:
+            ft = fr.evaluate(
+                "() => document.body ? "
+                "document.body.innerText.slice(0,300) : ''")
+            frames.append({"url": fr.url, "title": fr.title(),
+                           "text": ft or ""})
+        except Exception:
+            frames.append({"url": fr.url, "title": "",
+                           "text": "(çapraz-kaynak — erişilemedi)"})
     return {
         "title": title, "url": page.url,
         "text": (text or "")[:text_cap],
         "text_truncated": len(text or "") > text_cap,
         "elements": els,
+        "frames": frames,
     }
 
 
@@ -125,6 +148,25 @@ def _session_path(session: str) -> "Path | None":
     return d / f"{name}.json"
 
 
+def _load_session_state(sp: "Path") -> dict | None:
+    """storage_state dosyasını oku — `dpapi:` önekliyse çöz,
+    düz JSON ise olduğu gibi döndür (eski oturumlarla uyum).
+    Çözülemeyen/bozuk dosya → None (oturum atlanır, gezinme
+    bozulmaz; sır asla yanlış dosyaya yazılmaz)."""
+    try:
+        raw = sp.read_text(encoding="utf-8")
+    except Exception:
+        return None
+    try:
+        if raw.lstrip().startswith("dpapi:"):
+            from marjio.core import dpapi
+            raw = dpapi.unprotect(raw.strip())
+        state = json.loads(raw)
+        return state if isinstance(state, dict) else None
+    except Exception:
+        return None
+
+
 def _open_page(pw, url: str, *, timeout_ms: int, wait_ms: int,
                engine: Any, approved: bool,
                session: str | None = None):
@@ -136,7 +178,9 @@ def _open_page(pw, url: str, *, timeout_ms: int, wait_ms: int,
     sp = _session_path(session) if session else None
     ctx_kw = {}
     if sp is not None and sp.exists():
-        ctx_kw["storage_state"] = str(sp)
+        state = _load_session_state(sp)
+        if state is not None:
+            ctx_kw["storage_state"] = state
     context = browser.new_context(**ctx_kw)
     page = context.new_page()
     _route_policy(page, engine, approved)
@@ -151,21 +195,46 @@ def _open_page(pw, url: str, *, timeout_ms: int, wait_ms: int,
 
 def _save_session(context, session: str | None) -> None:
     """storage_state'i diske yaz — bir sonraki çağrı cookie'leri
-    geri yükler (login kalıcılığı)."""
+    geri yükler (login kalıcılığı). DPAPI ile şifrelenir: dosya
+    `dpapi:` önekli Base64 taşır, düz cookie diskte durmaz
+    (Windows dışında/eski düz dosyalar okunmaya devam eder)."""
     if not session:
         return
     sp = _session_path(session)
     if sp is None:
         return
     try:
-        context.storage_state(path=str(sp))
+        state = context.storage_state()
+        from marjio.core import dpapi
+        payload = dpapi.protect(
+            json.dumps(state, ensure_ascii=False))
+        sp.write_text(payload, encoding="utf-8")
     except Exception:
         pass
 
 
+def _maybe_shot(page, shot: bool) -> str:
+    """İstenirse PNG ekran görüntüsü → data/browser_shots/;
+    göreli yol döner (boş = çekilmedi)."""
+    if not shot:
+        return ""
+    try:
+        from pathlib import Path
+        d = (Path(__file__).resolve().parents[3]
+             / "data" / "browser_shots")
+        d.mkdir(parents=True, exist_ok=True)
+        name = (time.strftime("%Y%m%d-%H%M%S") + "-"
+                + f"{int(time.time() * 1000) % 100000:05d}.png")
+        page.screenshot(path=str(d / name), full_page=False)
+        return f"browser_shots/{name}"
+    except Exception:
+        return ""
+
+
 def observe(url: str, *, timeout_ms: int = 20000, wait_ms: int = 1500,
             engine: Any = None, approved: bool = False,
-            session: str | None = None) -> dict[str, Any]:
+            session: str | None = None,
+            shot: bool = False) -> dict[str, Any]:
     """URL'yi headless açar; {title, url, text, elements, truncated}
     döndürür. Playwright yoksa ok=False + error. session verilirse
     kayıtlı cookie'lerle açılır (login'li sayfa gözlemi)."""
@@ -191,8 +260,10 @@ def observe(url: str, *, timeout_ms: int = 20000, wait_ms: int = 1500,
             browser, context, page = opened
             try:
                 snap = _snapshot(page, MAX_TEXT)
+                pic = _maybe_shot(page, shot)
                 _save_session(context, session)
-                return {"ok": True, **snap}
+                return {"ok": True, **snap,
+                        **({"screenshot": pic} if pic else {})}
             finally:
                 browser.close()
     except Exception as e:
@@ -223,7 +294,8 @@ def act(url: str, *, action: str, selector: str = "", text: str = "",
         value: str = "", direction: str = "down", amount: int = 0,
         timeout_ms: int = 20000, wait_ms: int = 1200,
         engine: Any = None, approved: bool = False,
-        session: str | None = None) -> dict[str, Any]:
+        session: str | None = None,
+        shot: bool = False) -> dict[str, Any]:
     """Sayfada tek eylem uygular; sonrası anlık görüntüsü döner.
 
     action: click|type|submit|scroll. click/submit element seçimi
@@ -315,6 +387,7 @@ def act(url: str, *, action: str, selector: str = "", text: str = "",
                     detail = f"{direction} {px}px"
                 page.wait_for_timeout(600)
                 snap = _snapshot(page, MAX_ACT_TEXT)
+                pic = _maybe_shot(page, shot)
                 elapsed = int((time.monotonic() - t_act) * 1000)
                 navigated = snap["url"] != start_url
                 return {"ok": True, "action": action, "detail": detail,
@@ -322,7 +395,8 @@ def act(url: str, *, action: str, selector: str = "", text: str = "",
                         "navigated": navigated,
                         "redirected_from": (start_url
                                             if navigated else ""),
-                        **snap}
+                        **snap,
+                        **({"screenshot": pic} if pic else {})}
             finally:
                 # Oturum kalıcılığı — başarı/hata fark etmez,
                 # sayfa yüklenirken set edilen cookie'ler de saklanır

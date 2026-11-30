@@ -106,6 +106,11 @@ def main() -> None:
               f"max={margins[-1]:.3f}")
     for kind, margin, text in uncertain[:15]:
         print(f"  [{kind} m={margin:.3f}] {text!r}")
+    # Öneri modu — rapor önerir, ayar değiştirmez
+    if margins and margins[len(margins) // 2] < 0.05:
+        print("\nÖNERİ: margin medyanı <0.05 — önce prototipleri "
+              "genişletmeyi dene; _MIN_MARGIN düşürmek güvenli "
+              "sınıflandırmayı artırır ama yanlış-nudge riski doğurur.")
 
 
 if __name__ == "__main__":

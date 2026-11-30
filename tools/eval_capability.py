@@ -92,6 +92,18 @@ def main() -> None:
         for msg, sug, called in false_pos[:12]:
             print(f"  msg={msg!r}\n    öneri={sug} çağrılan={called}")
 
+    # Öneri modu — eşikler sezgiyle değil bu rapora göre ayarlanır;
+    # script ASLA ayar değiştirmez, yalnız önerir.
+    rate = hits / len(recs)
+    if rate < 0.5:
+        print("\nÖNERİ: isabet <%50 — capabilitymatch gate "
+              "eşiğini yükseltmeyi (4.0→4.5) ya da yanlış-pozitif "
+              "listesine göre alias'ları gözden geçirmeyi düşün.")
+    elif rate > 0.9 and len(recs) >= 10:
+        print("\nÖNERİ: isabet >%90 — eşik muhtemelen gevşek; "
+              "düşürmek daha fazla turu doğru araçla besleyebilir "
+              "(yanlış-pozitif riski artar — dikkatli ol).")
+
 
 if __name__ == "__main__":
     main()

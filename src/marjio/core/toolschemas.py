@@ -96,7 +96,9 @@ NATIVE_TOOLS: list[dict[str, Any]] = [
     _fn("browser_observe", "JS'li sayfayı headless render edip metin "
                            "ve element döndür",
         {"url": _s("Adres"),
-         "timeout": _i("Saniye", default=60)},
+         "timeout": _i("Saniye", default=60),
+         "shot": _b("true → PNG ekran görüntüsü "
+                    "data/browser_shots/'a kaydedilir")},
         ["url"]),
     _fn("browser_act", "Headless tarayıcıda TEK eylem — önce "
                        "browser_observe ile elementleri gör. "
@@ -112,6 +114,8 @@ NATIVE_TOOLS: list[dict[str, Any]] = [
          "session": _s("Oturum adı — cookie'ler bu adla saklanır; "
                        "login gibi çok-adımlı akışlarda aynı adı "
                        "tekrar kullan"),
+         "shot": _b("true → PNG ekran görüntüsü "
+                    "data/browser_shots/'a kaydedilir"),
          "timeout": _i("Saniye", default=60)},
         ["url", "action"]),
     _fn("web_search", "DuckDuckGo ile web araması yap",

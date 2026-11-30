@@ -181,11 +181,13 @@ class ToolsWebMixin:
 
 
     def browser_observe(self, url: str, *, approved: bool = False,
-                        timeout: int = 30) -> ToolResult:
+                        timeout: int = 30,
+                        arguments: dict | None = None) -> ToolResult:
         """Headless tarayıcı ile sayfa gözlemi (JS'li sayfalar için).
 
         fetch_url statik HTML okur; bu araç Playwright+Edge ile sayfayı
         gerçekten render eder ve metin + etkileşimli elementleri döner.
+        arguments.shot=true → PNG data/browser_shots/'a kaydedilir.
         Yalnızca gözlem — tıklama/form gönderimi YAPILMAZ.
         """
         from marjio.core import browser
@@ -194,8 +196,10 @@ class ToolsWebMixin:
         d, early = self._gate(action)
         if early:
             return early
+        shot = bool((arguments or {}).get("shot"))
         res = browser.observe(url, timeout_ms=min(timeout, 60) * 1000,
-                              engine=self.engine, approved=approved)
+                              engine=self.engine, approved=approved,
+                              shot=shot)
         self.journal.append("tool", f"Tarayıcı gözlemi: {url[:120]}",
                             data={"url": url, "ok": res.get("ok"),
                                   "title": res.get("title", "")[:120]})
@@ -264,7 +268,8 @@ class ToolsWebMixin:
             amount=int(args.get("amount") or 0),
             timeout_ms=min(timeout, 60) * 1000,
             engine=self.engine, approved=approved,
-            session=str(args.get("session") or "") or None)
+            session=str(args.get("session") or "") or None,
+            shot=bool(args.get("shot")))
         self.journal.append(
             "tool", f"Tarayıcı eylemi: {act_name} {url[:100]}",
             data={"action": act_name, "url": url,
