@@ -59,6 +59,23 @@ document.addEventListener('click',function(e){
   id:el.id||'',cls:String(el.className||'').slice(0,80),
   text:(el.textContent||'').trim().slice(0,120),
   html:(el.outerHTML||'').slice(0,600)},'*');
+var editing=null;
+document.addEventListener('dblclick',function(e){
+ e.preventDefault();e.stopPropagation();
+ var el=e.target;
+ if(editing&&editing!==el){editing.contentEditable='false';editing=null;}
+ el.contentEditable='true';el.focus();
+ var r=document.createRange();r.selectNodeContents(el);
+ var s=getSelection();s.removeAllRanges();s.addRange(r);
+ editing=el;
+ el.style.outline='3px solid #7ee2a8';
+ el.addEventListener('blur',function h(){
+  el.removeEventListener('blur',h);
+  el.contentEditable='false';el.style.outline='';
+  if(editing===el)editing=null;
+  parent.postMessage({type:'artedit',
+   html:'<!DOCTYPE html>\\n'+document.documentElement.outerHTML},'*');
+ },{once:true});
 },true);})();</script>`;
   const html = String(content || "");
   if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, picker + "</body>");
@@ -70,7 +87,17 @@ function _artBindPick() {
   _artPickBound = true;
   window.addEventListener("message", ev => {
     const m = ev.data;
-    if (!m || m.type !== "artpick" || activeSec !== "eserler") return;
+    if (!m || activeSec !== "eserler") return;
+    if (m.type === "artedit" && m.html && _artSel) {
+      // Doğrudan düzenleme — iframe'den gelen tam HTML yeni sürüm olur
+      api(`/api/artifacts/${_artSel}`, {method: "PUT",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({content: m.html,
+                              note: "tuvalde doğrudan düzenleme"})})
+        .then(r => { if (r && r.ok !== false) renderEserler(); });
+      return;
+    }
+    if (m.type !== "artpick") return;
     _artPick = m;
     const box = $("#art-pickbar");
     if (!box) return;
@@ -172,6 +199,60 @@ function artNewForm() {
   };
 }
 
+// Tam ekran sunum modu — ←/→/tıkla gezinme, Esc kapat
+function _artPresent() {
+  const slides = _artSlides || [];
+  if (!slides.length) return;
+  let i = 0;
+  const ov = document.createElement("div");
+  ov.style.cssText = "position:fixed;inset:0;z-index:9999;" +
+    "background:#0b0e14;color:#e8eaed;display:flex;" +
+    "flex-direction:column;align-items:center;justify-content:center";
+  const onKey = e => {
+    if (e.key === "Escape") { cleanup(); return; }
+    if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
+      e.preventDefault(); if (i < slides.length - 1) { i++; render(); }
+    } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+      e.preventDefault(); if (i > 0) { i--; render(); }
+    }
+  };
+  const cleanup = () => {
+    window.removeEventListener("keydown", onKey);
+    ov.remove();
+  };
+  const render = () => {
+    const s = slides[i] || {};
+    ov.innerHTML = `
+      <button id="ap-x" style="position:absolute;top:14px;right:16px;
+        background:none;border:1px solid #3c4043;color:#9aa0a6;
+        border-radius:6px;padding:4px 12px;cursor:pointer">✕ Esc</button>
+      <div style="position:absolute;top:14px;left:16px;font-size:12px;
+        color:#5f6368">${i + 1} / ${slides.length}</div>
+      <div style="max-width:880px;padding:0 48px;text-align:center">
+        <div style="font-size:34px;font-weight:700;margin-bottom:26px;
+          line-height:1.25">${escapeHtml(s.title || "")}</div>
+        <ul style="list-style:none;padding:0;margin:0;font-size:20px;
+          line-height:2.1;text-align:left;display:inline-block">
+        ${(s.bullets || []).map(b =>
+          `<li>• ${escapeHtml(String(b))}</li>`).join("")}
+        </ul>
+        ${s.notes ? `<div style="margin-top:30px;font-size:14px;
+          color:#80868b;font-style:italic">📝 ${escapeHtml(s.notes)}</div>` : ""}
+      </div>
+      <div style="position:absolute;bottom:16px;font-size:11.5px;
+        color:#5f6368">← → gezin · Boşluk ileri · Esc kapat · tıkla ileri</div>`;
+    ov.querySelector("#ap-x").onclick = cleanup;
+    ov.onclick = e => {
+      if (e.target.closest("#ap-x")) return;
+      if (i < slides.length - 1) { i++; render(); }
+    };
+  };
+  window.addEventListener("keydown", onKey);
+  ov.onclick = e => { if (i < slides.length - 1) { i++; render(); } };
+  document.body.appendChild(ov);
+  render();
+}
+
 async function renderEserDetay(p, g) {
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   let a;
@@ -206,7 +287,7 @@ async function renderEserDetay(p, g) {
         style="width:100%;height:380px;border:1px solid var(--border);
         border-radius:8px;background:#fff"></iframe>
         <div style="font-size:10.5px;color:var(--text-dim);margin-top:4px">
-        🎨 Tuval: öğeye tıkla → sohbette düzenlet</div>`;
+        🎨 Tuval: tıkla → sohbette düzenlet · çift tıkla → yerinde yaz</div>`;
     }
     if (a.kind === "slides") {
       const sl = (_artSlides || [])[Math.min(_artSlide, (_artSlides || []).length - 1)] || {};
@@ -226,6 +307,7 @@ async function renderEserDetay(p, g) {
         <div style="display:flex;gap:8px;margin-top:14px">
           <button id="art-prev" ${_artSlide <= 0 ? "disabled" : ""}>‹ Önceki</button>
           <button id="art-next" ${_artSlide >= n - 1 ? "disabled" : ""}>Sonraki ›</button>
+          <button id="art-present">▶ Sunum</button>
           <span style="align-self:center;font-size:11px;color:var(--text-dim)">
           ${n} slayt</span></div></div>`;
     }
@@ -260,7 +342,7 @@ async function renderEserDetay(p, g) {
       <div style="display:flex;gap:4px;margin-bottom:8px;flex-wrap:wrap;
         align-items:center">
         <span style="font-size:10.5px;color:var(--text-dim)">Dışa aktar:</span>
-        ${["md","html","docx","pdf","pptx"].map(f =>
+        ${["md","html","page","docx","pdf","pptx"].map(f =>
           `<a href="/api/artifacts/${a.id}/export?format=${f}"
             style="font-size:10.5px;color:var(--accent);text-decoration:none;
             border:1px solid var(--border);border-radius:6px;padding:1px 7px"
@@ -275,9 +357,11 @@ async function renderEserDetay(p, g) {
   const showPreview = () => {
     _artView = "preview";
     body.innerHTML = previewHtml();
-    const pv = $("#art-prev"), nx = $("#art-next");
+    const pv = $("#art-prev"), nx = $("#art-next"),
+          pr = $("#art-present");
     if (pv) pv.onclick = () => { _artSlide--; showPreview(); };
     if (nx) nx.onclick = () => { _artSlide++; showPreview(); };
+    if (pr) pr.onclick = _artPresent;
   };
   const showEdit = () => {
     _artView = "edit";

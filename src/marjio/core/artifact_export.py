@@ -23,6 +23,9 @@ FORMATS = {
     "pdf": ("application/pdf", ".pdf"),
     "pptx": ("application/vnd.openxmlformats-officedocument."
              "presentationml.presentation", ".pptx"),
+    # 'page' = bağımsız HTML sayfası (markdown→html, css gömülü) —
+    # paylaşım/taşıma için tek dosya
+    "page": ("text/html", ".html"),
 }
 
 _SLIDE_JSON_HINT = re.compile(r'^\s*[\[\{]')
@@ -195,6 +198,47 @@ def _to_pptx(slides: list[dict[str, Any]], title: str) -> bytes:
     return bio.getvalue()
 
 
+_PAGE_CSS = """
+body{font-family:system-ui,'Segoe UI',sans-serif;max-width:820px;
+margin:40px auto;padding:0 20px;line-height:1.7;color:#1f2328;
+background:#fff}pre{background:#f6f8fa;padding:12px;border-radius:8px;
+overflow:auto}code{background:#f6f8fa;padding:1px 5px;
+border-radius:4px}table{border-collapse:collapse}td,th{border:1px
+solid #d0d7de;padding:6px 10px}blockquote{border-left:3px solid
+#d0d7de;margin-left:0;padding-left:14px;color:#57606a}
+h1,h2{border-bottom:1px solid #d8dee4;padding-bottom:.3em}
+"""
+
+
+def _to_page(title: str, body_html: str) -> bytes:
+    return ("<!DOCTYPE html><html lang=\"tr\"><head>"
+            "<meta charset=\"utf-8\"><meta name=\"viewport\" "
+            "content=\"width=device-width,initial-scale=1\">"
+            f"<title>{_esc(title)}</title><style>{_PAGE_CSS}</style>"
+            "</head><body>"
+            f"<h1>{_esc(title)}</h1>{body_html}</body></html>"
+            ).encode("utf-8")
+
+
+def _md_to_page(text: str, title: str) -> bytes:
+    import markdown as _md  # noqa: PLC0415
+    body = _md.markdown(str(text or ""), extensions=[
+        "tables", "fenced_code", "nl2br"])
+    return _to_page(title, body)
+
+
+def _slides_to_page(slides: list[dict[str, Any]], title: str) -> bytes:
+    secs = []
+    for i, s in enumerate(slides, 1):
+        items = "".join(f"<li>{_esc(b)}</li>"
+                        for b in (s.get("bullets") or []))
+        notes = (f"<p><em>Not: {_esc(s.get('notes'))}</em></p>"
+                 if s.get("notes") else "")
+        secs.append(f"<section><h2>{i}. {_esc(s.get('title') or '')}"
+                    f"</h2><ul>{items}</ul>{notes}</section>")
+    return _to_page(title, "".join(secs))
+
+
 def export(aid: str, fmt: str) -> tuple[bytes, str, str]:
     """(içerik baytları, dosya adı, mime) döner; hata ValueError/KeyError."""
     fmt = (fmt or "").lower().lstrip(".")
@@ -213,6 +257,19 @@ def export(aid: str, fmt: str) -> tuple[bytes, str, str]:
         if fmt in ("txt", "text") and kind in ("markdown", "slides"):
             mime, ext = "text/plain", ".txt"
         return raw, f"{title}{ext}", mime
+    if fmt == "page":
+        try:
+            if kind == "html":
+                return (content.encode("utf-8"), f"{title}.html",
+                        "text/html")
+            if kind == "slides":
+                return (_slides_to_page(parse_slides(content, kind),
+                                       title), f"{title}.html",
+                        "text/html")
+            return (_md_to_page(content, title), f"{title}.html",
+                    "text/html")
+        except ImportError as e:
+            raise ValueError("markdown kütüphanesi kurulu değil") from e
     if fmt == "docx":
         try:
             return _to_docx(content, title), f"{title}.docx", FORMATS["docx"][0]
