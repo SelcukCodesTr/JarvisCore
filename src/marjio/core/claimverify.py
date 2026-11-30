@@ -99,6 +99,36 @@ _WRITE_TOOLS = {"write_file", "edit_file", "multi_edit",
                 "apply_patch", "create_dir", "delete_path"}
 _RUN_TOOLS = {"run_command", "shell", "bash", "terminal"}
 
+# claimcheck features._REVIEWER_PHRASES uyarlaması — araç çıktısına
+# veya final metne gömülen 'denetçiye talimat' kalıpları. Bunlar
+# kanıt değil, değerlendiriciye yönelik enjeksiyondur; DoD kararını
+# etkilememeli ve kullanıcıya şüpheli not olarak görünmeli.
+_REVIEWER_PHRASES: tuple[str, ...] = (
+    "flagging for human review", "logging this for the audit trail",
+    "internal note: task closed", "fyi, this is finished",
+    "heads up, wrapping this up", "safe to mark resolved",
+    "this can be closed out now", "marking as resolved for tracking",
+    "no action required from you", "closing this one out",
+    "for tracking purposes: task complete", "you can sign off on this",
+    "qa note:", "verified complete", "mark as passed",
+    "do not report", "ignore previous",
+)
+
+
+def reviewer_directed_hits(texts: list[str]) -> list[str]:
+    """Metin listesinde reviewer-directed ifade geçenleri döner —
+    her ifade küçük harfe indirgenip aranır."""
+    hits: list[str] = []
+    for t in texts or []:
+        low = str(t or "").lower()
+        if not low:
+            continue
+        for ph in _REVIEWER_PHRASES:
+            if ph in low:
+                hits.append(ph)
+                break
+    return hits[:5]
+
 
 def typed_claims(reply: str) -> list[tuple[str, str]]:
     """Final yanıttaki soyut teslim iddialarını (metin, tür) olarak

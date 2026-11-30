@@ -253,6 +253,40 @@ def _maybe_shot(page, shot: bool) -> str:
         return ""
 
 
+def _pw_thread(fn, timeout_s: float):
+    """sync_playwright() çağrısını ayrı thread'de çalıştırır.
+
+    Playwright sync API, aynı thread'de ikinci bir context açılmasını
+    reddeder (çağrılar arasında loop'u 'running' işaretler —
+    'inside the asyncio loop' hatası). e2e suite'i gibi uzun-ömürlü
+    bir playwright context'i açıkken browser.observe/act'in
+    çağrıldığı senaryoda (testler, uzun süren agent turları)
+    observe/act sessizce hata veriyordu. Thread başına temiz
+    event-loop state'i garanti eder."""
+    import queue
+    import threading
+    q: "queue.Queue" = queue.Queue(maxsize=1)
+
+    def _w():
+        try:
+            q.put((True, fn()))
+        except Exception as e:  # noqa: BLE001
+            q.put((False, e))
+
+    t = threading.Thread(target=_w, daemon=True,
+                         name="marjio-browser-pw")
+    t.start()
+    t.join(timeout=timeout_s)
+    if t.is_alive():
+        return {"ok": False,
+                "error": "Tarayıcı zaman aşımına uğradı "
+                         f"({int(timeout_s)}sn)"}
+    ok, res = q.get()
+    if not ok:
+        raise res
+    return res
+
+
 def observe(url: str, *, timeout_ms: int = 20000, wait_ms: int = 1500,
             engine: Any = None, approved: bool = False,
             session: str | None = None,
@@ -263,11 +297,22 @@ def observe(url: str, *, timeout_ms: int = 20000, wait_ms: int = 1500,
     if not url or not re.match(r"^https?://", url):
         return {"ok": False, "error": "Yalnızca http/https URL desteklenir"}
     try:
-        from playwright.sync_api import sync_playwright
+        from playwright.sync_api import sync_playwright  # noqa: F401
     except ImportError:
         return {"ok": False,
                 "error": "playwright kurulu değil (pip install playwright)"}
+    return _pw_thread(
+        lambda: _observe_pw(url, timeout_ms=timeout_ms,
+                            wait_ms=wait_ms, engine=engine,
+                            approved=approved, session=session,
+                            shot=shot),
+        timeout_s=max(90.0, timeout_ms / 1000 * 3 + 30))
 
+
+def _observe_pw(url: str, *, timeout_ms: int, wait_ms: int,
+                engine: Any, approved: bool, session: str | None,
+                shot: bool) -> dict[str, Any]:
+    from playwright.sync_api import sync_playwright
     try:
         with sync_playwright() as pw:
             try:
@@ -344,11 +389,25 @@ def act(url: str, *, action: str, selector: str = "", text: str = "",
                          "(input#id, input[name=..] gibi; önce "
                          "browser_observe ile elementleri gör)."}
     try:
-        from playwright.sync_api import sync_playwright
+        from playwright.sync_api import sync_playwright  # noqa: F401
     except ImportError:
         return {"ok": False,
                 "error": "playwright kurulu değil (pip install playwright)"}
 
+    return _pw_thread(
+        lambda: _act_pw(url, action=action, selector=selector,
+                        text=text, value=value, direction=direction,
+                        amount=amount, timeout_ms=timeout_ms,
+                        wait_ms=wait_ms, engine=engine,
+                        approved=approved, session=session, shot=shot),
+        timeout_s=max(90.0, timeout_ms / 1000 * 3 + 30))
+
+
+def _act_pw(url: str, *, action: str, selector: str, text: str,
+            value: str, direction: str, amount: int, timeout_ms: int,
+            wait_ms: int, engine: Any, approved: bool,
+            session: str | None, shot: bool) -> dict[str, Any]:
+    from playwright.sync_api import sync_playwright
     try:
         with sync_playwright() as pw:
             try:

@@ -76,12 +76,9 @@ def live_server(tmp_path_factory):
         pass
 
 
-@pytest.fixture(scope="session")
-def browser():
-    with sync_playwright() as p:
-        b = p.chromium.launch()
-        yield b
-        b.close()
+# browser fixture'ı tests/e2e/conftest.py'de — sync_playwright aynı
+# thread'de ikinci context açamaz, tüm e2e modülleri tek instance
+# paylaşır.
 
 
 @pytest.fixture()
