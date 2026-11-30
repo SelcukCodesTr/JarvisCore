@@ -152,12 +152,33 @@ def _is_promise_only(text: str) -> bool:
 # olmadan tamamlanamaz).
 _DOD_DELIVERY_TOOLS = {
     "write_file", "edit_file", "multi_edit", "apply_patch",
-    "create_dir", "delete_path", "gmail",
+    "create_dir", "delete_path", "gmail", "artifact_create",
 }
 _DOD_REQ_RE = re.compile(
     r"(\d{1,2})\s*(?:dosya|madde|sayfa|konu|ad[ıi]m|paragraf|sat[ıi]r|"
     r"öge|oge|mail|e-?posta|mesaj|site|video|görsel|gorsel|bölüm|bolum|"
     r"madde)",
+    re.IGNORECASE)
+
+# DoD-3 — oluşturma-isteği denetimi: 'roadmap oluştur', 'rapor yaz',
+# 'site yap' gibi kalıcı teslimat isteyen isteklerde model içeriği
+# yalnızca SOHBET METNİ olarak anlatıp 'bitti' diyebiliyordu (jüri
+# dosya sistemini göremez). Fiil+teslimat-adı kalıbı + hiç yazma
+# aracı çalışmadıysa tek seferlik dürtme. Yalnızca kalıcı-ürün
+# isimleri sayılır — 'şiir yaz', 'kod parçası ver' gibi sohbet-tepkisi
+# doğal istekler muaf.
+_DOD_CREATE_VERB = (
+    r"oluştur\w*|yarat\w*|yaz\w*|kaydet\w*|ekle\w*|düzelt\w*|"
+    r"güncelle\w*|hazırla\w*|üret\w*|yap\w*|kodla\w*|çiz\w*|"
+    r"tasarla\w*|derle\w*|planla\w*")
+_DOD_CREATE_NOUN = (
+    r"dosya\w*|belge\w*|doküman\w*|rapor\w*|roadmap\w*|plan\w*|"
+    r"site\w*|sayfa\w*|sunum\w*|slayt\w*|tablo\w*|şema\w*|"
+    r"diyagram\w*|grafik\w*|eser\w*|makale\w*|hata\w*|json\w*|"
+    r"ya?ml\w*|html?\w*|css\w*|jsx?|tsx?|py\b|csv\w*|xml\w*|sql\w*")
+_DOD_CREATE_RE = re.compile(
+    rf"(?:{_DOD_CREATE_VERB})\b(?:\W+\w+){{0,3}}\W+(?:{_DOD_CREATE_NOUN})\b"
+    rf"|(?:{_DOD_CREATE_NOUN})\b(?:\W+\w+){{0,3}}\W+(?:{_DOD_CREATE_VERB})\b",
     re.IGNORECASE)
 _DOD_LIST_RE = re.compile(
     r"^\s*(?:\d{1,2}[.)]|[-*•])\s+\S", re.MULTILINE)
@@ -245,6 +266,13 @@ _DOD_JUDGE_SYS = (
     "Kurallar: araç çıktısında karşılığı olmayan 'yaptım' iddiası "
     "fulfilled=false sayılır. Eylem isteyen istekte HİÇ araç "
     "çalışmadıysa ve yanıt yalnızca söz/plan ise fulfilled=false. "
+    "Kullanıcı bir DOSYA/belge/eser OLUŞTURMA, YAZMA, KAYDETME veya "
+    "DÜZENLEME istediyse (örn. 'roadmap oluştur', 'rapor yaz', "
+    "'dosyayı düzelt') teslimat ancak write_file/edit_file/"
+    "multi_edit/apply_patch/artifact_create gibi YAZMA aracı "
+    "çalıştıysa sayılır; yanıtın içinde içeriğin anlatılması, "
+    "tablo/liste gösterilmesi veya plan sunulması fulfilled=false'dur "
+    "— bu yalnızca sohbet cevabıdır, kalıcı teslimat değildir. "
     "Kullanıcı netleştirme sorusuna cevap bekliyorsa fulfilled=true. "
     "Emin değilsen fulfilled=true de — yanlış alarm üretme.")
 
@@ -294,6 +322,12 @@ def _dod_delivery_key(name: str, tc: dict, out: Any) -> str | None:
         if act.lower() not in ("send", "gonder", "yaz"):
             return None
         return "gmail:send"
+    if name == "artifact_create":
+        args = tc.get("arguments") or {}
+        if not isinstance(args, dict):
+            args = {}
+        return "artifact:" + str(
+            args.get("title") or tc.get("title") or name)
     if name == "apply_patch":
         return "apply_patch"
     return str(tc.get("path")
@@ -577,6 +611,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
     dod_stats: dict[str, Any] = {
         "ack_nudge": False, "count_nudge": False,
         "items_nudge": False, "judge_fired": False,
+        "create_nudge": False,
         "judge_missing": None, "requested": 0, "delivered": 0}
     delivered: set[str] = set()
     pending_blocked = False
@@ -845,6 +880,38 @@ def run_agent(messages: list[dict[str, str]], model_call,
                                                + ",".join(
                                                    _missing_items[:6])})
                         continue
+            # DoD-3 — oluşturma-isteği: kalıcı teslimat istenen turda
+            # yazma aracı hiç çalışmadıysa dürt (sohbet metni teslimat
+            # sayılmaz). run_command dosya üretebildiği için muaf;
+            # başarısız yazma girişimi de nudge üretmez (hata zaten
+            # kullanıcıya gitti).
+            if (not dod_stats["create_nudge"] and not pending_blocked
+                    and (_is_action_request(orig_user)
+                         or stall_detect.is_action_request(orig_user))
+                    and not delivered
+                    and not any(n in _DOD_DELIVERY_TOOLS
+                                or n == "run_command"
+                                for n in tool_names)
+                    and _DOD_CREATE_RE.search(orig_user or "")):
+                dod_stats["create_nudge"] = True
+                messages.append({"role": "assistant",
+                                 "content": raw})
+                messages.append({"role": "user",
+                                 "content":
+                    "[SİSTEM: DoD-Oluşturma] İstek kalıcı bir "
+                    "teslimat istiyor (dosya/belge/eser/plan vb.) ama "
+                    "bu turda hiçbir yazma/üretim aracı çalışmadı — "
+                    "sohbet metninde anlatmak teslimat sayılmaz. "
+                    "İçeriği write_file/edit_file veya "
+                    "artifact_create ile kalıcı olarak üret; "
+                    "kullanıcının yalnızca sohbet cevabı istediğinden "
+                    "kesin eminsen bunu açıkça söyle."})
+                if on_event:
+                    on_event({"type": "retry",
+                              "attempt": "dod-create",
+                              "delay": 0,
+                              "error": "teslimat aracı çalışmadı"})
+                continue
             # DoD-2 — LLM-jüri: eylem isteği olan HER turda bağımsız
             # denetim (kullanıcı kararı: dar kapı 'teslimat var ama
             # eksik/yanlış/sığ' durumlarını kaçırıyordu). Yalnızca

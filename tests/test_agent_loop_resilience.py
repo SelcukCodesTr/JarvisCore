@@ -714,7 +714,9 @@ class TestDodJudge:
             model, dispatch, judge_call=judge)
         assert judged["n"] == 1       # jüri bir kez çalıştı
         assert "write_file" in dispatched  # jüri itmesiyle teslimat
-        assert calls["n"] == 4
+        # DoD-3 create-nudge da ateşlendi (yazmasız 'bitti' turu) →
+        # bir tur fazla; teslimat yine de gerçekleşti.
+        assert calls["n"] == 5
         assert out["final"]
 
     def test_judge_fulfilled_no_extra_turn(self):
@@ -933,7 +935,9 @@ class TestDodItems:
             [{"role": "user",
               "content": "a.txt içindeki hatayı düzelt"}],
             model, lambda t: "içerik")
-        assert calls["n"] == 2   # isim-DoD dürtmedi
+        # isim-DoD dürtmedi; DoD-3 create-nudge ateşlendi
+        # ('düzelt' + 'hata' kalıbı, yazma aracı yok) → +1 tur.
+        assert calls["n"] == 3
         assert out["final"]
 
 
@@ -1017,3 +1021,61 @@ class TestStepEvents:
         rev = [e for e in events if e.get("type") == "review"
                and e.get("verdict") == "missing"]
         assert rev and "sonuç" in rev[0]["detail"]
+
+
+class TestCreateNudge:
+    """DoD-3 — 'oluştur' isteklerinde yazma aracı şartı."""
+
+    def test_create_request_without_write_tool_nudged(self):
+        calls = {"n": 0}
+        seen_nudge = {"hit": False}
+
+        def model(m):
+            calls["n"] += 1
+            for msg in m:
+                if "DoD-Oluşturma" in str(msg.get("content") or ""):
+                    seen_nudge["hit"] = True
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"list_dir","path":"."}\n```')
+            return "İşte roadmap: 1. ay hedefler..."
+
+        events = []
+        out = run_agent(
+            [{"role": "user",
+              "content": "kendine bir roadmap oluştur ve uygula"}],
+            model, lambda t: "ok", on_event=events.append)
+        assert calls["n"] == 3          # tur + dürtme + final
+        assert seen_nudge["hit"]
+        assert out["final"]
+        assert any(e.get("attempt") == "dod-create"
+                   for e in events if e.get("type") == "retry")
+
+    def test_chat_only_request_not_nudged(self):
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            return "Bir şiir: daglar aglar..."
+
+        out = run_agent(
+            [{"role": "user", "content": "bana bir şiir yaz"}],
+            model, lambda t: "ok")
+        assert calls["n"] == 1
+        assert out["final"]
+
+    def test_artifact_create_counts_as_delivery(self):
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"artifact_create",'
+                        '"title":"R","kind":"markdown",'
+                        '"content":"# roadmap"}\n```')
+            return "Eseri oluşturdum."
+
+        out = run_agent(
+            [{"role": "user", "content": "bir roadmap oluştur"}],
+            model, lambda t: "eser kaydedildi")
+        assert calls["n"] == 2          # teslimat var → dürtme yok
+        assert out["final"]
