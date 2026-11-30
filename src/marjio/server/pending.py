@@ -45,6 +45,30 @@ def _pending_load() -> None:
 def _pending_save() -> None:
     global _PENDING_LAST_COUNT
     with _PENDING_LOCK:
+        # Aynı çağrının tekrar enqueue'u tek karta indirgenir —
+        # saha vakası: kullanıcı 'onayla' yazınca model aracı
+        # tekrar çağırdı ve aynı delete_path için İKİ pending
+        # oluştu ('2 onaylı işlem' aynı hatayı iki kez denedi).
+        try:
+            seen: set[str] = set()
+            keep_idx = []
+            for i, p in enumerate(_pending_tools):
+                if not isinstance(p, dict):
+                    keep_idx.append(i)
+                    continue
+                key_src = {k: v for k, v in p.items()
+                           if k != "_ts"}
+                key = json.dumps(key_src, ensure_ascii=False,
+                                 sort_keys=True, default=str)
+                if key in seen:
+                    continue
+                seen.add(key)
+                keep_idx.append(i)
+            if len(keep_idx) != len(_pending_tools):
+                _pending_tools[:] = [_pending_tools[i]
+                                     for i in keep_idx]
+        except Exception:  # noqa: BLE001 — dedupe asla kaybı engellemez
+            pass
         try:
             # _PENDING_FILE AppObjectProxy olabilir — replace gerçek
             # Path ister; proxy'de parent/name üzerinden çöz.

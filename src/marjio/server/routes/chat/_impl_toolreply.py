@@ -26,7 +26,7 @@ from ._impl_intents import (  # noqa: E402
 )
 from ._impl_team import (  # noqa: E402
     _run_swarm, _swarm_execute, _swarm_pending_drop,
-    _swarm_pending_take, _swarm_revise,
+    _swarm_pending_peek, _swarm_pending_take, _swarm_revise,
 )
 from ._impl_slash import (  # noqa: E402
     _HELP_TEXT, _SLASH_EXIT, _h_slash_flow, _h_slash_fs_media,
@@ -153,6 +153,30 @@ def _tool_reply(msg: str, project_id: str | None = None,
             return {"reply": "🧩 Plan iptal edildi — alt görevler "
                              "çalıştırılmadı.", "backend": "arac"}
         return {"reply": _reject_pending(), "backend": "arac"}
+
+    # Doğal dil onay/red — onay bekleyen işlem varken 'onayla/evet/
+    # olur' ve 'iptal/vazgeç/hayır' da onay akışına girer. Saha
+    # vakası: kullanıcı 'onayla' yazınca düz mesaj sayıldı, model
+    # aracı tekrar çağırıp İKİNCİ pending onay oluşturdu.
+    try:
+        _has_pend = bool(_pending_tools) or _swarm_pending_peek()
+    except Exception:
+        _has_pend = False
+    if _has_pend:
+        if low in ("onayla", "onaylıyorum", "onay ver", "onay veriyorum",
+                   "evet", "evet onayla", "olur", "kabul",
+                   "lütfen onayla", "onaylıyorum yap", "tamam onayla"):
+            pend = _swarm_pending_take()
+            if pend is not None:
+                return _swarm_execute(pend["task"], pend["subs"],
+                                      pend["conv_id"], pend["project_id"])
+            return {"reply": _approve_pending(), "backend": "arac"}
+        if low in ("iptal", "vazgeç", "vazgec", "hayır", "hayir",
+                   "reddet", "iptal et", "onaylama", "yapma", "dur"):
+            if _swarm_pending_drop():
+                return {"reply": "🧩 Plan iptal edildi — alt görevler "
+                                 "çalıştırılmadı.", "backend": "arac"}
+            return {"reply": _reject_pending(), "backend": "arac"}
 
     parts = msg.strip().split(None, 1)
     cmd = parts[0].lower() if parts else ""

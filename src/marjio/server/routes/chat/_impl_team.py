@@ -151,6 +151,14 @@ def _swarm_pending_take() -> dict | None:
     return p
 
 
+def _swarm_pending_peek() -> bool:
+    """Tüketmeden bekleyen plan var mı? — doğal dil onay kapısı
+    ('onayla/evet') için."""
+    p = _PENDING_SWARM
+    return bool(p and time.time() - float(p.get("ts") or 0)
+                <= _SWARM_PLAN_TTL)
+
+
 def _swarm_pending_drop() -> bool:
     """Bekleyen plan varsa iptal et; True dönerse plan vardı."""
     global _PENDING_SWARM

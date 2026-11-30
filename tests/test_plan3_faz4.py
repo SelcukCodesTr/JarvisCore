@@ -300,3 +300,81 @@ class TestTracePersist:
         a_msgs = [m for m in fake.msgs if m["role"] == "assistant"]
         tr = a_msgs[-1]["meta"]["trace"]
         assert tr["route"] == "arac" and tr["tools"] == ["x"]
+
+
+class TestNaturalApproval:
+    """Saha vakası (2026-11-29): kullanıcı 'onayla' yazınca düz mesaj
+    sayıldı → model aracı tekrar çağırdı → aynı işlem için İKİ pending
+    oluştu. Doğal dil onay/red yalnızca bekleyen işlem varken işler."""
+
+    def _pend(self, srv):
+        srv._pending_tools.append({
+            "kind": "reminder",
+            "spec": {"text": "test hatirlatma",
+                     "schedule": {"type": "daily", "time": "10:00"}},
+        })
+
+    def test_onayla_approves_when_pending(self, impl, monkeypatch):
+        import marjio.server.app as srv
+        self._pend(srv)
+        srv.reminders = __import__(
+            "marjio.core.reminders", fromlist=["x"]).ReminderStore(
+            __import__("pathlib").Path(
+                __import__("tempfile").mkdtemp()) / "r.json")
+        r = impl._tool_reply("onayla")
+        assert "Hatırlatma kuruldu" in r["reply"]
+        assert srv._pending_tools == []
+
+    def test_evet_approves_when_pending(self, impl, monkeypatch):
+        import marjio.server.app as srv
+        self._pend(srv)
+        import marjio.server.routes.chat._impl_toolreply as tr
+        monkeypatch.setattr(tr, "_approve_pending",
+                            lambda: "ONAYLANDI")
+        r = impl._tool_reply("evet")
+        assert r["reply"] == "ONAYLANDI"
+
+    def test_onayla_without_pending_is_chat(self, impl, monkeypatch):
+        import marjio.server.app as srv
+        srv._pending_tools = []
+        import marjio.server.routes.chat._impl_toolreply as tr
+        monkeypatch.setattr(tr, "_approve_pending",
+                            lambda: "ONAYLANDI")
+        r = impl._tool_reply("onayla")
+        assert r is None  # bekleyen yok → normal sohbet akışına düşer
+
+    def test_vazgec_rejects_when_pending(self, impl, monkeypatch):
+        import marjio.server.app as srv
+        self._pend(srv)
+        import marjio.server.routes.chat._impl_toolreply as tr
+        monkeypatch.setattr(tr, "_reject_pending",
+                            lambda: "REDDEDILDI")
+        r = impl._tool_reply("vazgeç")
+        assert r["reply"] == "REDDEDILDI"
+
+
+class TestPendingDedupe:
+    """_pending_save aynı çağrıyı iki kez kuyruğa sokmaz — saha
+    vakasındaki '2 onaylı işlem' çift denemesinin kök nedeni."""
+
+    def test_duplicate_pending_collapsed(self, tmp_path):
+        import marjio.server.app as srv
+        srv._pending_tools = [
+            {"kind": "reminder", "spec": {"text": "a",
+             "schedule": {}}, "_ts": 1.0},
+            {"kind": "reminder", "spec": {"text": "a",
+             "schedule": {}}, "_ts": 2.0},
+        ]
+        srv._pending_save()
+        assert len(srv._pending_tools) == 1
+
+    def test_distinct_pending_kept(self, tmp_path):
+        import marjio.server.app as srv
+        srv._pending_tools = [
+            {"kind": "reminder", "spec": {"text": "a",
+             "schedule": {}}, "_ts": 1.0},
+            {"kind": "reminder", "spec": {"text": "b",
+             "schedule": {}}, "_ts": 1.0},
+        ]
+        srv._pending_save()
+        assert len(srv._pending_tools) == 2
