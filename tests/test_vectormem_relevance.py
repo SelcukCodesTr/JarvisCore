@@ -173,3 +173,51 @@ class TestForgetByTag:
         ms = MemoryStore(tmp_path / "m.json")
         ms.remember("p1", "note", "not", tags=["conv:c1"])
         assert ms.forget_by_tag("conv:yok") == 0
+
+
+class TestNoiseFilter:
+    """Gürültü/anlamsız-anı süzgeci — pytest fixture projeleri, ölü
+    proje kökleri ve test-id'li girdiler bağlamı kirletiyordu."""
+
+    def test_pytest_path_is_noise(self):
+        assert vm.is_noise_entry(
+            "decision",
+            r"Proje kökü: C:\Users\x\AppData\Local\Temp\pytest-9"
+            r"\test_x0\proje (sınıf: normal)", "467e8b8f21a8")
+
+    def test_short_test_pid_is_noise(self):
+        assert vm.is_noise_entry("note", "gizli not", "P")
+        assert vm.is_noise_entry("preference", "kod stili tr", "p1")
+
+    def test_dead_project_root_is_noise(self, tmp_path):
+        dead = str(tmp_path / "yok-boyle-dizin-12345")
+        assert vm.is_noise_entry(
+            "decision", f"Proje kökü: {dead} (sınıf: normal)", "abc123def456")
+
+    def test_live_project_root_not_noise(self):
+        # tmp_path pytest'in Temp\\pytest-* ağacı altında olduğundan
+        # kendisi gürültü sayılır — var olan gerçek bir dizin kullan.
+        from pathlib import Path
+        live = Path(__file__).resolve().parents[1]
+        assert live.is_dir()
+        assert not vm.is_noise_entry(
+            "decision", f"Proje kökü: {live} (sınıf: normal)",
+            "abc123def456")
+
+    def test_normal_memory_not_noise(self):
+        assert not vm.is_noise_entry(
+            "decision", "Proje kökü: demo (sınıf: normal)", "abc123def456")
+        assert not vm.is_noise_entry(
+            "note", "kullanıcı python seviyor", "467e8b8f21a8")
+
+    def test_noise_hit_needs_higher_score(self, semantic):
+        """İndekslenmiş eski gürültü bile yüksek eşik ister — 0.9
+        bandında bile elenir (semantic eşik 0.55 × 1.8 = 0.99)."""
+        hits = [_hit(0.90, "pytest fixture notu",
+                     project_id="P"),
+                _hit(0.70, "gerçek anı", ref="r2")]
+        # project_id='P' → is_noise → eşik 0.99 → 0.90 elenir
+        hits[0]["project_id"] = "P"
+        hits[0]["kind"] = "note"
+        rel = vm.relevant_hits(hits, "soru")
+        assert [h["ref"] for h in rel] == ["r2"]

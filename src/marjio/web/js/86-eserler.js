@@ -684,6 +684,8 @@ async function renderEserDetay(p, g) {
             style="font-size:10.5px;color:var(--accent);text-decoration:none;
             border:1px solid var(--border);border-radius:6px;padding:1px 7px"
             title="${f} olarak indir">${f}</a>`).join("")}
+        <button id="art-link" style="font-size:10.5px;margin-left:auto"
+          title="Paylaşılabilir bağlantıyı kopyala">🔗 Bağlantı</button>
       </div>
       <div id="art-body"></div>
       <div id="art-vers" style="margin-top:10px"></div>
@@ -740,6 +742,16 @@ async function renderEserDetay(p, g) {
   p.querySelectorAll(".art-mode").forEach(b => b.onclick = () =>
     b.dataset.m === "edit" ? showEdit() : showPreview());
   $("#art-back2").onclick = () => { _artSel = null; renderEserler(); };
+  const linkBtn = $("#art-link");
+  if (linkBtn) linkBtn.onclick = async () => {
+    const url = `${location.origin}/eser/${_artSel}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast("Bağlantı kopyalandı — bu cihazda ve aynı ağda açılabilir");
+    } catch (e) {
+      prompt("Bağlantı:", url);
+    }
+  };
   $("#art-del").onclick = async () => {
     if (!await uiConfirm(`"${a.title}" eseri silinsin mi?`, {danger: true})) return;
     await api(`/api/artifacts/${_artSel}`, {method: "DELETE"});

@@ -139,3 +139,34 @@ class TestArtifactExport:
         r = artifacts.create("T", "text", "x")
         with pytest.raises(ValueError):
             artifact_export.export(r["id"], "exe")
+
+
+class TestSharePage:
+    """GET /eser/{id} — paylaşılabilir bağımsız eser sayfası."""
+
+    def _client(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from marjio.server.routes import artifacts as art_routes
+        app = FastAPI()
+        app.include_router(art_routes.router)
+        return TestClient(app)
+
+    def test_markdown_share_page(self, store):
+        res = artifacts.create("Paylasilan", "markdown",
+                               "# Baslik\nIcerik satiri")
+        r = self._client().get(f"/eser/{res['id']}")
+        assert r.status_code == 200
+        assert "text/html" in r.headers["content-type"]
+        assert "Paylasilan" in r.text and "Icerik satiri" in r.text
+
+    def test_code_share_page_escaped(self, store):
+        res = artifacts.create("Kod", "code", "if a < b: pass")
+        r = self._client().get(f"/eser/{res['id']}")
+        assert r.status_code == 200
+        assert "&lt;" in r.text          # HTML escape uygulandı
+        assert "Kod" in r.text
+
+    def test_share_page_missing_404(self, store):
+        r = self._client().get("/eser/yok-boyle")
+        assert r.status_code == 404

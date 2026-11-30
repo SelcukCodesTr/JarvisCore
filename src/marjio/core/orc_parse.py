@@ -128,6 +128,28 @@ def parse_model_tool_calls(text: str) -> list[dict[str, Any]]:
         m = _TOOL_NAMED_OPEN_RE.search(text)
         if m:
             _named_tc(m.group(1), m.group(2), seen, out)
+    # <tool_call> XML biçimi — kapanışlı bloklar; hiçbiri parse
+    # edilemezse kesik (kapanışsız) son çare onarımı.
+    for m in _TOOL_XML_RE.finditer(text):
+        tc = _xml_call_to_tc(m.group(1))
+        if tc is None:
+            continue
+        key = json.dumps(tc, sort_keys=True, ensure_ascii=False,
+                         default=str)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(tc)
+    if not out and "<tool_call>" in text:
+        m = _TOOL_XML_OPEN_RE.search(text)
+        if m:
+            tc = _xml_call_to_tc(m.group(1))
+            if tc is not None:
+                key = json.dumps(tc, sort_keys=True, ensure_ascii=False,
+                                 default=str)
+                if key not in seen:
+                    seen.add(key)
+                    out.append(tc)
     # Çıplak JSON: model fence'siz {"tool": "...", ...} yazmış olabilir.
     # Yalnızca yanıtın TÜMÜ tek bir JSON nesnesiyse kabul edilir —
     # açıklama metni içindeki örnek JSON'lar yanlışlıkla çalışmasın.
@@ -145,6 +167,41 @@ def parse_model_tool_calls(text: str) -> list[dict[str, Any]]:
     return out
 
 
+# Qwen/Hermes tarzı XML araç çağrısı — native tools kapalıyken (veya
+# sunucu template'i ayrıştıramadığında) model bunu metin olarak üretir:
+# <tool_call>\n{"name": "write_file", "arguments": {...}}\n</tool_call>
+# "arguments" bazen JSON-string, bazen nesne gelir.
+_TOOL_XML_RE = re.compile(
+    r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL)
+_TOOL_XML_OPEN_RE = re.compile(r"<tool_call>\s*(\{.*)", re.DOTALL)
+
+
+def _xml_call_to_tc(raw: str) -> dict[str, Any] | None:
+    """<tool_call> gövdesini düz tc dict'ine çevirir.
+
+    İki yaygın şema: {"name": X, "arguments": {...|"..."}} (Qwen/Hermes)
+    ve {"tool": X, "arguments"|"parameters": {...}}. Ad yoksa None.
+    """
+    data = _loads_tool_json(raw, require_tool=False)
+    if not isinstance(data, dict):
+        return None
+    name = str(data.get("name") or data.get("tool") or "").strip()
+    if not name:
+        return None
+    args = data.get("arguments", data.get("parameters", {}))
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except json.JSONDecodeError:
+            args = {}
+    if not isinstance(args, dict):
+        args = {}
+    tc = {"tool": name}
+    tc.update(args)
+    tc["tool"] = name          # args içindeki 'tool' ezmesin
+    return tc
+
+
 def _named_tc(name: str, raw_args: str, seen: set, out: list) -> dict | None:
     """'ad\n{args}' bloğunu parse edip out'a ekler; None = parse edilemedi."""
     tc = _loads_tool_json(raw_args, require_tool=False)
@@ -160,16 +217,21 @@ def _named_tc(name: str, raw_args: str, seen: set, out: list) -> dict | None:
 
 
 _TOOL_FENCE_RE = re.compile(r"```tool\b.*?(?:```|$)", re.DOTALL)
+_TOOL_XML_STRIP_RE = re.compile(
+    r"<tool_call>.*?(?:</tool_call>|$)", re.DOTALL)
 
 
 def strip_tool_blocks(text: str) -> tuple[str, int]:
-    """Parse edilemeyen ```tool bloklarını kullanıcıya gösterilmek
-    üzere temizler. R2: model tanınmayan format üretse bile ham blok
-    sohbete düşmez. (temizlenmiş metin, kaldırılan blok sayısı)"""
-    if not text or "```tool" not in text:
+    """Parse edilemeyen ```tool / <tool_call> bloklarını kullanıcıya
+    gösterilmek üzere temizler. R2: model tanınmayan format üretse bile
+    ham blok sohbete düşmez. (temizlenmiş metin, kaldırılan blok sayısı)"""
+    if not text:
+        return text, 0
+    n = text.count("```tool") + text.count("<tool_call>")
+    if not n:
         return text, 0
     cleaned = _TOOL_FENCE_RE.sub("", text)
-    n = text.count("```tool")
+    cleaned = _TOOL_XML_STRIP_RE.sub("", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
     return cleaned, n
 

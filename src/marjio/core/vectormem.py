@@ -32,6 +32,76 @@ _FOLD = str.maketrans({
     "â": "a", "î": "i", "û": "u",
 })
 
+# Gürültü/anlamsız-anı süzgeci — saha şikayeti: pytest fixture
+# projelerinin "Proje kökü: ...\Temp\pytest-..." decision kayıtları ve
+# test-id'li ("P"/"p1") girdiler her soruya ~0.52 skorla düşüp
+# bağlamı kirletiyordu. Üç sinyal: (1) metinde pytest/geçici-dizin
+# yolu, (2) "Proje kökü:" kaydının işaret ettiği yol artık yok
+# (silinmiş/geçici proje — gerçek projeler de aynı mantıkla düşer,
+# istenen davranış), (3) anlık proje id'si gerçek format değil
+# (uuid4.hex[:12] = 12 karakter; test fixture'ları "P"/"p1" gibi).
+_NOISE_PATH_RE = re.compile(
+    r"pytest-of-|AppData[\\/]+Local[\\/]+Temp[\\/]+pytest|"
+    r"[\\/]Temp[\\/]pytest", re.IGNORECASE)
+_PROJE_KOKU_RE = re.compile(r"^Proje kökü:\s*(.+?)(?:\s*\(sınıf:.*)?$")
+
+
+def is_noise_entry(kind: str, text: str, project_id: str = "") -> bool:
+    """Anının gürültü/test-fixture kaynaklı olup olmadığını belirler.
+
+    İndeksleme (index) ve alaka süzgeci (relevant_hits) ortak kullanır;
+    prune_noise mevcut indeksi aynı kuralla temizler.
+    """
+    t = (text or "").strip()
+    pid = (project_id or "").strip()
+    if pid and len(pid) < 6:
+        return True                       # test fixture id'leri
+    if _NOISE_PATH_RE.search(t):
+        return True
+    if kind == "decision" and t.startswith("Proje kökü:"):
+        m = _PROJE_KOKU_RE.match(t)
+        if m:
+            root = m.group(1).strip().strip('"')
+            # Yalnızca açık yol biçimindekiler kontrol edilir —
+            # "demo" gibi etiketsiz kökler dokunulmaz.
+            if re.match(r"^([A-Za-z]:[\\/]|/|~[\\/])", root):
+                try:
+                    import os
+                    if not os.path.exists(root):
+                        return True       # ölü/geçici proje kökü
+                except Exception:  # noqa: BLE001
+                    pass
+    return False
+
+
+def prune_noise() -> int:
+    """İndeksteki gürültü kayıtları siler; silinen sayıyı döner.
+
+    sync_memories sonrası bir kez koşar (boyut başına süreçte bir kez)
+    — eski pytest fixture'larının birikimini temizler."""
+    if not _ensure_collection():
+        return 0
+    try:
+        ids: list[Any] = []
+        offset = None
+        while True:
+            pts, offset = _client.scroll(
+                _collection_name(), limit=256, offset=offset,
+                with_payload=True, with_vectors=False)
+            for p in pts:
+                pay = p.payload or {}
+                if is_noise_entry(str(pay.get("kind") or ""),
+                                  str(pay.get("text") or ""),
+                                  str(pay.get("project_id") or "")):
+                    ids.append(p.id)
+            if offset is None:
+                break
+        if ids:
+            _client.delete(_collection_name(), points_selector=ids)
+        return len(ids)
+    except Exception:  # noqa: BLE001
+        return 0
+
 _FALLBACK_DIM = 384
 _dim: int | None = None            # yalnızca GERÇEK boyut cache'lenir
 _probe_fail_at = 0.0               # son başarısız yoklama (cooldown)
@@ -281,6 +351,8 @@ def index(kind: str, text: str, *, project_id: str = "",
     """Metni vektör indeksine ekler; kayıt id'sini döner (yoksa None)."""
     if not text or not _ensure_collection():
         return None
+    if is_noise_entry(kind, text, project_id):
+        return None                     # gürültü kayıt hiç indekslenmez
     try:
         from qdrant_client.models import PointStruct  # noqa: PLC0415
         # ref verilmişse deterministik id — aynı kaydı tekrar
@@ -358,6 +430,13 @@ def relevant_hits(hits: list[dict], query: str, *,
         thr = (min_score * 0.82
                if any(t.lower() in htxt for t in qtoks)
                else min_score)
+        # Gürültü kayıtlar (pytest fixture'ı, ölü proje kökü, test
+        # id'si) indekslenmeden önce süzülür ama eski birikim için
+        # sorgu tarafında da çok daha yüksek eşik istenir.
+        if is_noise_entry(str(h.get("kind") or ""),
+                          str(h.get("text") or ""),
+                          str(h.get("project_id") or "")):
+            thr = max(thr, min_score * 1.8)
         if h.get("ref") in seen_refs or hs <= thr:
             continue
         dk = htxt[:60]
@@ -594,6 +673,12 @@ def sync_memories(store, *, limit: int = 1000) -> int:
     # "senkronlandı" sayma — sonraki çağrıda tekrar dener.
     if n > 0 or not store.recall(limit=1):
         _backfilled_dims.add(dim)
+    # Gürültü budaması — boyut başına süreçte bir kez (sync zaten
+    # idempotent; eski pytest-fixture birikimini temizler).
+    try:
+        prune_noise()
+    except Exception:  # noqa: BLE001
+        pass
     return n
 
 

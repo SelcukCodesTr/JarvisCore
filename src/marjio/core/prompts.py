@@ -5,6 +5,10 @@ Araç çağrısı gerekiyorsa yanıtını YALNIZCA şu blokla bitir:
 ```tool
 {"tool": "<ad>", "path": "<yol>", "content": "<içerik>", "command": "<komut>", "pattern": "<desen>", "cwd": "<klasor>", "url": "<adres>", "old": "<eski metin>", "new": "<yeni metin>", "replace_all": false, "sub": "<git-alt-komut>", "extra": "<ek argüman>", "query": "<arama>", "question": "<soru>", "job_id": "<iş kimliği>"}
 ```
+(`<tool_call>{"name":"<ad>","arguments":{...}}</tool_call>` biçimi de
+otomatik tanınır — ama standart olarak yukarıdaki ```tool bloğunu
+kullan; native function-calling açık modellerde araçlar ayrıca
+şema olarak sunulur.)
 Kullanılabilir araçlar: read_file, write_file, edit_file, list_dir,
 run_command, search_files, fetch_url (web sayfası okuma — yalnızca http/https),
 browser_observe (url=adres — JS'li sayfayı headless render edip metin+element döner; fetch_url yetersizse),

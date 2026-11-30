@@ -251,6 +251,72 @@ def _dod_requested(text: str) -> int:
     return min(len(items), 8) if len(items) >= 2 else 0
 
 
+# DoD-4 — teslimat iddiası ↔ kanıt eşleşmesi. Final metinde dosya/
+# eser adı + GEÇMİŞ-ZAMANLI tamamlanma ifadesi birlikteyse o isim
+# delivered/tool çıktılarında aranır; karşılıksız iddia halüsinasyondur
+# (saha: 'ROADMAP.md oluşturdum' — hiçbir yazma aracı yoktu). Yalnızca
+# bitmişlik bildiren kalıplar sayılır — 'roadmap.md oluştur' diyen
+# plan/talimat metinleri iddia değildir (emir kipi + dosya adı geçer).
+_DOD_CLAIM_RE = re.compile(
+    r"\b(?:oluştur|yaz|kaydet|ekle|düzenle|güncelle|hazırla|üret|"
+    r"tamamla|bitir|derle|yap|kodla|tasarla|planla|çiz)\w*"
+    r"(?:dım|dim|dum|düm|dı|di|du|dü|tım|tim|tum|tüm|tı|ti|tu|tü|"
+    r"mış|miş|muş|müş)\w*\b"
+    r"|\b(?:tamamlandı|bitti|hazır|oluştu|yazıldı|kaydedildi|"
+    r"güncellendi|düzenlendi|eklendi|hazırlandı)\b",
+    re.IGNORECASE)
+
+
+def _dod_reply_claims(reply: str) -> list[str]:
+    """Final yanıttaki teslim-iddiası dosya/eser adlarını döner —
+    yalnızca iddia fiiline ±90 karakter yakın olanlar."""
+    t = reply or ""
+    if not t:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for rx in _DOD_ITEM_RES:
+        for m in rx.finditer(t):
+            item = (m.group(1) if m.groups() else m.group(0)).strip()
+            item = item.strip("`'\".,;:!?()[]{}")
+            if len(item) < 3:
+                continue
+            win = t[max(0, m.start() - 90):m.end() + 90]
+            if not _DOD_CLAIM_RE.search(win):
+                continue
+            k = item.lower()
+            if k in seen:
+                continue
+            seen.add(k)
+            out.append(item)
+    return out[:8]
+
+
+def _dod_claim_covered(claim: str, delivered: list,
+                       tool_outputs: list) -> bool:
+    """İddia edilen isim delivered anahtarlarında veya YAZMA aracı
+    çıktılarında geçiyor mu? Okuma çıktılarına bakılmaz — dosya
+    içeriğindeki isim geçmesi 'teslim edildi' sayılmaz."""
+    cl = str(claim).lower().replace("/", "\\")
+    base = cl.rsplit("\\", 1)[-1]
+    for d in delivered or []:
+        dl = str(d).lower().replace("/", "\\")
+        if cl and (cl in dl or dl in cl):
+            return True
+        if base and base in dl:
+            return True
+    for o in (tool_outputs or [])[:12]:
+        if not isinstance(o, dict):
+            continue
+        if str(o.get("tool") or "") not in _DOD_DELIVERY_TOOLS \
+                and str(o.get("tool") or "") != "run_command":
+            continue
+        otxt = str(o.get("text") or "").lower()
+        if base and base in otxt:
+            return True
+    return False
+
+
 # --- DoD-2: LLM-jüri ------------------------------------------------
 # Sayım-DoD'si yalnızca "3 dosya" desenini bilir; "siteyi analiz et"
 # gibi sayısız işlerde modelin 'bitti' iddiasının DOĞRULUĞU ölçülmez.
@@ -273,21 +339,30 @@ _DOD_JUDGE_SYS = (
     "çalıştıysa sayılır; yanıtın içinde içeriğin anlatılması, "
     "tablo/liste gösterilmesi veya plan sunulması fulfilled=false'dur "
     "— bu yalnızca sohbet cevabıdır, kalıcı teslimat değildir. "
+    "Final yanıtında adı geçen her dosya/eser için ilgili yazma "
+    "aracının BAŞARILI çıktısı olmalı — araç hata verdiyse veya hiç "
+    "çalışmadıysa o isim 'teslim edildi' sayılmaz. İstenen birden çok "
+    "işin yalnızca bir kısmı yapıldıysa missing'e kalan işleri yaz. "
     "Kullanıcı netleştirme sorusuna cevap bekliyorsa fulfilled=true. "
     "Emin değilsen fulfilled=true de — yanlış alarm üretme.")
 
 
 def _dod_judge(judge_call, user_text: str, reply: str,
-               tool_outputs: list) -> str:
+               tool_outputs: list,
+               delivered: set | None = None) -> str:
     """Jüriyi çalıştır → eksik açıklaması (str) veya '' (temiz/
     anlaşılamadı). '' = nudge YOK."""
     tools_txt = "\n".join(
         f"- {o.get('tool', '?')}: {str(o.get('text', ''))[:280]}"
         for o in (tool_outputs or [])[:8] if isinstance(o, dict))
+    deliv_txt = (", ".join(sorted(str(d) for d in delivered)[:10])
+                 if delivered else "(yok)")
     msgs = [
         {"role": "system", "content": _DOD_JUDGE_SYS},
         {"role": "user", "content":
          f"KULLANICI İSTEĞİ:\n{(user_text or '')[:800]}\n\n"
+         f"DOĞRULANMIŞ TESLİMATLAR (başarılı yazma araçları):\n"
+         f"{deliv_txt}\n\n"
          f"ÇALIŞAN ARAÇLAR VE ÇIKTILARI:\n{tools_txt or '- (yok)'}\n\n"
          f"ASİSTANIN FİNAL YANITI:\n{(reply or '')[:1500]}"}]
     try:
@@ -611,7 +686,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
     dod_stats: dict[str, Any] = {
         "ack_nudge": False, "count_nudge": False,
         "items_nudge": False, "judge_fired": False,
-        "create_nudge": False,
+        "create_nudge": False, "claim_nudge": False,
         "judge_missing": None, "requested": 0, "delivered": 0}
     delivered: set[str] = set()
     pending_blocked = False
@@ -912,6 +987,39 @@ def run_agent(messages: list[dict[str, str]], model_call,
                               "delay": 0,
                               "error": "teslimat aracı çalışmadı"})
                 continue
+            # DoD-4 — teslimat iddiası kanıtsızsa dürt: final metninde
+            # 'X.md oluşturdum/hazır' denmiş ama o isim delivered
+            # anahtarlarında veya yazma-araç çıktılarında yoksa
+            # halüsinasyondur. Jüri'den ÖNCE deterministik kapı —
+            # isim-bazlı eşleşme yüzeysel değildir.
+            if (not dod_stats["claim_nudge"] and not pending_blocked
+                    and (_is_action_request(orig_user)
+                         or stall_detect.is_action_request(orig_user))
+                    and (reply_text or raw)):
+                _claims = _dod_reply_claims(reply_text or raw)
+                _uncovered = [c for c in _claims
+                              if not _dod_claim_covered(
+                                  c, delivered, tool_outputs)]
+                if _uncovered:
+                    dod_stats["claim_nudge"] = True
+                    messages.append({"role": "assistant",
+                                     "content": raw})
+                    messages.append({"role": "user",
+                                     "content":
+                        "[SİSTEM: DoD-İddia] Yanıtında şu teslimatlar "
+                        "iddia edildi ama kanıtı yok: "
+                        + ", ".join(_uncovered[:5])
+                        + ". Ya ilgili yazma/üretim aracını (write_file,"
+                        " edit_file, artifact_create vb.) çalıştırıp "
+                        "gerçekten üret, ya da iddiayı geri alıp "
+                        "neyin eksik kaldığını açıkça söyle."})
+                    if on_event:
+                        on_event({"type": "retry",
+                                  "attempt": "dod-claim",
+                                  "delay": 0,
+                                  "error": "kanıtsız teslim iddiası: "
+                                           + ",".join(_uncovered[:3])})
+                    continue
             # DoD-2 — LLM-jüri: eylem isteği olan HER turda bağımsız
             # denetim (kullanıcı kararı: dar kapı 'teslimat var ama
             # eksik/yanlış/sığ' durumlarını kaçırıyordu). Yalnızca
@@ -927,7 +1035,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 dod_stats["judge_fired"] = True
                 _missing = _dod_judge(
                     judge_call, orig_user, reply_text or raw,
-                    tool_outputs)
+                    tool_outputs, delivered)
                 if on_event:
                     on_event({"type": "review", "judge": "dod",
                               "verdict": "missing" if _missing else "ok",

@@ -81,12 +81,23 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
         except Exception:  # noqa: BLE001 — vektör katmanı opsiyonel
             notes = []
         if not notes:
-            # embedder/indeks yoksa eski davranışa yakın fallback
+            # embedder/indeks yoksa eski davranışa yakın fallback —
+            # gürültü kayıtlar (pytest fixture'ı, ölü proje kökü)
+            # buradan da elenir.
             notes = [e["content"][:200] for e in memory.recall(
-                body.project_id, kind="decision", limit=2)]
+                body.project_id, kind="decision", limit=8)
+                if not _vm.is_noise_entry(
+                    str(e.get("kind") or ""),
+                    str(e.get("content") or ""),
+                    str(e.get("project_id") or ""))][:2]
         else:
-            _latest = memory.recall(body.project_id, kind="decision",
-                                    limit=1)
+            _latest_l = [e for e in memory.recall(
+                body.project_id, kind="decision", limit=8)
+                if not _vm.is_noise_entry(
+                    str(e.get("kind") or ""),
+                    str(e.get("content") or ""),
+                    str(e.get("project_id") or ""))]
+            _latest = _latest_l[:1]
             if _latest and _latest[0]["content"][:200] not in notes:
                 notes = (notes[:3]
                          + [_latest[0]["content"][:200]])

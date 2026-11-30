@@ -1081,3 +1081,70 @@ class TestCreateNudge:
             model, lambda t: "eser kaydedildi")
         assert calls["n"] == 2          # teslimat var → dürtme yok
         assert out["final"]
+
+    def test_uncovered_delivery_claim_nudged(self):
+        """DoD-4 — 'ROADMAP.md oluşturdum' denip dosya yazılmadıysa
+        kanıtsız-iddia dürtmesi ateşlenir; model sonra gerçekten yazar."""
+        calls = {"n": 0}
+        seen = {"claim": False}
+
+        def model(m):
+            calls["n"] += 1
+            for msg in m:
+                if "DoD-İddia" in str(msg.get("content") or ""):
+                    seen["claim"] = True
+            if calls["n"] == 1:
+                # bir dosya YAZAR (create-nudge'i devre dışı bırakır)
+                # ama roadmap'i yalnızca metin olarak iddia eder
+                return ('```tool\n{"tool":"write_file",'
+                        '"path":"not.md","content":"x"}\n```')
+            if calls["n"] == 2:
+                return "Ayrıca ROADMAP.md oluşturdum, işte içeriği: ..."
+            if calls["n"] == 3:
+                return ('```tool\n{"tool":"write_file",'
+                        '"path":"ROADMAP.md","content":"# R"}\n```')
+            return "Şimdi gerçekten yazıldı."
+
+        events = []
+        out = run_agent(
+            [{"role": "user",
+              "content": "bir not ve roadmap oluştur"}],
+            model, lambda t: "ok", on_event=events.append)
+        assert seen["claim"]
+        assert out["final"]
+        assert any(e.get("attempt") == "dod-claim"
+                   for e in events if e.get("type") == "retry")
+
+    def test_covered_claim_not_nudged(self):
+        """Dosya gerçekten yazıldıysa 'oluşturdum' iddiası ceza almaz."""
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"write_file",'
+                        '"path":"not.md","content":"x"}\n```')
+            return "not.md oluşturdum ve yazdım."
+
+        out = run_agent(
+            [{"role": "user", "content": "bir not oluştur"}],
+            model, lambda t: "yazıldı: not.md")
+        assert calls["n"] == 2
+        assert out["final"]
+        assert not out["dod"].get("claim_nudge")
+
+    def test_plan_text_with_filename_not_claim(self):
+        """'ROADMAP.md oluştur' diyen plan/talimat metni iddia değildir —
+        emir kipi + dosya adı claim sayılmaz."""
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            return ("Plan: 1) ROADMAP.md oluştur 2) siteyi yaz "
+                    "3) test et. Devam edeyim mi?")
+
+        out = run_agent(
+            [{"role": "user", "content": "nasıl yapılır anlat"}],
+            model, lambda t: "ok")
+        assert out["final"]
+        assert not out["dod"].get("claim_nudge")

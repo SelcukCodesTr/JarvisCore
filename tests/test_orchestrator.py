@@ -279,6 +279,49 @@ class TestParseFuzz:
         assert n2 == 1 and only == ""
 
 
+class TestToolCallXml:
+    """Qwen/Hermes <tool_call> biçimi — native tools kapalıyken modelin
+    metin olarak ürettiği çağrılar parse edilmeli (saha: 0-araç
+    run'larında parser boşluğu)."""
+
+    def test_xml_call_name_arguments(self):
+        text = ('<tool_call>\n{"name": "write_file", "arguments": '
+                '{"path": "a.txt", "content": "merhaba"}}\n</tool_call>')
+        tc = parse_model_tool_call(text)
+        assert tc == {"tool": "write_file", "path": "a.txt",
+                      "content": "merhaba"}
+
+    def test_xml_call_arguments_json_string(self):
+        text = ('<tool_call>{"name": "list_dir", "arguments": '
+                '"{\\"path\\": \\"d\\"}"}</tool_call>')
+        tc = parse_model_tool_call(text)
+        assert tc and tc["tool"] == "list_dir" and tc["path"] == "d"
+
+    def test_xml_call_tool_key_schema(self):
+        text = ('<tool_call>{"tool": "read_file", "parameters": '
+                '{"path": "x.py"}}</tool_call>')
+        tc = parse_model_tool_call(text)
+        assert tc and tc["tool"] == "read_file" and tc["path"] == "x.py"
+
+    def test_xml_call_unclosed_recovered(self):
+        text = ('Bakıyorum.\n<tool_call>{"name": "list_dir", '
+                '"arguments": {"path": "."}}')
+        tc = parse_model_tool_call(text)
+        assert tc and tc["tool"] == "list_dir"
+
+    def test_xml_call_no_name_rejected(self):
+        assert parse_model_tool_calls(
+            '<tool_call>{"arguments": {"path": "d"}}</tool_call>') == []
+
+    def test_xml_call_stripped_from_reply(self):
+        from marjio.core.orc_parse import strip_tool_blocks
+        text = ('Önce bakıyorum.\n<tool_call>{"name": "list_dir", '
+                '"arguments": {"path": "."}}</tool_call>\nSonra yazarım.')
+        clean, n = strip_tool_blocks(text)
+        assert n == 1 and "<tool_call>" not in clean
+        assert "Önce bakıyorum" in clean and "Sonra yazarım" in clean
+
+
 class TestModelMessages:
     def test_contract_present(self):
         msgs = model_messages("merhaba")

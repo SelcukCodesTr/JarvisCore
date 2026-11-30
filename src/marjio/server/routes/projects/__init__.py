@@ -115,9 +115,16 @@ def _create_project(name: str, root_path: str, description: str = "") -> dict:
                               "root": root_path,
                               "location_class": cls.value,
                               "scaffold": scaffold})
-    _srv.memory.remember(project["id"], "decision",
-                         f"Proje kökü: {root_path} (sınıf: {cls.value})",
-                         source="system")
+    # pytest/geçici dizinlerde açılan projelerin "Proje kökü"
+    # kararları vektör/bellek gürültüsü üretiyordu — gerçek olmayan
+    # kökler için kayıt düşülmez (vectormem.is_noise_entry ile aynı
+    # desen; test projeleri bunları zaten geçici sayar).
+    import re as _re
+    if not _re.search(r"pytest-of-|[\\/]Temp[\\/]pytest",
+                      str(root_path), _re.IGNORECASE):
+        _srv.memory.remember(project["id"], "decision",
+                             f"Proje kökü: {root_path} (sınıf: {cls.value})",
+                             source="system")
     return {**project, "scaffold": scaffold,
             "starter_tasks": len(starter_tasks())}
 
