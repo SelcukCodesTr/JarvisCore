@@ -391,11 +391,39 @@ class MCPManager:
             except Exception as e2:
                 return {"ok": False, "error": str(e2)}
 
-    def describe_for_prompt(self, limit: int = 20) -> str:
-        """Modele gösterilecek MCP araç listesi (sistem promptu eki)."""
+    @staticmethod
+    def _tool_score(t: dict, query: str) -> int:
+        """Sorgu ile araç adı/açıklaması arasındaki basit kelime
+        örtüşmesi — MCP envanteri 70+ araca çıkınca ilk-N listeleme
+        alakasız araçları öne çıkarıyordu; ilgisizler prompt'a
+        girmesin diye alaka sıralaması."""
+        import re as _re
+        text = (f"{t.get('server_name', '')} {t.get('name', '')} "
+                f"{(t.get('description') or '').splitlines()[0]}").lower()
+        score = 0
+        for tok in set(_re.findall(r"[a-zA-ZçğıöşüÇĞİÖŞÜ]{3,}",
+                                   query.lower())):
+            if tok in text:
+                score += 2 if tok in (t.get("name", "").lower()
+                                      + " " + t.get("server", "")
+                                      .lower()) else 1
+        return score
+
+    def describe_for_prompt(self, query: str | None = None,
+                            limit: int = 20) -> str:
+        """Modele gösterilecek MCP araç listesi (sistem promptu eki).
+
+        query verilirse araçlar alaka sırasına dizilir — 70+ MCP
+        aracı varken limit ilk-N kesmesi Context7 gibi yeni
+        sunucuları görünmez kılıyordu."""
         tools = self.all_tools()
         if not tools:
             return ""
+        if query:
+            tools = sorted(
+                tools,
+                key=lambda t: (-self._tool_score(t, query),
+                               t.get("server", ""), t.get("name", "")))
         lines = ["MCP araçları (harici sunucular — "
                  "`mcp:<sunucu>:<araç>` adlarıyla çağrılır; "
                  "\"arguments\" alanına JSON argümanları koy):"]
@@ -403,7 +431,9 @@ class MCPManager:
             desc = (t["description"] or "").split("\n")[0][:90]
             lines.append(f"- mcp:{t['server']}:{t['name']} — {desc}")
         if len(tools) > limit:
-            lines.append(f"- … +{len(tools) - limit} araç daha")
+            lines.append(f"- … +{len(tools) - limit} araç daha "
+                         "(liste sınırlı — ihtiyaç duyulan sunucunun "
+                         "araçları üstte)")
         return "\n".join(lines)
 
     def probe(self, sid: str, timeout: float = 15.0) -> dict:

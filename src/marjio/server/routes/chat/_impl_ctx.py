@@ -431,7 +431,8 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
     runtime_ctx = "\n".join(rt_lines)
 
     try:
-        mcp_tools_txt = _mcp.describe_for_prompt()
+        mcp_tools_txt = _mcp.describe_for_prompt(
+            query=body.message)
     except Exception:
         mcp_tools_txt = ""
     # Faz 20 — SKILL.md paketleri: eşleşen beceri talimatları
