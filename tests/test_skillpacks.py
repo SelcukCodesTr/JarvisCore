@@ -83,3 +83,36 @@ class TestSkillpacks:
     def test_pack_from_skill_requires_tools(self, packs_dir):
         with pytest.raises(ValueError):
             skillpacks.pack_from_skill({"tools": [], "id": "x"})
+
+    def test_manifest_v2_parsed(self, packs_dir):
+        import json
+        p = _write_pack(packs_dir, "mani-pack",
+                        "name: mani-pack\ndescription: manifestli\n"
+                        "triggers: mani")
+        (p / "manifest.json").write_text(json.dumps({
+            "kind": "tool-pack",
+            "capabilities": ["dosya yazma", "test koşma"],
+            "tools": ["write_file", "run_command"],
+            "version": "1.2", "homepage": "https://ornek.com"}),
+            encoding="utf-8")
+        skillpacks.list_packs(refresh=True)
+        pk = next(x for x in skillpacks.list_packs()
+                  if x["name"] == "mani-pack")
+        man = pk["manifest"]
+        assert man["kind"] == "tool-pack"
+        assert man["capabilities"] == ["dosya yazma", "test koşma"]
+        assert man["tools"] == ["write_file", "run_command"]
+        assert man["version"] == "1.2"
+
+    def test_manifest_absent_and_broken(self, packs_dir):
+        _write_pack(packs_dir, "no-mani",
+                    "name: no-mani\ndescription: manifestsiz\n"
+                    "triggers: nomani")
+        p2 = _write_pack(packs_dir, "bad-mani",
+                         "name: bad-mani\ndescription: bozuk\n"
+                         "triggers: badmani")
+        (p2 / "manifest.json").write_text("{bozuk json", encoding="utf-8")
+        skillpacks.list_packs(refresh=True)
+        packs = {x["name"]: x for x in skillpacks.list_packs()}
+        assert "manifest" not in packs["no-mani"]
+        assert "manifest" not in packs["bad-mani"]  # bozuk → sessizce atla

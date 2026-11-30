@@ -642,11 +642,17 @@ async function renderYetenekler() {
       el.innerHTML = all.slice(0, lim).map(pk => `
         <div class="kv" data-pk="${escapeHtml(pk.name)}" style="align-items:flex-start;${pk.enabled === false ? "opacity:.55" : ""}">
           <span>${pk.enabled === false ? "⏸" : "📦"} <b>${escapeHtml(pk.name)}</b>
+            ${pk.kind && pk.kind !== "skill"
+              ? ` <small style="color:var(--accent)">[${escapeHtml(pk.kind)}]</small>` : ""}
             ${pk.enabled === false ? ' <small style="color:var(--text-dim)">(kapalı)</small>' : ""}
             <br><small style="color:var(--text-dim)">
             ${escapeHtml((pk.description||"").slice(0,90))}
             ${pk.triggers?.length ? " · " + escapeHtml(pk.triggers.join(", ")) : ""}
-            </small></span>
+            </small>
+            ${pk.capabilities?.length
+              ? `<br><small style="color:var(--ok)">${pk.capabilities.slice(0,4).map(c => "◆ " + escapeHtml(c)).join(" · ")}${pk.capabilities.length > 4 ? " …" : ""}</small>` : ""}
+            ${pk.tools?.length
+              ? `<br><small style="color:var(--text-dim)">araçlar: ${escapeHtml(pk.tools.slice(0,6).join(", "))}${pk.tools.length > 6 ? " …" : ""}</small>` : ""}</span>
           <b style="display:flex;gap:6px;flex-shrink:0">
             <button class="pk-tgl" data-n="${escapeHtml(pk.name)}" data-en="${pk.enabled === false ? 1 : 0}"
               style="font-size:10.5px">${pk.enabled === false ? "etkinleştir" : "devre dışı"}</button>

@@ -73,10 +73,18 @@ def skills_export(sid: str):
 @router.get("/api/skillpacks")
 def skillpacks_list():
     packs = skillpacks.list_packs()
-    return {"packs": [{"name": p["name"], "description": p["description"],
-                       "enabled": p.get("enabled", True),
-                       "triggers": p["triggers"]} for p in packs],
-            "dir": str(skillpacks.PACKS_DIR)}
+    out = []
+    for p in packs:
+        man = p.get("manifest") or {}
+        out.append({"name": p["name"], "description": p["description"],
+                    "enabled": p.get("enabled", True),
+                    "triggers": p["triggers"],
+                    "kind": man.get("kind") or "skill",
+                    "capabilities": man.get("capabilities") or [],
+                    "tools": man.get("tools") or [],
+                    "version": man.get("version") or "",
+                    "has_manifest": bool(p.get("manifest"))})
+    return {"packs": out, "dir": str(skillpacks.PACKS_DIR)}
 
 
 class SkillPackInstallIn(BaseModel):

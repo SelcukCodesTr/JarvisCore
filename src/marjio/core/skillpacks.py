@@ -13,6 +13,11 @@ Her paket `data/skillpacks/<ad>/SKILL.md` dosyasıdır:
 Paketler PASİF bilgidir — yalnızca ilgili görevde sistem bağlamına
 kısa talimat olarak enjekte edilir. Araç çağrıları yine PolicyEngine
 kapısından geçer; skill içeriği hiçbir zaman yetki vermez.
+
+Manifest v2 (opsiyonel): paket dizinindeki `manifest.json` eklenti-
+benzeri metadata taşır — {"kind": "skill|tool-pack|connector",
+"capabilities": [...], "tools": [...], "version", "homepage"}.
+Yoksa/bozuksa paket normal 'skill' sayılır; geriye uyumlu.
 """
 
 from __future__ import annotations
@@ -119,6 +124,27 @@ def _read_pack(d: Path) -> dict[str, Any] | None:
             out["source"] = src_f.read_text(
                 encoding="utf-8").strip()[:200]
     except OSError:
+        pass
+    # manifest.json (v2, opsiyonel) — eklenti-benzeri zengin metadata:
+    # {"kind": "skill|tool-pack|connector", "capabilities": [...],
+    #  "tools": [...], "version": "...", "homepage": "..."}
+    # Manifest yoksa kind="skill" sayılır; liste/arayüz geriye uyumlu.
+    try:
+        mf = d / "manifest.json"
+        if mf.is_file() and mf.stat().st_size < 64 * 1024:
+            import json as _json
+            man = _json.loads(mf.read_text(encoding="utf-8"))
+            if isinstance(man, dict):
+                out["manifest"] = {
+                    "kind": str(man.get("kind") or "skill")[:30],
+                    "capabilities": [str(c)[:80] for c in
+                                     (man.get("capabilities") or [])][:12],
+                    "tools": [str(t)[:60] for t in
+                              (man.get("tools") or [])][:20],
+                    "version": str(man.get("version") or "")[:20],
+                    "homepage": str(man.get("homepage") or "")[:300],
+                }
+    except Exception:
         pass
     return out
 
