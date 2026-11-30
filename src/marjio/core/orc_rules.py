@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from . import intentmatch as _im
 from .orc_claims import _fold
 
 from .orc_rules_path import (  # noqa: F401
@@ -27,20 +28,52 @@ from .orc_rules_install import (  # noqa: F401
     _model_name_ok, _system_install_rule)
 
 
-def _verb_hit(low: str, verb: str) -> bool:
-    """Fiil eşleşmesi — sol sınır korumalı. Düz ``in`` kontrolü
+def _verb_hit(low: str, verb: str, lemmas: set | None = None,
+              ctx_re: str | None = None) -> bool:
+    """Fiil eşleşmesi — önce morfolojik (zeyrek lemma + bağlam
+    regex'i), yoksa sol-sınır korumalı regex. Düz ``in`` kontrolü
     "köKÜNde"/"dokun" içindeki "oku" gibi kelime-içi substring'leri
     de yakalıyordu (saha: 'proje kökünde X.txt oluştur' → read_file
-    niyeti → 'Dosya değil veya yok'). Sondaki boşluklu fiiller
-    ('ac ') literal boşluk ister; 'oku' + '\\w*' çekimleri
-    (okuyorum/okur) yakalar, 'okul' isim-fiil çakışmasını
-    lookahead ile eler."""
+    niyeti → 'Dosya değil veya yok'). Lemmatizer "okuyorum/okur"
+    çekimlerini köke indirir, "okul" isim-fiil çakışmasını yapısal
+    olarak eler; ``ctx_re`` çok-kelimeli fiillerde bağlamı korur
+    ("klasoru goster" yalnız klasör bağlamında)."""
+    if lemmas:
+        hit = _im.verb_in(low, lemmas)
+        if hit is not None:
+            if hit and ctx_re and not re.search(ctx_re, low):
+                return False
+            return hit
+    # fallback — lemmatizer yoksa eski regex davranışı
     if verb.endswith(" "):
         return re.search(r"(?<!\w)" + re.escape(verb), low) is not None
     if verb == "oku":
         return re.search(r"(?<!\w)oku(?!l)", low) is not None
     return re.search(r"(?<!\w)" + re.escape(verb) + r"\w*",
                      low) is not None
+
+
+# (fiil metni, lemma kümesi, bağlam regex'i) — listeleme fiilleri
+_KLASOR_CTX = (r"(?<!\w)(?:klasor|klasör|klasorun|klasörün|dizin|"
+               r"folder|dir)\w*")
+_DOSYA_CTX = (r"(?<!\w)(?:dosya|file|not|icerik|içerik|sayfa)\w*")
+_ICERIK_CTX = r"(?<!\w)icerik\w*"
+
+_LIST_VERB_RULES = [
+    ("listele", {"listele"}, None),
+    ("icerigini listele", {"listele"}, _ICERIK_CTX),
+    ("klasoru goster", {"goster"}, _KLASOR_CTX),
+    ("dizini goster", {"goster"}, _KLASOR_CTX),
+    ("klasorun icerigini", {"goster", "listele"}, _KLASOR_CTX),
+]
+_READ_VERB_RULES = [
+    ("oku", {"oku"}, None),
+    ("ac ", {"ac"}, None),
+    ("goster", {"goster"}, _DOSYA_CTX),
+    ("icerigini goster", {"goster"}, _ICERIK_CTX),
+    ("icerigini getir", {"getir"}, _ICERIK_CTX),
+    ("dosyasini ac", {"ac"}, r"(?<!\w)dosya\w*"),
+]
 
 def rule_intent(message: str) -> dict[str, Any] | None:
     """Belirgin komut kalıplarını araç çağrısına çevirir.
@@ -274,18 +307,15 @@ def rule_intent(message: str) -> dict[str, Any] | None:
             return {"tool": "video", "prompt": prompt}
 
     # --- yol odaklı eylemler ----------------------------------------------
-    list_verbs = ("listele", "icerigini listele", "klasoru goster",
-                  "dizini goster", "klasorun icerigini")
-    read_verbs = ("oku", "ac ", "goster", "icerigini goster",
-                  "icerigini getir", "dosyasini ac")
+    # Fiil kuralları _LIST/_READ_VERB_RULES'te (lemma + bağlam)
 
     # "buraya/buna/bu klasöre" → yol yok; proje kökü chat tarafında çözülür
     _HERE_RE = re.compile(r"\b(buraya|buna|burada\w*|bu\s+klasor\w*|"
                           r"bu\s+dizin\w*|proje\s+klasor\w*|"
                           r"secili\s+proje)\b")
 
-    for v in list_verbs:
-        if _verb_hit(low, v):
+    for v, lem, ctx in _LIST_VERB_RULES:
+        if _verb_hit(low, v, lem, ctx):
             _lp = _find_path(msg)
             # "süreçleri/process'leri listele" dosya listeleme değil —
             # açık yol yoksa modele bırak (sistem sorgusu).
@@ -293,8 +323,8 @@ def rule_intent(message: str) -> dict[str, Any] | None:
                 break
             path = _lp or ("." if not _HERE_RE.search(low) else "")
             return {"tool": "list_dir", "path": path}
-    for v in read_verbs:
-        if _verb_hit(low, v):
+    for v, lem, ctx in _READ_VERB_RULES:
+        if _verb_hit(low, v, lem, ctx):
             path = _find_path(msg) or ("" if _HERE_RE.search(low) else None)
             if path is not None:
                 return {"tool": "read_file", "path": path}
