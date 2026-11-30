@@ -94,7 +94,7 @@ def build_agent(task_root: str = "", max_steps: int = 25):
         Args:
             path: Liste'lenecek dizin; göreli yol proje köküne bağlanır.
         """
-        from .tools import tools as _tl
+        _tl = _tool_layer()
         return _result_text(_tl.list_dir(_abs(path, root)))
 
     @tool
@@ -105,7 +105,7 @@ def build_agent(task_root: str = "", max_steps: int = 25):
             path: Okunacak dosya; göreli yol proje köküne bağlanır.
             max_chars: Döndürülecek en fazla karakter sayısı.
         """
-        from .tools import tools as _tl
+        _tl = _tool_layer()
         return _result_text(_tl.read_file(_abs(path, root)))[:max_chars]
 
     @tool
@@ -116,7 +116,7 @@ def build_agent(task_root: str = "", max_steps: int = 25):
             path: Hedef dosya; göreli yol proje köküne bağlanır.
             content: Dosyaya yazılacak tam içerik.
         """
-        from .tools import tools as _tl
+        _tl = _tool_layer()
         return _result_text(_tl.write_file(_abs(path, root), content))
 
     @tool
@@ -126,7 +126,7 @@ def build_agent(task_root: str = "", max_steps: int = 25):
         Args:
             path: Oluşturulacak dizin; göreli yol proje köküne bağlanır.
         """
-        from .tools import tools as _tl
+        _tl = _tool_layer()
         return _result_text(_tl.create_dir(_abs(path, root)))
 
     @tool
@@ -138,7 +138,7 @@ def build_agent(task_root: str = "", max_steps: int = 25):
             old: Değiştirilecek tam eşleşen metin.
             new: yerine yazılacak metin.
         """
-        from .tools import tools as _tl
+        _tl = _tool_layer()
         return _result_text(_tl.edit_file(_abs(path, root), old, new))
 
     @tool
@@ -149,7 +149,7 @@ def build_agent(task_root: str = "", max_steps: int = 25):
             command: Çalıştırılacak komut satırı.
             cwd: Çalışma dizini; boşsa proje kökü kullanılır.
         """
-        from .tools import tools as _tl
+        _tl = _tool_layer()
         wd = _abs(cwd, root) if cwd else (_abs(".", root) or None)
         return _result_text(_tl.run_command(command, cwd=wd))
 
@@ -177,12 +177,45 @@ def build_agent(task_root: str = "", max_steps: int = 25):
     return agent
 
 
+def _tool_layer():
+    """ToolLayer INSTANCE'ı — server/app global'i. ('from .tools
+    import tools' modülden import eder; araçlar yalnızca app'teki
+    PolicyEngine'li örnekte vardır.)"""
+    from marjio.server import app as _srv  # noqa: PLC0415
+    tl = getattr(_srv, "tools", None)
+    if tl is None:
+        raise RuntimeError("ToolLayer kullanılamıyor — Marjio "
+                           "sunucusu içinde çalışmalı.")
+    return tl
+
+
+_J = None
+
+
+def _journal():
+    """Journal INSTANCE'ı — server çalışıyorsa app global'i, değilse
+    aynı jsonl'e kendi örneği. ('from . import journal' modülü
+    döndürür; .append yalnızca Journal instance'ında var.)"""
+    global _J
+    try:
+        from marjio.server import app as _srv  # noqa: PLC0415
+        if getattr(_srv, "journal", None) is not None:
+            return _srv.journal
+    except Exception:  # noqa: BLE001
+        pass
+    if _J is None:
+        from .journal import Journal  # noqa: PLC0415
+        _J = Journal(Path(__file__).resolve().parents[3]
+                     / "data" / "journal.jsonl")
+    return _J
+
+
 def run(task: str, root: str = "", max_steps: int = 25,
         jid: str | None = None) -> str:
     """Otonom görevi çalıştırır; jobs.start worker'ı için.
 
     Dönüş: final_answer metni (job detail'e yazılır)."""
-    from . import journal
+    journal = _journal()
     agent = build_agent(task_root=root, max_steps=max_steps)
     # UI işlerinde craft-skill kuralları (animasyon/typography) ajan
     # talimatlarına eklenir — kullanıcı 'animasyon' demek zorunda değil.
