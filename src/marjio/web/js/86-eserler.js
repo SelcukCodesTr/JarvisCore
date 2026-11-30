@@ -51,72 +51,177 @@ function _artSlidesOf(content) {
 // transform'unu ezmez), sağ-alt 26px köşe = boyutlandırma.
 // Her kayıt artedit → PUT → yeni sürüm.
 function _artCanvasDoc(content) {
-  const picker = `<script>(function(){
-var st=document.createElement('style');
-st.textContent='*{cursor:crosshair!important} :hover{outline:2px dashed #8ab4f8!important}';
-document.head&&document.head.appendChild(st);
-var sel=null,drag=null,moved=false,skipClick=false,editing=null;
-function clearSel(){if(sel){sel.style.outline='';sel=null;}}
-function save(){parent.postMessage({type:'artedit',
- html:'<!DOCTYPE html>\\n'+document.documentElement.outerHTML},'*');}
+  // Kendini iyileştirme: daha önce kaydedilmiş sürümlere editör
+  // script'i gömülebilir (artpick/artedit içeren <script>) — enjekte
+  // etmeden temizle, yoksa her açılışta editör çoğalır.
+  let html = String(content || "")
+    .replace(/<script\b[^>]*>[\s\S]*?(?:artpick|artedit)[\s\S]*?<\/script\s*>/gi, "");
+  const picker = `<script data-marjio-ed>(function(){
+var MARK='data-marjio-ed';
+if(!document.querySelector('style['+MARK+']')){
+ var st=document.createElement('style');st.setAttribute(MARK,'');
+ st.textContent='*{cursor:crosshair!important} :hover{outline:2px dashed #8ab4f8!important}';
+ (document.head||document.documentElement).appendChild(st);}
+var sels=[],drag=null,moved=false,skipClick=false,editing=null,undo=[];
+var gv=null,gh=null;
+function Z(){return parseFloat(document.body.style.zoom)||1;}
+function snap(){undo.push(document.documentElement.outerHTML);
+ if(undo.length>30)undo.shift();}
+function paint(el,on){el.style.outline=on?'2px solid #f0b35e':'';}
+function clearSel(){sels.forEach(function(el){paint(el,false);});sels=[];}
+function isUI(t){return t&&t.closest&&t.closest('[data-marjio-ui]');}
+function saveHtml(){
+ sels.forEach(function(el){el.style.outline='';});
+ var c=document.documentElement.cloneNode(true);
+ c.querySelectorAll('['+MARK+']').forEach(function(n){n.remove();});
+ parent.postMessage({type:'artedit',
+  html:'<!DOCTYPE html>\\n'+c.outerHTML},'*');}
+function sendPick(el){parent.postMessage({type:'artpick',
+ tag:el.tagName.toLowerCase(),id:el.id||'',
+ cls:String(el.className||'').slice(0,80),
+ text:(el.textContent||'').trim().slice(0,120),
+ html:(el.outerHTML||'').slice(0,600)},'*');}
+function mkGuide(v){var d=document.createElement('div');
+ d.setAttribute(MARK,'');d.setAttribute('data-marjio-ui','');
+ d.setAttribute('data-g',v?'v':'h');
+ d.style.cssText='position:fixed;z-index:2147483647;pointer-events:none;'+
+  'background:#f0b35e;display:none;'+(v?'left:0;top:0;bottom:0;width:1px;'
+  :'top:0;left:0;right:0;height:1px;');
+ document.body.appendChild(d);return d;}
+gv=document.querySelector('div[data-g="v"]')||mkGuide(true);
+gh=document.querySelector('div[data-g="h"]')||mkGuide(false);
+function hideGuides(){gv.style.display='none';gh.style.display='none';}
 document.addEventListener('click',function(e){
+ if(isUI(e.target))return;
  if(skipClick){skipClick=false;return;}
  e.preventDefault();e.stopPropagation();
  if(editing)return;
  var el=e.target;
- clearSel();
- el.style.outline='2px solid #f0b35e';
- sel=el;
- parent.postMessage({type:'artpick',tag:el.tagName.toLowerCase(),
-  id:el.id||'',cls:String(el.className||'').slice(0,80),
-  text:(el.textContent||'').trim().slice(0,120),
-  html:(el.outerHTML||'').slice(0,600)},'*');
+ if(e.shiftKey){var i=sels.indexOf(el);
+  if(i>=0){paint(el,false);sels.splice(i,1);}
+  else{paint(el,true);sels.push(el);}
+  sendPick(el);return;}
+ clearSel();paint(el,true);sels=[el];sendPick(el);
 },true);
 document.addEventListener('dblclick',function(e){
- if(editing)return;
+ if(isUI(e.target)||editing)return;
  e.preventDefault();e.stopPropagation();
- var el=e.target;
+ var el=e.target;snap();
  el.contentEditable='true';el.focus();
  var r=document.createRange();r.selectNodeContents(el);
  var s=getSelection();s.removeAllRanges();s.addRange(r);
- editing=el;
- el.style.outline='3px solid #7ee2a8';
+ editing=el;el.style.outline='3px solid #7ee2a8';
  el.addEventListener('blur',function h(){
   el.removeEventListener('blur',h);
   el.contentEditable='false';el.style.outline='';
-  editing=null;save();
+  editing=null;saveHtml();
  },{once:true});
 },true);
+function collectGuides(){
+ var v=[],h=[],all=document.querySelectorAll('body *'),n=0;
+ for(var i=0;i<all.length&&n<600;i++){var el=all[i],ok=true;
+  for(var j=0;j<sels.length;j++){var s=sels[j];
+   if(s===el||s.contains(el)||el.contains(s)){ok=false;break;}}
+  if(!ok)continue;n++;
+  var r=el.getBoundingClientRect();
+  v.push(r.left,r.left+r.width/2,r.right);
+  h.push(r.top,r.top+r.height/2,r.bottom);}
+ return {v:v,h:h};}
+function bestSnap(edges,guides,d){
+ var bv=d,bl=-1,bd=7;
+ for(var i=0;i<edges.length;i++)for(var j=0;j<guides.length;j++){
+  var want=guides[j]-edges[i],diff=Math.abs(want-d);
+  if(diff<bd){bd=diff;bv=want;bl=guides[j];}}
+ return {d:bv,line:bl};}
 document.addEventListener('mousedown',function(e){
- if(!sel||editing)return;
- var r=sel.getBoundingClientRect();
- var corner=e.clientX>r.right-26&&e.clientY>r.bottom-26;
- var t=(sel.style.translate||'').split(' ');
- drag={mode:corner?'resize':'move',ox:e.clientX,oy:e.clientY,
-       bx:parseFloat(t[0])||0,by:parseFloat(t[1])||0,
-       w:sel.offsetWidth,h:sel.offsetHeight};
- moved=false;
+ if(!sels.length||editing||isUI(e.target))return;
+ snap();moved=false;
+ var z=Z(),k=1/z;
+ if(sels.length===1){
+  var s=sels[0],r=s.getBoundingClientRect();
+  var corner=e.clientX>r.right-26&&e.clientY>r.bottom-26;
+  var t=(s.style.translate||'').split(' ');
+  drag={mode:corner?'resize':'move',ox:e.clientX,oy:e.clientY,
+        bx:parseFloat(t[0])||0,by:parseFloat(t[1])||0,
+        base:{l:r.left,c:r.left+r.width/2,r:r.right,
+              t:r.top,m:r.top+r.height/2,b:r.bottom},
+        guides:corner?null:collectGuides(),
+        w:r.width,h:r.height,z:z,k:k};
+ }else{
+  var bases=sels.map(function(s){var t=(s.style.translate||'')
+   .split(' ');return{el:s,bx:parseFloat(t[0])||0,
+   by:parseFloat(t[1])||0};});
+  drag={mode:'multi',ox:e.clientX,oy:e.clientY,bases:bases,z:z,k:k};
+ }
 },true);
 document.addEventListener('mousemove',function(e){
- if(!drag||!sel)return;
+ if(!drag)return;
  var dx=e.clientX-drag.ox,dy=e.clientY-drag.oy;
  if(Math.abs(dx)+Math.abs(dy)>3)moved=true;
  if(!moved)return;
+ var k=drag.k;
+ if(drag.mode==='move'&&drag.guides){
+  var sx=bestSnap([drag.base.l,drag.base.c,drag.base.r],
+                  drag.guides.v,dx);
+  var sy=bestSnap([drag.base.t,drag.base.m,drag.base.b],
+                  drag.guides.h,dy);
+  dx=sx.d;dy=sy.d;
+  if(sx.line>=0){gv.style.display='block';gv.style.left=sx.line+'px';}
+  else gv.style.display='none';
+  if(sy.line>=0){gh.style.display='block';gh.style.top=sy.line+'px';}
+  else gh.style.display='none';
+ }
  if(drag.mode==='move'){
-   sel.style.translate=(drag.bx+dx)+'px '+(drag.by+dy)+'px';
+  sels[0].style.translate=(drag.bx+dx*k)+'px '+(drag.by+dy*k)+'px';
+ }else if(drag.mode==='resize'){
+  sels[0].style.width=Math.max(24,(drag.w+dx)*k)+'px';
+  sels[0].style.height=Math.max(24,(drag.h+dy)*k)+'px';
+  sels[0].style.boxSizing='border-box';
  }else{
-   sel.style.width=Math.max(24,drag.w+dx)+'px';
-   sel.style.height=Math.max(24,drag.h+dy)+'px';
-   sel.style.boxSizing='border-box';
+  drag.bases.forEach(function(b){
+   b.el.style.translate=(b.bx+dx*k)+'px '+(b.by+dy*k)+'px';});
  }
 },true);
 document.addEventListener('mouseup',function(){
  if(!drag)return;
- if(moved&&sel){skipClick=true;save();}
+ hideGuides();
+ if(moved&&sels.length){skipClick=true;saveHtml();}
  drag=null;moved=false;
 },true);
-})();</script>`;
-  const html = String(content || "");
+document.addEventListener('keydown',function(e){
+ if(editing)return;
+ var tag=(document.activeElement||{}).tagName||'';
+ if(tag==='INPUT'||tag==='TEXTAREA')return;
+ if((e.key==='Delete'||e.key==='Backspace')&&sels.length){
+  e.preventDefault();snap();
+  sels.forEach(function(el){el.remove();});clearSel();saveHtml();
+ }else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){
+  e.preventDefault();
+  if(undo.length){var h=undo.pop();
+   document.open();document.write(h);document.close();}
+ }
+},true);
+if(!document.querySelector('div[data-marjio-ui][data-zui]')){
+var ui=document.createElement('div');
+ui.setAttribute(MARK,'');ui.setAttribute('data-marjio-ui','');
+ui.setAttribute('data-zui','');
+ui.style.cssText='position:fixed;right:8px;bottom:8px;z-index:2147483647;'+
+ 'display:flex;gap:3px;background:rgba(20,22,28,.92);border:1px solid #3c4043;'+
+ 'border-radius:8px;padding:4px;font:11px system-ui';
+ui.innerHTML='<button data-z="o" title="Uzaklastir" style="background:none;border:0;color:#e8eaed;cursor:pointer;padding:2px 7px">−</button>'+
+ '<button data-z="r" title="Sifirla" style="background:none;border:0;color:#9aa0a6;cursor:pointer;padding:2px 7px">100%</button>'+
+ '<button data-z="i" title="Yakinlastir" style="background:none;border:0;color:#e8eaed;cursor:pointer;padding:2px 7px">+</button>';
+ui.querySelectorAll('button').forEach(function(b){
+ b.onclick=function(){
+  var z=parseFloat(document.body.style.zoom)||1;
+  if(b.dataset.z==='o')z=Math.max(.4,z*.85);
+  else if(b.dataset.z==='i')z=Math.min(2.5,z*1.18);
+  else z=1;
+  document.body.style.zoom=z;
+  ui.querySelector('[data-z="r"]').textContent=Math.round(z*100)+'%';
+ };});
+(document.body||document.documentElement).appendChild(ui);
+}})();</script>`;
   if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, picker + "</body>");
   return html + picker;
 }
@@ -326,8 +431,8 @@ async function renderEserDetay(p, g) {
         style="width:100%;height:380px;border:1px solid var(--border);
         border-radius:8px;background:#fff"></iframe>
         <div style="font-size:10.5px;color:var(--text-dim);margin-top:4px">
-        🎨 Tuval: tıkla → sohbette düzenlet · çift tıkla → yerinde yaz ·
-        sürükle → taşı · sağ-alt köşe → boyutlandır</div>`;
+        🎨 Tuval: tıkla/shift+tıkla seç · çift tıkla yaz · sürükle taşı
+        (kılavuzlu) · sağ-alt köşe boyutlandır · Del sil · Ctrl+Z geri al</div>`;
     }
     if (a.kind === "slides") {
       const sl = (_artSlides || [])[Math.min(_artSlide, (_artSlides || []).length - 1)] || {};
