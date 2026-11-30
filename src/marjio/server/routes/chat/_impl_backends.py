@@ -447,6 +447,20 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                     "model",
                     f"Oto-eskalasyon: {active.name} → {esc_to.name}",
                     data={"reason": "hizli model basarisiz"})
+                # Devamlılık notu — agent2 aynı messages'ı alır ama
+                # agent1'in araç işi özetlenmezse fallback ya baştan
+                # yapar ya da yazılan dosyayı 'yok' sanar. İlerleme
+                # bağlama kullanıcı-sırasında not olarak eklenir.
+                _prev_tools = ", ".join(
+                    str(t) for t in (agent.get("tools") or [])[:10])
+                _prev_reply = str(agent.get("reply") or "")[:400]
+                messages.append({"role": "user", "content":
+                    "[SİSTEM: Önceki model ("
+                    f"{active.name}) bu istekte şu araçları çalıştırdı: "
+                    f"{_prev_tools or '(araç yok)'}. Son yanıtı: "
+                    f"{_prev_reply}. YAPILAN İŞİ BAŞTAN TEKRARLAMA — "
+                    "kalan adımlarla devam et; iş gerçekten bittiyse "
+                    "kısa özet ver."})
                 agent2 = _overflow_retry(
                     _run_gguf(esc_to), lambda: _run_gguf(esc_to))
                 t_load_ms += agent2.get("load_ms", 0)
