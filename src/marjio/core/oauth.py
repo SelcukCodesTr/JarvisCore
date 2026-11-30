@@ -36,6 +36,13 @@ from typing import Any
 DATA = Path(__file__).resolve().parents[3] / "data"
 APPS_FILE = DATA / "oauth_apps.json"
 PENDING_FILE = DATA / "oauth_pending.json"
+# Ürün sahibinin kayıtlı OAuth app'leri — pakete gömülü varsayılan.
+# data/oauth_apps.json kullanıcı makinesinde bunu ezer; boş/eksik
+# değerler varsayılana düşer. Böylece "Claude'daki Google ile
+# bağlan" deneyimi mümkün olur: app sahibi konsolda bir kez app
+# açar, client_id/secret'i bu dosyaya yazar, sonrasında kullanıcı
+# hiçbir kurulum görmeden tek tıkla bağlanır.
+_DEFAULTS_FILE = Path(__file__).with_name("oauth_apps.default.json")
 _PENDING_TTL = 600.0          # 10 dk — onay akışı zaman aşımı
 _DPAPI_ENTROPY = b"marjio-oauth-apps-v1"
 
@@ -88,9 +95,11 @@ PROVIDERS: dict[str, dict[str, Any]] = {
             "Profil bilgisi",
         ],
         "guide": [
-            "github.com → Settings → Developer settings → OAuth Apps",
-            "'New OAuth App' → Homepage URL: http://127.0.0.1:8765",
-            "Client ID'yi aşağıya yapıştır (secret gerekmez)",
+            "EN KOLAY: GitHub CLI (`gh auth login`) kuruluysa 'Hesap "
+            "bağla' tek tıkla bağlanır — app kaydı gerekmez",
+            "Alternatif: github.com → Settings → Developer settings → "
+            "OAuth Apps → 'New OAuth App' → Client ID'yi aşağıya yapıştır "
+            "(secret gerekmez)",
         ],
     },
     "x": {
@@ -235,9 +244,30 @@ def _apps_write(data: dict[str, dict[str, str]]) -> None:
         pass
 
 
+def _default_apps() -> dict[str, dict[str, str]]:
+    """Pakete gömülü varsayılan app kimlikleri (düz metin — secret
+    içerebilir; dosya sahibi repo'ya koyma kararını verir)."""
+    try:
+        raw = json.loads(_DEFAULTS_FILE.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return {p: {k: str(v) for k, v in a.items()
+                        if isinstance(a, dict) and v}
+                    for p, a in raw.items() if isinstance(a, dict)}
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
 def app_creds(provider: str) -> dict[str, str]:
-    """Sağlayıcının OAuth app kimlik bilgileri (client_id zorunlu)."""
-    return dict(_apps_read().get(provider) or {})
+    """Sağlayıcının OAuth app kimlik bilgileri.
+
+    Önce makineye özel data/oauth_apps.json, sonra pakete gömülü
+    oauth_apps.default.json — alan alan birleştirilir (kullanıcı
+    yalnızca secret'ı ezebilir, client_id'yi değiştirebilir)."""
+    creds = dict(_default_apps().get(provider) or {})
+    creds.update({k: v for k, v in
+                  (_apps_read().get(provider) or {}).items() if v})
+    return creds
 
 
 def save_app_creds(provider: str, client_id: str,
@@ -339,11 +369,43 @@ def begin_flow(provider: str, redirect_uri: str) -> dict[str, Any]:
     return {"auth_url": url, "state": state, "provider": provider}
 
 
+def _gh_cli_account() -> dict[str, Any] | None:
+    """gh CLI kurulu + authenticated ise token'ı doğrudan al.
+
+    GitHub'da OAuth app kaydı yerine kullanıcının zaten sahip olduğu
+    `gh auth login` oturumu kullanılabilir — app kaydı gerektirmez."""
+    try:
+        import subprocess  # noqa: PLC0415
+        tok = subprocess.run(["gh", "auth", "token"], capture_output=True,
+                             text=True, timeout=10).stdout.strip()
+        if not tok:
+            return None
+        r = subprocess.run(["gh", "api", "user"], capture_output=True,
+                           text=True, timeout=15)
+        try:
+            info = json.loads(r.stdout) if r.returncode == 0 else {}
+        except ValueError:
+            info = {}
+    except Exception:  # noqa: BLE001 — gh yoksa None
+        return None
+    return {"access_token": tok, "scope": "repo read:user",
+            "expires_in": 0, "_info": info}
+
+
 def begin_device(provider: str) -> dict[str, Any]:
-    """GitHub cihaz akışı — {device_code, user_code, verify_url, interval}."""
+    """GitHub cihaz akışı — {device_code, user_code, verify_url, interval}.
+
+    gh CLI zaten girişliyse app kaydına bile gerek kalmadan anında
+    bağlanır: {"status": "connected", "account": ...} döner."""
     spec = PROVIDERS.get(provider)
     if not spec or spec["flow"] != "device":
         raise ValueError(f"{provider} cihaz akışı kullanmıyor")
+    if provider == "github":
+        cli = _gh_cli_account()
+        if cli:
+            info = cli.pop("_info") or {}
+            return {"status": "connected", "provider": provider,
+                    **_store_account(provider, cli, info, {})}
     creds = app_creds(provider)
     if not creds.get("client_id"):
         raise ValueError(f"{provider} için önce OAuth app kimliği "

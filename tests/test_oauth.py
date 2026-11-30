@@ -100,6 +100,74 @@ class TestAppCreds:
         assert oauth.remove_app_creds("google")
         assert not oauth.app_ready("google")
 
+    def test_defaults_file_fallback_and_merge(self, oauth_files,
+                                              tmp_path, monkeypatch):
+        """Pakete gömülü varsayılan app kimlikleri: kullanıcı dosyası
+        yoksa devreye girer; kullanıcı alan bazında ezer."""
+        dfile = tmp_path / "oauth_apps.default.json"
+        dfile.write_text(
+            '{"google": {"client_id": "def-cid", "client_secret": "def-sec"},'
+            ' "github": {"client_id": "gh-def"}}', encoding="utf-8")
+        monkeypatch.setattr(oauth, "_DEFAULTS_FILE", dfile)
+        # kullanıcı dosyası yok → varsayılan
+        assert oauth.app_creds("google")["client_id"] == "def-cid"
+        assert oauth.app_ready("google")
+        # kullanıcı dosyası doğrudan yazılır (save_app_creds
+        # client_id zorunlu — kısmi override dosya seviyesinde test)
+        import json as _json
+        oauth.APPS_FILE.write_text(_json.dumps(
+            {"google": {"client_secret": "user-sec"}}), encoding="utf-8")
+        creds = oauth.app_creds("google")
+        assert creds["client_id"] == "def-cid"
+        assert creds["client_secret"] == "user-sec"
+        # github varsayılanı da hazır
+        assert oauth.app_creds("github")["client_id"] == "gh-def"
+
+
+class TestGhCliShortcut:
+    def test_begin_device_uses_gh_cli_when_authed(self, oauth_files,
+                                                  fake_stores, monkeypatch):
+        """gh CLI girişliyse app kaydı olmadan anında bağlanır."""
+        monkeypatch.setattr(oauth, "_gh_cli_account", lambda: {
+            "access_token": "gho_cli", "scope": "repo read:user",
+            "expires_in": 0,
+            "_info": {"login": "KullaniciCodesTr", "id": 7}})
+        r = oauth.begin_device("github")
+        assert r["status"] == "connected"
+        assert r["account"] == "KullaniciCodesTr"
+        gh = fake_stores["connections"].saved.get("github") or {}
+        assert gh.get("token") == "gho_cli"
+        assert gh.get("username") == "KullaniciCodesTr"
+
+    def test_begin_device_falls_back_to_device_flow(self, oauth_files,
+                                                    monkeypatch):
+        """gh yoksa klasik device akışı — app creds'siz hata verir."""
+        monkeypatch.setattr(oauth, "_gh_cli_account", lambda: None)
+        with pytest.raises(ValueError, match="app kimliği"):
+            oauth.begin_device("github")
+        # creds varsa device_code endpoint'ine gider (ağ çağrısını
+        # stub'layıp device payload'ı doğrula)
+        oauth.save_app_creds("github", "gh-cid")
+        monkeypatch.setattr(oauth, "_token_request",
+                            lambda url, fields: (_ for _ in ()).throw(
+                                AssertionError("device flow _token_request "
+                                               "kullanmaz")))
+        import urllib.request
+
+        class _R:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self):
+                return __import__("json").dumps({
+                    "device_code": "dc", "user_code": "ABCD-1234",
+                    "verification_uri":
+                        "https://github.com/login/device",
+                    "interval": 5, "expires_in": 900}).encode()
+        monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _R())
+        r = oauth.begin_device("github")
+        assert r["user_code"] == "ABCD-1234"
+        assert r["state"]
+
     def test_client_id_required(self, oauth_files):
         with pytest.raises(ValueError):
             oauth.save_app_creds("google", "  ")

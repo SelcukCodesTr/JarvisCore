@@ -191,6 +191,14 @@ async function _oauthStart(pid, root) {
     toast("Hata: " + err);
     return;
   }
+  if (r.status === "connected") {
+    // gh CLI gibi anında bağlanan akışlar — tarayıcı adımı yok
+    if (wait) wait.innerHTML = "✅ Bağlandı: " +
+      escapeHtml(r.account || pid);
+    toast("✅ " + (r.account || pid) + " bağlandı");
+    renderAyarlar();
+    return;
+  }
   if (r.user_code) {
     _oauthDeviceWait(pid, r);
   } else if (r.auth_url) {
