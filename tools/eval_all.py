@@ -9,6 +9,7 @@ Alt script'ler:
   eval_capability.py → yetenek önerisi isabeti (Faz 3)
   eval_browser.py    → browser_act başarı/hata telemetrisi (Faz 5)
   eval_policy.py     → onay yükü / mod dağılımı / oto-onay (politika)
+  eval_quality.py    → golden-set çıktı kalitesi (canlı model; --quality)
 
 eval_stall yavaş olabilir (canlı bge-m3 embedder çağrıları) —
 --skip-stall ile atlanabilir.
@@ -55,6 +56,13 @@ def main() -> None:
         _run("eval_browser.py")
     if "policy" not in skip:
         _run("eval_policy.py")
+    # eval_quality canlı model çağrısı yapar (yavaş) — varsayılan
+    # kapalı; --quality ile açılır.
+    if "--quality" in sys.argv:
+        _run("eval_quality.py")
+    else:
+        print("\n(eval_quality atlandı — canlı model gerekir; "
+              "--quality ile açılır)")
 
 
 if __name__ == "__main__":
