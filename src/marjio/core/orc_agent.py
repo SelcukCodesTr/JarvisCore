@@ -53,6 +53,28 @@ def _is_overflow_error(err: str) -> bool:
 _REPEAT_NOTE = ("\n\n_⚠ Model yanıtı tekrara düştü — tekrar eden "
                 "kısım kırpıldı._")
 
+# Tek-kelime kontrol/devam mesajları orijinal istek sayılmaz.
+# "tekrar dene"/"devam et"/"evet" gibi akış cevapları orig_user'a
+# yapışınca eylem kapıları (ack/DoD/jüri) literal metni sınıflandırıp
+# susuyordu — model "inceleyeyim" deyip turu bitiriyor, dedektör
+# "chat" sanıp hiçbir şey yapmıyordu.
+_CTRL_MSGS = frozenset({
+    "tekrar dene", "tekrar deneyin", "yeniden dene", "yeniden deneyin",
+    "tekrarla", "try again", "continue",
+    "devam", "devam et", "devam edin", "devami surdur", "devam surdur",
+    "kaldigin yerden devam et", "kaldigin yerden devam",
+    "olur", "tamam", "peki", "evet", "hayir", "ok", "okay",
+    "devam mi", "devam mi et", "/devam", "/retry", "/tekrar",
+})
+
+
+def _is_control_msg(text: str) -> bool:
+    """Mesaj bütünüyle bir kontrol/devam ifadesi mi?"""
+    t = _fold(text or "").strip()
+    t = re.sub(r"[.!?…,]+$", "", t).strip()
+    return t in _CTRL_MSGS
+
+
 # "Söz verip turu bitirme" koruması — model eylem isteğine yalnızca
 # "tamam, ediyorum" deyip araç çağırmadan dönünce bir kez düzeltme
 # turu verilir. Geçmiş-zamanlı teslimatlar ("kontrol ettim") ve
@@ -559,12 +581,14 @@ def run_agent(messages: list[dict[str, str]], model_call,
     delivered: set[str] = set()
     pending_blocked = False
     # DoD sayımı için orijinal kullanıcı isteği — sondaki user
-    # mesajı ("[SİSTEM..." notları hariç; prep_notlar/devam notları
-    # köşeli parantezle başlar).
+    # mesajı ("[SİSTEM..." notları ve "tekrar dene"/"devam et" gibi
+    # kontrol mesajları hariç; prep_notlar/devam notları köşeli
+    # parantezle başlar).
     orig_user = next(
         (str(m.get("content") or "") for m in reversed(messages)
          if m.get("role") == "user"
-         and not str(m.get("content") or "").lstrip().startswith("[")),
+         and not str(m.get("content") or "").lstrip().startswith("[")
+         and not _is_control_msg(str(m.get("content") or ""))),
         "")
     tool_names: list[str] = []
     tool_outputs: list[dict[str, str]] = []
