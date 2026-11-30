@@ -475,6 +475,37 @@ def forget_memory(entry_id: str) -> bool:
         return False
 
 
+def delete_chat(conv_id: str) -> int:
+    """Sohbet silindiğinde ``chat:<cid>:*`` ref'li vektör kayıtlarını
+    temizler — sohbetler-arası hatırlamanın yetim anı olarak
+    kalmasını önler. Silinen point sayısını döner."""
+    if not conv_id or not _ensure_collection():
+        return 0
+    try:
+        from qdrant_client.models import (  # noqa: PLC0415
+            FieldCondition, Filter, MatchValue)
+        prefix = f"chat:{conv_id}:"
+        flt = Filter(must=[FieldCondition(
+            key="kind", match=MatchValue(value="chat"))])
+        ids = []
+        offset = None
+        while True:
+            pts, offset = _client.scroll(
+                _collection_name(), scroll_filter=flt, limit=256,
+                offset=offset, with_payload=True, with_vectors=False)
+            for p in pts:
+                ref = str((p.payload or {}).get("ref") or "")
+                if ref.startswith(prefix):
+                    ids.append(p.id)
+            if offset is None:
+                break
+        if ids:
+            _client.delete(_collection_name(), points_selector=ids)
+        return len(ids)
+    except Exception:  # noqa: BLE001 — temizlik asla silmeyi bozmaz
+        return 0
+
+
 _backfilled_dims: set[int] = set()
 _sync_started = False
 

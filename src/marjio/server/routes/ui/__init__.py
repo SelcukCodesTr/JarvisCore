@@ -178,6 +178,14 @@ def conv_branch(cid: str, body: BranchIn):
 def conv_delete(cid: str):
     if not _srv.conversations.delete(cid):
         raise HTTPException(404, "Sohbet bulunamadı")
+    # Vektör indeksindeki 'chat:<cid>:*' anıları da temizle —
+    # yoksa silinen sohbetin mesajları "geçen sefer" hatırlamasıyla
+    # geri döner (yetim anı sorunu).
+    try:
+        from marjio.core import vectormem as _vm  # noqa: PLC0415
+        _vm.delete_chat(cid)
+    except Exception:  # noqa: BLE001 — temizlik opsiyonel
+        pass
     return {"ok": True}
 
 

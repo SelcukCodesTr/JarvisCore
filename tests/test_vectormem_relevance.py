@@ -82,3 +82,38 @@ class TestEntityOverlap:
         hits = [_hit(0.52, "dosya ile ilgili eski not")]
         rel = vm.relevant_hits(hits, "dosya oluştur lütfen")
         assert rel == []
+
+
+class TestDeleteChat:
+    """Sohbet silme → 'chat:<cid>:*' vektör yetimleri temizlenir."""
+
+    class _P:
+        def __init__(self, pid, ref):
+            self.id = pid
+            self.payload = {"kind": "chat", "ref": ref}
+
+    def test_deletes_only_matching_conv(self, monkeypatch):
+        monkeypatch.setattr(vm, "_ensure_collection", lambda: True)
+        monkeypatch.setattr(vm, "_collection_name",
+                            lambda: "jc_vectors_d1024")
+        points = [self._P("p1", "chat:abc123:h1"),
+                  self._P("p2", "chat:abc123:h2"),
+                  self._P("p3", "chat:xyz999:h3"),
+                  self._P("p4", "tool:deadbeef")]
+        deleted = []
+
+        class FakeClient:
+            def scroll(self, *a, **k):
+                return points, None
+
+            def delete(self, coll, points_selector):
+                deleted.extend(points_selector)
+
+        monkeypatch.setattr(vm, "_client", FakeClient())
+        n = vm.delete_chat("abc123")
+        assert n == 2
+        assert set(deleted) == {"p1", "p2"}
+
+    def test_no_client_returns_zero(self, monkeypatch):
+        monkeypatch.setattr(vm, "_ensure_collection", lambda: False)
+        assert vm.delete_chat("abc123") == 0
