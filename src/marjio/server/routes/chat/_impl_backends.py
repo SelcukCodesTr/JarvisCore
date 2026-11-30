@@ -70,6 +70,49 @@ def _claim_fs_root(body) -> str:
         return ""
 
 
+_CONT_PHRASES = {
+    "devam", "devam et", "devam edin", "devam edelim", "devam et devam",
+    "evet", "evet devam et", "evet devam", "olur", "olur devam et",
+    "tamam", "tamam devam et", "onaylıyorum", "onayla", "onay ver",
+    "sürdür", "devam sürüyor", "devam et devam et", "evet onaylıyorum",
+    "tabii", "tabii devam et", "elbette", "elbette devam et",
+}
+
+
+def _is_continuation(text: str) -> bool:
+    """Mesaj yalnızca 'devam et/evet/olur' tipi devam sinyali mi?
+
+    Saha vakası: 'devam et' embed'de 'chat' sınıfına düşüyor →
+    is_action_request False → otonom kurtarma hiç ateşlenmiyordu;
+    model de toolsuz zayıf final üretince tur boşa gidiyordu."""
+    t = re.sub(r"\s+", " ", (text or "").strip().lower()
+               ).strip(" .!?,")
+    return t in _CONT_PHRASES
+
+
+def _continuation_task(body) -> str:
+    """Devam mesajı için kurtarma görevi: konuşmadaki son gerçek
+    (devam-olmayan) kullanıcı isteğini bulur. Yoksa mesajın kendisi."""
+    msg = str(getattr(body, "message", "") or "")
+    try:
+        from marjio.server import app as _srv  # noqa: PLC0415
+        cid = getattr(body, "conversation_id", "") or ""
+        if cid:
+            hist = _srv.conversations.history(cid, limit=30) or []
+            for h in reversed(hist):
+                if h.get("role") != "user":
+                    continue
+                u = str(h.get("content") or "")
+                if u and not _is_continuation(u):
+                    return (u[:1500]
+                            + "\n\n[Kullanıcı bu işin devam etmesini "
+                              "istedi — kaldığı yerden sürdür ve "
+                              "tamamla.]")
+    except Exception:  # noqa: BLE001
+        pass
+    return msg
+
+
 def _autonomous_rescue(agent: dict, body) -> dict:
     """Birincil ajan döngüsü eylem isteğini teslim edemediğinde
     isteği smolagents motoruna devreder — 'yazdığım ne ise
@@ -96,13 +139,15 @@ def _autonomous_rescue(agent: dict, body) -> dict:
         return agent
     if "Onay gerekiyor" in str(agent.get("reply") or ""):
         return agent
+    _msg = str(getattr(body, "message", "") or "")
+    _cont = _is_continuation(_msg)
     try:
         from marjio.core import stall_detect as _sd
-        if not _sd.is_action_request(str(getattr(body, "message", "")
-                                      or "")):
+        if not _cont and not _sd.is_action_request(_msg):
             return agent
     except Exception:
-        return agent
+        if not _cont:
+            return agent
     _dod = agent.get("dod") or {}
     _needs = (not agent.get("tool_calls")
               or _dod.get("claim_unverified")
@@ -115,13 +160,13 @@ def _autonomous_rescue(agent: dict, body) -> dict:
     try:
         from marjio.core import autonomous as _aut
         _root = _claim_fs_root(body)
+        _task = _continuation_task(body) if _cont else _msg
         journal.append("system", "Otonom kurtarma devreye girdi",
-                       data={"task": str(getattr(body, "message", ""))
-                             [:200], "root": _root,
+                       data={"task": _task[:200], "root": _root,
                              "reason": "zero_tool" if not
-                             agent.get("tool_calls") else "unverified"})
-        _ans = _aut.run(str(getattr(body, "message", "") or ""),
-                        root=_root, max_steps=15)
+                             agent.get("tool_calls") else "unverified",
+                             "continuation": _cont})
+        _ans = _aut.run(_task, root=_root, max_steps=15)
         if _ans and not str(_ans).startswith("Model hatası"):
             agent["reply"] = ("_🤖 Otonom ajan (smolagents) görevi "
                               "tamamladı:_\n\n" + str(_ans))
