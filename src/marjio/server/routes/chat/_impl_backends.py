@@ -176,7 +176,9 @@ def _autonomous_rescue(agent: dict, body) -> dict:
                              agent.get("tool_calls") else "unverified",
                              "continuation": _cont})
         _ans = _aut.run(_task, root=_root, max_steps=15)
-        if _ans and not str(_ans).startswith("Model hatası"):
+        _tcs = int((_aut.last_stats or {}).get("tool_calls") or 0)
+        if (_ans and not str(_ans).startswith("Model hatası")
+                and _tcs > 0):
             agent["reply"] = ("_🤖 Otonom ajan (smolagents) görevi "
                               "tamamladı:_\n\n" + str(_ans))
             agent["tools"] = list(agent.get("tools") or []) \
@@ -185,7 +187,17 @@ def _autonomous_rescue(agent: dict, body) -> dict:
             agent["tool_calls"] = max(int(agent.get("tool_calls")
                                           or 0), 1)
             journal.append("system", "Otonom kurtarma başarılı",
-                           data={"answer": str(_ans)[:300]})
+                           data={"answer": str(_ans)[:300],
+                                 "tool_calls": _tcs})
+        elif _ans and _tcs == 0:
+            # smolagents de araç çağıramadı — 'başarı' gösterme,
+            # akıl-yürütme metnini teslim sayma (saha vakası:
+            # reasoning dökümü 'görev tamamladı' diye sunuldu).
+            journal.append("system",
+                           "Otonom kurtarma araç çağırmadı — "
+                           "sonuç güvenilmez, orijinal yanıt "
+                           "korunuyor",
+                           data={"task": _task[:200]})
         else:
             journal.append("system", "Otonom kurtarma boş döndü",
                            data={"task": str(getattr(

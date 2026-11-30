@@ -16,10 +16,15 @@ Kullanım::
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from . import jobs  # noqa: F401  (yeniden-export kolaylığı)
+
+# run() sonrası doldurulur — çağıran (rescue/jobs) araç kullanımını
+# doğrulamak için okur.
+last_stats: dict[str, Any] = {}
 
 
 def _result_text(r: Any) -> str:
@@ -210,12 +215,62 @@ def _journal():
     return _J
 
 
+def _tool_call_count(agent) -> int:
+    """smolagents agent'ın çalıştırdığı gerçek araç çağrısı sayısı.
+
+    ``agent.memory.steps`` ActionStep nesneleri tutar; her birinin
+    ``tool_calls`` listesi ToolCall(.name) içerir. final_answer
+    çağrıları hariç tutulur (araçsız 'başarı' = başarısızlık)."""
+    n = 0
+    try:
+        steps = getattr(getattr(agent, "memory", None), "steps", None)
+        for step in steps or []:
+            for tc in (getattr(step, "tool_calls", None) or []):
+                name = getattr(tc, "name", None)
+                if name is None and isinstance(tc, dict):
+                    name = tc.get("name")
+                if name and name != "final_answer":
+                    n += 1
+    except Exception:  # noqa: BLE001
+        pass
+    return n
+
+
+def _narrow_root(root: str, task: str) -> str:
+    """Görev metninde geçen ve kök altında VAR OLAN alt dizini bulup
+    çalışma kökünü daraltır.
+
+    Saha vakası: 'WebPage' projesinin root_path'i Desktop'tı —
+    smolagents ajanı Desktop'ta dolaşıp JarvisCore'a saptı. Görev
+    'webpage' der ve Desktop\\webpage dizini varsa kök oraya çekilir."""
+    if not root:
+        return root
+    try:
+        rd = Path(root)
+        if not rd.is_dir():
+            return root
+        words = re.findall(r"[a-zA-ZÇĞİÖŞÜçğıöşü0-9_\-]{3,}",
+                           task or "")
+        # Uzun eşleşmeleri öne al — 'webpage/assets' gibi iç içe
+        # yollar da yakalanır (kelime sırası korunur).
+        best: Path | None = None
+        for w in words:
+            cand = rd / w
+            if cand.is_dir() and (best is None
+                                  or len(str(cand)) > len(str(best))):
+                best = cand
+        return str(best) if best else root
+    except Exception:  # noqa: BLE001
+        return root
+
+
 def run(task: str, root: str = "", max_steps: int = 25,
         jid: str | None = None) -> str:
     """Otonom görevi çalıştırır; jobs.start worker'ı için.
 
     Dönüş: final_answer metni (job detail'e yazılır)."""
     journal = _journal()
+    root = _narrow_root(root, task)
     agent = build_agent(task_root=root, max_steps=max_steps)
     # UI işlerinde craft-skill kuralları (animasyon/typography) ajan
     # talimatlarına eklenir — kullanıcı 'animasyon' demek zorunda değil.
@@ -236,7 +291,10 @@ def run(task: str, root: str = "", max_steps: int = 25,
         journal.append("autonomous", f"Otonom görev hatası: {e}",
                        data={"task": task[:300]})
         raise
+    global last_stats
+    last_stats = {"tool_calls": _tool_call_count(agent)}
     journal.append("autonomous", "Otonom görev bitti",
                    data={"task": task[:300],
-                         "answer": str(out)[:1000]})
+                         "answer": str(out)[:1000],
+                         "tool_calls": last_stats["tool_calls"]})
     return str(out)
