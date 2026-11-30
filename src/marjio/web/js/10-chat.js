@@ -3023,6 +3023,11 @@ async function _sendNow() {
         } else if (t === "plan") {
           setPhase(0);
           add(`📋 plan: ${(ev.steps || []).length} adım`);
+        } else if (t === "review") {
+          add(ev.verdict === "ok"
+            ? "⚖️ DoD-jüri · istek karşılandı ✓"
+            : "⚖️ DoD-jüri · eksik: " + (ev.detail || ""),
+            ev.verdict === "ok" ? "done" : "warn");
         } else {
           if (t === "llm" && toolCount > 0) setPhase(2);
           const ctx = ev.ctx_est

@@ -976,3 +976,44 @@ class TestStepEvents:
                   model, lambda t: "ok", on_event=events.append)
         starts = [e for e in events if e.get("type") == "tool_start"]
         assert starts and starts[0]["args"] == ""
+
+    def test_dod_judge_emits_review_event(self):
+        """Faz D — jüri kararı SSE'e review olayı olarak akar."""
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"list_dir","path":"."}\n```')
+            return "İnceledim, 2 dosya var."
+
+        events = []
+        run_agent(
+            [{"role": "user", "content": "klasörü analiz et"}],
+            model, lambda t: "ok",
+            judge_call=lambda msgs: "",
+            on_event=events.append)
+        rev = [e for e in events if e.get("type") == "review"]
+        assert rev and rev[0]["judge"] == "dod"
+        assert rev[0]["verdict"] == "ok"
+
+    def test_dod_judge_missing_verdict(self):
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"list_dir","path":"."}\n```')
+            return "Bitti."
+
+        judge_json = ('{"fulfilled": false, '
+                      '"missing": "sonuç dosyası yazılmadı"}')
+        events = []
+        run_agent(
+            [{"role": "user", "content": "klasörü analiz et"}],
+            model, lambda t: "ok",
+            judge_call=lambda msgs: judge_json,
+            on_event=events.append)
+        rev = [e for e in events if e.get("type") == "review"
+               and e.get("verdict") == "missing"]
+        assert rev and "sonuç" in rev[0]["detail"]

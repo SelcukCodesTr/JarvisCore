@@ -861,6 +861,10 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 _missing = _dod_judge(
                     judge_call, orig_user, reply_text or raw,
                     tool_outputs)
+                if on_event:
+                    on_event({"type": "review", "judge": "dod",
+                              "verdict": "missing" if _missing else "ok",
+                              "detail": (_missing or "")[:200]})
                 if _missing:
                     dod_stats["judge_missing"] = _missing[:200]
                     messages.append({"role": "assistant",
