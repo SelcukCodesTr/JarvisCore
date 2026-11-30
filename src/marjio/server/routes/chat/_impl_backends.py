@@ -70,6 +70,78 @@ def _claim_fs_root(body) -> str:
         return ""
 
 
+def _autonomous_rescue(agent: dict, body) -> dict:
+    """Birincil ajan döngüsü eylem isteğini teslim edemediğinde
+    isteği smolagents motoruna devreder — 'yazdığım ne ise
+    yapılsın' garantisinin son ağı.
+
+    Tetikleyiciler (hepsi action-request + pending/ask_user yok
+    koşuluyla):
+    - tool_calls == 0 (model hiç araç çalıştırmadı)
+    - dod.claim_unverified / claim_contradicted (teslim iddiası
+      kanıtsız veya disk çürütmeli)
+    - final reply boş/hata
+
+    Başarılıysa agent['reply'] kurtarma çıktısıyla değiştirilir,
+    agent['autonomous_rescue']=True işaretlenir. Herhangi bir
+    hatada orijinal agent dokunulmadan döner."""
+    try:
+        if not bool(settings.get("chat", "autonomous_rescue", True)):
+            return agent
+    except Exception:
+        pass
+    if not isinstance(agent, dict) or not agent.get("final", True):
+        return agent
+    if "ask_user" in (agent.get("tools") or []):
+        return agent
+    if "Onay gerekiyor" in str(agent.get("reply") or ""):
+        return agent
+    try:
+        from marjio.core import stall_detect as _sd
+        if not _sd.is_action_request(str(getattr(body, "message", "")
+                                      or "")):
+            return agent
+    except Exception:
+        return agent
+    _dod = agent.get("dod") or {}
+    _needs = (not agent.get("tool_calls")
+              or _dod.get("claim_unverified")
+              or _dod.get("claim_contradicted")
+              or not str(agent.get("reply") or "").strip()
+              or str(agent.get("reply") or "").startswith(
+                  "Model hatası"))
+    if not _needs:
+        return agent
+    try:
+        from marjio.core import autonomous as _aut
+        _root = _claim_fs_root(body)
+        journal.append("system", "Otonom kurtarma devreye girdi",
+                       data={"task": str(getattr(body, "message", ""))
+                             [:200], "root": _root,
+                             "reason": "zero_tool" if not
+                             agent.get("tool_calls") else "unverified"})
+        _ans = _aut.run(str(getattr(body, "message", "") or ""),
+                        root=_root, max_steps=15)
+        if _ans and not str(_ans).startswith("Model hatası"):
+            agent["reply"] = ("_🤖 Otonom ajan (smolagents) görevi "
+                              "tamamladı:_\n\n" + str(_ans))
+            agent["tools"] = list(agent.get("tools") or []) \
+                + ["autonomous"]
+            agent["autonomous_rescue"] = True
+            agent["tool_calls"] = max(int(agent.get("tool_calls")
+                                          or 0), 1)
+            journal.append("system", "Otonom kurtarma başarılı",
+                           data={"answer": str(_ans)[:300]})
+        else:
+            journal.append("system", "Otonom kurtarma boş döndü",
+                           data={"task": str(getattr(
+                               body, "message", ""))[:200]})
+    except Exception as _re:  # noqa: BLE001
+        journal.append("system", "Otonom kurtarma başarısız",
+                       data={"error": str(_re)[:200]})
+    return agent
+
+
 def _native_probe(model_rec) -> bool | None:
     """Native-tools desteğini model başına tek seferlik probe'la.
 
@@ -291,6 +363,7 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                               max_rounds=_rounds, on_event=_agent_event,
                               final_tools={"ask_user"}, should_stop=_should_stop,
                               fs_root=_claim_fs_root(body)))
+        agent = _autonomous_rescue(agent, body)
         reply, used = agent["reply"], f"extllm:{ext_model}"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
@@ -579,52 +652,10 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                     agent["reply"] = (f"_⤴ {esc_to.name} ile yeniden "
                                       f"denendi._\n\n"
                                       + agent["reply"])
-        # Otonom kurtarma — birincil ajan döngüsü eylem isteğinde SIFIR
-        # araçla zayıf final döndürdüyse (saha: sahte '%100' kartları,
-        # 'boş yanıt') ikinci motor devreye girer: smolagents
-        # ToolCallingAgent aynı görevi kendi loop'uyla, aynı ToolLayer
-        # araçlarıyla yapar. Kullanıcı 'yazdığım ne ise yapılsın'
-        # istiyor — model pes edince istek ölmesin.
-        try:
-            _resc_on = bool(settings.get("chat", "autonomous_rescue",
-                                         True))
-        except Exception:
-            _resc_on = True
-        if (_resc_on and agent.get("final", True)
-                and not agent.get("tool_calls")
-                and "ask_user" not in (agent.get("tools") or [])
-                and "Onay gerekiyor" not in str(agent.get("reply") or "")):
-            try:
-                from marjio.core import stall_detect as _sd2
-                _is_act = _sd2.is_action_request(str(body.message or ""))
-            except Exception:
-                _is_act = False
-            if _is_act:
-                try:
-                    from marjio.core import autonomous as _aut
-                    _root = _claim_fs_root(body)
-                    journal.append(
-                        "system", "Otonom kurtarma devreye girdi",
-                        data={"task": str(body.message)[:200],
-                              "root": _root})
-                    _ans = _aut.run(str(body.message), root=_root,
-                                    max_steps=15)
-                    if _ans and not str(_ans).startswith("Model hatası"):
-                        agent["reply"] = (
-                            "_🤖 Otonom ajan (smolagents) görevi "
-                            "tamamladı:_\n\n" + str(_ans))
-                        agent["tools"] = list(
-                            agent.get("tools") or []) + ["autonomous"]
-                        agent["autonomous_rescue"] = True
-                        agent["tool_calls"] = max(
-                            int(agent.get("tool_calls") or 0), 1)
-                        journal.append(
-                            "system", "Otonom kurtarma başarılı",
-                            data={"answer": str(_ans)[:300]})
-                except Exception as _re:  # noqa: BLE001
-                    journal.append(
-                        "system", "Otonom kurtarma başarısız",
-                        data={"error": str(_re)[:200]})
+        # Otonom kurtarma — eylem isteği teslim edilemediyse
+        # (sıfır araç / kanıtsız iddia / boş final) smolagents
+        # motoruna devredilir; tüm tetikleyiciler helper'da.
+        agent = _autonomous_rescue(agent, body)
         # Faz 3 — reflection: çok araçlı başarılı iş bitince tek
         # seferlik öz-değerlendirme. Ayar üç durumlu: kullanıcı
         # chat.reflection'ı açıkça yazmadıysa Usta+ seviyede varsayılan
@@ -737,6 +768,7 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                               max_rounds=_rounds, on_event=_agent_event,
                               final_tools={"ask_user"}, should_stop=_should_stop,
                               fs_root=_claim_fs_root(body)))
+        agent = _autonomous_rescue(agent, body)
         reply, used = agent["reply"], f"ollama:{model_name}"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
@@ -777,6 +809,7 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                                   tool_schemas=openai_tools(),
                                   should_stop=_should_stop,
                                   fs_root=_claim_fs_root(body)))
+        agent = _autonomous_rescue(agent, body)
         reply, used = agent["reply"], "llama.cpp"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"

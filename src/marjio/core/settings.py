@@ -403,12 +403,13 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
         "autonomous_rescue": SettingSpec(
             "autonomous_rescue", type_="bool", default=True,
             label="Otonom kurtarma (smolagents)",
-            help_text="Birincil ajan döngüsü eylem isteğinde SIFIR "
-                      "araçla zayıf final döndürürse istek ikinci "
-                      "motora (smolagents ToolCallingAgent) devredilir "
-                      "— 'yazdığım ne ise yapılsın' garantisi. "
-                      "Ek model çağrıları sürer; kapalıysa eski "
-                      "davranış (uyarı metni) kalır."),
+            help_text="Birincil ajan döngüsü eylem isteğini teslim "
+                      "edemezse (sıfır araç, kanıtsız/çürütülmüş "
+                      "iddia, boş final) istek ikinci motora "
+                      "(smolagents ToolCallingAgent) devredilir — "
+                      "'yazdığım ne ise yapılsın' garantisi. Tüm "
+                      "backend yollarında geçerli. Ek model çağrıları "
+                      "sürer; kapalıysa eski davranış kalır."),
     },
     "swarm": {
         "forced_profile": SettingSpec(
