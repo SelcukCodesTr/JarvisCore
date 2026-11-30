@@ -71,12 +71,17 @@ def main() -> None:
     rep_dist = Counter()
     uncertain = []
     all_margins = []
+    confident_n = 0
     embed_ok = sd._embedder_ready()
     print(f"embedder: {'HAZIR' if embed_ok else 'KAPALI (regex-only)'}")
     print(f"{len(pairs)} çift taranıyor...\n")
     for user, reply in pairs:
         req = sd.classify(user, "request")
         rep = sd.classify(reply[-1500:], "reply")
+        for cls in (req, rep):
+            if cls and cls[1] >= sd._MIN_SCORE \
+                    and cls[2] >= sd._MIN_MARGIN:
+                confident_n += 1
         req_dist[req[0] if req else "?"] += 1
         rep_dist[rep[0] if rep else "?"] += 1
         # düşük margin = karar sınırda — prototip/eşik gözden geçir
@@ -90,6 +95,9 @@ def main() -> None:
     print("İSTEK dağılımı:", dict(req_dist))
     print("YANIT dağılımı:", dict(rep_dist))
     margins = sorted(all_margins)
+    print(f"güvenli sınıflandırma (skor>={sd._MIN_SCORE}, "
+          f"margin>={sd._MIN_MARGIN}): {confident_n} / "
+          f"{len(pairs) * 2}")
     print(f"\nbelirsiz (margin<0.05): {len(uncertain)} / "
           f"{len(pairs) * 2} sınıflandırma")
     if margins:
