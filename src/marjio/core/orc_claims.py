@@ -239,37 +239,70 @@ def verify_claims(reply: str, tools: list[str] | None,
     return warns
 
 
-def devam_note(message: str, conv_messages: list[dict] | None) -> str:
-    """'devam et' → önceki asistan mesajında checkpoint varsa resume notu.
+_DEVAM_SET = {"devam et", "devam", "devam edin", "devam edelim",
+              "continue", "kaldigin yerden devam et",
+              "kaldığın yerden devam et", "evet", "evet devam et",
+              "olur", "tamam", "tamam devam et", "onaylıyorum",
+              "devam et devam et", "sürdür", "evet onaylıyorum",
+              "tabii", "elbette", "devam sürüyor"}
 
-    Checkpoint metasındaki run_id üzerinden agentruns kaydındaki
-    plan + tamamlanan adımlar da nota eklenir — doğal dil devamı,
-    buton/otomatik resume ile aynı kaliteyi görür."""
+# Asistan mesajı bunlarla bitiyorsa 'onay/soru bekliyor' sayılır —
+# kullanıcı 'devam et' dediğinde tekrar sormaması için direktif
+# notu üretilir (kısır döngü: sor→devam→sor→devam).
+_ASK_TAIL = ("ister misin", "devam edeyim", "onaylıyor musun",
+             "yapayım mı", "yapayım mi", "edeyim mi", "edeyim mi?",
+             "onaylıyor", "onay verir misin", "devam edelim mi",
+             "başlayayım mı", "başlayayım mi", "yapalım mı",
+             "yapalım mi", "tamam mı", "tamam mi")
+
+
+def devam_note(message: str, conv_messages: list[dict] | None) -> str:
+    """'devam et' → checkpoint resume notu VEYA onay-sorusu kırıcı.
+
+    İki durum:
+    1. Checkpoint meta varsa → araç limiti yarım kalmış, resume notu.
+    2. Yok ama son asistan mesajı soru/onay ile bitiyorsa →
+       'TEKRAR SORMA, DOĞRUDAN YAP' direktifi (saha vakası:
+       model her 'devam et'te dosyaları yeniden okuyup aynı soruyu
+       soruyordu — kısır döngü)."""
     low = _fold(message).strip(" .!…")
-    if low not in ("devam et", "devam", "devam edin", "continue",
-                   "kaldigin yerden devam et",
-                   "kaldığın yerden devam et"):
+    if low not in _DEVAM_SET:
         return ""
+    last_a: dict | None = None
     for m in reversed(conv_messages or []):
-        if m.get("role") != "assistant":
-            continue
-        meta = m.get("meta") or {}
-        ck = meta.get("checkpoint")
-        if ck:
-            task = (ck.get("task") if isinstance(ck, dict)
-                    else str(ck)) or ""
-            note = ("[Sistem: Önceki görev araç turu limitinde yarım "
-                    f"kaldı — '{str(task)[:160]}'. Kullanıcı 'devam et' "
-                    "dedi; baştan başlama, eksik kalan adımları "
-                    "tamamla.]")
-            rid = meta.get("run_id")
-            if rid:
-                try:
-                    from . import agentruns as _arm  # noqa: PLC0415
-                    note += _arm.resume_note(_arm.runs.get(str(rid)))
-                except Exception:  # noqa: BLE001 — ilerleme ikincil
-                    pass
-            return note
+        if m.get("role") == "assistant":
+            last_a = m
+            break
+    if last_a is None:
         return ""
+    meta = last_a.get("meta") or {}
+    ck = meta.get("checkpoint")
+    if ck:
+        task = (ck.get("task") if isinstance(ck, dict)
+                else str(ck)) or ""
+        note = ("[Sistem: Önceki görev araç turu limitinde yarım "
+                f"kaldı — '{str(task)[:160]}'. Kullanıcı 'devam et' "
+                "dedi; baştan başlama, eksik kalan adımları "
+                "tamamla.]")
+        rid = meta.get("run_id")
+        if rid:
+            try:
+                from . import agentruns as _arm  # noqa: PLC0415
+                note += _arm.resume_note(_arm.runs.get(str(rid)))
+            except Exception:  # noqa: BLE001 — ilerleme ikincil
+                pass
+        return note
+    # Onay/soru bekleyen tur — kullanıcı onayladı, tekrar sorma.
+    content = str(last_a.get("content") or "")
+    tail = _fold(content[-400:])
+    asks = ("?" in content[-200:]
+            or any(k in tail for k in _ASK_TAIL))
+    if asks:
+        return ("[Sistem: Kullanıcı önceki soruna 'devam et' ile "
+                "ONAY verdi. TEKRAR SORMA ve 'ister misin' deme — "
+                "tespit ettiğin/planladığın işleri DOĞRUDAN uygula "
+                "(write_file/edit_file/run_command). Sadece durum "
+                "raporu verme; eksik kalan adımları bu turda "
+                "tamamla.]")
     return ""
 

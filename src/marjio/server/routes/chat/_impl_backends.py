@@ -92,22 +92,31 @@ def _is_continuation(text: str) -> bool:
 
 def _continuation_task(body) -> str:
     """Devam mesajı için kurtarma görevi: konuşmadaki son gerçek
-    (devam-olmayan) kullanıcı isteğini bulur. Yoksa mesajın kendisi."""
+    (devam-olmayan) kullanıcı isteklerini bulur — son 3 tanesi
+    bağlam olarak birleştirilir ('neden tespit etmedin?' gibi
+    ara sorular asıl işi gölgelemesin diye hepsi verilir).
+    Yoksa mesajın kendisi."""
     msg = str(getattr(body, "message", "") or "")
     try:
         from marjio.server import app as _srv  # noqa: PLC0415
         cid = getattr(body, "conversation_id", "") or ""
         if cid:
-            hist = _srv.conversations.history(cid, limit=30) or []
+            hist = _srv.conversations.history(cid, limit=40) or []
+            reqs: list[str] = []
             for h in reversed(hist):
                 if h.get("role") != "user":
                     continue
-                u = str(h.get("content") or "")
+                u = str(h.get("content") or "").strip()
                 if u and not _is_continuation(u):
-                    return (u[:1500]
-                            + "\n\n[Kullanıcı bu işin devam etmesini "
-                              "istedi — kaldığı yerden sürdür ve "
-                              "tamamla.]")
+                    reqs.append(u[:400])
+                    if len(reqs) >= 3:
+                        break
+            if reqs:
+                reqs.reverse()
+                return ("\n---\n".join(reqs)[:2000]
+                        + "\n\n[Kullanıcı bu işin devam etmesini "
+                          "istedi — kaldığı yerden sürdür, sorma "
+                          "ve tamamla.]")
     except Exception:  # noqa: BLE001
         pass
     return msg
