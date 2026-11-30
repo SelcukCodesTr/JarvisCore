@@ -66,11 +66,33 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
                 history.append({"role": "user",
                                 "content": u.replace("Kullanıcı:", "", 1).strip()})
                 history.append({"role": "assistant", "content": a.strip()})
-        # Karar/tercih kayıtları sistem bağlamına eklenir
-        notes = [e["content"][:200] for e in memory.recall(
-            body.project_id, kind="decision", limit=5)]
+        # Karar/tercih kayıtları — FAZ 2 devamı: sorguyla anlamsal
+        # eşleşenler + her zaman en yeni 1 kayıt (süregelen kural
+        # niteliğinde olabilir). Eskiden son 5'i sorgusuz basılıyordu
+        # ve mem_ctx'i EZİYORDU (AGENTS.md kuralları siliniyordu).
+        notes: list[str] = []
+        try:
+            from marjio.core import vectormem as _vm_dec  # noqa: PLC0415
+            _dhits = _vm_dec.search(
+                body.message, k=6, kind="decision",
+                project_id=body.project_id)
+            notes = [h["text"][:200] for h in _vm_dec.relevant_hits(
+                _dhits, body.message, max_hits=4)]
+        except Exception:  # noqa: BLE001 — vektör katmanı opsiyonel
+            notes = []
+        if not notes:
+            # embedder/indeks yoksa eski davranışa yakın fallback
+            notes = [e["content"][:200] for e in memory.recall(
+                body.project_id, kind="decision", limit=2)]
+        else:
+            _latest = memory.recall(body.project_id, kind="decision",
+                                    limit=1)
+            if _latest and _latest[0]["content"][:200] not in notes:
+                notes = (notes[:3]
+                         + [_latest[0]["content"][:200]])
         if notes:
-            mem_ctx = "\n".join(f"- {n}" for n in notes)
+            mem_ctx = ((mem_ctx + "\n") if mem_ctx else "") \
+                + "\n".join(f"- {n}" for n in notes)
     else:
         # Sohbet oturumu varsa onun geçmişi; yoksa varsayılan konuşmanın
         # (id'siz mesajlar tek sohbette toplanır — aksi halde her mesaj
