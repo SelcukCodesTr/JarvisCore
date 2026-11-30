@@ -284,10 +284,28 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin, ToolsArtifactsMixin):
                 return ToolResult(False, "delete_path", d.to_dict(),
                                   {"error": f"Yol yok: {p}"})
             is_dir = p.is_dir()
+            # Windows'ta salt-okunur (R) öznitelikli dosya/dizinler
+            # rmtree/unlink'te WinError 5 verir — OneDrive veya
+            # attrib ile oluşan 'R' dizinler sahada yakalandı.
+            # onexc: chmod ile yazılabilir yapıp tekrarla.
+            def _chmod_retry(func, path, _exc):
+                try:
+                    import os as _os
+                    import stat as _st
+                    _os.chmod(path, _st.S_IWRITE)
+                    func(path)
+                except Exception:
+                    raise _exc
             if is_dir:
-                shutil.rmtree(p)
+                shutil.rmtree(p, onexc=_chmod_retry)
             else:
-                p.unlink()
+                try:
+                    p.unlink()
+                except PermissionError:
+                    import os as _os
+                    import stat as _st
+                    _os.chmod(p, _st.S_IWRITE)
+                    p.unlink()
             self.journal.append("file_change",
                                 f"{'Klasör' if is_dir else 'Dosya'} silindi: {p}",
                                 data={"path": str(p), "kind": "dir" if is_dir else "file"})
