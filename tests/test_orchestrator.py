@@ -448,6 +448,23 @@ class TestRunAgent:
         assert not _is_ack_only("Tamam, sayım tutuyorum, 5 dosya var.")
         assert not _is_ack_only("Tabi, çayımı içerken bakarım.")
 
+    def test_is_promise_only_unit(self):
+        from marjio.core.orc_agent import _is_promise_only
+        # Saha vakaları: plan + "oluşturuyorum:" / "devam edeyim mi?"
+        assert _is_promise_only(
+            "Anlaşıldı — sistematik bir yaklaşım izleyeceğiz. "
+            "Adım 1: taslak, Adım 2: gönderim. Devam edeyim mi?")
+        assert _is_promise_only(
+            "✅ Adım 1: taslak oluşturma\nİçerik:\nŞimdi taslağı "
+            "oluşturuyorum:")
+        assert _is_promise_only("Şimdi kontrol ediyorum:")
+        # Meşru yanıtlar
+        assert not _is_promise_only(
+            "Sonuç: analiz tamamlandı. 3 dosya buldum.")
+        assert not _is_promise_only(
+            "Dosyalar:\n1. a.py\n2. b.py\nHangisini düzenleyeyim?")
+        assert not _is_promise_only("")
+
 class TestVerifyClaims:
     def test_claim_without_tools_warns(self):
         from marjio.core.orchestrator import verify_claims

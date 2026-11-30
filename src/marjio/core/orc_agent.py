@@ -79,6 +79,45 @@ _ACK_NUDGE = (
     "'tamam/ediyorum' yazıp turu bitirme; araç sonucu gelmeden özet "
     "verme.]")
 
+# Uzun "söz verip bitirme" kalıpları — ack dedektörü ≤260 karakterle
+# sınırlı; model plan + "...oluşturuyorum:" veya "devam edeyim mi?"
+# diye bitirince aynı hastalık. İş-odaklı istekte araçsız plan/vaadi
+# de dürtülür (plan-first ayrı bir ön-adım; ajanın KENDİ planı teslimat
+# değildir).
+_PROMISE_TAIL_RE = re.compile(
+    r"(?:oluşturuyorum|hazırlıyorum|yapıyorum|inceliyorum|araştırıyorum|"
+    r"sorguluyorum|listeleyorum|tarıyorum|okuyorum|gönderiyorum|yazıyorum|"
+    r"ekliyorum|paylaşıyorum|tamamlıyorum|hallediyorum|başlıyorum|"
+    r"devam ediyorum|ediyorum|oluşturacağım|hazırlayacağım|yapacağım|"
+    r"inceleyeceğim|araştıracağım|göndereceğim|yazacağım|"
+    r"paylaşacağım|tamamlayacağım|halledeceğim|başlayacağım)"
+    r"[\s*_`'\"”’]*[:：]?\s*$",
+    re.IGNORECASE)
+_PLAN_MARK_RE = re.compile(
+    r"(?:ad[ıi]m\s*\d|ad[ıi]m\s+ad[ıi]m|✅\s*ad[ıi]m|"
+    r"\bplan(?:ım|ı|ını|ına)?\b)", re.IGNORECASE)
+_ASK_TAIL_RE = re.compile(r"(?:mi|mı|mu|mü)\?\s*$", re.IGNORECASE)
+
+
+def _is_promise_only(text: str) -> bool:
+    """Yanıt 'yakında yapacağım' vaadiyle mi bitiyor? (araçsız tur
+    kapatan plan/duyuru kalıpları — saha vakası: 'Şimdi taslağı
+    oluşturuyorum:' deyip tool'suz dönmek)"""
+    t = (text or "").strip()
+    if not t or len(t) > 2500:
+        return False
+    tail = t.rstrip().rstrip("*_`'\"”’ ").rstrip()
+    # "Şimdi X'i oluşturuyorum:" — eylem duyurusu + iki nokta
+    if tail.endswith(":") and _PLAN_MARK_RE.search(t):
+        return True
+    # Sonda eylem vaadi, teslimat yok
+    if _PROMISE_TAIL_RE.search(tail[-250:]):
+        return True
+    # Plan yapısı + sonda izin sorusu ("devam edeyim mi?")
+    if _PLAN_MARK_RE.search(t) and _ASK_TAIL_RE.search(tail):
+        return True
+    return False
+
 
 # -ayım/-eyim ile biten isimler (sayım, dayım, çayım...) fiil sanılmasın
 _ACK_NOUN_FALSE = {
@@ -432,7 +471,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
             # (exec_total==0: turda zaten araç çalıştıysa sondaki
             # özet/onay meşrudur, dürtülmez.)
             if (not ack_nudged and exec_total == 0
-                    and _is_ack_only(raw)):
+                    and (_is_ack_only(raw)
+                         or _is_promise_only(raw))):
                 ack_nudged = True
                 messages.append({"role": "assistant", "content": raw})
                 messages.append({"role": "user",
