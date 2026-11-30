@@ -1208,3 +1208,60 @@ class TestCreateNudge:
         assert out["dod"].get("claim_unverified")
         assert "Doğrulama" in out["reply"]
         assert "ROADMAP.md" in out["reply"]
+
+    def test_contradicted_claim_when_file_missing(self, tmp_path):
+        """fs_root verilirse DoD-5 disk ground-truth yapar: iddia
+        edilen dosya diskte YOKSA 'çürütüldü' uyarısı çıkar."""
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ('```tool\n{"tool":"write_file",'
+                        '"path":"not.md","content":"x"}\n```')
+            return ("ROADMAP.md oluşturdum, proje hazır.")
+
+        out = run_agent(
+            [{"role": "user",
+              "content": "roadmap uygula ve not oluştur"}],
+            model, lambda t: "yazıldı: not.md",
+            fs_root=str(tmp_path))
+        assert out["final"]
+        assert out["dod"].get("claim_contradicted")
+        assert "BULUNAMADI" in out["reply"]
+
+
+class TestClaimVerify:
+    """core/claimverify — dosya sistemi ground-truth verdict'leri."""
+
+    def test_missing_and_exists(self, tmp_path):
+        from marjio.core.claimverify import verdicts
+        (tmp_path / "var.md").write_text("x", encoding="utf-8")
+        v = verdicts(["var.md", "yok.md"], str(tmp_path))
+        assert v["var.md"] == "exists"
+        assert v["yok.md"] == "missing"
+
+    def test_relative_path_resolved_under_root(self, tmp_path):
+        from marjio.core.claimverify import verdicts
+        d = tmp_path / "alt"
+        d.mkdir()
+        (d / "a.py").write_text("x", encoding="utf-8")
+        v = verdicts([r"alt\a.py", "alt/a.py"], str(tmp_path))
+        assert v[r"alt\a.py"] == "exists"
+        assert v["alt/a.py"] == "exists"
+
+    def test_abstract_name_unresolved(self, tmp_path):
+        from marjio.core.claimverify import verdicts
+        v = verdicts(["roadmap", "ilerleme planı"], str(tmp_path))
+        assert all(x == "unresolved" for x in v.values())
+
+    def test_no_root_all_unresolved(self):
+        from marjio.core.claimverify import verdicts
+        assert verdicts(["x.md"], "") == {"x.md": "unresolved"}
+
+    def test_absolute_path_checked_directly(self, tmp_path):
+        from marjio.core.claimverify import verdicts
+        f = tmp_path / "abs.md"
+        f.write_text("x", encoding="utf-8")
+        v = verdicts([str(f)], "")
+        assert v[str(f)] == "exists"

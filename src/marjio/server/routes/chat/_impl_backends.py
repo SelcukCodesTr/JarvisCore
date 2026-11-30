@@ -53,8 +53,21 @@ for _n in ('_activity', '_activity_done', '_dispatch_intent',
            '_plan_first_needed', '_rule_reply', '_vision_args',
            'agentruns', 'compress_agent_messages',
            'engine', 'journal', 'llm', 'models', 'ollama',
-           'run_agent', 'settings'):
+           'run_agent', 'settings', 'workspaces'):
     globals()[_n] = _ImplObjectProxy(_n)
+
+
+def _claim_fs_root(body) -> str:
+    """claimverify için proje kökü — proje yoksa boş (DoD-5
+    iddiası 'unresolved' kalır, uydurma 'missing' üretmez)."""
+    try:
+        pid = getattr(body, "project_id", "") or ""
+        if not pid:
+            return ""
+        p = workspaces.get(pid)
+        return str((p or {}).get("root_path") or "")
+    except Exception:
+        return ""
 
 
 def _native_probe(model_rec) -> bool | None:
@@ -272,10 +285,12 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
         agent = _overflow_retry(
             run_agent(messages, _ext_call, _dispatch_text,
                       max_rounds=_rounds, on_event=_agent_event,
-                      final_tools={"ask_user"}, should_stop=_should_stop),
+                      final_tools={"ask_user"}, should_stop=_should_stop,
+                      fs_root=_claim_fs_root(body)),
             lambda: run_agent(messages, _ext_call, _dispatch_text,
                               max_rounds=_rounds, on_event=_agent_event,
-                              final_tools={"ask_user"}, should_stop=_should_stop))
+                              final_tools={"ask_user"}, should_stop=_should_stop,
+                              fs_root=_claim_fs_root(body)))
         reply, used = agent["reply"], f"extllm:{ext_model}"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
@@ -499,7 +514,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                                judge_call=(_judge_call
                                            if settings.get(
                                                "chat", "dod_judge",
-                                               True) else None))
+                                               True) else None),
+                               fs_root=_claim_fs_root(body))
             ag["load_ms"] = load_ms
             return ag
 
@@ -669,10 +685,12 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
         agent = _overflow_retry(
             run_agent(messages, _ollama_call, _dispatch_text,
                       max_rounds=_rounds, on_event=_agent_event,
-                      final_tools={"ask_user"}, should_stop=_should_stop),
+                      final_tools={"ask_user"}, should_stop=_should_stop,
+                      fs_root=_claim_fs_root(body)),
             lambda: run_agent(messages, _ollama_call, _dispatch_text,
                               max_rounds=_rounds, on_event=_agent_event,
-                              final_tools={"ask_user"}, should_stop=_should_stop))
+                              final_tools={"ask_user"}, should_stop=_should_stop,
+                              fs_root=_claim_fs_root(body)))
         reply, used = agent["reply"], f"ollama:{model_name}"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
@@ -705,12 +723,14 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                           max_rounds=_rounds, on_event=_agent_event,
                           final_tools={"ask_user"},
                           tool_schemas=openai_tools(),
-                          should_stop=_should_stop),
+                          should_stop=_should_stop,
+                          fs_root=_claim_fs_root(body)),
                 lambda: run_agent(messages, _llm_call, _dispatch_text,
                                   max_rounds=_rounds, on_event=_agent_event,
                                   final_tools={"ask_user"},
                                   tool_schemas=openai_tools(),
-                                  should_stop=_should_stop))
+                                  should_stop=_should_stop,
+                                  fs_root=_claim_fs_root(body)))
         reply, used = agent["reply"], "llama.cpp"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"

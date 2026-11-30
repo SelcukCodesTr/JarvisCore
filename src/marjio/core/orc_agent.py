@@ -641,7 +641,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
               final_tools: set | None = None,
               tool_schemas: list | None = None,
               should_stop=None,
-              judge_call=None) -> dict[str, Any]:
+              judge_call=None,
+              fs_root: str = "") -> dict[str, Any]:
     """Çok turlu ajan döngüsü.
 
     model_call(messages) -> modelin ham metin yanıtı (str) veya
@@ -1088,6 +1089,9 @@ def run_agent(messages: list[dict[str, str]], model_call,
             # iddiası kaldıysa kullanıcıya sessizce yutturulmaz; tur-
             # bazlı kanıt yoksa uyarı eklenir (saha: model aynı sahte
             # 'uygulama %100' kartını ısrarla tekrarlıyordu).
+            # claimverify ile disk ground-truth ayrımı: dosya gerçekten
+            # yoksa iddia ÇÜRÜTÜLÜR (contradicted), varsa ama bu turda
+            # üretilmediyse iddia doğrulanamaz (unverified).
             if (_is_action_request(orig_user)
                     and not pending_blocked):
                 _claims = _dod_reply_claims(final_reply)
@@ -1095,12 +1099,27 @@ def run_agent(messages: list[dict[str, str]], model_call,
                         if not _dod_claim_covered(
                             c, delivered, tool_outputs)]
                 if _unc:
+                    from marjio.core.claimverify import verdicts
+                    _verd = verdicts(_unc, fs_root)
+                    _contra = [c for c in _unc
+                               if _verd.get(c) == "missing"]
+                    _unver = [c for c in _unc
+                              if _verd.get(c) != "missing"]
                     dod_stats["claim_unverified"] = True
-                    final_reply += (
-                        "\n\n⚠ Doğrulama: "
-                        + ", ".join(_unc[:3])
-                        + " için bu turda teslimat aracı çalışmadı — "
-                          "yukarıdaki teslim iddiası doğrulanamadı.")
+                    if _contra:
+                        dod_stats["claim_contradicted"] = _contra[:3]
+                    _warn = []
+                    if _contra:
+                        _warn.append(
+                            "❌ Dosya sisteminde BULUNAMADI — "
+                            "teslim iddiası çürütüldü: "
+                            + ", ".join(_contra[:3]))
+                    if _unver:
+                        _warn.append(
+                            "⚠ Bu turda teslimat aracı çalışmadı — "
+                            "doğrulanamadı: "
+                            + ", ".join(_unver[:3]))
+                    final_reply += "\n\nDoğrulama: " + " | ".join(_warn)
             return {"reply": final_reply,
                     "unparsed_tool": unparsed or None,
                     "unparsed_tool_blocks": dropped,
