@@ -600,11 +600,27 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
             try:
                 if settings.get("chat", "deep_analysis", False):
                     from marjio.core import thinking as _th  # noqa
-                    _tex = _th.payload_extras(
+                    _cand = _th.payload_extras(
                         active,
                         effort=str(settings.get(
                             "chat", "thinking_effort", "")
                             or "") or None) or None
+                    if _cand:
+                        # Sunucu probe'u — eski llama.cpp
+                        # chat_template_kwargs'ı yok sayar; False
+                        # dönerse flag gönderme + bir kez journal.
+                        _sup = _th.supported(llm.base_url, active)
+                        if _sup is False:
+                            journal.append(
+                                "system", "Thinking probu",
+                                data={"model": _native_key(),
+                                      "supported": False,
+                                      "note": "llama.cpp "
+                                      "chat_template_kwargs "
+                                      "desteklemiyor — derin "
+                                      "analiz prompt'la çalışır"})
+                        else:
+                            _tex = _cand
             except Exception:  # noqa: BLE001
                 _tex = None
             try:

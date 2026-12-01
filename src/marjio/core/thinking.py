@@ -17,9 +17,18 @@ modelin template'inin gerçekten anladığı alanları üretir.
 
 from __future__ import annotations
 
+import json
 import struct
+import urllib.error
+import urllib.request
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
+
+_PROBE_FILE = Path(__file__).resolve().parents[3] / "data" / \
+    "thinking_probe.json"
+_probe_mem: dict[str, bool | None] = {}
+_probe_disk: dict[str, bool | None] | None = None
 
 _TEMPLATE_KEY = b"tokenizer.chat_template"
 # GGUF değer tipi → atlama için temel boyutlar (llama_gguf ile aynı)
@@ -124,6 +133,123 @@ def payload_extras(model: Any, *, effort: str | None = None
 
 def supports_thinking(model: Any) -> bool:
     return bool(payload_extras(model))
+
+
+# --- Sunucu yetenek probu ------------------------------------------
+# chat_template_kwargs desteği sunucu sürümüne bağlı (llama.cpp
+# ~b5000+). Eski sunucu alanı sessizce yok sayar — model 'düşünüyor'
+# sanılır ama flag ulaşmaz. _native_probe deseni: model başına bir
+# kezlik probe, disk-cache'li.
+#
+# İki probe biçimi:
+# - reasoning_effort'lu template: GEÇERSİZ effort değeri gönderilir —
+#   template raise_exception üretirse kwargs ulaşmıştır (ucuz, tek
+#   istek); yok sayılırsa normal 200 döner.
+# - yalnız enable_thinking'li template: iki küçük üretim — kwargs'sız
+#   (default thinking açık → reasoning_content beklenir) ve
+#   enable_thinking=false (reasoning kaybolmalı). Ayırt edilemezse
+#   None → flag yine de gönderilir (zararsız).
+
+
+def _post(base_url: str, payload: dict, timeout: int = 180) -> dict:
+    data = json.dumps(payload).encode()
+    req = urllib.request.Request(
+        f"{base_url}/v1/chat/completions", data=data,
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+
+def _reasoning_of(resp: dict) -> str:
+    try:
+        return str(resp["choices"][0]["message"].get(
+            "reasoning_content") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _probe(base_url: str, model: Any) -> bool | None:
+    path = str(getattr(model, "path", "") or "")
+    n = _name(model)
+    has_en, has_eff = (_template_flags(path) if path
+                       else (False, False))
+    if not (has_en or has_eff or "gpt-oss" in n):
+        return False
+    try:
+        if has_eff:
+            # Geçersiz effort — template doğruluyorsa hata, yok
+            # sayılıyorsa normal cevap.
+            try:
+                _post(base_url, {
+                    "messages": [{"role": "user",
+                                  "content": "merhaba"}],
+                    "max_tokens": 1, "temperature": 0,
+                    "chat_template_kwargs": {
+                        "reasoning_effort": "__probe_invalid__"}})
+                return False   # hata yok → kwargs ulaşmadı
+            except urllib.error.HTTPError:
+                return True    # template raise etti → ulaştı
+            except Exception:  # noqa: BLE001
+                return None    # ağ vb. — karar verilemedi
+        # enable_thinking-only template — üretim probu
+        msgs = [{"role": "user",
+                 "content": "1'den 20'ye sayıların toplamı kaç? "
+                            "Adım adım düşün."}]
+        base = _post(base_url, {"messages": msgs, "max_tokens": 400,
+                                "temperature": 0})
+        base_has = bool(_reasoning_of(base))
+        off = _post(base_url, {"messages": msgs, "max_tokens": 400,
+                               "temperature": 0,
+                               "chat_template_kwargs": {
+                                   "enable_thinking": False}})
+        off_has = bool(_reasoning_of(off))
+        if base_has and not off_has:
+            return True     # kwargs etkili — thinking kapatılabildi
+        if off_has:
+            return False    # kapatılamadı → sunucu yok sayıyor
+        return None         # default zaten düşünmüyor — belirsiz
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _load_disk() -> dict[str, bool | None]:
+    global _probe_disk
+    if _probe_disk is None:
+        try:
+            _probe_disk = {
+                str(k): (None if v is None else bool(v))
+                for k, v in json.loads(
+                    _PROBE_FILE.read_text(encoding="utf-8")
+                ).items()}
+        except Exception:  # noqa: BLE001
+            _probe_disk = {}
+    return _probe_disk
+
+
+def supported(base_url: str, model: Any) -> bool | None:
+    """Sunucunun chat_template_kwargs'ı gerçekten uygulayıp
+    uygulamadığı. None = belirsiz (flag yine de gönderilir —
+    zararsız); False = eski sunucu, flag gönderme."""
+    key = f"{base_url}|{getattr(model, 'path', '') or _name(model)}"
+    if key in _probe_mem:
+        return _probe_mem[key]
+    disk = _load_disk()
+    if key in disk:
+        _probe_mem[key] = disk[key]
+        return disk[key]
+    res = _probe(base_url, model)
+    _probe_mem[key] = res
+    if res is not None:
+        # Yalnız kesin sonuçlar kalıcı — None (sunucu down/belirsiz)
+        # sonraki açılışta yeniden denensin.
+        try:
+            disk = _load_disk()
+            disk[key] = res
+            _PROBE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            _PROBE_FILE.write_text(json.dumps(disk), encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+    return res
 
 
 DEEP_ANALYSIS_NOTE = (
