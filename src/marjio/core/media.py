@@ -432,15 +432,38 @@ class MediaService:
     def generate_video(self, prompt: str, *, out_path: str | None = None,
                        frames: int | None = None, steps: int | None = None,
                        height: int | None = None, width: int | None = None,
-                       guidance: float | None = None) -> dict[str, Any]:
-        """Video üretimini arka planda başlatır; job_id döner."""
+                       guidance: float | None = None,
+                       image: str | None = None,
+                       series: str | dict | None = None) -> dict[str, Any]:
+        """Video üretimini arka planda başlatır; job_id döner.
+
+        ``series`` verilirse karakter kilidi prompt'a eklenir ve
+        serinin referans görseli ilk kare olarak kullanılır (açık
+        ``image`` verilmediyse). ``image`` TI2V ilk-kare yoludur."""
         d = self.defaults
         # Prompt'taki "5 saniye 144p" gibi talimatları parametreye çevir
         parsed = self._parse_video_request(prompt)
         prompt = parsed["prompt"]
+        _lock = ""
+        _srec = None
+        if series:
+            try:
+                from . import series as _sr  # noqa: PLC0415
+                _srec = series if isinstance(series, dict) \
+                    else _sr.get(str(series))
+                _lock = _sr.lock_prompt(_srec)
+            except Exception:  # noqa: BLE001
+                _srec, _lock = None, ""
+        if _lock:
+            prompt = _lock + prompt
         _suf = str(d.get("video_prompt_suffix") or "").strip()
         if _suf:
             prompt = f"{prompt} {_suf}"
+        # İlk kare: açık parametre > seri referansı
+        if not image and _srec:
+            image = str((_srec or {}).get("ref_image") or "") or None
+            if image and not Path(image).exists():
+                image = None
         frames = frames or parsed.get("frames") or int(d.get("video_frames", 49))
         target_h = parsed.get("target_h")
         steps = steps or int(d.get("video_steps", 30))
@@ -478,6 +501,8 @@ class MediaService:
                 "--frames", str(frames), "--steps", str(steps),
                 "--height", str(height), "--width", str(width),
                 "--guidance", str(guidance)]
+        if image and Path(str(image)).exists():
+            args += ["--image", str(image)]
         if scale_to:
             args += ["--scale-to", str(scale_to)]
         # Kalıcı kuyruk: restart'ta iş kaydı 'interrupted' olur, argümanlar
@@ -498,12 +523,17 @@ class MediaService:
                 "task_id": task_id,
                 "params": {"frames": frames, "steps": steps,
                            "height": height, "width": width,
-                           "guidance": guidance},
+                           "guidance": guidance,
+                           "series": (_srec or {}).get("name")
+                           if _srec else None,
+                           "image": image or None},
             }
         threading.Thread(target=self._video_worker,
                          args=(job_id, args), daemon=True).start()
         res = {"ok": True, "job_id": job_id, "status": "running",
                "out": str(out)}
+        if _srec:
+            res["series"] = (_srec or {}).get("name")
         if parsed.get("duration_clamped_s"):
             res["warning"] = (
                 f"İstenen ~{parsed['duration_clamped_s']:.0f} saniye; "
@@ -528,10 +558,32 @@ class MediaService:
                        width: int | None = None,
                        height: int | None = None,
                        steps: int | None = None,
-                       seed: int | None = None) -> dict[str, Any]:
+                       seed: int | None = None,
+                       series: str | dict | None = None) -> dict[str, Any]:
         """Metinden görsel üretimini arka planda başlatır (ComfyUI +
-        Z-Image-Turbo); video işleriyle aynı job altyapısını kullanır."""
+        Z-Image-Turbo); video işleriyle aynı job altyapısını kullanır.
+        ``series`` verilirse karakter kilidi prompt'a eklenir; seri
+        sabit seed'i tanımlıysa ve seed verilmediyse o kullanılır —
+        seri içi kompozisyon tutarlılığı için."""
         d = self.defaults
+        _srec = None
+        if series:
+            try:
+                from . import series as _sr  # noqa: PLC0415
+                _srec = series if isinstance(series, dict) \
+                    else _sr.get(str(series))
+            except Exception:  # noqa: BLE001
+                _srec = None
+        if _srec:
+            try:
+                from . import series as _sr2  # noqa: PLC0415
+                _lk = _sr2.lock_prompt(_srec)
+                if _lk:
+                    prompt = _lk + prompt
+            except Exception:  # noqa: BLE001
+                pass
+            if seed is None and _srec.get("image_seed") is not None:
+                seed = int(_srec["image_seed"])
         _suf = str(d.get("image_prompt_suffix") or "").strip()
         if _suf:
             prompt = f"{prompt} {_suf}"
@@ -575,12 +627,17 @@ class MediaService:
                 "started_at": time.time(), "task_id": task_id,
                 "params": {"width": width, "height": height,
                            "steps": steps or int(d.get("image_steps", 8)),
-                           "seed": seed},
+                           "seed": seed,
+                           "series": (_srec or {}).get("name")
+                           if _srec else None},
             }
         threading.Thread(target=self._video_worker,
                          args=(job_id, args), daemon=True).start()
-        return {"ok": True, "job_id": job_id, "status": "running",
-                "out": str(out)}
+        res = {"ok": True, "job_id": job_id, "status": "running",
+               "out": str(out)}
+        if _srec:
+            res["series"] = (_srec or {}).get("name")
+        return res
 
     def resume_video(self, job_id: str, args: list[str],
                      task_id: str | None = None) -> dict[str, Any]:

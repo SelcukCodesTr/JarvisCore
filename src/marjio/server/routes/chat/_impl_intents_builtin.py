@@ -181,7 +181,9 @@ def _h_media_intents(intent: dict):
         gate = _gpu_busy_reply(force=bool(intent.get("force")))
         if gate:
             return gate
-        res = media.generate_video(prompt)
+        from marjio.core import series as _sr_v  # noqa: PLC0415
+        _vp, _vsid = _sr_v.extract(prompt)
+        res = media.generate_video(_vp, series=_vsid or None)
         if not res.get("ok"):
             return {"reply": f"Video başlatılamadı: {res.get('error')}",
                     "backend": "medya"}
@@ -207,11 +209,15 @@ def _h_media_intents(intent: dict):
         if gate:
             return gate
         prompt, count = media.parse_batch(prompt)
+        from marjio.core import series as _sr_i  # noqa: PLC0415
+        _ip, _isid = _sr_i.extract(prompt)
+        prompt = _ip
         jobs_out = []
         for i in range(count):
             kw = {"seed": (int(time.time() * 1000) % 2**31) + i} \
                 if count > 1 else {}
-            res = media.generate_image(prompt, **kw)
+            res = media.generate_image(prompt, series=_isid or None,
+                                       **kw)
             if not res.get("ok"):
                 break
             jobs_out.append(res)

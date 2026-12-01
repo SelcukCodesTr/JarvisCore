@@ -442,6 +442,51 @@ def _h_slash_fs_media(cmd, arg, project_id):
                          f"({res.get('duration','?')} sn):\n\n"
                          f"{res.get('text','')}",
                 "backend": "medya"}
+    if cmd == "/seri":
+        from marjio.core import series as _sr  # noqa: PLC0415
+        if not arg:
+            ss = _sr.list_series()
+            if not ss:
+                return {"reply": "Kayıtlı medya serisi yok. "
+                        "`/seri <ad> | <karakter tarifi>` ile "
+                        "oluştur — örn: `/seri ayse | young woman, "
+                        "long dark hair, red coat, black boots`",
+                        "backend": "medya"}
+            lines = ["**Medya serileri** (karakter kilidi)"]
+            for s in ss:
+                lines.append(f"- **{s['name']}** (`{s['id']}`) — "
+                             f"{str(s.get('character') or '')[:90]}")
+            lines.append("\nKullanım: `ayse serisi: sokakta yürüyor` "
+                         "veya `/video ayse serisi: ...` — tarif her "
+                         "üretime otomatik eklenir.")
+            return {"reply": "\n".join(lines), "backend": "medya"}
+        if "|" in arg:
+            name, ch = arg.split("|", 1)
+            rec = _sr.create(name.strip(), ch.strip())
+            journal.append("media",
+                           f"Medya serisi kaydedildi: {rec['name']}",
+                           data={"series_id": rec["id"]})
+            return {"reply": f"✅ Seri **{rec['name']}** kaydedildi "
+                    f"(`{rec['id']}`). Bundan sonra `'{rec['name']} "
+                    "serisi: <sahne>'` yazınca karakter tarifi "
+                    "otomatik prompt'a eklenir.",
+                    "backend": "medya"}
+        name = arg.strip().split()[0] if arg.strip() else ""
+        s = _sr.resolve(name)
+        if s and (len(arg.strip().split()) == 1
+                  or arg.strip().lower().endswith(" sil")):
+            if "sil" in arg.lower() or len(arg.strip().split()) == 1:
+                if "sil" not in arg.lower():
+                    return {"reply": f"**{s['name']}** — "
+                            f"{str(s.get('character') or '')[:200]}\n\n"
+                            "Silmek için: `/seri " + s["name"]
+                            + " sil`", "backend": "medya"}
+                _sr.delete(s["id"])
+                return {"reply": f"🗑️ **{s['name']}** serisi silindi.",
+                        "backend": "medya"}
+        return _slash_usage(
+            "`/seri` listele · `/seri <ad> | <karakter tarifi>` "
+            "kaydet · `/seri <ad> sil` sil")
     if cmd == "/video":
         if not arg:
             return _slash_usage("`/video <prompt>` — örn: `/video bir kedi masada oturuyor`")
@@ -453,7 +498,9 @@ def _h_slash_fs_media(cmd, arg, project_id):
         gate = _gpu_busy_reply(force="zorla" in arg.lower())
         if gate:
             return gate
-        res = media.generate_video(arg)
+        from marjio.core import series as _sr_v  # noqa: PLC0415
+        _vprompt, _vsid = _sr_v.extract(arg)
+        res = media.generate_video(_vprompt, series=_vsid or None)
         if not res.get("ok"):
             return {"reply": f"Video başlatılamadı: {res.get('error')}",
                     "backend": "medya"}
@@ -479,12 +526,15 @@ def _h_slash_fs_media(cmd, arg, project_id):
         gate = _gpu_busy_reply(force="zorla" in arg.lower())
         if gate:
             return gate
-        prompt, count = media.parse_batch(arg)
+        from marjio.core import series as _sr_i  # noqa: PLC0415
+        _iprompt, _isid = _sr_i.extract(arg)
+        prompt, count = media.parse_batch(_iprompt)
         jobs_out = []
         for i in range(count):
             kw = {"seed": (int(time.time() * 1000) % 2**31) + i} \
                 if count > 1 else {}
-            res = media.generate_image(prompt, **kw)
+            res = media.generate_image(prompt, series=_isid or None,
+                                       **kw)
             if not res.get("ok"):
                 break
             jobs_out.append(res)

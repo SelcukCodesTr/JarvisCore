@@ -120,6 +120,8 @@ class VideoIn(BaseModel):
     height: int | None = None
     width: int | None = None
     guidance: float | None = None
+    image: str | None = None        # ilk kare (TI2V) — karakter/sahne kilidi
+    series: str | None = None       # seri adı/id — karakter kilidi prompt'a eklenir
 
 
 class ImageIn(BaseModel):
@@ -130,4 +132,5 @@ class ImageIn(BaseModel):
     steps: int | None = None
     seed: int | None = None
     count: int = 1               # seri üretim — 1-8 varyasyon
+    series: str | None = None    # seri adı/id — karakter kilidi
 

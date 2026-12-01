@@ -299,7 +299,7 @@ def media_video(body: VideoIn):
     result = _srv.media.generate_video(
         body.prompt, out_path=body.out_path, frames=body.frames,
         steps=body.steps, height=body.height, width=body.width,
-        guidance=body.guidance)
+        guidance=body.guidance, image=body.image, series=body.series)
     if not result.get("ok"):
         raise HTTPException(409,
                             result.get("error", "Video başlatılamadı"))
@@ -338,7 +338,8 @@ def media_image(body: ImageIn):
             kw["seed"] = _rnd.randint(1, 2**31 - 1) + i
         result = _srv.media.generate_image(
             body.prompt, out_path=body.out_path, width=body.width,
-            height=body.height, steps=body.steps, **kw)
+            height=body.height, steps=body.steps,
+            series=body.series, **kw)
         # VRAM hatası → ComfyUI cache'ini boşaltıp bir kez retry
         # (VRAM'i llama modeli tutuyorsa retry da başarısız olur —
         # hata yine dürüstçe döner)
@@ -351,7 +352,8 @@ def media_image(body: ImageIn):
                 pass
             result = _srv.media.generate_image(
                 body.prompt, out_path=body.out_path, width=body.width,
-                height=body.height, steps=body.steps, **kw)
+                height=body.height, steps=body.steps,
+                series=body.series, **kw)
         if result.get("ok"):
             jobs_out.append({"job_id": result.get("job_id"),
                              "status": "running",
@@ -492,5 +494,44 @@ def preview_file(path: str):
     if not p.exists() or not p.is_file():
         raise HTTPException(404, "Dosya bulunamadı")
     return FileResponse(p)
+
+# --- Medya serileri (karakter sürekliliği) ---------------------------------
+
+class SeriesIn(BaseModel):
+    name: str
+    character: str = ""        # prompt parçası — EN önerilir
+    ref_image: str = ""        # ilk kare referansı (opsiyonel)
+    image_seed: int | None = None
+
+
+@router.get("/api/series")
+def series_list():
+    from marjio.core import series as _sr  # noqa: PLC0415
+    return {"series": _sr.list_series()}
+
+
+@router.post("/api/series")
+def series_create(body: SeriesIn):
+    from marjio.core import series as _sr  # noqa: PLC0415
+    try:
+        rec = _sr.create(body.name, body.character,
+                         ref_image=body.ref_image,
+                         image_seed=body.image_seed)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    _srv.journal.append("media",
+                        f"Medya serisi kaydedildi: {rec['name']}",
+                        data={"series_id": rec["id"]})
+    return {"ok": True, "series": rec}
+
+
+@router.delete("/api/series/{sid}")
+def series_delete(sid: str):
+    from marjio.core import series as _sr  # noqa: PLC0415
+    if not _sr.delete(sid):
+        raise HTTPException(404, "seri bulunamadı")
+    _srv.journal.append("media", f"Medya serisi silindi: {sid}")
+    return {"ok": True}
+
 
 from marjio.server import app as _srv  # noqa: E402 — C16: tembel import (import-sırası güvenliği)

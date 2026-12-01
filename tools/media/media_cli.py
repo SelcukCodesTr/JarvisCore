@@ -201,6 +201,14 @@ def cmd_video(args) -> int:
         num_inference_steps=args.steps,
         guidance_scale=args.guidance,
     )
+    # İlk kare referansı — TI2V'nin image girişi; karakter/sahne
+    # sürekliliği için aynı kareyi her bölüme beslemek yerine
+    # bölümün kendi açılış karesi verilir.
+    _img_path = getattr(args, "image", None)
+    if _img_path:
+        from PIL import Image as _PILImage
+        _img = _PILImage.open(_img_path).convert("RGB")
+        pipe_kwargs["image"] = _img
     try:
         # callback_outputs None kalırsa .pop patlar — latents'i tensor
         # girdisi olarak istiyoruz (diffusers 0.43 WanPipeline).
@@ -209,6 +217,19 @@ def cmd_video(args) -> int:
     except TypeError:
         # Eski diffusers: callback desteklemiyorsa adsız çalıştır
         result = pipe(**pipe_kwargs)
+    except Exception:
+        # image parametresi bu pipeline'da desteklenmiyorsa ilk
+        # kareyi atıp dürüst uyarıyla devam et.
+        if not _img_path:
+            raise
+        pipe_kwargs.pop("image", None)
+        print("[media_cli] --image desteklenmedi, T2V'ye düşüldü",
+              file=sys.stderr)
+        try:
+            result = pipe(**pipe_kwargs, callback_on_step_end=_progress,
+                          callback_on_step_end_tensor_inputs=["latents"])
+        except TypeError:
+            result = pipe(**pipe_kwargs)
     export_to_video(result.frames[0], str(out), fps=24)
     # İstenen çözünürlük modelin pratik altındaysa ffmpeg ile küçült
     if getattr(args, "scale_to", None):
@@ -544,6 +565,9 @@ def main() -> int:
     p.add_argument("--guidance", type=float, default=5.0)
     p.add_argument("--scale-to", type=int, default=None,
                    help="hedef yükseklik (px) — altındaysa ffmpeg ile küçült")
+    p.add_argument("--image", default=None,
+                   help="ilk kare görseli — TI2V modu (karakter/sahne "
+                        "sürekliliği için referans kare)")
     p.set_defaults(fn=cmd_video)
 
     p = sub.add_parser("image"); p.add_argument("prompt")
