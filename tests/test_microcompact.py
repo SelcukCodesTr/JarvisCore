@@ -174,3 +174,53 @@ class TestRunState:
                         lambda t: "x",
                         state_dir=str(tmp_path / "yok" / "\x00"))
         assert out["final"]
+
+
+class TestCompactV2:
+    """Faz 1d/1e — yapılandırılmış compact: kullanıcı mesajları
+    verbatim, STATE.md taşınır, kuyruk araç-çifti güvenli."""
+
+    def _msgs(self):
+        msgs = [{"role": "system", "content": "SYS"}]
+        msgs.append({"role": "user", "content": "login sayfası yap"})
+        for i in range(20):
+            msgs.append({"role": "assistant",
+                         "content": f"asistan {i}"})
+            msgs.append({"role": "user",
+                         "content": f"ARAÇ SONUCU (araç: read_file) — "
+                                    f"içerik {i} " + "x" * 80})
+        msgs.append({"role": "assistant", "content": "son asistan"})
+        msgs.append({"role": "user", "content": "devam et"})
+        return msgs
+
+    def test_user_msgs_verbatim_in_summary(self):
+        from marjio.core.orchestrator import compress_agent_messages
+        msgs = self._msgs()
+        assert compress_agent_messages(msgs, keep_last=6,
+                                       state_md="# Hedef: x")
+        summ = msgs[1]["content"]
+        assert "login sayfası yap" in summ          # verbatim
+        assert "\n- devam et" not in summ          # kuyrukta, özet dışı
+        assert "STATE.md" in summ or "Run durumu" in summ
+        assert "read_file" in summ                  # araç istatistiği
+
+    def test_tail_never_starts_with_tool_result(self):
+        from marjio.core.orchestrator import compress_agent_messages
+        msgs = self._msgs()
+        # keep_last kuyruk tool-result ile başlasın diye ayarla:
+        # msgs son 2'si assistant+user; keep_last=7 → kuyruk
+        # ARAÇ SONUCU ile başlayabilir → safe-tail geri çekmeli.
+        compress_agent_messages(msgs, keep_last=7)
+        # Özet mesajından sonraki ilk gerçek mesaj tool-result OLAMAZ
+        first_real = msgs[2]
+        assert "ARAÇ SONUCU" not in str(first_real.get("content"))[:60]
+
+    def test_state_files_extracted(self):
+        recs = [{"tool": "write_file",
+                 "arguments": {"path": "src/a.py"}, "output": "ok"},
+                {"tool": "run_command", "arguments": {"cmd": "ls"},
+                 "output": "x"},
+                {"tool": "edit_file",
+                 "arguments": {"path": "src/b.py"}, "output": "ok"}]
+        files = orc_agent._state_files(recs)
+        assert files == ["src/a.py", "src/b.py"]

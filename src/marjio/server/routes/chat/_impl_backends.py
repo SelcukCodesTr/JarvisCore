@@ -405,7 +405,19 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
         """
         if not agent.get("context_overflow"):
             return agent
-        if not compress_agent_messages(messages):
+        # STATE.md run hafızası — compact özetine taşınır
+        # (Faz 1e re-injection: hedef/dosyalar/riskler kaybolmaz).
+        _state_md = ""
+        try:
+            _sd = _run_state_dir()
+            if _sd:
+                from pathlib import Path as _P  # noqa: PLC0415
+                _sf = _P(_sd) / "STATE.md"
+                if _sf.exists():
+                    _state_md = _sf.read_text(encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+        if not compress_agent_messages(messages, state_md=_state_md):
             return agent
         try:
             journal.append("system",

@@ -606,27 +606,88 @@ def _call_model(model_call, messages: list[dict[str, str]],
     return {"text": f"Model hatası: {last_err}", "finish_reason": None,
             "error": last_err, "overflow": False,
             "attempts": max_retries + 1}
+def _safe_tail_start(messages: list[dict[str, Any]],
+                     keep_last: int) -> int:
+    """keep_last pencere başlangıcını araç-çifti güvenli sınırına
+    çeker: kuyruk asla yetim tool-result ile başlamaz (native
+    role:tool veya metin-protokolü 'ARAÇ SONUCU' user mesajı).
+    Böylece assistant tool_calls ↔ sonuç eşleşmesi korunur."""
+    i = max(1, len(messages) - keep_last)
+    while i > 1 and i < len(messages) \
+            and _is_tool_result_msg(messages[i]):
+        i -= 1
+    return i
+
+
+def _compact_user_msgs(dropped: list[dict[str, Any]],
+                       cap: int = 15) -> list[str]:
+    """Düşen aralıktaki gerçek kullanıcı mesajlarını verbatim
+    toplar (Codex bridge-pattern: kullanıcı talepleri asla
+    özetlenmez). Nudge/not mesajları ve araç sonuçları hariç."""
+    out = []
+    for m in dropped:
+        if not isinstance(m, dict) or m.get("role") != "user":
+            continue
+        c = str(m.get("content") or "").strip()
+        if not c or c.startswith("[SİSTEM") \
+                or _is_tool_result_msg(m):
+            continue
+        out.append(c[:400])
+        if len(out) >= cap:
+            break
+    return out
+
+
+def _compact_tool_stats(dropped: list[dict[str, Any]]) -> str:
+    """Düşen aralıktaki araç kullanım özetini tek satırda üretir —
+    compact sonrası model 'neyi kaç kez çağırdım'ı hatırlar."""
+    counts: dict[str, int] = {}
+    for m in dropped:
+        if _is_tool_result_msg(m):
+            n = _tool_result_name(m)
+            counts[n] = counts.get(n, 0) + 1
+    if not counts:
+        return ""
+    top = sorted(counts.items(), key=lambda kv: -kv[1])[:8]
+    return "Araç kullanımı: " + ", ".join(
+        f"{k}×{v}" for k, v in top)
+
+
 def compress_agent_messages(messages: list[dict[str, Any]],
-                            keep_last: int = 10) -> bool:
+                            keep_last: int = 12,
+                            state_md: str = "") -> bool:
     """Ajan döngüsü içinde şişen mesaj listesini yerinde sıkıştırır.
 
-    [system, ...eski turlar..., ...son turlar...] → sistem + özet notu
-    + son keep_last mesaj. Tool-result çiftlerini ortadan bölmemek için
-    yalnızca baş/son korunur. Değişiklik yapıldıysa True döner.
+    v2 (Faz 1d/1e): kaba 'son N' kesimi yerine yapılandırılmış köprü —
+    sistem promptu korunur, kullanıcı mesajları verbatim taşınır
+    (Codex bridge-pattern), STATE.md run hafızası olarak eklenir,
+    araç kullanım istatistiği özetlenir, kuyruk araç-çifti güvenli
+    sınırdan başlar. İçerik kaybolmaz — journal + vectormem'de durur.
     """
     if len(messages) <= keep_last + 3:
         return False
     head = messages[:1]                      # system prompt
-    tail = messages[-keep_last:]
-    dropped = messages[1:-keep_last]
-    parts = []
-    for m in dropped[-12:]:
-        c = str(m.get("content") or "").strip().replace("\n", " ")
-        if c:
-            parts.append(f"{m.get('role','?')}: {c[:100]}")
-    summary = ("[SİSTEM: Bağlam sınırı aşıldığı için önceki "
-               f"{len(dropped)} mesaj sıkıştırıldı. Özet: "
-               + " | ".join(parts)[-600:] + "]")
+    tail_start = _safe_tail_start(messages, keep_last)
+    tail = messages[tail_start:]
+    dropped = messages[1:tail_start]
+    if not dropped:
+        return False
+
+    lines = ["[SİSTEM: BAĞLAM YENİLENDİ — önceki "
+             f"{len(dropped)} mesaj sıkıştırıldı. Tam geçmiş "
+             "journal'da; detay gerekirse memory_search ile "
+             "geri çek. Göreve kaldığın yerden devam et.]"]
+    users = _compact_user_msgs(dropped)
+    if users:
+        lines += ["", "**Kullanıcı istekleri (aynen):**"]
+        lines += [f"- {u}" for u in users]
+    stats = _compact_tool_stats(dropped)
+    if stats:
+        lines += ["", stats]
+    if state_md:
+        lines += ["", "**Run durumu (STATE.md):**",
+                  state_md.strip()[:3000]]
+    summary = "\n".join(lines)
     messages[:] = head + [{"role": "user", "content": summary}] + tail
     return True
 
@@ -699,10 +760,36 @@ def _est_ctx_tokens(messages: list[dict[str, Any]]) -> int:
     return total // 3
 
 
+_STATE_FILE_TOOLS = {"write_file", "edit_file", "multi_edit",
+                     "apply_patch", "create_file"}
+
+
+def _state_files(exec_records: list) -> list[str]:
+    """exec_records içinden dosya-değiştiren araçların path'lerini
+    sırayla, tekil çıkarır — STATE.md 'Dokunulan dosyalar' bölümü."""
+    out: list[str] = []
+    for r in exec_records or []:
+        if not isinstance(r, dict):
+            continue
+        if r.get("tool") not in _STATE_FILE_TOOLS:
+            continue
+        args = r.get("arguments")
+        path = ""
+        if isinstance(args, dict):
+            path = str(args.get("path") or args.get("file")
+                       or args.get("file_path") or "")
+        elif args:
+            path = str(args)
+        path = path.strip().strip("'\"")
+        if path and path not in out:
+            out.append(path)
+    return out
+
+
 def _write_run_state(state_dir: str, *, orig_user: str, rounds: int,
                      exec_total: int, tool_names: list,
                      tool_outputs: list, dod_stats: dict,
-                     delivered: set) -> None:
+                     delivered: set, exec_records: list = ()) -> None:
     """Her model çağrısından önce run durumunu STATE.md'ye yazar.
 
     Claude Code'un session-memory'sinin deterministik karşılığı:
@@ -725,6 +812,10 @@ def _write_run_state(state_dir: str, *, orig_user: str, rounds: int,
         if tool_names:
             lines += ["", "**Kullanılan araçlar:** "
                       + ", ".join(dict.fromkeys(tool_names))]
+        files = _state_files(exec_records)
+        if files:
+            lines += ["", "**Dokunulan dosyalar:**"]
+            lines += [f"- {f}" for f in files[-15:]]
         if tool_outputs:
             lines += ["", "**Son araç çıktıları:**"]
             for o in tool_outputs[-5:]:
@@ -905,7 +996,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 state_dir, orig_user=orig_user, rounds=rounds,
                 exec_total=exec_total, tool_names=tool_names,
                 tool_outputs=tool_outputs, dod_stats=dod_stats,
-                delivered=delivered)
+                delivered=delivered, exec_records=exec_records)
         # Mikro-kompakt — context eşiği proaktif aşılmadan eski
         # araç sonuçları placeholder'a çevrilir (Claude Code tool-
         # result clearing). Gerçek usage varsa o, yoksa ~3kr/token
