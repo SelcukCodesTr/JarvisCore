@@ -155,7 +155,8 @@ class TestLimitSummary:
             return '```tool\n{"tool":"list_dir","path":"."}\n```'
 
         out = run_agent([{"role": "user", "content": "x"}], model,
-                        lambda t: "dizin içeriği", max_rounds=1)
+                        lambda t: "dizin içeriği", max_rounds=1,
+                        max_segments=0)
         assert out["limit_reached"]
         assert out["reply"] == "ÖZET: 2 dosya yazıldı, testler geçti."
 
@@ -167,7 +168,8 @@ class TestLimitSummary:
             return '```tool\n{"tool":"list_dir","path":"."}\n```'
 
         out = run_agent([{"role": "user", "content": "x"}], model,
-                        lambda t: "ham çıktı", max_rounds=1)
+                        lambda t: "ham çıktı", max_rounds=1,
+                        max_segments=0)
         assert out["limit_reached"]
         # özet alınamadı → eski davranış: araç çıktısı reply'de
         assert "ham çıktı" in out["reply"]
@@ -181,9 +183,82 @@ class TestLimitSummary:
 
         out = run_agent([{"role": "user", "content": "x"}], model,
                         lambda t: "ham çıktı", max_rounds=1,
-                        summarize_on_limit=False)
+                        summarize_on_limit=False, max_segments=0)
         assert out["reply"] == "ham çıktı"
         assert calls["n"] == 2  # limit dispatch + normal tur, özet yok
+
+
+class TestSegmentContinue:
+    """Tur limiti dolunca görev bitmediyse ajan otomatik devam eder;
+    durma yalnız onaylı işte veya segment tavanında olur."""
+
+    def test_limit_continues_across_segments(self):
+        events = []
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            flat = " ".join(str(mm.get("content")) for mm in m)
+            if "limiti doldu" in flat:      # özet turu
+                return "ÖZET: segmentler tükendi."
+            return ('```tool\n{"tool":"write_file","path":"a.txt",'
+                    '"content":"x"}\n```')
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "ok", max_rounds=1, max_segments=2,
+                        on_event=events.append)
+        assert out["limit_reached"]
+        assert out["segments"] == 2
+        segs = [e for e in events
+                if e.get("type") == "segment_continue"]
+        assert [e["n"] for e in segs] == [1, 2]
+
+    def test_segment_note_lists_touched_files(self):
+        seen = {"note": ""}
+
+        def model(m):
+            flat = " ".join(str(mm.get("content")) for mm in m)
+            if "otomatik devam" in flat and not seen["note"]:
+                seen["note"] = flat
+                return "bitti"
+            return ('```tool\n{"tool":"write_file","path":"a.txt",'
+                    '"content":"x"}\n```')
+
+        run_agent([{"role": "user", "content": "x"}], model,
+                  lambda t: "ok", max_rounds=1, max_segments=1)
+        assert "a.txt" in seen["note"]
+        assert "tekrar etme" in seen["note"]
+
+    def test_pending_approval_blocks_segments(self):
+        events = []
+
+        def model(m):
+            return '```tool\n{"tool":"pay","amount":5}\n```'
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "Onay gerekiyor: ödeme onayı",
+                        max_rounds=1, max_segments=5,
+                        on_event=events.append)
+        assert out["limit_reached"]
+        assert out["segments"] == 0
+        assert not any(e.get("type") == "segment_continue"
+                       for e in events)
+
+    def test_model_finishes_inside_segment(self):
+        n = {"calls": 0}
+
+        def model(m):
+            n["calls"] += 1
+            if n["calls"] <= 3:
+                return ('```tool\n{"tool":"write_file",'
+                        '"path":"b.txt","content":"y"}\n```')
+            return "Tamamlandı."
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "ok", max_rounds=1, max_segments=5)
+        assert out["final"] is True
+        assert out["reply"] == "Tamamlandı."
+        assert out["segments"] == 1
 
 
 class TestMultiTool:

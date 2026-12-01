@@ -61,7 +61,8 @@ _END_KEYS = ("ended_ts", "end_ts", "ended_at", "ended", "end", "ts", "t1")
 
 _FILE_TOOLS = {
     "file_read", "read_file", "file_write", "write_file", "file_edit",
-    "edit_file", "apply_patch", "file_delete", "delete_file", "file_patch",
+    "edit_file", "multi_edit", "apply_patch", "file_delete",
+    "delete_file", "file_patch",
 }
 _TEST_TOOLS = {"test", "run_tests", "pytest", "unittest", "bash_test"}
 _SOURCE_TOOLS = {"web_search", "websearch", "web_fetch", "webfetch",

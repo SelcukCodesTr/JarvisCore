@@ -294,6 +294,7 @@ def finish_turn(*, body, active, messages, reply, used, review_call,
     # O1/O2 — gerçek araç adımları (süre + çıktı), ajan kaydından gelir.
     _durations = agent.get("tool_durations") or []
     _steps = [{"label": str(o.get("tool") or "araç"),
+               "tool": str(o.get("tool") or ""),
                "status": "done",
                "duration_ms": int(_durations[i]) if i < len(_durations) else 0,
                "detail": str(o.get("text") or "")[:300]}

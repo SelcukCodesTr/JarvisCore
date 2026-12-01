@@ -429,7 +429,7 @@ class TestRunAgent:
             return '```tool\n{"tool":"list_dir","path":"."}\n```'
 
         out = run_agent([{"role": "user", "content": "x"}], model,
-                        lambda t: "sonuç", max_rounds=2)
+                        lambda t: "sonuç", max_rounds=2, max_segments=0)
         assert out["limit_reached"] and out["tool_calls"] == 3
 
     def test_ack_only_gets_nudged_into_tool_call(self):

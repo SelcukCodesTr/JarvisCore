@@ -22,6 +22,10 @@ from .orc_claims import _fold
 
 MAX_TOOL_ROUNDS = 8   # çok sayfalı işler (site iskeleti vb.) tek
                       # checkpoint'e düşmesin; yine de sınırlı kalır
+_MAX_SEGMENTS = 16    # tur limiti segmentleri — limit dolunca görev
+                      # bitmediyse bütçe yenilenip devam edilir
+                      # (toplam ~128 tur); durma yalnız onaylı işte
+                      # veya bu tavanda olur
 _FAKE_TOOL_RE = re.compile(
     r"\[çıkış kodu:|\[exit code|Volume in drive|Directory of [A-Za-z]:\\|"
     r"Could not find|cannot find the (file|path)|File Not Found|"
@@ -857,6 +861,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
               dispatch, max_rounds: int = MAX_TOOL_ROUNDS,
               on_event=None, max_retries: int = _MODEL_RETRIES,
               max_continuations: int = _CONTINUATION_LIMIT,
+              max_segments: int = _MAX_SEGMENTS,
               summarize_on_limit: bool = True,
               final_tools: set | None = None,
               tool_schemas: list | None = None,
@@ -880,8 +885,10 @@ def run_agent(messages: list[dict[str, str]], model_call,
       max_continuations kez).
     - Context taşması → {"context_overflow": True} döner; çağıran
       compress_agent_messages() ile geçmişi sıkıştırıp tekrar deneyebilir.
-    - Tur limiti → son araç çağrısı çalışır, ardından bir kez
-      araç-sız özet turu istenir (ham araç çıktısı yerine özet döner).
+    - Tur limiti → görev bitmediyse segment devamıyla bütçe yenilenir
+      (en fazla max_segments segment); yalnız onay bekleyen iş veya
+      segment tavanı run'ı bitirir. Tavan da dolarsa son araç
+      çağrısından sonra bir kez araç-sız özet turu istenir.
     - final_tools verilirse, bu isimde bir araç çağrıldığında döngü
       normal akış yerine erken sonlanır: aracın çıktısı "reply"
       olur ve "needs_input": True döner (ör. ask_user netleştirmesi).
@@ -900,6 +907,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
     raw = ""
     fake_retry = False
     continuations = 0
+    segments = 0
     empty_retried = False
     unparsed_retried = False
     ack_nudged = False
@@ -1447,6 +1455,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "unparsed_tool_blocks": dropped,
                     "tool_calls": exec_total,
                     "final": True, "tools": tool_names,
+                    "segments": segments,
                     "tool_outputs": tool_outputs,
                     "tool_durations": tool_durations,
                     "finish_reason": res.get("finish_reason"),
@@ -1533,6 +1542,30 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "tool_durations": tool_durations}
         rounds += 1
         if rounds > max_rounds:
+            # Segment devamı — görev bitmediyse tur bütçesi yenilenir ve
+            # ajan kaldığı yerden sürer. Durma yalnız iki durumda:
+            # onay bekleyen iş varken (pending_blocked — finansal/dış-etki
+            # işlemler kullanıcı onayı olmadan ilerleyemez) veya segment
+            # tavanı dolunca (aşağıdaki özet yolu).
+            if segments < max_segments and not pending_blocked:
+                segments += 1
+                rounds = 0
+                _append_tool_results(results, raw, native_calls)
+                _seg_files = _state_files(exec_records)
+                _seg_list = (", ".join(_seg_files[-8:])
+                             if _seg_files else "—")
+                messages.append({"role": "user", "content":
+                    "[SİSTEM: Bu turun araç bütçesi doldu ama görev "
+                    "henüz bitmedi — otomatik devam "
+                    f"(segment {segments}/{max_segments}). Kaldığın "
+                    "yerden devam et; tamamlanan adımları ve üretilen "
+                    "dosyaları tekrar etme. Onay gerektiren bir işlem "
+                    "varsa kullanıcıya sor ve dur.\n"
+                    f"Dokunulan dosyalar: {_seg_list}]"})
+                if on_event:
+                    on_event({"type": "segment_continue",
+                              "n": segments, "max": max_segments})
+                continue
             # limit aşıldı: son turun çıktısını özetle (OpenCode
             # MAX_STEPS_PROMPT deseninin karşılığı)
             feed = "\n\n".join(_tool_feed(n, o) for n, o in results)
@@ -1572,6 +1605,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
                           "detail": "tekrarlayan blok kırpıldı"})
             return {"reply": reply, "tool_calls": exec_total,
                     "final": False, "limit_reached": True,
+                    "segments": segments,
                     "tools": tool_names,
                     "tool_outputs": tool_outputs,
                     "tool_durations": tool_durations}

@@ -386,6 +386,10 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
         elif ev["type"] == "continuation":
             _activity("llm", f"Yanıt kesildi — devam turu "
                              f"{ev['n']}/{ev['max']}")
+        elif ev["type"] == "segment_continue":
+            _activity("llm", f"Tur bütçesi doldu — görev otomatik "
+                             f"devam ediyor (segment "
+                             f"{ev['n']}/{ev['max']})")
         elif ev["type"] == "microcompact":
             _activity("llm", f"Bağlam temizlendi — "
                              f"{ev.get('cleared')} eski araç sonucu "
