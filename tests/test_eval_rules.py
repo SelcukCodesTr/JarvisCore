@@ -37,7 +37,8 @@ def _all_cases():
     out = []
     for suite, fname in (("rules", "rule_intent_cases.json"),
                          ("policy", "policy_cases.json"),
-                         ("parse", "parse_cases.json")):
+                         ("parse", "parse_cases.json"),
+                         ("contract", "contract_cases.json")):
         data = json.loads((FIXTURES / fname).read_text(encoding="utf-8"))
         assert data["version"] == 1
         for c in data["cases"]:
@@ -61,6 +62,10 @@ def test_fixtures_valid(ev):
         elif suite == "policy":
             assert {"mode", "type", "expect"} <= set(c), c["id"]
             assert set(c["expect"]) == {"allowed", "requires_approval"}
+        elif suite == "contract":
+            assert "must_contain" in c or "must_not_contain" in c, c["id"]
+            for s in c.get("must_contain", []) + c.get("must_not_contain", []):
+                assert isinstance(s, str) and s, c["id"]
         else:
             assert "text" in c and isinstance(c.get("expect"), list)
 

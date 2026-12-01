@@ -27,13 +27,14 @@ sys.path.insert(0, str(ROOT / "src"))
 FIXTURES = ROOT / "tools" / "eval" / "fixtures"
 OUT_DIR = ROOT / "data" / "eval"
 
-SUITES = ("rules", "policy", "parse")
+SUITES = ("rules", "policy", "parse", "contract")
 
 
 def load_cases(suite: str) -> list[dict]:
     name = {"rules": "rule_intent_cases.json",
             "policy": "policy_cases.json",
-            "parse": "parse_cases.json"}[suite]
+            "parse": "parse_cases.json",
+            "contract": "contract_cases.json"}[suite]
     data = json.loads((FIXTURES / name).read_text(encoding="utf-8"))
     return data["cases"]
 
@@ -134,7 +135,30 @@ def run_parse(cases: list[dict]) -> list[dict]:
     return out
 
 
-_RUNNERS = {"rules": run_rules, "policy": run_policy, "parse": run_parse}
+def run_contract(cases: list[dict]) -> list[dict]:
+    """TOOL_CONTRACT davranış disiplini — prompt metninde zorunlu
+    ilkelerin varlığı / yasak kalıpların yokluğu (regresyon kapısı:
+    prompt düzenlemesi bir ilkelyi sessizce düşürürse kırılır)."""
+    from marjio.core.prompts import TOOL_CONTRACT
+    out = []
+    for c in cases:
+        missing = [s for s in c.get("must_contain", [])
+                   if s not in TOOL_CONTRACT]
+        banned = [s for s in c.get("must_not_contain", [])
+                  if s in TOOL_CONTRACT]
+        ok = not missing and not banned
+        why = ""
+        if missing:
+            why += "eksik ilke: " + ", ".join(missing)
+        if banned:
+            why += (" | " if why else "") \
+                + "yasak kalıp: " + ", ".join(banned)
+        out.append({"id": c["id"], "ok": ok, "why": why})
+    return out
+
+
+_RUNNERS = {"rules": run_rules, "policy": run_policy,
+            "parse": run_parse, "contract": run_contract}
 
 
 def run_suite(suite: str) -> dict:

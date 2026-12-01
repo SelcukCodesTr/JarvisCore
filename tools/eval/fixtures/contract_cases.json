@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "description": "TOOL_CONTRACT davranış disiplini regresyon seti — prompt'ta bulunması gereken ilkeler ve bulunmaması gereken kalıplar. must_contain/must_not_contain TOOL_CONTRACT metninde aranır.",
+  "cases": [
+    {"id": "c-contract-nonempty", "must_contain": ["ARAÇ", "tool"]},
+    {"id": "c-read-before-write", "must_contain": ["ÖNCE OKU", "read_file", "edit_file"]},
+    {"id": "c-multi-edit-pref", "must_contain": ["apply_patch", "multi_edit", "write_file"]},
+    {"id": "c-large-file", "must_contain": ["BÜYÜK DOSYA", "grep_code"]},
+    {"id": "c-evidence", "must_contain": ["KANIT STANDARDI", "çıktısını"]},
+    {"id": "c-ask-user", "must_contain": ["ask_user", "BELİRSİZLİK"]},
+    {"id": "c-no-invent", "must_contain": ["KENDİN UYDURMA"]},
+    {"id": "c-pending-honesty", "must_contain": ["onayınızı bekliyor"]},
+    {"id": "c-untrusted", "must_not_contain": []}
+  ]
+}
