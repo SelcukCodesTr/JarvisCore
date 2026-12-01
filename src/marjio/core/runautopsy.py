@@ -15,15 +15,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .coherence import is_probably_readonly
+
 # Salt-okuma sayılan araçlar — verification_spiral sinyalinde kullanılır.
 _READ_TOOLS = {
     "read_file", "list_dir", "grep", "glob", "webfetch", "web_fetch",
     "web_search", "memory_search", "memory_recall", "conv_search",
     "run_command",   # run_command belirsiz — ayrı sayılır aşağıda
 }
-_CMD_READ_RE = re.compile(
-    r"(get-content|select-string|dir\b|ls\b|get-childitem|type\b|"
-    r"cat\b|findstr|gc\b)", re.IGNORECASE)
 _WRITE_TOOLS = {
     "write_file", "edit_file", "multi_edit", "apply_patch",
     "create_file", "create_dir", "delete_path", "delete_file",
@@ -63,7 +62,7 @@ def _is_read(rec: dict) -> bool:
     t = _tool_of(rec)
     if t == "run_command":
         blob = str(rec.get("text") or "") + _args_of(rec)
-        return bool(_CMD_READ_RE.search(blob))
+        return is_probably_readonly(blob)
     return t in _READ_TOOLS
 
 

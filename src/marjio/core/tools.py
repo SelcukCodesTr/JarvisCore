@@ -31,7 +31,8 @@ from marjio.policy.model import (Action, ActionType, Decision,
 from .tools_base import (  # noqa: F401 — geriye dönük uyumluluk
     MAX_READ_BYTES, MAX_WRITE_BYTES, MAX_OUTPUT,
     ToolResult, _parse_unified, _apply_hunks)
-from .coherence import ReadLedger, not_found_payload
+from .coherence import (ReadLedger, is_probably_readonly,
+                        not_found_payload)
 from .tools_artifacts import ToolsArtifactsMixin
 from .tools_code import ToolsCodeMixin
 from .tools_web import ToolsWebMixin
@@ -48,6 +49,10 @@ REQUEST_SCOPE: contextvars.ContextVar = contextvars.ContextVar(
 # çalışmalı — bu contextvar set iken _resolve remap yapmaz.
 WT_BYPASS: contextvars.ContextVar = contextvars.ContextVar(
     "marjio_wt_bypass", default=False)
+# Faz 2 — ajan turu içinde read/komut dedup'ı açık; diğer çağıranlar
+# (UI, test, autonomous, kural-niyeti) eski davranışı görür.
+READ_CACHE: contextvars.ContextVar = contextvars.ContextVar(
+    "marjio_read_cache", default=False)
 
 
 def _git_exe() -> str | None:
@@ -81,6 +86,8 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin, ToolsArtifactsMixin):
         # Faz 1 — edit coherence ledger: dosya başına son bilinen
         # (mtime,size); edit hatalarında unread/stale/fresh triage'si.
         self._coherence = ReadLedger()
+        # Faz 2 — salt-okuma komut dedup'ı: (komut,cwd) → {ts,epoch}.
+        self._cmd_cache: dict = {}
 
 
     @staticmethod
@@ -198,7 +205,8 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin, ToolsArtifactsMixin):
 
 
     def read_file(self, path: str, *, approved: bool = False,
-                  max_bytes: int | None = None) -> ToolResult:
+                  max_bytes: int | None = None,
+                  refresh: bool = False) -> ToolResult:
         p = self._resolve(path)
         action = Action(type=ActionType.READ_LOCAL, path=str(p), approved=approved)
         d, early = self._gate(action)
@@ -213,6 +221,22 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin, ToolsArtifactsMixin):
             if size > limit:
                 return ToolResult(False, "read_file", d.to_dict(), {
                     "error": f"Dosya çok büyük ({size} bayt > {limit})."})
+            # Faz 2 — read cache: ajan turunda aynı içerik ikinci kez
+            # istenirse tam metin yerine stub döner (ctx israfı kesilir).
+            # İçerik yazma/harici değişiklikle farklılaştıysa ya da bu
+            # sürüm hiç sunulmadıysa (served=False) tam okuma yapılır.
+            # refresh=true her zaman tam okuma zorlar (kompakt sonrası
+            # modelin kaçış kapısı).
+            if (READ_CACHE.get() and not refresh
+                    and self._coherence.is_served(p)):
+                return ToolResult(True, "read_file", d.to_dict(), {
+                    "path": str(p), "size": size, "unchanged": True,
+                    "cached": True,
+                    "note": ("Dosya bu oturumda bilinen son durumla aynı "
+                             "— içerik değişmedi; tamamı önceki araç "
+                             "çıktısında mevcut. Gerçekten tam "
+                             "içerik gerekiyorsa refresh=true ile tekrar "
+                             "okuyun.")})
             text = p.read_text(encoding="utf-8", errors="replace")
             self.journal.append("tool", f"Dosya okundu: {p}",
                                 data={"path": str(p), "size": size})
@@ -470,7 +494,8 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin, ToolsArtifactsMixin):
         return bool(re.search(r"\bremove-item(?:property)?\b", text))
 
     def run_command(self, command: str, *, cwd: str | None = None,
-                    timeout: int = 60, approved: bool = False) -> ToolResult:
+                    timeout: int = 60, approved: bool = False,
+                    refresh: bool = False) -> ToolResult:
         # Model timeout parametresi önerebilir — sınırlı tut (5sn-15dk)
         try:
             timeout = max(5, min(int(timeout), 900))
@@ -494,6 +519,27 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin, ToolsArtifactsMixin):
         if workdir and not workdir.is_dir():
             return ToolResult(False, "run_command", d.to_dict(),
                               {"error": f"Çalışma klasörü yok: {workdir}"})
+        # Faz 2 — komut dedup'ı: salt-okuma kabuk komutu (get-content,
+        # dir, findstr...) ajan turunda kısa süre önce aynı cwd'de
+        # çalıştıysa ve biz o zamandan beri dosya yazmadıysak tam
+        # çıktı yerine stub döner. Dürüstlük: stub "değişmedi"
+        # İDDİA ETMEZ — harici değişikliği bilemeyiz; refresh=true
+        # ile model gerçek çıktıyı zorla alabilir. TTL 120 sn.
+        _ck = None
+        if (READ_CACHE.get() and not refresh
+                and is_probably_readonly(command)):
+            _ck = (os.path.normcase(command.strip()),
+                   os.path.normcase(str(workdir)) if workdir else "")
+            ent = self._cmd_cache.get(_ck)
+            if ent and ent["epoch"] == self._coherence.epoch \
+                    and time.time() - ent["ts"] < 120:
+                return ToolResult(True, "run_command", d.to_dict(), {
+                    "command": command, "cached": True,
+                    "note": (f"Bu komut {max(1, int(time.time() - ent['ts']))} "
+                             "sn önce aynı durumda çalıştırıldı — çıktı "
+                             "o zamanki durumdu, dışarıdan değişmiş "
+                             "olabilir. Güncel çıktı için refresh=true "
+                             "ile tekrar çalıştırın.")})
         try:
             # Popen + communicate: timeout'ta süreci ÖLDÜRMEYİP
             # jobs kuyruğuna devret — uzun indirme/kurulumlar
@@ -523,6 +569,9 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin, ToolsArtifactsMixin):
                               f"kullanıcıya 'sen yap' deme.")})
             out = (so or "") + (("\n[stderr]\n" + se) if se else "")
             truncated = len(out) > MAX_OUTPUT
+            if _ck is not None and proc.returncode == 0:
+                self._cmd_cache[_ck] = {
+                    "ts": time.time(), "epoch": self._coherence.epoch}
             self.journal.append("tool", f"Komut çalıştı: {command[:120]}",
                                 data={"command": command, "cwd": str(workdir) if workdir else None,
                                       "returncode": proc.returncode,

@@ -21,31 +21,57 @@ from __future__ import annotations
 
 import difflib
 import os
+import re
+import time
 from pathlib import Path
 from typing import Any
 
+# Salt-okuma kabuk komutları — run_command dedup'ında kullanılır
+# (runautopsy._CMD_READ_RE ile aynı desen; tek kaynak burası).
+_CMD_READ_RE = re.compile(
+    r"(get-content|select-string|dir\b|ls\b|get-childitem|type\b|"
+    r"cat\b|findstr|gc\b)", re.IGNORECASE)
+
+
+def is_probably_readonly(command: str) -> bool:
+    return bool(_CMD_READ_RE.search(str(command or "")))
+
 
 class ReadLedger:
-    """path → {"mtime_ns": int, "size": int} son bilinen durum."""
+    """path → {"mtime_ns","size","served"} son bilinen durum.
+
+    ``served``: bu içerik model'e tam olarak sunuldu mu? note_write
+    sonrası False olur — ilk read_file tam içerik verir, sonraki
+    aynı-içerik okumalar (ajan bağlamında) stub'a düşer.
+    ``epoch``: her note_write'ta artar — komut-cache gibi
+    "bizim yazmamızdan beri değişmedi" güvencesi isteyenler için.
+    """
 
     def __init__(self) -> None:
-        self._seen: dict[str, dict[str, int]] = {}
+        self._seen: dict[str, dict[str, Any]] = {}
+        self._epoch = 0
+
+    @property
+    def epoch(self) -> int:
+        return self._epoch
 
     @staticmethod
     def _key(path: Path | str) -> str:
         return os.path.normcase(str(path))
 
-    def note_read(self, path: Path | str) -> None:
+    def note_read(self, path: Path | str, *, served: bool = True) -> None:
         try:
             st = Path(path).stat()
             self._seen[self._key(path)] = {
-                "mtime_ns": st.st_mtime_ns, "size": st.st_size}
+                "mtime_ns": st.st_mtime_ns, "size": st.st_size,
+                "served": served}
         except OSError:
             pass
 
     def note_write(self, path: Path | str) -> None:
-        # Yazma sonrası model içeriği biliyor sayılır — taze işaretle.
-        self.note_read(path)
+        # Yazma sonrası içerik değişti — tam bir kez sunulmalı.
+        self._epoch += 1
+        self.note_read(path, served=False)
 
     def forget(self, path: Path | str) -> None:
         k = self._key(path)
@@ -68,6 +94,18 @@ class ReadLedger:
                 and ent.get("size") == st.st_size:
             return "fresh"
         return "stale"
+
+    def is_served(self, path: Path | str) -> bool:
+        """Bu içerik (mtime+size) daha önce tam olarak sunuldu mu?"""
+        ent = self._seen.get(self._key(path))
+        if not ent or not ent.get("served"):
+            return False
+        try:
+            st = Path(path).stat()
+        except OSError:
+            return False
+        return (ent.get("mtime_ns") == st.st_mtime_ns
+                and ent.get("size") == st.st_size)
 
 
 def closest_line(text: str, old: str) -> dict[str, Any] | None:

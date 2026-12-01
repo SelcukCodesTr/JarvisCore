@@ -15,13 +15,15 @@ bind(["journal", "quarantine"], globals())
 
 
 _TOOL_MAP = {
-    "read_file": lambda t, b: t.read_file(b.path or "", approved=b.approved),
+    "read_file": lambda t, b: t.read_file(b.path or "", approved=b.approved,
+                                        refresh=b.refresh),
     "list_dir": lambda t, b: t.list_dir(b.path or ".", approved=b.approved),
     "write_file": lambda t, b: t.write_file(b.path or "", b.content or "",
                                            approved=b.approved),
     "run_command": lambda t, b: t.run_command(b.command or "", cwd=b.cwd,
                                             timeout=b.timeout,
-                                            approved=b.approved),
+                                            approved=b.approved,
+                                            refresh=b.refresh),
     "search_files": lambda t, b: t.search_files(b.path or ".", b.pattern or "*",
                                                approved=b.approved),
     "fetch_url": lambda t, b: t.fetch_url(b.url or "", approved=b.approved,

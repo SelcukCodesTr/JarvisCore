@@ -322,7 +322,7 @@ def _dispatch_intent(intent: dict, project_id: str | None = None,
                "approved", "old", "new", "replace_all", "sub", "extra",
                "query", "edits", "code", "file_glob", "patch",
                "arguments", "timeout", "source", "title", "project_id",
-               "k", "semantic", "job_id")}
+               "k", "semantic", "job_id", "refresh")}
         body = ToolCallIn(tool=tool, **kw)
         if on_preview is not None:
             try:

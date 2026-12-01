@@ -98,6 +98,7 @@ class ToolCallIn(BaseModel):
     approval_token: str | None = None  # S30 — /api/tools/approve çıktısı
     timeout: int = 60
     job_id: str | None = None          # job_status sorgusu
+    refresh: bool = False              # read/komut önbelleğini atla (Faz 2)
 
 
 class TtsIn(BaseModel):

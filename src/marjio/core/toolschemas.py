@@ -51,7 +51,9 @@ _APPROVED = _b("Kullanıcı onayı — genelde boş bırak, politika "
 
 NATIVE_TOOLS: list[dict[str, Any]] = [
     _fn("read_file", "Dosya içeriğini oku",
-        {"path": _s("Dosya yolu (mutlak veya proje görece)")},
+        {"path": _s("Dosya yolu (mutlak veya proje görece)"),
+         "refresh": _b("true → önbelleği atlayıp tam içeriği yeniden oku "
+                       "(içerik değişmediyse stub dönebilir)")},
         ["path"]),
     _fn("list_dir", "Klasör içeriğini listele",
         {"path": _s("Klasör yolu", default=".")}),
@@ -77,7 +79,9 @@ NATIVE_TOOLS: list[dict[str, Any]] = [
                        "döner — sonucu job_status ile sorgula.",
         {"command": _s("Çalıştırılacak komut"),
          "cwd": _s("Çalışma klasörü (opsiyonel)"),
-         "timeout": _i("Saniye cinsinden zaman aşımı", default=60)},
+         "timeout": _i("Saniye cinsinden zaman aşımı", default=60),
+         "refresh": _b("true → aynı komutun önbellek kaydını atlayıp "
+                       "yeniden çalıştır")},
         ["command"]),
     _fn("python_exec", "Kısa Python kodu çalıştır",
         {"code": _s("Python kodu")}, ["code"]),

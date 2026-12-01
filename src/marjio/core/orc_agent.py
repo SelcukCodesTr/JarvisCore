@@ -1510,7 +1510,15 @@ def run_agent(messages: list[dict[str, str]], model_call,
                           "round": rounds + 1, "args": _sum})
             _t0 = _perf()
             try:
-                o = dispatch(tc)
+                # Faz 2 — read/komut dedup'ı yalnız ajan turunda açık;
+                # contextvar sayesinde dispatch'in altındaki ToolLayer
+                # çağrıları bunu görür, diğer yollar etkilenmez.
+                from marjio.core.tools import READ_CACHE  # noqa: PLC0415
+                _rc_tok = READ_CACHE.set(True)
+                try:
+                    o = dispatch(tc)
+                finally:
+                    READ_CACHE.reset(_rc_tok)
             except Exception as e:
                 o = f"Araç hatası ({name or 'bilinmeyen'}): {e}"
             _ms = int((_perf() - _t0) * 1000)
