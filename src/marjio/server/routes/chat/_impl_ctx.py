@@ -545,6 +545,13 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
         _sel_packs: list = []
         _skill_txt = skillpacks.instructions_for_task(
             body.message, domains=_stk_domains, sel_out=_sel_packs)
+        # Proje-bazlı pack'ler (.marjio/packs/) — her zaman aktif
+        _pp = skillpacks.project_pack_blocks(proj_root) \
+            if proj_root else ""
+        if _pp:
+            _skill_txt = (_pp + "\n\n" + _skill_txt) if _skill_txt \
+                else _pp
+            _sel_packs.append("proje-pack")
         if _sel_packs:
             journal.append("system",
                            "Skillpack enjekte: "

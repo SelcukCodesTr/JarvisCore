@@ -174,3 +174,15 @@ class TestMultiSignalSelection:
         pk = next(x for x in skillpacks.list_packs()
                   if x["name"] == "mani-dom")
         assert "frontend" in pk["domains"]
+
+    def test_project_pack_blocks(self, tmp_path):
+        pd = tmp_path / ".marjio" / "packs" / "proje-kural"
+        pd.mkdir(parents=True)
+        (pd / "SKILL.md").write_text(
+            "---\nname: proje-kural\ndescription: x\n---\n"
+            "HER ZAMAN SU KURALI UYGULA", encoding="utf-8")
+        out = skillpacks.project_pack_blocks(str(tmp_path))
+        assert "proje:proje-kural" in out
+        assert "HER ZAMAN" in out
+        assert skillpacks.project_pack_blocks("") == ""
+        assert skillpacks.project_pack_blocks(str(tmp_path / "yok")) == ""

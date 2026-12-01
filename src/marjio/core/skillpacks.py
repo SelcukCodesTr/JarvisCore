@@ -402,6 +402,41 @@ def instructions_for(query: str, limit: int = 2,
               "çağrıları yine onay/politika kurallarına tabidir._")
 
 
+def project_pack_blocks(root: str, limit: int = 2) -> str:
+    """Proje-bazlı pack'ler — `<root>/.marjio/packs/*/SKILL.md`.
+
+    Kullanıcı projeye bilinçli koyduğu için skorlanmaz; bulunan
+    ilk `limit` pack her zaman enjekte edilir (Cline .clinerules
+    karşılığı ama pack formatında — tetikleyici gerekmez)."""
+    if not root:
+        return ""
+    out: list[str] = []
+    try:
+        pdir = Path(root) / ".marjio" / "packs"
+        for d in sorted(pdir.iterdir()):
+            if len(out) >= limit:
+                break
+            if not d.is_dir() or d.name.startswith("."):
+                continue
+            f = d / "SKILL.md"
+            try:
+                if not f.is_file() or f.stat().st_size > MAX_PACK_BYTES:
+                    continue
+                body = f.read_text(encoding="utf-8-sig",
+                                   errors="replace").strip()
+            except OSError:
+                continue
+            m = _FRONT_RE.match(body)
+            if m:
+                body = body[m.end():].strip()
+            if body:
+                out.append(f"AKTİF BECERİ [proje:{d.name}]:\n"
+                           f"{body[:1800]}")
+    except OSError:
+        pass
+    return "\n\n".join(out)
+
+
 def _pack_block(p: dict) -> str:
     return f"AKTİF BECERİ [{p['name']}]:\n{p['body'][:1800]}"
 
