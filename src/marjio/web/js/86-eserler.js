@@ -514,6 +514,9 @@ async function tplPicker() {
   } catch (e) {
     toast("Şablon listesi alınamadı: " + e); return;
   }
+  const sel = $("#project-select");
+  const projId = sel?.value || "";
+  const projName = sel?.selectedOptions?.[0]?.textContent?.trim() || "";
   const ov = document.createElement("div");
   ov.style.cssText = "position:fixed;inset:0;z-index:9998;" +
     "background:rgba(10,12,16,.9);display:flex;align-items:center;" +
@@ -523,11 +526,14 @@ async function tplPicker() {
     <div style="background:var(--bg,#14171c);border:1px solid var(--border,#2a2f36);
       border-radius:12px;max-width:860px;width:100%;max-height:80vh;
       overflow-y:auto;padding:18px">
-      <div style="display:flex;align-items:center;margin-bottom:12px">
+      <div style="display:flex;align-items:center;margin-bottom:4px">
         <b style="flex:1">🧩 Web şablonları</b>
-        <span style="font-size:11px;color:var(--text-dim)">seç → aktif
-          projeye kurulur</span>
         <button id="tpl-x" style="margin-left:10px">✕</button>
+      </div>
+      <div style="font-size:11.5px;color:var(--text-dim);margin-bottom:12px">
+        Hedef proje: <b style="color:var(--text)">${projId
+          ? escapeHtml(projName || projId) : "— seçili değil —"}</b>
+        ${projId ? "" : "&nbsp;· önce üst bardan proje seç"}
       </div>
       <div id="tpl-grid" style="display:grid;gap:10px;
         grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
@@ -538,6 +544,7 @@ async function tplPicker() {
           <small style="color:var(--text-dim)">${escapeHtml(t.desc)}<br>
           ${escapeHtml(t.use)} · ${t.pages} sayfa · ${t.source}</small>
           <button class="tpl-inst" data-id="${escapeHtml(t.id)}"
+            ${projId ? "" : "disabled"}
             style="margin-top:auto;font-size:11.5px">Projeye kur</button>
         </div>`).join("")}
       </div>
@@ -546,19 +553,33 @@ async function tplPicker() {
   ov.querySelector("#tpl-x").onclick = close;
   ov.onclick = e => { if (e.target === ov) close(); };
   ov.querySelectorAll(".tpl-inst").forEach(b => b.onclick = async () => {
-    const pid = $("#project-select")?.value || "";
-    if (!pid) { toast("Önce üst bardan bir proje seç"); return; }
-    b.disabled = true; b.textContent = "kuruluyor…";
-    try {
-      const r = await api(`/api/templates/${encodeURIComponent(b.dataset.id)}/install`,
-        {method: "POST", headers: {"Content-Type": "application/json"},
-         body: JSON.stringify({project_id: pid})});
-      if (r.error) { toast("Kurulamadı: " + r.error); b.disabled = false; b.textContent = "Projeye kur"; return; }
-      toast(`✓ ${b.dataset.id} kuruldu → ${r.path}`);
-      close();
-    } catch (e) {
-      toast("Hata: " + e); b.disabled = false; b.textContent = "Projeye kur";
+    b.disabled = true;
+    // Çakışmada otomatik -2/-3 soneki dene (en fazla 3 deneme).
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const name = attempt === 0 ? "" :
+        `${b.dataset.id.split("/").pop()}-${attempt + 1}`;
+      try {
+        const r = await api(
+          `/api/templates/${encodeURIComponent(b.dataset.id)}/install`,
+          {method: "POST", headers: {"Content-Type": "application/json"},
+           body: JSON.stringify({project_id: projId, name})});
+        const err = apiErr(r);
+        if (err) {
+          if (String(err).includes("zaten var") && attempt < 2) continue;
+          toast("Kurulamadı: " + err);
+          b.disabled = false; b.textContent = "Projeye kur";
+          return;
+        }
+        toast(`✓ ${b.dataset.id} → ${r.path}`);
+        close();
+        return;
+      } catch (e) {
+        toast("Hata: " + e);
+        b.disabled = false; b.textContent = "Projeye kur";
+        return;
+      }
     }
+    b.disabled = false; b.textContent = "Projeye kur";
   });
 }
 
@@ -566,31 +587,60 @@ function artNewForm() {
   const p = $("#panel");
   p.innerHTML = `
     <div class="panel-section">
-      <div style="display:flex;gap:8px;margin-bottom:8px">
+      <div style="display:flex;gap:8px;margin-bottom:10px">
         <button id="art-back">‹ Geri</button>
         <b style="flex:1;align-self:center">Yeni eser</b>
       </div>
-      <input id="art-title" placeholder="Başlık" style="width:100%;margin-bottom:6px">
-      <select id="art-kind" style="width:100%;margin-bottom:6px">
-        <option value="markdown">markdown (belge)</option>
-        <option value="html">html (tasarım/uygulama)</option>
-        <option value="code">code</option>
-        <option value="slides">slides (sunum)</option>
-        <option value="text">text</option>
+      <label style="font-size:11px;color:var(--text-dim)">Başlık</label>
+      <input id="art-title" placeholder="örn. Ürün tanıtım sayfası"
+        style="width:100%;margin:3px 0 10px">
+      <label style="font-size:11px;color:var(--text-dim)">Tür</label>
+      <select id="art-kind" style="width:100%;margin:3px 0 4px">
+        <option value="markdown">📝 Markdown — belge, rapor, not</option>
+        <option value="html">🌐 HTML — sayfa, tasarım, mini uygulama</option>
+        <option value="slides">📊 Slaytlar — sunum (JSON veya --- bölmeli)</option>
+        <option value="code">💻 Kod — snippet, script</option>
+        <option value="text">📄 Düz metin</option>
       </select>
-      <textarea id="art-content" rows="14" style="width:100%"
+      <div id="art-kind-hint" style="font-size:10.5px;color:var(--text-dim);
+        margin-bottom:8px;min-height:14px"></div>
+      <label style="font-size:11px;color:var(--text-dim)">İçerik</label>
+      <textarea id="art-content" rows="14" style="width:100%;margin-top:3px"
         placeholder="İçerik…"></textarea>
-      <button id="art-save" style="margin-top:8px">Oluştur</button>
+      <div style="display:flex;align-items:center;margin-top:8px;gap:10px">
+        <button id="art-save">Oluştur</button>
+        <span id="art-count" style="font-size:10.5px;color:var(--text-dim)"></span>
+      </div>
+      <div style="font-size:10.5px;color:var(--text-dim);margin-top:8px">
+        💡 Hazır tasarımla başlamak için liste ekranındaki
+        <b>🧩 Şablon</b> düğmesini kullan — site iskeletini projene kurar.
+      </div>
     </div>`;
+  const hints = {
+    markdown: "Başlık (#), liste (-), kalın (**), kod (`) desteklenir; önizlemede zengin görünür.",
+    html: "Tam HTML belgesi yaz — sandbox'lı önizlemede canlı görünür; tuval ile tıkla-düzenle de çalışır.",
+    slides: "Her slayt için '---' ile ayır; ilk satır '# Başlık', alt satırlar '- madde'.",
+    code: "Düz kod metni — sözdizimi vurgulaması yok, önizleme <pre> gösterir.",
+    text: "Biçimlendirmesiz düz metin."};
+  const kindSel = $("#art-kind"), hintEl = $("#art-kind-hint"),
+        ta = $("#art-content"), cnt = $("#art-count");
+  const upd = () => {
+    hintEl.textContent = hints[kindSel.value] || "";
+    cnt.textContent = `${ta.value.length.toLocaleString("tr-TR")} kr`;
+  };
+  kindSel.onchange = upd; ta.oninput = upd; upd();
   $("#art-back").onclick = () => { _artSel = null; renderEserler(); };
   $("#art-save").onclick = async () => {
     const title = $("#art-title").value.trim() || "eser";
     const kind = $("#art-kind").value;
     const content = $("#art-content").value;
+    const btn = $("#art-save"); btn.disabled = true;
+    btn.textContent = "Oluşturuluyor…";
     const r = await api("/api/artifacts", {method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({title, kind, content})});
-    if (r.error) { toast("Oluşturulamadı: " + r.error); return; }
+    const err = apiErr(r);
+    if (err) { toast("Oluşturulamadı: " + err); btn.disabled = false; btn.textContent = "Oluştur"; return; }
     _artSel = r.id; _artSelTs = Date.now(); _artView = "preview"; _artVer = null;
     renderEserler();
   };

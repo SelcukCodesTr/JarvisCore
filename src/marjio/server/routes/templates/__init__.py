@@ -76,7 +76,8 @@ def templates_list():
 
 class TemplateInstallIn(BaseModel):
     project_id: str = ""
-    target_dir: str = ""   # proje kökü yerine alt dizin istenirse
+    target_dir: str = ""
+    name: str = ""          # hedef klasör adı (varsayılan: şablon adı)
 
 
 @router.post("/api/templates/{tid:path}/install")
@@ -95,7 +96,12 @@ def templates_install(tid: str, body: TemplateInstallIn):
         dest_root = body.target_dir
     if not dest_root:
         raise HTTPException(400, "project_id veya target_dir gerekli")
-    dest = Path(dest_root) / tid.split("/")[-1]
+    folder = body.name.strip() or tid.split("/")[-1]
+    # Klasör adı güvenli olsun — yol ayracı/joker karakter yok.
+    folder = "".join(c for c in folder
+                     if c.isalnum() or c in "-_.").strip(".") or \
+        tid.split("/")[-1]
+    dest = Path(dest_root) / folder
     if dest.exists():
         raise HTTPException(409, f"'{dest}' zaten var — önce taşı/sil")
     try:
