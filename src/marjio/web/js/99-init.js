@@ -519,6 +519,72 @@ function bpSetWidth(pct) {
   });
 })();
 
+// Madde (liste) düzenleme — satır "- ", "* ", "1. " ile başlıyorsa:
+//   Enter       → aynı maddeyi sürdürür; boş maddede işareti silip
+//                 listeden çıkar
+//   Shift+Enter → maddesiz devam satırı (listeden çık)
+//   Tab         → boş maddede alt seviyeye girinti, dolu maddede
+//                 tüm satırı bir seviye girintiler
+//   Shift+Tab   → girintiyi bir seviye geri alır
+// Liste dışındaki satırlarda davranış değişmez (Enter gönderir,
+// Tab tamamlama menüsüne gider).
+const _LI_RE = /^(\s*)([-*+]|\d{1,9}[.)])(\s+)(.*)$/;
+function _listLineCtx(ta) {
+  const pos = ta.selectionStart, v = ta.value;
+  const ls = v.lastIndexOf("\n", Math.max(0, pos - 1)) + 1;
+  let le = v.indexOf("\n", pos);
+  if (le === -1) le = v.length;
+  const line = v.slice(ls, le);
+  const m = line.match(_LI_RE);
+  return m ? {v, pos, ls, le, line, m} : null;
+}
+function _liHandle(ta, e, c) {
+  e.preventDefault();   // tüm yollar ele alınır — varsayılan newline yok
+  const {v, pos, ls, le, line, m} = c;
+  const indent = m[1], marker = m[2], sp = m[3], content = m[4];
+  const set = (nv, np) => {
+    ta.value = nv;
+    ta.selectionStart = ta.selectionEnd = np;
+    ta.dispatchEvent(new Event("input"));
+  };
+  if (e.key === "Tab") {
+    e.preventDefault();
+    if (e.shiftKey) {
+      const rm = Math.min(2, indent.length);
+      if (!rm) return true;                    // geri alınacak yok
+      set(v.slice(0, ls) + indent.slice(rm)
+          + line.slice(indent.length) + v.slice(le), pos - rm);
+      return true;
+    }
+    const add = "  ";
+    const np = pos + (pos - ls > indent.length ? add.length : 0);
+    set(v.slice(0, ls) + indent + add
+        + line.slice(indent.length) + v.slice(le), np);
+    return true;
+  }
+  if (e.shiftKey) {
+    // listeden çık — aynı girintide işaretsiz devam satırı
+    const ins = "\n" + indent;
+    set(v.slice(0, pos) + ins + v.slice(pos), pos + ins.length);
+    return true;
+  }
+  if (!content.trim()) {
+    // boş madde → işareti sil, listeyi kapat
+    set(v.slice(0, ls) + indent + v.slice(le), ls + indent.length);
+    return true;
+  }
+  // dolu madde → aynısını sürdür; sıralıysa numarayı artır
+  let mk = marker;
+  const om = marker.match(/^(\d+)([.)])$/);
+  if (om) mk = String(parseInt(om[1], 10) + 1) + om[2];
+  const ins = "\n" + indent + mk + " ";
+  const rel = pos - ls;
+  const before = line.slice(0, rel), after = line.slice(rel);
+  set(v.slice(0, ls) + before + ins + after + v.slice(le),
+      ls + before.length + ins.length);
+  return true;
+}
+
 $("#input").addEventListener("keydown", e => {
   // IME kompozisyonu (CJK/emoji) sırasında Enter erken gönderim yapmasın
   if (e.isComposing) return;
@@ -535,6 +601,10 @@ $("#input").addEventListener("keydown", e => {
   if (menuOpen && e.key === "Escape") {
     $("#slash-menu").classList.remove("open"); return;
   }
+  // Liste içindeyken Enter/Tab listeyi yönetir — mesaj GÖNDERİLMEZ.
+  const _lc = (e.key === "Enter" || e.key === "Tab")
+    ? _listLineCtx(this) : null;
+  if (_lc && _liHandle(this, e, _lc)) return;
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
 });
 $("#mode-select").onchange = async e => {

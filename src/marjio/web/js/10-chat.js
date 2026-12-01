@@ -2316,6 +2316,12 @@ function draftClear(cid) {
   try { localStorage.removeItem(_dk(cid === undefined ? activeConvId : cid)); }
   catch (_) {}
 }
+// Gönderim/taslak temizliğinde kutu yüksekliğini tek satıra indir —
+// autosize dinleyicisi (99-init) scrollHeight'a göre px basar.
+function _inputShrink() {
+  const i = $("#input");
+  if (i) i.dispatchEvent(new Event("input"));
+}
 
 // ---------- sohbet gönder ----------
 let lastUserMsg = null;
@@ -2595,6 +2601,7 @@ async function send() {
     }
     _sendQueue.push({text, conv: activeConvId || null});
     $("#input").value = "";
+    _inputShrink?.();
     draftClear?.();
     toast(`⏳ Kuyruğa alındı (${_sendQueue.length}/3)`);
     return;
@@ -2621,6 +2628,7 @@ function _restoreQueuedInput(cid) {
   if (i < 0 || _sendBusy) return;
   const [item] = _sendQueue.splice(i, 1);
   $("#input").value = item.text;
+  _inputShrink?.();
   draftSave?.();
   toast("⏳ Kuyruktan mesaj geri yüklendi — gönder'e bas");
 }
@@ -2646,6 +2654,7 @@ async function _sendNow() {
   }
   addDateSep(Date.now() / 1000);
   $("#input").value = "";
+  _inputShrink?.();
   draftClear();
   const imgs = pendingImages.splice(0);
   addMsg(lastUserMsg, "user", imgs[0]?.path);

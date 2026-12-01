@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
 from marjio.policy.model import Action, ActionType
@@ -484,6 +484,9 @@ def preview_file(path: str):
     """HTML önizleme — agent'ın yazdığı sayfayı iframe'de gösterir.
 
     Yalnızca .html/.htm dosyaları; READ_LOCAL politika kapısından geçer.
+    v2.4.0: göreli asset yolları (css/js/img) kırılmasın diye HTML'e
+    <base> enjekte edilir — asset'ler /api/previewfs üzerinden aynı
+    politika kapısından servis edilir.
     """
     p = Path(path).resolve()
     if p.suffix.lower() not in (".html", ".htm"):
@@ -495,7 +498,48 @@ def preview_file(path: str):
         raise HTTPException(403, d.reason)
     if not p.exists() or not p.is_file():
         raise HTTPException(404, "Dosya bulunamadı")
-    return FileResponse(p)
+    try:
+        html = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return FileResponse(p)
+    if "<base" in html.lower():
+        return HTMLResponse(html)
+    # Dizin hex kodlanır — path param'da '/' ve ':' gibi karakterler
+    # route'u bozmasın (tek segment, decode güvenli).
+    base = ("/api/previewfs/"
+            + str(p.parent).encode("utf-8").hex() + "/")
+    tag = f'<base href="{base}">'
+    if re.search(r"<head[^>]*>", html, re.I):
+        html = re.sub(r"(<head[^>]*>)", r"\1" + tag, html,
+                      count=1, flags=re.I)
+    else:
+        html = tag + html
+    return HTMLResponse(html)
+
+
+@router.get("/api/previewfs/{dir_enc}/{asset_path:path}")
+def preview_fs(dir_enc: str, asset_path: str):
+    """Önizleme HTML'inin göreli asset'leri — /api/preview'in
+    <base>'i buraya işaret eder. Yol traversal korumalı + aynı
+    READ_LOCAL politika kapısı."""
+    # dir_enc: <base> üretirken hex kodlanan mutlak dizin.
+    try:
+        d = Path(bytes.fromhex(dir_enc).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(400, "Geçersiz dizin")
+    target = (d / asset_path).resolve()
+    try:
+        target.relative_to(d.resolve())
+    except ValueError:
+        raise HTTPException(403, "Dizin dışına çıkılamaz")
+    if not target.exists() or not target.is_file():
+        raise HTTPException(404, "Dosya bulunamadı")
+    action = Action(type=ActionType.READ_LOCAL, path=str(target))
+    dec = _srv.engine.evaluate(action)
+    if not dec.allowed:
+        _srv._journal_decision(action, dec)
+        raise HTTPException(403, dec.reason)
+    return FileResponse(target)
 
 # --- Medya serileri (karakter sürekliliği) ---------------------------------
 

@@ -299,8 +299,12 @@
   }
   #composer select { flex: none; min-width: 0; max-width: 150px;
     font-size: 12.5px; }
+  #composer-col { flex: 1 1 0; min-width: 90px; display: flex;
+    flex-direction: column; gap: 2px; }
+  #composer-chips { display: flex; gap: 8px; justify-content: flex-end;
+    min-height: 0; }
   #input {
-    flex: 1 1 0; min-width: 90px; resize: none;
+    flex: none; width: 100%; resize: none;
     background: var(--bg-elev); color: var(--text);
     border: 1px solid var(--border); border-radius: var(--radius);
     padding: 12px 14px; font: inherit; max-height: 160px;
@@ -315,7 +319,7 @@
      panel açılması viewport'u değiştirmez. */
   @container (max-width: 860px) {
     #composer { flex-wrap: wrap; row-gap: 8px; }
-    #input { flex: 1 1 100%; order: 10; min-width: 0; }
+    #composer-col { flex: 1 1 100%; order: 10; min-width: 0; }
   }
   #input:focus { outline: none; border-color: var(--accent); }
   select, button, input, textarea {
@@ -1563,10 +1567,14 @@
         <option value="">Proje yok</option>
       </select>
       <div id="slash-menu"></div>
-      <textarea id="input" rows="1" placeholder="Ne yapmak istiyorsun? (/yardim ile komutlar)"></textarea>
-      <span id="proj-chip" title="Aktif proje — 'buraya/buna' komutları buraya gider" style="display:none;font-size:11px;color:var(--accent);align-self:center;white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis"></span>
-      <span id="ctx-chip" title="Bağlam kullanımı" style="display:none;font-size:11px;color:var(--text-dim);align-self:center;white-space:nowrap"></span>
-      <span id="composer-ctx" class="composer-ctx" title="Seçili mesaj bağlamı"></span>
+      <div id="composer-col">
+        <div id="composer-chips">
+          <span id="proj-chip" title="Aktif proje — 'buraya/buna' komutları buraya gider" style="display:none;font-size:11px;color:var(--accent);white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis"></span>
+          <span id="ctx-chip" title="Bağlam kullanımı" style="display:none;font-size:11px;color:var(--text-dim);white-space:nowrap"></span>
+          <span id="composer-ctx" class="composer-ctx" title="Seçili mesaj bağlamı"></span>
+        </div>
+        <textarea id="input" rows="1" placeholder="Ne yapmak istiyorsun? (/yardim ile komutlar)"></textarea>
+      </div>
       <button id="attach" title="Görsel ekle">📎</button>
       <input type="file" id="file-input" accept="image/*" multiple style="display:none">
       <button id="mic" title="Sesli komut">🎤</button>
