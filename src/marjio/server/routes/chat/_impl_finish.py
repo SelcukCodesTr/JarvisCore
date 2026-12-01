@@ -30,6 +30,14 @@ for _n in ('_activity', '_activity_done', '_eff_ctx_limit',
     globals()[_n] = _ImplObjectProxy(_n)
 _pending_tools = _ImplPendingToolsProxy()
 
+# İkinci göz çıktısında meta-eleştiri kalıpları — model 'OK' yerine
+# cevabın eleştirisini/incelemesini yazarsa reply'i ezmemeli.
+_REVIEW_META_RE = re.compile(
+    r"(?im)^[ \t#>*_\-]*"
+    r"(?:eleştiri|eleştirel|sorunlar?|kritik|değerlendirme|"
+    r"düzeltilmiş\s+(?:h[âa]l[ıi]?|cevap|yan[ıi]t|versiyon)|"
+    r"critique|issues?|problems?|review)\s*[:：]")
+
 
 def finish_turn(*, body, active, messages, reply, used, review_call,
                 agent, vision_note, llm_meta, research_mode,
@@ -67,21 +75,35 @@ def finish_turn(*, body, active, messages, reply, used, review_call,
                 rev_msgs = messages + [
                     {"role": "assistant", "content": reply},
                     {"role": "user", "content":
-                     "Yukarıdaki yanıtı eleştir: hata, eksik veya "
-                     "belirsizlik varsa düzeltilmiş TAM halini ver; "
-                     "sorun yoksa yalnızca 'OK' yaz."}]
+                     "Yukarıdaki yanıtı denetle. Çıktın kullanıcıya "
+                     "gidecek SON metin olacak — hata, eksik veya "
+                     "belirsizlik varsa YALNIZCA düzeltilmiş son metni "
+                     "ver; 'Eleştiri', 'Sorunlar', 'Düzeltilmiş hali:' "
+                     "gibi başlık, liste veya meta-açıklama YAZMA. "
+                     "Sorun yoksa yalnızca 'OK' yaz."}]
                 rev = str(review_call(rev_msgs)).strip()
             finally:
                 _activity_done("llm")
+            # Meta-eleştiri koruması: model 'OK' yerine cevabın
+            # ELEŞTİRİSİNİ yazarsa (saha: 'Eleştiri: Yanıt eksik...',
+            # 'Sorunlar: 1-2-3', 'Düzeltilmiş hâl:') bu metin cevabın
+            # yerine geçmemeli — orijinal reply korunur.
             if rev and not rev.upper().startswith("OK"):
-                reply = rev
-                journal.append("system",
-                               "İkinci göz turu yanıtı düzeltti"
-                               + (" (otomatik — sağlık sinyali)"
-                                  if _auto_review
-                                  and not settings.get(
-                                      "chat", "review_pass", False)
-                                  else ""))
+                if _REVIEW_META_RE.search(rev):
+                    journal.append(
+                        "system",
+                        "İkinci göz meta-çıktı üretti — reddedildi, "
+                        "orijinal yanıt korundu",
+                        data={"snippet": rev[:200]})
+                else:
+                    reply = rev
+                    journal.append("system",
+                                   "İkinci göz turu yanıtı düzeltti"
+                                   + (" (otomatik — sağlık sinyali)"
+                                      if _auto_review
+                                      and not settings.get(
+                                          "chat", "review_pass", False)
+                                      else ""))
     except Exception:
         pass
 

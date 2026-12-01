@@ -909,6 +909,7 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
         # hata verdiyse veya boş kaldıysa derin profile bir kez düş.
         if (settings.get("models", "auto_escalate", True)
                 and not agent.get("load_failed")
+                and not agent.get("context_overflow")
                 and (not agent.get("final", True)
                      or str(agent.get("reply", "")).startswith(
                          "Model hatası")

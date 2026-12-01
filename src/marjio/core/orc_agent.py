@@ -44,10 +44,11 @@ _TRANSIENT_ERR_RE = re.compile(
     r"overloaded|broken pipe|name resolution|dns",
     re.IGNORECASE)
 _OVERFLOW_ERR_RE = re.compile(
-    r"context.{0,30}(length|window|limit|exceed|full)|"
+    r"context.{0,30}(length|window|limit|exceed|full|size)|"
     r"too many tokens|maximum context|n_ctx|ctx.{0,10}(size|exceed)|"
-    r"prompt is too long|exceeds? (the )?(maximum|context)|"
-    r"reduce (the )?(prompt|input|context)|input length",
+    r"prompt is too long|exceeds? (the )?(maximum|context|available)|"
+    r"available context|reduce (the )?(prompt|input|context)|"
+    r"input length",
     re.IGNORECASE)
 def _is_transient_error(err: str) -> bool:
     return bool(_TRANSIENT_ERR_RE.search(err or ""))

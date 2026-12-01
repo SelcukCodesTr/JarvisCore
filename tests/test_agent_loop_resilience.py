@@ -145,6 +145,24 @@ class TestContextOverflow:
         # overflow'da retry yapılmaz
         assert calls["n"] == 1
 
+    def test_llamacpp_available_context_size_phrasing(self, no_sleep):
+        """Saha: llama.cpp 'exceeds the available context size'
+        hatası overflow sayılmalı — sayılmazsa 'Model hatası' olur
+        ve oto-eskalasyon boşuna model değiştirir (ping-pong)."""
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            return {"error": "HTTP Error 400: Bad Request — request "
+                             "(18475 tokens) exceeds the available "
+                             "context size (16384 tokens)",
+                    "text": "Model hatası: HTTP Error 400"}
+
+        out = run_agent([{"role": "user", "content": "x"}], model,
+                        lambda t: "x")
+        assert out["context_overflow"] is True
+        assert calls["n"] == 1
+
 
 class TestLimitSummary:
     def test_limit_produces_summary_not_raw_output(self):
