@@ -339,7 +339,8 @@ def media_image(body: ImageIn):
         result = _srv.media.generate_image(
             body.prompt, out_path=body.out_path, width=body.width,
             height=body.height, steps=body.steps,
-            series=body.series, **kw)
+            series=body.series, ref=body.ref, denoise=body.denoise,
+            **kw)
         # VRAM hatası → ComfyUI cache'ini boşaltıp bir kez retry
         # (VRAM'i llama modeli tutuyorsa retry da başarısız olur —
         # hata yine dürüstçe döner)
@@ -353,7 +354,8 @@ def media_image(body: ImageIn):
             result = _srv.media.generate_image(
                 body.prompt, out_path=body.out_path, width=body.width,
                 height=body.height, steps=body.steps,
-                series=body.series, **kw)
+                series=body.series, ref=body.ref, denoise=body.denoise,
+                **kw)
         if result.get("ok"):
             jobs_out.append({"job_id": result.get("job_id"),
                              "status": "running",
@@ -500,8 +502,9 @@ def preview_file(path: str):
 class SeriesIn(BaseModel):
     name: str
     character: str = ""        # prompt parçası — EN önerilir
-    ref_image: str = ""        # ilk kare referansı (opsiyonel)
+    ref_image: str = ""        # ilk kare / img2img referansı
     image_seed: int | None = None
+    image_denoise: float | None = None  # img2img gücü (varsayılan 0.72)
 
 
 @router.get("/api/series")
@@ -516,7 +519,8 @@ def series_create(body: SeriesIn):
     try:
         rec = _sr.create(body.name, body.character,
                          ref_image=body.ref_image,
-                         image_seed=body.image_seed)
+                         image_seed=body.image_seed,
+                         image_denoise=body.image_denoise)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     _srv.journal.append("media",

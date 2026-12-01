@@ -559,7 +559,9 @@ class MediaService:
                        height: int | None = None,
                        steps: int | None = None,
                        seed: int | None = None,
-                       series: str | dict | None = None) -> dict[str, Any]:
+                       series: str | dict | None = None,
+                       ref: str | None = None,
+                       denoise: float | None = None) -> dict[str, Any]:
         """Metinden görsel üretimini arka planda başlatır (ComfyUI +
         Z-Image-Turbo); video işleriyle aynı job altyapısını kullanır.
         ``series`` verilirse karakter kilidi prompt'a eklenir; seri
@@ -584,6 +586,15 @@ class MediaService:
                 pass
             if seed is None and _srec.get("image_seed") is not None:
                 seed = int(_srec["image_seed"])
+            # img2img referansı: açık parametre > seri ref_image.
+            # denoise: açık > seri image_denoise > 0.72 varsayılan.
+            if not ref and _srec.get("ref_image"):
+                _rp = str(_srec["ref_image"])
+                if Path(_rp).exists():
+                    ref = _rp
+            if ref and denoise is None:
+                denoise = _srec.get("image_denoise") \
+                    if _srec.get("image_denoise") is not None else 0.72
         _suf = str(d.get("image_prompt_suffix") or "").strip()
         if _suf:
             prompt = f"{prompt} {_suf}"
@@ -612,6 +623,9 @@ class MediaService:
         args += ["--steps", str(steps or int(d.get("image_steps", 8)))]
         if seed is not None:
             args += ["--seed", str(seed)]
+        if ref and Path(str(ref)).exists():
+            args += ["--ref", str(ref)]
+            args += ["--denoise", str(denoise or 0.72)]
         task_id = None
         try:
             from .taskqueue import queue as _tq
@@ -629,7 +643,9 @@ class MediaService:
                            "steps": steps or int(d.get("image_steps", 8)),
                            "seed": seed,
                            "series": (_srec or {}).get("name")
-                           if _srec else None},
+                           if _srec else None,
+                           "ref": ref or None,
+                           "denoise": denoise if ref else None},
             }
         threading.Thread(target=self._video_worker,
                          args=(job_id, args), daemon=True).start()

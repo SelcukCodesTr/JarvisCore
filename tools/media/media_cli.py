@@ -380,11 +380,18 @@ def _zimage_files() -> dict[str, str] | None:
 
 def _zimage_workflow(files: dict[str, str], prompt: str,
                      negative: str, width: int, height: int,
-                     steps: int, seed: int) -> dict:
+                     steps: int, seed: int,
+                     ref_name: str | None = None,
+                     denoise: float = 1.0) -> dict:
     """ComfyUI API formatı — workflow_templates/image_z_image_turbo
     subgraph'ının eşdeğeri (UNET→ModelSamplingAuraFlow(shift=3)→
-    KSampler(res_multistep/simple, cfg=1, 8 adım)→VAE decode)."""
-    return {
+    KSampler(res_multistep/simple, cfg=1, 8 adım)→VAE decode).
+
+    ``ref_name`` verilirse EmptySD3LatentImage yerine
+    LoadImage→VAEEncode kullanılır — img2img modu: referans karenin
+    kompozisyon/kimliğini koruyup sahneyi prompt'a doğru değiştirir
+    (denoise<1). Seri karakter tutarlılığının gerçek mekanizması."""
+    wf = {
         "unet": {"class_type": "UNETLoader",
                  "inputs": {"unet_name": files["unet"],
                             "weight_dtype": "default"}},
@@ -397,24 +404,34 @@ def _zimage_workflow(files: dict[str, str], prompt: str,
                 "inputs": {"clip": ["clip", 0], "text": prompt}},
         "neg": {"class_type": "ConditioningZeroOut",
                 "inputs": {"conditioning": ["pos", 0]}},
-        "latent": {"class_type": "EmptySD3LatentImage",
-                   "inputs": {"width": width, "height": height,
-                              "batch_size": 1}},
         "ms": {"class_type": "ModelSamplingAuraFlow",
                "inputs": {"shift": 3.0, "model": ["unet", 0]}},
         "samp": {"class_type": "KSampler",
                  "inputs": {"seed": seed, "steps": steps, "cfg": 1.0,
                             "sampler_name": "res_multistep",
-                            "scheduler": "simple", "denoise": 1.0,
+                            "scheduler": "simple",
+                            "denoise": float(denoise),
                             "model": ["ms", 0], "positive": ["pos", 0],
                             "negative": ["neg", 0],
-                            "latent_image": ["latent", 0]}},
+                            "latent_image": ["__LATENT__", 0]}},
         "dec": {"class_type": "VAEDecode",
                 "inputs": {"samples": ["samp", 0], "vae": ["vae", 0]}},
         "save": {"class_type": "SaveImage",
                  "inputs": {"filename_prefix": "marjio/zimage",
                             "images": ["dec", 0]}},
     }
+    if ref_name:
+        wf["load"] = {"class_type": "LoadImage",
+                      "inputs": {"image": ref_name}}
+        wf["enc"] = {"class_type": "VAEEncode",
+                     "inputs": {"pixels": ["load", 0], "vae": ["vae", 0]}}
+        wf["samp"]["inputs"]["latent_image"] = ["enc", 0]
+    else:
+        wf["latent"] = {"class_type": "EmptySD3LatentImage",
+                        "inputs": {"width": width, "height": height,
+                                   "batch_size": 1}}
+        wf["samp"]["inputs"]["latent_image"] = ["latent", 0]
+    return wf
 
 
 def _comfy_free() -> None:
@@ -429,6 +446,30 @@ def _comfy_free() -> None:
                    timeout=15)
     except Exception:
         pass
+
+
+def _comfy_upload_image(path: Path, timeout: float = 60) -> str:
+    """Görseli ComfyUI /upload/image'a gönderir; sunucudaki dosya
+    adını döner (LoadImage node'u bunu bekler)."""
+    import urllib.request
+    import uuid as _uuid
+    boundary = "----marjio" + _uuid.uuid4().hex
+    data = path.read_bytes()
+    body = (f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="image"; '
+            f'filename="{path.name}"\r\n'
+            f"Content-Type: application/octet-stream\r\n\r\n"
+            ).encode() + data + f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request(
+        COMFY_BASE + "/upload/image", data=body, method="POST",
+        headers={"Content-Type":
+                 f"multipart/form-data; boundary={boundary}"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        resp = json.loads(r.read().decode("utf-8"))
+    name = resp.get("name") or ""
+    if not name:
+        raise RuntimeError(f"upload/image ad döndürmedi: {resp}")
+    return name
 
 
 def cmd_image(args) -> int:
@@ -456,8 +497,20 @@ def cmd_image(args) -> int:
     steps = int(args.steps or 8)
     seed = int(args.seed) if args.seed is not None else random.randint(
         0, 2**31 - 1)
+    # Referans kare (img2img) — seri karakter kilidinin görsel ayağı.
+    ref_name = None
+    denoise = 1.0
+    _ref = getattr(args, "ref", None)
+    if _ref:
+        try:
+            ref_name = _comfy_upload_image(Path(_ref))
+            denoise = float(getattr(args, "denoise", None) or 0.72)
+        except Exception as e:  # noqa: BLE001
+            return _emit(ok=False,
+                         error=f"Referans görsel yüklenemedi: {e}")
     wf = _zimage_workflow(files, prompt, args.negative or "",
-                          width, height, steps, seed)
+                          width, height, steps, seed,
+                          ref_name=ref_name, denoise=denoise)
     try:
         resp = _http_json("POST", "/prompt", {"prompt": wf}, timeout=30)
     except Exception as e:
@@ -576,6 +629,11 @@ def main() -> int:
     p.add_argument("--steps", type=int, default=8)
     p.add_argument("--seed", type=int, default=None)
     p.add_argument("--negative", default="")
+    p.add_argument("--ref", default=None,
+                   help="referans görsel — img2img modu (karakter "
+                        "sürekliliği); ComfyUI'ye yüklenir")
+    p.add_argument("--denoise", type=float, default=None,
+                   help="img2img denoise (varsayılan 0.72; 1.0=t2i)")
     p.add_argument("--timeout", type=float, default=600)
     p.add_argument("--keep-vram", action="store_true",
                    help="Üretim sonrası ComfyUI VRAM'i boşaltmasın")

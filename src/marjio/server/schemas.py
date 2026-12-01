@@ -133,4 +133,6 @@ class ImageIn(BaseModel):
     seed: int | None = None
     count: int = 1               # seri üretim — 1-8 varyasyon
     series: str | None = None    # seri adı/id — karakter kilidi
+    ref: str | None = None       # referans görsel — img2img modu
+    denoise: float | None = None # img2img gücü (varsayılan 0.72)
 

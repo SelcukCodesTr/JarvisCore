@@ -71,7 +71,8 @@ def resolve(name: str) -> dict[str, Any] | None:
 
 
 def create(name: str, character: str, *, ref_image: str = "",
-           image_seed: int | None = None) -> dict[str, Any]:
+           image_seed: int | None = None,
+           image_denoise: float | None = None) -> dict[str, Any]:
     """Yeni seri kaydı; aynı adlı varsa günceller."""
     name = str(name or "").strip()[:80]
     if not name:
@@ -82,6 +83,7 @@ def create(name: str, character: str, *, ref_image: str = "",
             s.update({"character": str(character or "")[:2000],
                       "ref_image": str(ref_image or ""),
                       "image_seed": image_seed,
+                      "image_denoise": image_denoise,
                       "updated_ts": time.time()})
             _save(d)
             return s
@@ -89,6 +91,7 @@ def create(name: str, character: str, *, ref_image: str = "",
            "character": str(character or "")[:2000],
            "ref_image": str(ref_image or ""),
            "image_seed": image_seed,
+           "image_denoise": image_denoise,
            "created_ts": time.time(), "updated_ts": time.time()}
     d["series"].append(rec)
     _save(d)
