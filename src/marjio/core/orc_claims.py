@@ -227,11 +227,27 @@ def verify_claims(reply: str, tools: list[str] | None,
                 "araç yalnızca önerildi, onay gelene kadar işlem yapılmadı")
     # İddia edilen yol diskte yoksa ayrıca not düş
     if _CREATE_CLAIM_RE.search(folded):
+        # Araç kaydı yedek kanıtı: proje bağlamı olmayan turlarda
+        # base_dir yanlış köke (CWD) düşer ve 'diskte yok' uyarısı
+        # yanlış-pozitif üretir — model dosyayı proje köküne yazmış
+        # olabilir. Etkili araçların args/text kaydında aynı dosya
+        # adı geçiyorsa iddia araç kanıtıyla doğrulanmış sayılır.
+        _wrote = " ".join(
+            str(o.get("args") or "") + " " + str(o.get("text") or "")
+            for o in (tool_outputs or [])
+            if isinstance(o, dict)
+            and any(h in str(o.get("tool") or "").lower()
+                    for h in _EFFECT_TOOL_HINTS)
+        ).lower().replace("/", "\\")
         for p in _candidate_paths(reply, base_dir):
             try:
-                if not Path(p).exists():
-                    warns.append(f"iddia edilen dosya diskte yok: `{p}`")
-                    break
+                if Path(p).exists():
+                    continue
+                _bname = Path(p).name.lower()
+                if _bname and _bname in _wrote:
+                    continue
+                warns.append(f"iddia edilen dosya diskte yok: `{p}`")
+                break
             except OSError:
                 continue
     warns += _numeric_claim_warnings(reply, tool_outputs)
