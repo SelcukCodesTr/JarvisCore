@@ -403,6 +403,90 @@ def _native_probe(model_rec) -> bool | None:
     return ok
 
 
+def _vision_prepass(model_rec, messages: list) -> str:
+    """Görseli vision modeline TEK seferlik analiz ettirir.
+
+    Aktif model mmproj'suzken tüm turu VL'e devretmek agent
+    döngüsünü de VL'e bırakıyordu — Qwen3VL-8B tool-call'da zayıf
+    (dosya ezme, markup sızıntısı, tekrar dejenerasyonu). Burada VL
+    yalnızca son kullanıcı mesajındaki image_url part'larını okuyup
+    kısa bir analiz üretir; ajan döngüsü kod modelinde kalır.
+    VL bu fonksiyondan sonra yüklü kalır — _run_gguf ensure_model
+    çağrısıyla kod modeline geri döner.
+    """
+    try:
+        _la = _load_args(model_rec.path,
+                         ctx_override=getattr(model_rec, "ctx_size", 0)
+                         or None)
+        _activity("model", f"Görsel analiz modeli yükleniyor: "
+                           f"{model_rec.name}")
+        try:
+            ens = llm.ensure_model(
+                model_rec.path,
+                n_gpu_layers=_la["n_gpu_layers"],
+                ctx_size=_la["ctx_size"],
+                extra_args=_la["extra_args"])
+        finally:
+            _activity_done("model")
+        if not ens.get("ok"):
+            journal.append("system", "Vision pre-pass: model yüklenemedi",
+                           data={"model": model_rec.name,
+                                 "error": str(ens.get("error"))[:200]})
+            return ""
+        # Son user mesajı image_url part'ları taşır — VL'e yalnızca
+        # o mesajı ver (tarih gereksiz token yakar).
+        last_user = next((m for m in reversed(messages)
+                          if m.get("role") == "user"), None)
+        if last_user is None:
+            return ""
+        _activity("llm", f"Görsel analiz: {model_rec.name}")
+        try:
+            r = llm.chat(
+                [{"role": "system", "content":
+                  "Sen bir görsel analiz asistanısın. Kullanıcının "
+                  "görsel(ler)le ilgili sorusunu veya isteğini "
+                  "görsele dayanarak kısa ve somut yanıtla: nesneleri, "
+                  "metinleri, renkleri, düzeni ve kullanıcının "
+                  "muhtemel amacını belirt. Eylem isteklerinde görselin "
+                  "içeriğini/niteliklerini raporla; dosya yolu veya kod "
+                  "uydurma."},
+                 dict(last_user)],
+                max_tokens=700, temperature=0.3)
+        finally:
+            _activity_done("llm")
+        txt = (r.get("reply") or "").strip() if r.get("ok") else ""
+        journal.append("system", "Vision pre-pass tamamlandı",
+                       data={"model": model_rec.name,
+                             "chars": len(txt)})
+        return txt
+    except Exception as e:  # noqa: BLE001 — pre-pass opsiyonel
+        try:
+            journal.append("system", "Vision pre-pass hatası",
+                           data={"error": str(e)[:200]})
+        except Exception:  # noqa: BLE001
+            pass
+        return ""
+
+
+def _inject_vision_text(messages: list, caption: str,
+                        model_name: str) -> None:
+    """image_url part'larını söküp yerine metin analizini koyar —
+    mmproj'suz kod modeli binary görsel verisini işleyemez."""
+    note = (f"\n\n[Görsel analizi — {model_name} ile üretildi]: "
+            f"{caption}")
+    for m in reversed(messages):
+        if m.get("role") != "user":
+            continue
+        c = m.get("content")
+        if isinstance(c, list):
+            texts = [p.get("text", "") for p in c
+                     if isinstance(p, dict) and p.get("type") == "text"]
+            m["content"] = "".join(texts) + note
+        elif isinstance(c, str):
+            m["content"] = c + note
+        return
+
+
 def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
     """Backend seçimi + ajan döngüsü.
 
@@ -706,16 +790,29 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
     elif active is not None and active.backend == "gguf":
         extra = _vision_args(active.path)
         if img_paths and not extra:
-            # Görsel eklendi ama aktif model mmproj'suz — envanterde
-            # vision destekli başka model varsa otomatik ona geç.
+            # Görsel eklendi ama aktif model mmproj'suz. Tüm turu
+            # VL'e devretmek agent döngüsünü de VL'e bırakıyordu —
+            # VL-8B tool-call'da zayıf (dosya ezme + markup sızıntısı
+            # faciası). Bunun yerine VL'e tek seferlik pre-pass
+            # yaptırılır; ajan döngüsü kod modelinde kalır.
             alt = next((r for r in models.all(enabled_only=True)
                         if r.backend == "gguf" and r.id != active.id
                         and _vision_args(r.path)), None)
             if alt is not None:
-                vision_note = (f"_Not: '{active.name}' görsel desteklemediği "
-                               f"için bu yanıt **{alt.name}** ile üretildi._\n\n")
-                active = alt
-                extra = _vision_args(active.path)
+                _vtxt = _vision_prepass(alt, messages)
+                if _vtxt:
+                    vision_note = (
+                        f"_Not: görsel '{alt.name}' ile analiz edildi; "
+                        f"ajan '{active.name}' ile çalıştı._\n\n")
+                    _inject_vision_text(messages, _vtxt, alt.name)
+                else:
+                    _inject_vision_text(
+                        messages,
+                        "(görsel analiz edilemedi — vision modeli "
+                        "yüklenemedi veya yanıt üretemedi)", alt.name)
+                    vision_note = (
+                        f"_Not: '{alt.name}' görsel analizi üretilemedi; "
+                        f"ajan '{active.name}' ile devam etti._\n\n")
             else:
                 _ar_finish(False)
                 return {"early": {"reply": f"'{active.name}' görsel desteklemiyor "
