@@ -603,6 +603,59 @@ function _artPresent() {
   render();
 }
 
+// Tam ekran eser önizlemesi — dar panelde 380px'e hapsolmuş HTML
+// eserlerini viewport'a yakın alanda açar; cihaz genişliği
+// geçişi (masaüstü/tablet/mobil) responsive kontrol sağlar.
+// iframe sandbox + editör enjeksiyonu aynı kalır — tuval
+// düzenlemesi tam ekranda da çalışır (postMessage aynı window'a gider).
+function _artFullscreen(content, title) {
+  const ov = document.createElement("div");
+  ov.style.cssText = "position:fixed;inset:0;z-index:9999;" +
+    "background:rgba(10,12,16,.92);display:flex;flex-direction:column;" +
+    "padding:14px 18px;box-sizing:border-box";
+  let width = "100%";
+  const cleanup = () => {
+    window.removeEventListener("keydown", onKey);
+    ov.remove();
+  };
+  const onKey = e => { if (e.key === "Escape") cleanup(); };
+  const render = () => {
+    const w = width === "100%" ? "100%" : width;
+    const align = width === "100%" ? "stretch" : "center";
+    ov.innerHTML = `
+      <div style="display:flex;gap:8px;align-items:center;
+        margin-bottom:10px;flex-wrap:wrap">
+        <b style="color:#e8eaed;font-size:14px;flex:1;overflow:hidden;
+          text-overflow:ellipsis;white-space:nowrap"
+          title="${escapeHtml(title || "")}">⤢ ${escapeHtml(title || "Eser")}</b>
+        ${[["100%", "🖥 Masaüstü"], ["768px", "📱 Tablet"],
+           ["390px", "📱 Mobil"]].map(([w, l]) =>
+          `<button data-w="${w}" style="font-size:11.5px;padding:4px 10px;
+            border-radius:6px;cursor:pointer;border:1px solid #3c4043;
+            background:${width === w ? "#8ab4f8" : "transparent"};
+            color:${width === w ? "#1a1a1a" : "#9aa0a6"}">${l}</button>`
+        ).join("")}
+        <button id="af-x" style="font-size:11.5px;padding:4px 12px;
+          border-radius:6px;cursor:pointer;border:1px solid #3c4043;
+          background:transparent;color:#9aa0a6">✕ Esc</button>
+      </div>
+      <div style="flex:1;display:flex;justify-content:${align};
+        overflow:hidden">
+        <iframe sandbox="allow-scripts"
+          srcdoc="${escapeHtml(_artCanvasDoc(content))}"
+          style="width:${w};height:100%;border:none;border-radius:10px;
+            background:#fff;box-shadow:0 4px 24px rgba(0,0,0,.5)"></iframe>
+      </div>`;
+    ov.querySelector("#af-x").onclick = cleanup;
+    ov.querySelectorAll("[data-w]").forEach(b => b.onclick = () => {
+      width = b.dataset.w; render();
+    });
+  };
+  window.addEventListener("keydown", onKey);
+  document.body.appendChild(ov);
+  render();
+}
+
 async function renderEserDetay(p, g) {
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   let a;
@@ -634,7 +687,7 @@ async function renderEserDetay(p, g) {
       _artBindPick();
       return `<div id="art-pickbar" style="display:none;margin-bottom:6px"></div>
         <iframe sandbox="allow-scripts" srcdoc="${escapeHtml(_artCanvasDoc(content))}"
-        style="width:100%;height:380px;border:1px solid var(--border);
+        style="width:100%;height:min(62vh,560px);border:1px solid var(--border);
         border-radius:8px;background:#fff"></iframe>
         <div style="font-size:10.5px;color:var(--text-dim);margin-top:4px">
         🎨 Tuval: tıkla/shift+tıkla seç · sürükle taşı (kılavuzlu) ·
@@ -690,6 +743,8 @@ async function renderEserDetay(p, g) {
           style="font-size:11px">👁 Önizleme</button>
         <button class="art-mode" data-m="edit"
           style="font-size:11px">✎ Düzenle</button>
+        ${a.kind === "html" ? `<button id="art-full"
+          style="font-size:11px" title="Tam ekran önizleme + cihaz genişliği">⤢ Büyüt</button>` : ""}
         <button id="art-del" style="font-size:11px;margin-left:auto">🗑 Sil</button>
       </div>
       <div style="display:flex;gap:4px;margin-bottom:8px;flex-wrap:wrap;
@@ -758,6 +813,9 @@ async function renderEserDetay(p, g) {
   p.querySelectorAll(".art-mode").forEach(b => b.onclick = () =>
     b.dataset.m === "edit" ? showEdit() : showPreview());
   $("#art-back2").onclick = () => { _artSel = null; renderEserler(); };
+  const fullBtn = $("#art-full");
+  if (fullBtn) fullBtn.onclick = () =>
+    _artFullscreen(content, a.title);
   const linkBtn = $("#art-link");
   if (linkBtn) linkBtn.onclick = async () => {
     const url = `${location.origin}/eser/${_artSel}`;
