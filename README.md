@@ -1,4 +1,4 @@
-# Marjio — Yerel Yapay Zekâ Çalışma Ortamı (v2.3.8)
+# Marjio — Yerel Yapay Zekâ Çalışma Ortamı (v2.4.0)
 
 Marjio, yerel modelleri kullanarak yazılım projelerini sohbet üzerinden planlayan, geliştiren, test eden ve takip eden kişisel yapay zekâ çalışma ortamıdır. FastAPI backend + pywebview/tek-sayfa web arayüzü; tüm etkiler politika motoru ve günlük kaydından geçer.
 
