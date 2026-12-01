@@ -116,3 +116,61 @@ class TestSkillpacks:
         packs = {x["name"]: x for x in skillpacks.list_packs()}
         assert "manifest" not in packs["no-mani"]
         assert "manifest" not in packs["bad-mani"]  # bozuk → sessizce atla
+
+
+class TestMultiSignalSelection:
+    """v2.4.0 Faz 3b — domain (proje stack'i) ikinci sinyal."""
+
+    def _pack(self, packs_dir, name, doms="", trig="pytest"):
+        front = f"name: {name}\ndescription: {name} desc\n" \
+                f"triggers: {trig}"
+        if doms:
+            front += f"\ndomains: {doms}"
+        return _write_pack(packs_dir, name, front)
+
+    def test_detect_stack_domains_python(self, tmp_path):
+        for i in range(4):
+            (tmp_path / f"m{i}.py").write_text("x", encoding="utf-8")
+        (tmp_path / "app.js").write_text("x", encoding="utf-8")
+        doms = skillpacks.detect_stack_domains(str(tmp_path))
+        assert "python" in doms
+
+    def test_detect_stack_skips_node_modules(self, tmp_path):
+        nm = tmp_path / "node_modules" / "pkg"
+        nm.mkdir(parents=True)
+        for i in range(10):
+            (nm / f"f{i}.js").write_text("x", encoding="utf-8")
+        for i in range(3):
+            (tmp_path / f"m{i}.py").write_text("x", encoding="utf-8")
+        doms = skillpacks.detect_stack_domains(str(tmp_path))
+        assert "javascript" not in doms
+        assert "python" in doms
+
+    def test_domain_bonus_selects_pack(self, packs_dir):
+        self._pack(packs_dir, "py-pack", doms="python")
+        skillpacks.list_packs(refresh=True)
+        sel = []
+        txt = skillpacks.instructions_for(
+            "ornek bir sey", domains={"python"}, sel_out=sel)
+        # domain tek basina secmez (skor 2 < 3) — tetikleyici sart
+        assert "py-pack" not in sel
+        sel2 = []
+        skillpacks.instructions_for(
+            "pytest yaz", domains={"python"}, sel_out=sel2)
+        assert "py-pack" in sel2
+
+    def test_sel_out_records_names(self, packs_dir):
+        self._pack(packs_dir, "t-p", trig="alpha, beta")
+        skillpacks.list_packs(refresh=True)
+        sel = []
+        skillpacks.instructions_for("alpha geciyor", sel_out=sel)
+        assert "t-p" in sel
+
+    def test_domain_from_manifest(self, packs_dir):
+        p = self._pack(packs_dir, "mani-dom", trig="gamma")
+        (p / "manifest.json").write_text(
+            '{"domains": ["frontend"]}', encoding="utf-8")
+        skillpacks.list_packs(refresh=True)
+        pk = next(x for x in skillpacks.list_packs()
+                  if x["name"] == "mani-dom")
+        assert "frontend" in pk["domains"]

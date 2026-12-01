@@ -362,29 +362,47 @@ def _eff_ctx_limit(model_rec=None) -> int:
 _RULES_CACHE: dict[str, tuple[float, str]] = {}
 
 
-def _project_rules(root: str | None, max_chars: int = 3000) -> str:
-    """Proje kökündeki AGENTS.md'yi okur (mtime önbellekli).
+_RULES_FILES = ("AGENTS.md", "CLAUDE.md",
+                ".marjio/rules.md", ".clinerules")
 
-    Modelin proje bazlı kuralları (isimlendirme, yasaklar, yapı)
-    her turda görmesi için sistem bağlamına enjekte edilir.
+
+def _project_rules(root: str | None, max_chars: int = 3000) -> str:
+    """Proje kökündeki talimat dosyalarını okur (mtime önbellekli).
+
+    AGENTS.md / CLAUDE.md / .marjio/rules.md / .clinerules — hepsi
+    varsa üst üste eklenir (toplam max_chars). Modelin proje bazlı
+    kuralları (isimlendirme, yasaklar, yapı) her turda görmesi için
+    sistem bağlamına enjekte edilir.
     """
     if not root:
         return ""
-    f = Path(root) / "AGENTS.md"
-    try:
-        mt = f.stat().st_mtime
-    except OSError:
+    base = Path(root)
+    texts: list[str] = []
+    for rel in _RULES_FILES:
+        f = base / rel
+        try:
+            mt = f.stat().st_mtime
+        except OSError:
+            continue
+        hit = _RULES_CACHE.get(str(f))
+        if hit and hit[0] == mt:
+            text = hit[1]
+        else:
+            try:
+                text = f.read_text(
+                    encoding="utf-8", errors="replace").strip()
+            except OSError:
+                continue
+            text = text[:max_chars]
+            _RULES_CACHE[str(f)] = (mt, text)
+        if text:
+            texts.append((Path(rel).name, text))
+    if not texts:
         return ""
-    hit = _RULES_CACHE.get(str(f))
-    if hit and hit[0] == mt:
-        return hit[1]
-    try:
-        text = f.read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
-        return ""
-    text = text[:max_chars]
-    _RULES_CACHE[str(f)] = (mt, text)
-    return text
+    if len(texts) == 1:
+        return texts[0][1]
+    return "\n\n".join(f"[{lbl}]\n{txt}" for lbl, txt in texts) \
+        [:max_chars * 2]
 
 
 def _compress_history(history: list[dict[str, str]],

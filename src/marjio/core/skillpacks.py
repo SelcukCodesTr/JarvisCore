@@ -114,9 +114,17 @@ def _read_pack(d: Path) -> dict[str, Any] | None:
     trig = meta.get("triggers") or meta.get("trigger") or []
     if isinstance(trig, str):
         trig = [t.strip() for t in trig.split(",") if t.strip()]
+    # domain etiketi (v2.4.0 çok-sinyalli seçim): front-matter
+    # 'domain(s):' veya manifest 'domains' — proje stack'iyle
+    # eşleşince skora bonus verir.
+    doms = meta.get("domains") or meta.get("domain") or []
+    if isinstance(doms, str):
+        doms = [d.strip() for d in re.split(r"[,\s]+", doms)
+                if d.strip()]
     out = {"name": name, "dir": d.name, "description": desc,
            "enabled": not (d / ".disabled").exists(),
            "triggers": [str(t) for t in trig],
+           "domains": [str(d)[:30] for d in doms][:8],
            "body": body.strip()[:4000]}
     try:
         src_f = d / "source.txt"
@@ -144,6 +152,15 @@ def _read_pack(d: Path) -> dict[str, Any] | None:
                     "version": str(man.get("version") or "")[:20],
                     "homepage": str(man.get("homepage") or "")[:300],
                 }
+                mdoms = man.get("domains") or man.get("domain") or []
+                if isinstance(mdoms, str):
+                    mdoms = [d.strip() for d in
+                             re.split(r"[,\s]+", mdoms) if d.strip()]
+                for d in mdoms:
+                    ds = str(d)[:30]
+                    if ds and ds not in out["domains"] \
+                            and len(out["domains"]) < 8:
+                        out["domains"].append(ds)
     except Exception:
         pass
     return out
@@ -194,6 +211,97 @@ def match(query: str) -> dict[str, Any] | None:
     return best if best_score >= 3 else None
 
 
+# --- Çok-sinyalli seçim (v2.4.0 Faz 3b) -------------------------
+# Proje stack'i dosya uzantılarından domain kümesine çevrilir;
+# manifest/front-matter 'domain' etiketiyle eşleşen paketler skora
+# +2 bonus alır. Domain TEK BAŞINA paket seçmez — tetikleyici/
+# açıklama eşleşmesi şart (alakasız domain'de pack enjekte olmaz).
+_EXT_DOMAINS: dict[str, set[str]] = {
+    ".py": {"python"}, ".ipynb": {"python", "data"},
+    ".js": {"javascript"}, ".jsx": {"javascript", "frontend"},
+    ".ts": {"javascript"}, ".tsx": {"javascript", "frontend"},
+    ".html": {"frontend", "web"}, ".htm": {"frontend", "web"},
+    ".css": {"frontend", "web"}, ".scss": {"frontend", "web"},
+    ".vue": {"frontend", "web"}, ".svelte": {"frontend", "web"},
+    ".sql": {"data"},
+    ".rs": {"rust"}, ".go": {"go"}, ".java": {"java"},
+    ".kt": {"kotlin"}, ".rb": {"ruby"}, ".php": {"php"},
+    ".cs": {"csharp"}, ".cpp": {"cpp"}, ".c": {"c"},
+    ".sh": {"devops"}, ".bash": {"devops"},
+    ".yml": {"devops"}, ".yaml": {"devops"},
+    ".toml": {"devops"}, ".ini": {"devops"}, ".cfg": {"devops"},
+    ".ps1": {"devops"}, ".bat": {"devops"}, ".cmd": {"devops"},
+    ".md": {"docs"}, ".rst": {"docs"},
+}
+_SKIP_DIRS = {"node_modules", ".git", "__pycache__", ".venv", "venv",
+              "env", "dist", "build", ".next", "target", "vendor",
+              "data", "checkpoints", "runstate", "backups", "models"}
+
+
+def detect_stack_domains(root: str, max_files: int = 400) -> set[str]:
+    """Proje kökündeki dosya uzantılarından domain kümesi çıkarır.
+
+    Kök + bir seviye alt dizin taranır (node_modules/.git vb. atlanır).
+    Domain, kod dosyalarının ≥%25'inde veya ≥2 dosyada geçmeli —
+    tek dosyalık yanProjeler domain üretmez."""
+    domains: dict[str, int] = {}
+    total = 0
+    try:
+        base = Path(root)
+        if not base.is_dir():
+            return set()
+        files: list[Path] = []
+        for p in base.iterdir():
+            if len(files) >= max_files:
+                break
+            if p.is_dir():
+                if p.name in _SKIP_DIRS or p.name.startswith("."):
+                    continue
+                try:
+                    files.extend(q for q in p.iterdir() if q.is_file())
+                except OSError:
+                    pass
+            elif p.is_file():
+                files.append(p)
+        for f in files[:max_files]:
+            doms = _EXT_DOMAINS.get(f.suffix.lower())
+            if not doms:
+                continue
+            total += 1
+            for d in doms:
+                domains[d] = domains.get(d, 0) + 1
+    except OSError:
+        return set()
+    if total < 3:
+        return set()
+    return {d for d, n in domains.items()
+            if n >= 2 or n / max(total, 1) >= 0.25}
+
+
+def _score_packs(q: str,
+                 domains: set[str] | None = None
+                 ) -> list[tuple[int, dict[str, Any]]]:
+    """Tetikleyici + açıklama + domain skorlaması — instructions_for
+    ve instructions_for_task'in ortak motoru."""
+    doms = {_fold(d) for d in (domains or set())}
+    scored = []
+    for p in list_packs():
+        if not p.get("enabled", True):
+            continue
+        s = sum(3 for t in p["triggers"]
+                if _fold(t) and _fold(t) in q)
+        words = {w for w in re.findall(
+            r"[a-zçğıöşü]{4,}", _fold(p["description"]))}
+        s += sum(1 for w in words if w in q)
+        pdoms = {_fold(d) for d in (p.get("domains") or [])}
+        if doms and pdoms & doms:
+            s += 2
+        if s >= 3:
+            scored.append((s, p))
+    scored.sort(key=lambda x: -x[0])
+    return scored
+
+
 _UI_RE = re.compile(
     r"(html|css|javascript|typescript|react|vue|svelte|angular|"
     r"site|web|sayfa|landing|blog|arayüz|arayuz|ui|frontend|"
@@ -224,14 +332,19 @@ _TASK_BOOST = (" pipeline aşama çekirdek derinleştir cila doğrula "
                "rapor geliştir kapsamlı")
 
 
-def instructions_for_task(query: str, limit: int = 2) -> str:
+def instructions_for_task(query: str, limit: int = 2,
+                          domains: set[str] | None = None,
+                          sel_out: list | None = None) -> str:
     """Görev bağlamıyla skill enjeksiyonu.
 
     ``instructions_for`` yalnız kullanıcı mesajındaki tetikleyicilere
     bakar; 'site yap' gibi UI işlerinde craft kuralları kullanıcı
     'animasyon' demeden de devreye girmeli. UI sinyali varsa boost
     terimleri eklenir; büyük iş sinyali varsa pipeline disiplini
-    tetikleyicileri de eklenir; değilse birebir aynı davranış."""
+    tetikleyicileri de eklenir; değilse birebir aynı davranış.
+    ``domains``: proje stack'i (detect_stack_domains) — skor
+    bonusu olarak işlenir. ``sel_out``: enjekte edilen paket
+    adlarının yazıldığı liste (telemetri)."""
     q = query or ""
     ui_hit = bool(_UI_RE.search(q))
     task_hit = bool(_TASK_VERB_RE.search(q) and _TASK_SCOPE_RE.search(q))
@@ -240,13 +353,16 @@ def instructions_for_task(query: str, limit: int = 2) -> str:
     if task_hit:
         q = q + _TASK_BOOST
     out = instructions_for(q, limit=limit + (1 if (ui_hit or task_hit)
-                                              else 0))
+                                              else 0),
+                           domains=domains, sel_out=sel_out)
     # Büyük işte pipeline disiplini skor yarışını kaybedebilir
     # (craft paketleri UI boost'uyla çok daha yüksek puan alır) —
     # görev sinyali varsa paketi açıkça enjekte et.
     if task_hit and "pipeline-discipline" not in out:
         pp = _pack_named("pipeline-discipline")
         if pp:
+            if sel_out is not None:
+                sel_out.append("pipeline-discipline")
             out = (_pack_block(pp) + "\n\n" + out if out
                    else _pack_block(pp) + _FOOTER)
     # Web arayüzü işinde şablon kütüphanesi craft paketlerine
@@ -256,30 +372,31 @@ def instructions_for_task(query: str, limit: int = 2) -> str:
     if wt and "web-templates" not in out:
         fq = _fold(q)
         if any(_fold(t) and _fold(t) in fq for t in wt["triggers"]):
+            if sel_out is not None:
+                sel_out.append("web-templates")
             out = (_pack_block(wt) + "\n\n" + out if out
                    else _pack_block(wt) + _FOOTER)
     return out
 
 
-def instructions_for(query: str, limit: int = 2) -> str:
-    """Eşleşen paketlerin talimatlarını sistem bağlamı için biçimler."""
+def instructions_for(query: str, limit: int = 2,
+                     domains: set[str] | None = None,
+                     sel_out: list | None = None) -> str:
+    """Eşleşen paketlerin talimatlarını sistem bağlamı için biçimler.
+
+    ``domains``: detect_stack_domains çıktısı — manifest
+    'domain' etiketiyle eşleşen paketler +2 skor alır.
+    ``sel_out`` verilirse enjekte edilen paket adları eklenir
+    (telemetri — hangi pack'in girdiği journal'a yazılır)."""
     q = _fold(query)
-    scored = []
-    for p in list_packs():
-        if not p.get("enabled", True):
-            continue
-        s = sum(3 for t in p["triggers"] if _fold(t) and _fold(t) in q)
-        words = {w for w in re.findall(
-            r"[a-zçğıöşü]{4,}", _fold(p["description"]))}
-        s += sum(1 for w in words if w in q)
-        if s >= 3:
-            scored.append((s, p))
+    scored = _score_packs(q, domains)
     if not scored:
         return ""
-    scored.sort(key=lambda x: -x[0])
     parts = []
     for _, p in scored[:limit]:
         parts.append(f"AKTİF BECERİ [{p['name']}]:\n{p['body'][:1800]}")
+        if sel_out is not None:
+            sel_out.append(p["name"])
     return ("\n\n".join(parts)
             + "\n\n_Not: beceriler bilgilendirme amaçlıdır; araç "
               "çağrıları yine onay/politika kurallarına tabidir._")

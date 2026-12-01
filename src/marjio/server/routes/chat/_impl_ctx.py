@@ -53,10 +53,11 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
         if p:
             proj_name = p["name"]
             proj_root = p.get("root_path")
-        # Proje kuralları (AGENTS.md) — model her turda görür
+        # Proje kuralları (AGENTS.md/CLAUDE.md/.marjio/rules.md)
+        # — model her turda görür
         rules = _project_rules(proj_root)
         if rules:
-            mem_ctx = ("[Proje kuralları — AGENTS.md]\n" + rules
+            mem_ctx = ("[Proje kuralları]\n" + rules
                        + ("\n" + mem_ctx if mem_ctx else ""))
         # Proje hafızasından son konuşma notlarını geçmişe çevir
         for e in reversed(memory.recall(body.project_id, limit=8)):
@@ -534,9 +535,22 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
     except Exception:
         mcp_tools_txt = ""
     # Faz 20 — SKILL.md paketleri: eşleşen beceri talimatları
-    # extra_system'e eklenir (pasif bilgi; araçlar yine politika kapılı)
+    # extra_system'e eklenir (pasif bilgi; araçlar yine politika kapılı).
+    # v2.4.0 Faz 3b: proje stack'i (dosya uzantıları → domain) ikinci
+    # sinyal olarak skora girer; seçilen paketler journal'a yazılır
+    # (3c telemetri — hangi pack'in ne zaman girdiği ölçülür).
     try:
-        _skill_txt = skillpacks.instructions_for_task(body.message)
+        _stk_domains = skillpacks.detect_stack_domains(proj_root) \
+            if proj_root else set()
+        _sel_packs: list = []
+        _skill_txt = skillpacks.instructions_for_task(
+            body.message, domains=_stk_domains, sel_out=_sel_packs)
+        if _sel_packs:
+            journal.append("system",
+                           "Skillpack enjekte: "
+                           + ", ".join(dict.fromkeys(_sel_packs))
+                           + (f" [stack: {','.join(sorted(_stk_domains))}]"
+                              if _stk_domains else ""))
     except Exception:
         _skill_txt = ""
     _extra = "\n\n".join(x for x in (mcp_tools_txt, _skill_txt) if x)
