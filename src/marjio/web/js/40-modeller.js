@@ -85,10 +85,11 @@ async function renderModeller() {
   const g = panelStart();
   p.innerHTML = '<div class="panel-section">Yükleniyor…</div>';
   try {
-    const [d, rt, md, srvBench, ht] = await Promise.all([
+    const [d, rt, md, srvBench, ht, st] = await Promise.all([
       api("/api/models/manager"), api("/api/routing"),
       api("/api/models"), api("/api/bench/last").catch(() => null),
-      api("/api/models/health-trend?days=7").catch(() => null)]);
+      api("/api/models/health-trend?days=7").catch(() => null),
+      api("/api/settings").catch(() => null)]);
     if (!panelAlive(g)) return;
     // Gece kıyaslaması sunucuya yazar, localStorage'a değil —
     // hangisi daha yeniyse onu göster.
@@ -189,6 +190,22 @@ async function renderModeller() {
         style="flex:1;min-width:160px;font-size:11.5px">
       <small id="mm-filter-n" style="color:var(--text-dim)"></small>
     </div>`;
+    const _idleCur = (((st || {}).values || {}).models || {})
+      .idle_unload_seconds ?? 600;
+    const _idleOpts = [[0, "Asla — hep yüklü"], [300, "5 dk"], [600, "10 dk"],
+                       [1800, "30 dk"], [3600, "1 saat"]];
+    html += `<div class="panel-section" style="border-left:3px solid var(--text-dim)">
+      <h3 style="margin:0">🧠 Bellek</h3>
+      <div class="kv"><span title="Yüklü model bu süre konuşma/üretim görmeyince bellekten atılır; 0 = asla atma. Cline gibi harici istemciler de sayılır.">Otomatik boşaltma</span><b>
+        <select id="mm-idle" style="font-size:11px">
+          ${_idleCur !== 0 && !_idleOpts.some(o => o[0] === _idleCur)
+            ? `<option value="${_idleCur}" selected>${_idleCur} sn (özel)</option>` : ""}
+          ${_idleOpts.map(([v, l]) =>
+            `<option value="${v}"${v === _idleCur ? " selected" : ""}>${l}</option>`).join("")}
+        </select></b></div>
+      <small style="color:var(--text-dim)">Boşta kalan model RAM/VRAM'i serbest bırakır;
+        harici istemci (Cline) kullanıyorsan "Asla" önerilir.</small>
+    </div>`;
     for (const m of items) {
       const [label, color] = VERDICT[m.verdict] || VERDICT.bilinmiyor;
       const dead = m.state && m.state !== "ready";
@@ -280,6 +297,16 @@ async function renderModeller() {
     }
     html += `</div>`;
     p.innerHTML = html;
+    const idleSel = $("#mm-idle");
+    if (idleSel) idleSel.onchange = async () => {
+      try {
+        const r = await api("/api/settings/models", {method: "PUT",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({idle_unload_seconds: parseInt(idleSel.value)})});
+        if (r.ok) toast("🧠 Otomatik boşaltma: " + idleSel.selectedOptions[0].text);
+        else toast("Hata: " + apiErr(r));
+      } catch (e) { toast("Hata: " + e); }
+    };
     const mmf = $("#mm-filter");
     if (mmf) mmf.oninput = () => {
       const q = mmf.value.trim().toLowerCase();
