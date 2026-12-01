@@ -279,7 +279,12 @@ def finish_turn(*, body, active, messages, reply, used, review_call,
     _ckpt = bool(agent
                  and (agent.get("limit_reached")
                       or agent.get("final") is False))
-    ar_finish()
+    # Tur-sonu meta'sı çalışma kaydına yazılır — resume_note
+    # 'Open risks' satırını buradan üretir (jüri 'eksik' dediyse
+    # devam eden model bunu görür).
+    _dod_meta = {k: v for k, v in (agent.get("dod") or {}).items()
+                 if v not in (False, None, 0, "")}
+    ar_finish(meta={"dod": _dod_meta, "checkpoint": _ckpt})
     # O1/O2 — gerçek araç adımları (süre + çıktı), ajan kaydından gelir.
     _durations = agent.get("tool_durations") or []
     _steps = [{"label": str(o.get("tool") or "araç"),

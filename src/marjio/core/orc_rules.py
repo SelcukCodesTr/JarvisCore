@@ -651,21 +651,26 @@ def rule_intent(message: str) -> dict[str, Any] | None:
             here = bool(_HERE_RE.search(low))
             if sem == "list_dir":
                 p = path or ("" if here else ".")
-                return {"tool": "list_dir", "path": p}
+                return {"tool": "list_dir", "path": p,
+                        "_via": "semantic"}
             if sem == "read_file":
                 p = path or ("" if here else None)
                 if p is not None:
                     try:
                         if p and Path(p).expanduser().is_dir():
-                            return {"tool": "list_dir", "path": p}
+                            return {"tool": "list_dir", "path": p,
+                                    "_via": "semantic"}
                     except OSError:
                         pass
-                    return {"tool": "read_file", "path": p}
+                    return {"tool": "read_file", "path": p,
+                            "_via": "semantic"}
             if sem == "create_dir":
                 targets = _dir_targets(msg, low) if path is None else [path]
                 if targets:
-                    return {"tool": "create_dir", "paths": targets}
+                    return {"tool": "create_dir", "paths": targets,
+                            "_via": "semantic"}
             if sem == "delete_path" and path:
-                return {"tool": "delete_path", "path": path}
+                return {"tool": "delete_path", "path": path,
+                        "_via": "semantic"}
 
     return None

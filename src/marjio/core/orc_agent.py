@@ -352,6 +352,15 @@ _DOD_JUDGE_SYS = (
     "Emin değilsen fulfilled=true de — yanlış alarm üretme.")
 
 
+# Jüri tur sınırı — 100x 'judge rounds' karşılığı: 'eksik' hükmü
+# nudge→düzeltme→YENİDEN denetim döngüsü kurar; her turda en fazla
+# bu kadar jüri çağrısı. Yerel modelde her çağrı bir tam LLM turu
+# (~onlarca sn) olduğundan 3'te sınırlı; ilerleme şartı (yeni araç
+# çıktısı/teslimat) olmadan tekrar denetim yapılmaz — aynı durumun
+# tekrar yargılanması boşa gider.
+_DOD_JUDGE_MAX_ROUNDS = 3
+
+
 def _dod_judge(judge_call, user_text: str, reply: str,
                tool_outputs: list,
                delivered: set | None = None) -> str:
@@ -686,7 +695,9 @@ def run_agent(messages: list[dict[str, str]], model_call,
     ack_nudged = False
     dod_nudged = False
     dod_items_nudged = False
-    judge_used = False
+    judge_rounds = 0
+    _judge_tool_mark = 0
+    _judge_deliv_mark: frozenset = frozenset()
     # DoD telemetrisi — tur sonu result'a eklenir; agentruns
     # event'leri (retry: dod-*) ile birlikte oran analizi sağlar.
     dod_stats: dict[str, Any] = {
@@ -1049,13 +1060,26 @@ def run_agent(messages: list[dict[str, str]], model_call,
             # yok. pending_blocked'da 'eksik' hükmü yanlış olurdu.
             # Tur başına en fazla bir kez; araçsız turlarda da
             # çalışır (son çare hakemi).
-            if (not judge_used and judge_call is not None
-                    and not pending_blocked
+            # Tur başına en fazla _DOD_JUDGE_MAX_ROUNDS kez; ilk
+            # denetim her zaman koşar, sonrakiler ancak jüri 'eksik'
+            # deyip modelin YENİ araç işi yaptığı turda tekrarlar
+            # (100x judge-until-green: düzeltmenin doğrulanması).
+            if (judge_call is not None and not pending_blocked
+                    and judge_rounds < _DOD_JUDGE_MAX_ROUNDS
                     and (_is_action_request(orig_user)
                          or stall_detect.is_action_request(orig_user))):
-                judge_used = True
+                _jprog = (judge_rounds == 0
+                          or len(tool_outputs) != _judge_tool_mark
+                          or frozenset(delivered) != _judge_deliv_mark)
+                if not _jprog:
+                    _missing = ""
+                else:
+                    judge_rounds += 1
+                    _judge_tool_mark = len(tool_outputs)
+                    _judge_deliv_mark = frozenset(delivered)
                 dod_stats["judge_fired"] = True
-                _missing = _dod_judge(
+                dod_stats["judge_rounds"] = judge_rounds
+                _missing = "" if not _jprog else _dod_judge(
                     judge_call, orig_user, reply_text or raw,
                     tool_outputs, delivered)
                 if on_event:

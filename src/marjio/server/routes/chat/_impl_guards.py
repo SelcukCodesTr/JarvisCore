@@ -199,7 +199,8 @@ def run_guards(body) -> dict[str, Any]:
         journal.append("chat", body.message[:200],
                        data={"project_id": body.project_id,
                              "backend": "orkestrator-kural",
-                             "intent": intent.get("tool")})
+                             "intent": intent.get("tool"),
+                             "via": intent.get("_via") or "regex"})
         return {"early": {**out, "llm": False,
                           "mode": engine.mode.value},
                 "body": body, "req_mode": req_mode,

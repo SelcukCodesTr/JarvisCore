@@ -360,9 +360,9 @@ def _chat_impl_inner(body: ChatIn, on_delta=None, cancel=None,
         resume_of=getattr(body, "resume_run_id", None),
         kind=getattr(body, "run_kind", None) or "chat")
 
-    def _ar_finish(ok: bool = True) -> None:
+    def _ar_finish(ok: bool = True, meta: dict | None = None) -> None:
         try:
-            agentruns.runs.finish(_ar["id"], ok=ok)
+            agentruns.runs.finish(_ar["id"], ok=ok, meta=meta)
             # Panel canlılığı — run bitişi journal'a düşer, SSE
             # 'isler' bölümünü tazeler.
             journal.append(

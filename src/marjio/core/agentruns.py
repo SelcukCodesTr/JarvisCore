@@ -103,7 +103,8 @@ class AgentRuns:
         return [dict(r) for r in runs[:limit]]
 
     def finish(self, rid: str, *, ok: bool = True,
-               error: str | None = None) -> dict | None:
+               error: str | None = None,
+               meta: dict | None = None) -> dict | None:
         with self._lock:
             data = self._load()
             r = data["runs"].get(rid)
@@ -113,6 +114,10 @@ class AgentRuns:
             r["ended_at"] = time.time()
             if error:
                 r["error"] = error[:300]
+            if meta:
+                # Tur-sonu meta'sı (DoD kararları, açık riskler) —
+                # resume_note bunu 'Open risks' karşılığı olarak okur.
+                r["meta"] = meta
             self._save(data)
             return dict(r)
 
@@ -282,6 +287,13 @@ def resume_note(run: dict | None, *, max_steps: int = 15) -> str:
             "kontrol et):\n" + "\n".join(
                 f"- {s.get('tool')}: {str(s.get('out') or '')[:120]}"
                 for s in steps[-max_steps:]))
+    # Açık riskler — son turun DoD/jüri kararları 'eksik' bulduysa
+    # resume eden model bunu görür (100x STATE.md 'Open risks' karşılığı)
+    meta = run.get("meta") or {}
+    dod = meta.get("dod") or {}
+    risk = str(dod.get("judge_missing") or "").strip()
+    if risk:
+        parts.append(f"Açık risk — son denetim eksik buldu: {risk[:200]}")
     if not parts:
         return ""
     return "\nKesintiden önceki durum:\n" + "\n\n".join(parts)
