@@ -20,30 +20,198 @@ _TOOL_OPEN_RE = re.compile(
     r"```tool\s*(\{.*?)(?=\s*```|\s*$)", re.DOTALL)
 
 
+# --- JSON-aware bölge tarayıcı -------------------------------------
+# Regex tabanlı blok yakalama, JSON string'i içindeki } / ``` /
+# </tool_call> dizgilerini blok sonu sanıp çağrıyı sessizce düşürür
+# veya içeriği bozar (saha: write_file content'inde ``` → content='').
+# vLLM Parser Engine / hermes_tool_parser ile aynı ders: tarayıcı
+# tırnak-kaçış durumunu izleyip eşleşen }'yi bulur.
+
+_FENCE_XML_OPEN_RE = re.compile(
+    r"```tool(?:_call)?\b[ \t]*\r?\n?[ \t]*"
+    r"|<tool_call\b[^>]*>[ \t]*\r?\n?[ \t]*")
+_NAME_LINE_RE = re.compile(
+    r"([A-Za-z_][\w.\-]*)[ \t]*\r?\n?[ \t]*(?=\{)")
+_STRAY_CLOSE_RE = re.compile(r"</(?:tool|tool_call|function_call)\s*>")
+
+
+def _brace_match(text: str, start: int) -> int | None:
+    """text[start]=='{' varsayımıyla eşleşen '}' indexini döndürür.
+
+    JSON string/kaçış durumunu izler — string içindeki } veya
+    tek-tırnaklı Python-dict onarımı için ' da string sayılır.
+    Bulunamazsa (kesik JSON) None.
+    """
+    depth = 0
+    quote = ""
+    esc = False
+    for i in range(start, len(text)):
+        c = text[i]
+        if quote:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == quote:
+                quote = ""
+        elif c in "\"'":
+            quote = c
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+    return None
+
+
+def _trunc_bound(text: str, start: int) -> int:
+    """Kesik JSON gövdesinin son sınırı — bir sonraki blok/etiket
+    işaretçisi (``` / <tool_call / </tool_call / </tool>)."""
+    cands = [text.find(t, start)
+             for t in ("```", "<tool_call", "</tool_call>", "</tool>")]
+    cands = [c for c in cands if c != -1]
+    return min(cands) if cands else len(text)
+
+
+def _past_marker(text: str, i: int) -> int:
+    """i konumundaki kapanış işaretçinin (``` / </tool_call>)
+    bittiği index; işaretçi yoksa i. ```tool açılışı kapanış
+    sayılmaz — sonraki bloğun fence'i yenmez."""
+    if text.startswith("```", i) and not text.startswith("```tool", i):
+        return i + 3
+    if text.startswith("</tool_call>", i):
+        return i + len("</tool_call>")
+    if text.startswith("</tool>", i):
+        return i + len("</tool>")
+    return i
+
+
+def _region_end(text: str, pos: int, kind: str) -> int:
+    """Tam JSON sonrası kapanış bölgesinin sonu: boşluk + stray
+    </tool>/</tool_call> etiketleri + fence (``` / </tool_call>)."""
+    i = pos
+    n = len(text)
+    while i < n:
+        while i < n and text[i] in " \t\r\n":
+            i += 1
+        # Önce kind'a özel gerçek kapanış — </tool_call> xml için
+        # stray değil gerçek sondur (stray regex onu da yer).
+        if kind == "xml":
+            if text.startswith("</tool_call>", i):
+                return i + len("</tool_call>")
+        elif text.startswith("```", i) \
+                and not text.startswith("```tool", i):
+            return i + 3
+        m = _STRAY_CLOSE_RE.match(text, i)
+        if m:
+            i = m.end()
+            continue
+        return pos
+    return pos
+
+
+def _scan_tool_regions(text: str) -> list[tuple]:
+    """Tüm ```tool / <tool_call> bölgelerini JSON-aware tarar.
+
+    Her bölge için (kind, name, raw_json, region_start, region_end)
+    döndürür. kind 'fence' | 'xml'; name 'ad\\n{json}' biçiminde
+    bloktaki araç adı (yoksa None); raw_json None ise blokta JSON
+    başlangıcı bulunamadı. JSON string'i içindeki açılışlar
+    covered_until ile atlanır — dosya içeriğindeki örnek tool
+    çağrıları gerçek çağrı sanılmaz.
+    """
+    out: list[tuple] = []
+    covered_until = 0
+    for m in _FENCE_XML_OPEN_RE.finditer(text):
+        if m.start() < covered_until:
+            continue
+        kind = "xml" if m.group(0).lstrip().startswith("<") else "fence"
+        pos = m.end()
+        name = None
+        jpos = pos
+        if pos < len(text) and text[pos] != "{":
+            nm = _NAME_LINE_RE.match(text, pos)
+            if nm:
+                name = nm.group(1)
+                jpos = nm.end()
+        if jpos >= len(text) or text[jpos] != "{":
+            # JSON başlangıcı yok — blok öncesi düz metin olabilir,
+            # bölge içindeki ilk '{' ara.
+            bound0 = _trunc_bound(text, pos)
+            b = text.find("{", pos, bound0)
+            if b == -1:
+                out.append((kind, name, None, m.start(),
+                            _past_marker(text, bound0)))
+                covered_until = bound0
+                continue
+            jpos = b
+            name = None
+        close = _brace_match(text, jpos)
+        if close is not None:
+            raw = text[jpos:close + 1]
+            end = _region_end(text, close + 1, kind)
+            out.append((kind, name, raw, m.start(), end))
+            covered_until = close + 1
+        else:
+            bound = _trunc_bound(text, jpos)
+            out.append((kind, name, text[jpos:bound], m.start(),
+                        _past_marker(text, bound)))
+            covered_until = bound
+    return out
+
+
+def _region_candidate_tc(name: str | None, raw: str):
+    """Bölge JSON'unu düz tc dict'ine çevirir; olmazsa None.
+
+    name verilmişse 'ad\\n{args}' biçimi — args'taki 'tool' anahtarı
+    ada baskındır (setdefault). name yoksa flat {"tool":...} veya
+    sarılı {"name","arguments"} şeması denenir.
+    """
+    if name is not None:
+        data = _loads_tool_json(raw, require_tool=False)
+        if not isinstance(data, dict):
+            return None
+        data.setdefault("tool", name)
+        return data
+    data = _loads_tool_json(raw, require_tool=False)
+    if not isinstance(data, dict):
+        return None
+    return _dict_to_flat_tc(data)
+
+
+def _try_json(raw: str):
+    """json.loads + strict=False (string içi literal newline/
+    kontrol karakteri toleransı — modeller invalid JSON üretir)."""
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        pass
+    try:
+        return json.loads(raw, strict=False)
+    except json.JSONDecodeError:
+        return None
+
+
 def _loads_tool_json(raw: str,
                      require_tool: bool = True) -> dict[str, Any] | None:
     """Tool JSON'unu toleranslı parse eder.
 
-    Sıra: json.loads → sondaki } onarımı → Python-dict (tek tırnak)
-    literal_eval → sondaki } kırpması. Hiçbiri olmazsa None.
-    require_tool=False verilirse "tool" anahtarı aranmaz ("ad\n{json}"
-    biçiminde ad ayrı satırda gelir).
+    Sıra: json.loads → strict=False → sondaki } onarımı →
+    Python-dict (tek tırnak) literal_eval → sondaki } kırpması.
+    Hiçbiri olmazsa None. require_tool=False verilirse "tool"
+    anahtarı aranmaz ("ad\n{json}" biçiminde ad ayrı satırda gelir).
     """
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        data = None
+    data = _try_json(raw)
     if data is None:
         # sondaki } eksik/eksik kapanışlar — kaba onarım
         for cand in (raw.rstrip().rstrip(","),
                      raw.rstrip().rstrip(",").rsplit("}", 1)[0] + "}",
                      # kesik string: sondaki değer tırnaksız kaldıysa kapat
                      raw.rstrip().rstrip(",") + '"}'):
-            try:
-                data = json.loads(cand)
+            data = _try_json(cand)
+            if data is not None:
                 break
-            except json.JSONDecodeError:
-                continue
     if data is None:
         # model tek tırnaklı Python-dict yazmış olabilir — literal_eval
         # güvenli (kod çalıştırmaz)
@@ -74,7 +242,8 @@ def parse_model_tool_call(text: str) -> dict[str, Any] | None:
 # sonrası çöp yüzünden blok parse edilemez olup ham metin kullanıcıya
 # sızıyordu (run 209ad020394d).
 _TOOL_BLOCK_RE = re.compile(
-    r"```tool\s*(\{.*?\})\s*(?:(?:</(?:tool|tool_call)>)\s*)*(?:```|$)",
+    r"```tool(?:_call)?\s*(\{.*?\})\s*(?:(?:</(?:tool|tool_call)>)\s*)*"
+    r"(?:```|$)",
     re.DOTALL)
 
 
@@ -94,69 +263,74 @@ _TOOL_NAMED_OPEN_RE = re.compile(
     re.DOTALL)
 
 
-def parse_model_tool_calls(text: str) -> list[dict[str, Any]]:
-    """Model çıktısındaki TÜM ```tool {...}`` bloklarını ayıklar.
+def parse_model_tool_calls(text: str,
+                           stats: dict | None = None) -> list[dict[str, Any]]:
+    """Model çıktısındaki TÜM ```tool / <tool_call> çağrılarını ayıklar.
 
     OpenCode'un aynı turda birden çok tool_call çalıştırmasına
     karşılık gelir: model tek turda birden çok bağımsız işi
     (örn. 3 dosya yazma) listeleyebilir; hepsi sırayla çalışır.
     Bozuk bloklar atlanır, hiç geçerli blok yoksa boş liste döner.
+
+    Birincil yol JSON-aware bölge tarayıcısıdır (_scan_tool_regions)
+    — string içindeki } / ``` / </tool_call> blok sonu sanılmaz.
+    Tarayıcı hiçbir çağrı üretemezse eski regex zinciri yedek olarak
+    çalışır. stats verilirse {"markers","calls","deduped"} doldurulur
+    (kısmen-parse-edilemeyen blok sayımı için).
     """
     if not text:
         return []
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for m in _TOOL_BLOCK_RE.finditer(text):
-        tc = _loads_tool_json(m.group(1))
+    markers = deduped = 0
+
+    def _add(tc: dict[str, Any] | None) -> None:
+        nonlocal deduped
         if tc is None:
-            continue
+            return
         key = json.dumps(tc, sort_keys=True, ensure_ascii=False,
                          default=str)
         if key in seen:      # aynı çağrının tekrarı — tekilleştir
-            continue
+            deduped += 1
+            return
         seen.add(key)
         out.append(tc)
-    if not out:
-        # JSON'un kendisi de kesikse (son } bile yok) — her bloğu
-        # ayrı onarım denemesiyle al (eski .search ilkini yiyip
-        # sonrakileri zehirliyordu — saha: 2 bozuk blok = 0 parse).
-        for m in _TOOL_OPEN_RE.finditer(text):
-            tc = _loads_tool_json(m.group(1))
-            if tc is not None:
-                out.append(tc)
-    # "ad\n{json}" biçimi — args içinde "tool" anahtarı olmayabilir,
-    # bloktaki adı enjekte et.
-    for m in _TOOL_NAMED_BLOCK_RE.finditer(text):
-        # _named_tc sonucu doğrudan out/seen'e işler — dönüş değeri
-        # kullanılmaz (eski ölü `continue` temizlendi).
-        _named_tc(m.group(1), m.group(2), seen, out)
-    # "ad\n{json}" kesik hali — kapanış } yok; onarım dene.
-    if not out:
-        m = _TOOL_NAMED_OPEN_RE.search(text)
-        if m:
+
+    regions = _scan_tool_regions(text)
+    for _kind, name, raw, _s, _e in regions:
+        markers += 1
+        if raw is None:
+            continue
+        _add(_region_candidate_tc(name, raw))
+    if not out and not regions:
+        # Yedek regex zinciri — YALNIZ tarayıcının hiç bölge
+        # bulamadığı durumlarda. Tarayıcı bölge görüp parse
+        # edemediğinde regex'ler aynı bozuk bölgeyi farklı kırpıp
+        # argümanları sessizce bozabiliyordu (saha: content='').
+        for m in _TOOL_BLOCK_RE.finditer(text):
+            _add(_loads_tool_json(m.group(1)))
+        if not out:
+            # JSON'un kendisi de kesikse (son } bile yok) — her bloğu
+            # ayrı onarım denemesiyle al.
+            for m in _TOOL_OPEN_RE.finditer(text):
+                _add(_loads_tool_json(m.group(1)))
+        # "ad\n{json}" biçimi — args içinde "tool" anahtarı olmayabilir,
+        # bloktaki adı enjekte et.
+        for m in _TOOL_NAMED_BLOCK_RE.finditer(text):
             _named_tc(m.group(1), m.group(2), seen, out)
-    # <tool_call> XML biçimi — kapanışlı bloklar; hiçbiri parse
-    # edilemezse kesik (kapanışsız) son çare onarımı.
-    for m in _TOOL_XML_RE.finditer(text):
-        tc = _xml_call_to_tc(m.group(1))
-        if tc is None:
-            continue
-        key = json.dumps(tc, sort_keys=True, ensure_ascii=False,
-                         default=str)
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(tc)
-    if not out and "<tool_call>" in text:
-        m = _TOOL_XML_OPEN_RE.search(text)
-        if m:
-            tc = _xml_call_to_tc(m.group(1))
-            if tc is not None:
-                key = json.dumps(tc, sort_keys=True, ensure_ascii=False,
-                                 default=str)
-                if key not in seen:
-                    seen.add(key)
-                    out.append(tc)
+        # "ad\n{json}" kesik hali — kapanış } yok; onarım dene.
+        if not out:
+            m = _TOOL_NAMED_OPEN_RE.search(text)
+            if m:
+                _named_tc(m.group(1), m.group(2), seen, out)
+        # <tool_call> XML biçimi — regex yedeği (tarayıcı zaten
+        # birincil yol; burası ancak tarayıcı 0 ürettiğinde çalışır).
+        for m in _TOOL_XML_RE.finditer(text):
+            _add(_xml_call_to_tc(m.group(1)))
+        if not out and "<tool_call>" in text:
+            m = _TOOL_XML_OPEN_RE.search(text)
+            if m:
+                _add(_xml_call_to_tc(m.group(1)))
     # Çıplak JSON: model fence'siz {"tool": "...", ...} yazmış olabilir.
     # Yalnızca yanıtın TÜMÜ tek bir JSON nesnesiyse kabul edilir —
     # açıklama metni içindeki örnek JSON'lar yanlışlıkla çalışmasın.
@@ -166,11 +340,10 @@ def parse_model_tool_calls(text: str) -> list[dict[str, Any]]:
         except json.JSONDecodeError:
             data = None
         if isinstance(data, dict) and data.get("tool"):
-            key = json.dumps(data, sort_keys=True, ensure_ascii=False,
-                             default=str)
-            if key not in seen:
-                seen.add(key)
-                out.append(data)
+            _add(data)
+    if stats is not None:
+        stats.update({"markers": markers, "calls": len(out),
+                      "deduped": deduped})
     return out
 
 
@@ -183,19 +356,25 @@ _TOOL_XML_RE = re.compile(
 _TOOL_XML_OPEN_RE = re.compile(r"<tool_call>\s*(\{.*)", re.DOTALL)
 
 
-def _xml_call_to_tc(raw: str) -> dict[str, Any] | None:
-    """<tool_call> gövdesini düz tc dict'ine çevirir.
+def _dict_to_flat_tc(data: dict) -> dict[str, Any] | None:
+    """Herhangi bir tool-JSON dict'ini düz tc'ye düzleştirir.
 
-    İki yaygın şema: {"name": X, "arguments": {...|"..."}} (Qwen/Hermes)
-    ve {"tool": X, "arguments"|"parameters": {...}}. Ad yoksa None.
+    Şemalar: flat {"tool": X, ...args} (arguments/parameters
+    sarmalayıcısı da olabilir), sarılı {"name": X,
+    "arguments"|"parameters": {...|"..."}}. Ad yoksa None.
     """
-    data = _loads_tool_json(raw, require_tool=False)
     if not isinstance(data, dict):
         return None
-    name = str(data.get("name") or data.get("tool") or "").strip()
+    name = str(data.get("tool") or data.get("name") or "").strip()
     if not name:
         return None
-    args = data.get("arguments", data.get("parameters", {}))
+    args = data.get("arguments", data.get("parameters"))
+    if args is None:
+        # Saf flat — 'tool' dışındaki tüm anahtarlar argüman
+        # ('name' gerçek bir argüman olabilir: create_project vb.).
+        tc = {"tool": name}
+        tc.update({k: v for k, v in data.items() if k != "tool"})
+        return tc
     if isinstance(args, str):
         try:
             args = json.loads(args)
@@ -207,6 +386,18 @@ def _xml_call_to_tc(raw: str) -> dict[str, Any] | None:
     tc.update(args)
     tc["tool"] = name          # args içindeki 'tool' ezmesin
     return tc
+
+
+def _xml_call_to_tc(raw: str) -> dict[str, Any] | None:
+    """<tool_call> gövdesini düz tc dict'ine çevirir.
+
+    İki yaygın şema: {"name": X, "arguments": {...|"..."}} (Qwen/Hermes)
+    ve {"tool": X, "arguments"|"parameters": {...}}. Ad yoksa None.
+    """
+    data = _loads_tool_json(raw, require_tool=False)
+    if not isinstance(data, dict):
+        return None
+    return _dict_to_flat_tc(data)
 
 
 def _named_tc(name: str, raw_args: str, seen: set, out: list) -> dict | None:
@@ -223,24 +414,36 @@ def _named_tc(name: str, raw_args: str, seen: set, out: list) -> dict | None:
     return tc
 
 
-_TOOL_FENCE_RE = re.compile(r"```tool\b.*?(?:```|$)", re.DOTALL)
+_TOOL_FENCE_RE = re.compile(r"```tool(?:_call)?\b.*?(?:```|$)", re.DOTALL)
 _TOOL_XML_STRIP_RE = re.compile(
-    r"<tool_call>.*?(?:</tool_call>|$)", re.DOTALL)
+    r"<tool_call\b[^>]*>.*?(?:</tool_call\s*>|$)", re.DOTALL)
 
 
 def strip_tool_blocks(text: str) -> tuple[str, int]:
     """Parse edilemeyen ```tool / <tool_call> bloklarını kullanıcıya
     gösterilmek üzere temizler. R2: model tanınmayan format üretse bile
-    ham blok sohbete düşmez. (temizlenmiş metin, kaldırılan blok sayısı)"""
+    ham blok sohbete düşmez. (temizlenmiş metin, kaldırılan blok sayısı)
+
+    Birincil yol JSON-aware tarayıcıdır — string içindeki ``` /
+    </tool_call> dizgileri blok sınırı sanılmaz; kapanıştan sonra
+    kalan stray </tool>/</tool_call> artıkları da temizlenir."""
     if not text:
         return text, 0
-    n = text.count("```tool") + text.count("<tool_call>")
-    if not n:
+    regions = _scan_tool_regions(text)
+    if not regions and "```tool" not in text \
+            and "<tool_call" not in text \
+            and not _STRAY_CLOSE_RE.search(text):
         return text, 0
-    cleaned = _TOOL_FENCE_RE.sub("", text)
+    cleaned = text
+    for _k, _n, _r, s, e in sorted(regions, key=lambda r: -r[3]):
+        cleaned = cleaned[:s] + cleaned[e:]
+    # Tarayıcının kapsamadığı artıklar: fence'siz stray kapanışlar ve
+    # </tool_call> içeren eski regex'in kaçırdığı XML bölgeleri.
     cleaned = _TOOL_XML_STRIP_RE.sub("", cleaned)
+    cleaned, nstray = _STRAY_CLOSE_RE.subn("", cleaned)
+    cleaned = re.sub(r"```tool(?:_call)?\b[^\n]*", "", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
-    return cleaned, n
+    return cleaned, len(regions) + nstray
 
 
 _INJECTION_RULE = (

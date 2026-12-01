@@ -910,6 +910,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
     segments = 0
     empty_retried = False
     unparsed_retried = False
+    unparsed_partial = 0
     ack_nudges = 0
     dod_nudged = False
     dod_items_nudged = False
@@ -1043,8 +1044,15 @@ def run_agent(messages: list[dict[str, str]], model_call,
             if tc is not None:
                 native_calls.append(nc)
                 tcs.append(tc)
+        _pst: dict = {}
         if not tcs:
-            tcs = parse_model_tool_calls(raw)
+            tcs = parse_model_tool_calls(raw, stats=_pst)
+        if tcs and _pst:
+            # Kısmen parse edilemeyen bloklar — bazı ```tool
+            # bölgeleri çağrıya dönüştü, bazıları dönmedi.
+            unparsed_partial += max(
+                0, int(_pst.get("markers") or 0)
+                - len(tcs) - int(_pst.get("deduped") or 0))
         if not tcs:
             # Model araç çıktısını uydurmuş olabilir — bir kez düzelt
             if (not fake_retry and rounds == 0
@@ -1101,9 +1109,12 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 messages.append({"role": "user", "content":
                     "[SİSTEM: ```tool bloğun parse edilemedi. Araç "
                     "çağrısı için tam olarak ```tool "
-                    "{\"name\": \"<araç>\", \"arguments\": {...}}``` "
-                    "geçerli JSON biçimini kullan; blok dışındaki "
-                    "düz metni aynen koru.]"})
+                    "{\"tool\": \"<araç>\", \"<argüman>\": "
+                    "<değer>}``` geçerli JSON biçimini kullan "
+                    "(örn. {\"tool\": \"list_dir\", \"path\": \".\"}); "
+                    "bloğun kapanışından sonra </tool> veya "
+                    "</tool_call> YAZMA; blok dışındaki düz metni "
+                    "aynen koru.]"})
                 if on_event:
                     on_event({"type": "retry",
                               "attempt": "tool-format-retry",
@@ -1479,7 +1490,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "İşleme devam etmemi istiyorsan 'devam et' yaz._")
             return {"reply": final_reply,
                     "unparsed_tool": unparsed or None,
-                    "unparsed_tool_blocks": dropped,
+                    "unparsed_tool_blocks":
+                        (dropped or 0) + unparsed_partial,
                     "tool_calls": exec_total,
                     "final": True, "tools": tool_names,
                     "segments": segments,

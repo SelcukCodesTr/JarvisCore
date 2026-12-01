@@ -1,27 +1,248 @@
 {
-  "version": 1,
-  "description": "parse_model_tool_calls regresyon seti — model metninden araç çağrısı çıkarma. expect: çağrı listesi (args alt küme); count ayrıca doğrulanır.",
-  "cases": [
-    {"id": "p-single", "text": "Önce şunu çalıştırıyorum:\n```tool\n{\"tool\": \"write_file\", \"path\": \"a.txt\", \"content\": \"x\"}\n```\nTamam.",
-     "expect": [{"tool": "write_file", "args": {"path": "a.txt", "content": "x"}}]},
-    {"id": "p-multi", "text": "```tool\n{\"tool\":\"read_file\",\"path\":\"a.txt\"}\n```\n```tool\n{\"tool\":\"list_dir\",\"path\":\".\"}\n```",
-     "expect": [{"tool": "read_file", "args": {"path": "a.txt"}},
-                {"tool": "list_dir", "args": {"path": "."}}]},
-    {"id": "p-dedup", "text": "```tool\n{\"tool\":\"read_file\",\"path\":\"a.txt\"}\n```\n```tool\n{\"tool\":\"read_file\",\"path\":\"a.txt\"}\n```",
-     "expect": [{"tool": "read_file", "args": {"path": "a.txt"}}]},
-    {"id": "p-named", "text": "```tool\nwrite_file\n{\"path\": \"a.txt\", \"content\": \"merhaba\"}\n```",
-     "expect": [{"tool": "write_file", "args": {"path": "a.txt", "content": "merhaba"}}]},
-    {"id": "p-bare-json", "text": "{\"tool\": \"datetime_info\"}",
-     "expect": [{"tool": "datetime_info"}]},
-    {"id": "p-prose-json", "text": "Örnek: {\"tool\": \"x\"} gibi bir şey yazılır.",
-     "expect": []},
-    {"id": "p-unclosed-json", "text": "```tool\n{\"tool\": \"write_file\", \"path\": \"a.txt\", \"content\": \"x\"",
-     "expect": [{"tool": "write_file", "args": {"path": "a.txt"}}]},
-    {"id": "p-unclosed-named", "text": "```tool\nwrite_file\n{\"path\": \"a.txt\", \"content\": \"x\"",
-     "expect": [{"tool": "write_file", "args": {"path": "a.txt"}}]},
-    {"id": "p-no-tool", "text": "Sadece düz metin cevap, araç yok.",
-     "expect": []},
-    {"id": "p-non-tool-json", "text": "{\"foo\": 1, \"bar\": \"x\"}",
-     "expect": []}
-  ]
+ "version": 1,
+ "description": "parse_model_tool_calls regresyon seti — model metninden araç çağrısı çıkarma. expect: çağrı listesi (args alt küme); count ayrıca doğrulanır.",
+ "cases": [
+  {
+   "id": "p-single",
+   "text": "Önce şunu çalıştırıyorum:\n```tool\n{\"tool\": \"write_file\", \"path\": \"a.txt\", \"content\": \"x\"}\n```\nTamam.",
+   "expect": [
+    {
+     "tool": "write_file",
+     "args": {
+      "path": "a.txt",
+      "content": "x"
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-multi",
+   "text": "```tool\n{\"tool\":\"read_file\",\"path\":\"a.txt\"}\n```\n```tool\n{\"tool\":\"list_dir\",\"path\":\".\"}\n```",
+   "expect": [
+    {
+     "tool": "read_file",
+     "args": {
+      "path": "a.txt"
+     }
+    },
+    {
+     "tool": "list_dir",
+     "args": {
+      "path": "."
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-dedup",
+   "text": "```tool\n{\"tool\":\"read_file\",\"path\":\"a.txt\"}\n```\n```tool\n{\"tool\":\"read_file\",\"path\":\"a.txt\"}\n```",
+   "expect": [
+    {
+     "tool": "read_file",
+     "args": {
+      "path": "a.txt"
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-named",
+   "text": "```tool\nwrite_file\n{\"path\": \"a.txt\", \"content\": \"merhaba\"}\n```",
+   "expect": [
+    {
+     "tool": "write_file",
+     "args": {
+      "path": "a.txt",
+      "content": "merhaba"
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-bare-json",
+   "text": "{\"tool\": \"datetime_info\"}",
+   "expect": [
+    {
+     "tool": "datetime_info"
+    }
+   ]
+  },
+  {
+   "id": "p-prose-json",
+   "text": "Örnek: {\"tool\": \"x\"} gibi bir şey yazılır.",
+   "expect": []
+  },
+  {
+   "id": "p-unclosed-json",
+   "text": "```tool\n{\"tool\": \"write_file\", \"path\": \"a.txt\", \"content\": \"x\"",
+   "expect": [
+    {
+     "tool": "write_file",
+     "args": {
+      "path": "a.txt"
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-unclosed-named",
+   "text": "```tool\nwrite_file\n{\"path\": \"a.txt\", \"content\": \"x\"",
+   "expect": [
+    {
+     "tool": "write_file",
+     "args": {
+      "path": "a.txt"
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-no-tool",
+   "text": "Sadece düz metin cevap, araç yok.",
+   "expect": []
+  },
+  {
+   "id": "p-non-tool-json",
+   "text": "{\"foo\": 1, \"bar\": \"x\"}",
+   "expect": []
+  },
+  {
+   "id": "p-stray-close-single",
+   "text": "```tool\n{\"tool\": \"read_file\", \"path\": \"a.txt\"}\n</tool>\n</tool_call>\n```",
+   "expect": [
+    {
+     "tool": "read_file",
+     "args": {
+      "path": "a.txt"
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-stray-close-double",
+   "text": "```tool\n{\"tool\": \"read_file\", \"path\": \"C:/web/a.html\"}\n</tool>\n</tool_call>\n```\n```tool\n{\"tool\": \"list_dir\", \"path\": \"C:/web/assets\"}\n</tool>\n</tool_call>",
+   "expect": [
+    {
+     "tool": "read_file",
+     "args": {
+      "path": "C:/web/a.html"
+     }
+    },
+    {
+     "tool": "list_dir",
+     "args": {
+      "path": "C:/web/assets"
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-wrapped-name-args",
+   "text": "```tool\n{\"name\": \"list_dir\", \"arguments\": {\"path\": \".\"}}\n```",
+   "expect": [
+    {
+     "tool": "list_dir",
+     "args": {
+      "path": "."
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-tool-call-fence",
+   "text": "```tool_call\n{\"tool\": \"list_dir\", \"path\": \"d\"}\n```",
+   "expect": [
+    {
+     "tool": "list_dir",
+     "args": {
+      "path": "d"
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-fence-in-content",
+   "text": "```tool\n{\"tool\": \"write_file\", \"path\": \"a.md\", \"content\": \"```js\nfoo()}\n```\"}\n```",
+   "expect": [
+    {
+     "tool": "write_file",
+     "args": {
+      "path": "a.md"
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-literal-newline-json",
+   "text": "```tool\n{\"tool\": \"write_file\", \"path\": \"a.txt\", \"content\": \"satır1\nsatır2\"}\n```",
+   "expect": [
+    {
+     "tool": "write_file",
+     "args": {
+      "path": "a.txt"
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-xml-close-tag-in-string",
+   "text": "<tool_call>{\"name\": \"write_file\", \"arguments\": {\"path\": \"a\", \"content\": \"x </tool_call> y\"}}</tool_call>",
+   "expect": [
+    {
+     "tool": "write_file",
+     "args": {
+      "path": "a"
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-xml-brace-tag-in-string",
+   "text": "<tool_call>{\"name\": \"w\", \"arguments\": {\"content\": \"}</tool_call>\"}}</tool_call>",
+   "expect": [
+    {
+     "tool": "w",
+     "args": {
+      "content": "}</tool_call>"
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-double-xml-open",
+   "text": "<tool_call>\n<tool_call>\n{\"name\": \"list_dir\", \"arguments\": {\"path\": \".\"}}\n</tool_call>",
+   "expect": [
+    {
+     "tool": "list_dir",
+     "args": {
+      "path": "."
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-prose-then-json-in-fence",
+   "text": "```tool\nÖnce şunu çalıştır: {\"tool\":\"list_dir\",\"path\":\"d\"}\n```",
+   "expect": [
+    {
+     "tool": "list_dir",
+     "args": {
+      "path": "d"
+     }
+    }
+   ]
+  },
+  {
+   "id": "p-tool-markup-in-file-content",
+   "text": "```tool\n{\"tool\": \"write_file\", \"path\": \"doc.md\", \"content\": \"Örnek: ```tool\n{\\\"tool\\\": \\\"x\\\"}\n``` kullanılır\"}\n```",
+   "expect": [
+    {
+     "tool": "write_file",
+     "args": {
+      "path": "doc.md"
+     }
+    }
+   ]
+  }
+ ]
 }

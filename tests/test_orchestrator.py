@@ -353,6 +353,96 @@ class TestToolCallXml:
         assert "Önce bakıyorum" in clean and "Sonra yazarım" in clean
 
 
+class TestToolParseResilience:
+    """Saha bulguları (run 209ad020394d vb.) — JSON-aware tarayıcı:
+    string içi } / ``` / </tool_call> blok sonu sanılmamalı; stray
+    kapanış etiketleri ve sarılı name/arguments şeması tolere
+    edilmeli; tek bozuk blok diğerlerini zehirlememeli."""
+
+    def test_stray_close_tags_single(self):
+        text = ('```tool\n{"tool": "read_file", "path": "a.txt"}\n'
+                '</tool>\n</tool_call>\n```')
+        assert parse_model_tool_call(text) == \
+            {"tool": "read_file", "path": "a.txt"}
+
+    def test_stray_close_tags_double_block(self):
+        """İki ardışık bozuk blok — eski greedy regex ikisini de
+        öldürüyordu (0 parse); şimdi ikisi de çıkmalı."""
+        text = ('```tool\n{"tool": "read_file", "path": "x"}\n'
+                '</tool>\n</tool_call>\n```\n'
+                '```tool\n{"tool": "list_dir", "path": "y"}\n'
+                '</tool>\n</tool_call>')
+        tcs = parse_model_tool_calls(text)
+        assert [t["tool"] for t in tcs] == ["read_file", "list_dir"]
+
+    def test_wrapped_name_arguments_schema(self):
+        """{\"name\",\"arguments\"} şeması ```tool içinde de geçerli —
+        format-retry ipucunun öğrettiği biçim."""
+        text = ('```tool\n{"name": "list_dir", "arguments": '
+                '{"path": "."}}\n```')
+        assert parse_model_tool_call(text) == \
+            {"tool": "list_dir", "path": "."}
+
+    def test_tool_call_fence_variant(self):
+        text = ('```tool_call\n{"tool": "list_dir", "path": "d"}\n'
+                '```')
+        assert parse_model_tool_call(text)["tool"] == "list_dir"
+
+    def test_close_tag_inside_json_string(self):
+        """vLLM #55848 dersi: </tool_call> string argümanı içinde
+        geçerse blok erken kesilmemeli."""
+        text = ('<tool_call>{"name": "write_file", "arguments": '
+                '{"path": "a", "content": "}</tool_call>"}}'
+                '</tool_call>')
+        tc = parse_model_tool_call(text)
+        assert tc and tc["content"] == "}</tool_call>"
+
+    def test_fence_inside_json_string(self):
+        """content içinde ``` olan write_file — eski regex content'i
+        boş string'e onarıyordu (sessiz veri bozulması)."""
+        text = ('```tool\n{"tool": "write_file", "path": "a.md", '
+                '"content": "```js\\nfoo()}\\n```"}\n```')
+        tc = parse_model_tool_call(text)
+        assert tc and "foo()" in tc["content"]
+
+    def test_literal_newline_in_json_string(self):
+        """Model string içine literal newline koyarsa (invalid JSON)
+        strict=False ile tolere edilmeli."""
+        text = ('```tool\n{"tool": "write_file", "path": "a.txt", '
+                '"content": "satır1\nsatır2"}\n```')
+        tc = parse_model_tool_call(text)
+        assert tc and tc["content"] == "satır1\nsatır2"
+
+    def test_double_xml_open_tag(self):
+        """vLLM #20474 dersi: <tool_call><tool_call> çift açılış."""
+        text = ('<tool_call>\n<tool_call>\n{"name": "list_dir", '
+                '"arguments": {"path": "."}}\n</tool_call>')
+        tc = parse_model_tool_call(text)
+        assert tc and tc["tool"] == "list_dir"
+
+    def test_tool_markup_inside_file_content_not_a_call(self):
+        """Dosya içeriğindeki ```tool örneği gerçek çağrı sanılmamalı
+        — covered_until koruması."""
+        text = ('```tool\nwrite_file\n{"path": "doc.md", "content": '
+                '"örnek: ```tool\\n{\\"x\\": 1}\\n```"}\n```')
+        tcs = parse_model_tool_calls(text)
+        assert len(tcs) == 1 and tcs[0]["tool"] == "write_file"
+
+    def test_stats_partial_unparsed(self):
+        """stats: markers/calls/deduped — kısmi parse sayımı."""
+        st = {}
+        text = ('```tool\n{"tool": "list_dir", "path": "a"}\n```\n'
+                '```tool\n{bozuk json\n```')
+        tcs = parse_model_tool_calls(text, stats=st)
+        assert len(tcs) == 1
+        assert st["markers"] == 2 and st["calls"] == 1
+
+    def test_stray_close_tags_stripped(self):
+        from marjio.core.orc_parse import strip_tool_blocks
+        clean, n = strip_tool_blocks('Bakıyorum. </tool_call> </tool> bitti')
+        assert "</tool" not in clean and n >= 1
+
+
 class TestModelMessages:
     def test_contract_present(self):
         msgs = model_messages("merhaba")
