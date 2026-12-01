@@ -602,9 +602,11 @@ $("#input").addEventListener("keydown", e => {
     $("#slash-menu").classList.remove("open"); return;
   }
   // Liste içindeyken Enter/Tab listeyi yönetir — mesaj GÖNDERİLMEZ.
+  // Not: arrow handler'da `this` pencereyi gösterir — currentTarget şart.
+  const _ta = e.currentTarget;
   const _lc = (e.key === "Enter" || e.key === "Tab")
-    ? _listLineCtx(this) : null;
-  if (_lc && _liHandle(this, e, _lc)) return;
+    ? _listLineCtx(_ta) : null;
+  if (_lc && _liHandle(_ta, e, _lc)) return;
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
 });
 $("#mode-select").onchange = async e => {
@@ -651,6 +653,7 @@ $("#theme-toggle").onclick = async () => {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({theme: next})});
   } catch (e) {}
+  window._themeManual = true;   // bu oturumda auto_theme'i ez
   if (appSettings?.ui) appSettings.ui.theme = next;
   applyThemeAndScale();
   $("#theme-toggle").textContent = _themeIcon(next);

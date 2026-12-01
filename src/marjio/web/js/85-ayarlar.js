@@ -946,6 +946,7 @@ async function renderAyarlar() {
         body: JSON.stringify(body)});
       const err = apiErr(r);
       if (err) { toast("Ön ayar uygulanamadı: " + err); return; }
+      if (body.theme) window._themeManual = true;
       Object.assign(appSettings.ui || (appSettings.ui = {}), body);
       toast(name === "kapalı" ? "Ön ayar kapatıldı"
                              : "✓ Ön ayar uygulandı: " + name);
@@ -1009,6 +1010,7 @@ async function renderAyarlar() {
           body: JSON.stringify({theme: t})});
         const err = apiErr(r);
         if (err) { toast("Tema uygulanamadı: " + err); return; }
+        window._themeManual = true;   // bu oturumda auto_theme'i ez
         if (appSettings.ui) appSettings.ui.theme = t;
         applyThemeAndScale();
         tools.querySelectorAll(".theme-card").forEach(x =>
@@ -1583,7 +1585,11 @@ function applyThemeAndScale() {
   // kendiliğinden geri döner. Tema geçişi her iki yönde de çalışır.
   let theme = u.theme;
   const at = u.auto_theme;
-  if (at && at !== "kapalı") {
+  // Elle tema seçimi (toggle/kart) bu oturumda gece temasını ezer —
+  // aksi halde 20:00-07:00 arası her tıklama dark'a zorlanır ve
+  // değişiklik "çalışmıyor" gibi görünür. Bayrak oturumla sınırlı;
+  // yeniden başlatmada auto_theme yeniden devreye girer.
+  if (at && at !== "kapalı" && !window._themeManual) {
     const h = new Date().getHours();
     if (h >= 20 || h < 7) theme = at;
   }
