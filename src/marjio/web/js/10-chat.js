@@ -2858,6 +2858,9 @@ async function _sendNow() {
                    image_paths: imgs.map(i => i.path),
                    project_id: $("#project-select").value || null,
                    conversation_id: activeConvId,
+                   artifact_id: (typeof _artSel !== "undefined" && _artSel
+                                 && _artSelTs && Date.now() - _artSelTs < 900000)
+                                ? _artSel : null,
                    resume_run_id: pendingResumeRunId || undefined};
   pendingResumeRunId = null;   // N3 — tek seferlik
   // S18/F3 — akış başladıktan sonra asla tam-yanıt POST'una düşme:

@@ -19,6 +19,7 @@ class ChatIn(BaseModel):
     no_plan: bool = False             # plan modu içinde çağrıldı (özyineleme koruması)
     resume_run_id: str | None = None  # agentruns kaydı — kesinti sonrası otomatik devam
     run_kind: str | None = None       # agentruns.kind — chat/routine/team
+    artifact_id: str | None = None    # Eserler panelinde açık eser (canvas bağlamı)
 
 
 class ProjectIn(BaseModel):

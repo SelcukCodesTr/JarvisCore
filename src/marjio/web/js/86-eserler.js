@@ -6,6 +6,8 @@ const _ART_KIND = {
   code: ["💻", "#a8d8a8"], text: ["📄", "#9aa0a6"],
   slides: ["📊", "#f0b35e"]};
 let _artSel = null;          // açık eser id
+let _artSelTs = 0;           // son görüntüleme zamanı — bayat
+                            // canvas bağlamı sohbete sızmasın
 let _artView = "preview";    // preview | edit | version
 let _artVer = null;          // görüntülenen sürüm no (null = güncel)
 let _artSlide = 0;           // slayt görünümü sayfa no
@@ -493,7 +495,7 @@ async function renderEserler() {
           <b style="color:var(--text-dim)">›</b>
         </div>`).join("");
       list.querySelectorAll(".art-row").forEach(el =>
-        el.onclick = () => { _artSel = el.dataset.id; _artView = "preview"; _artVer = null; renderEserler(); });
+        el.onclick = () => { _artSel = el.dataset.id; _artSelTs = Date.now(); _artView = "preview"; _artVer = null; renderEserler(); });
     }
     $("#art-new").onclick = artNewForm;
     $("#art-tpl").onclick = tplPicker;
@@ -589,7 +591,7 @@ function artNewForm() {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({title, kind, content})});
     if (r.error) { toast("Oluşturulamadı: " + r.error); return; }
-    _artSel = r.id; _artView = "preview"; _artVer = null;
+    _artSel = r.id; _artSelTs = Date.now(); _artView = "preview"; _artVer = null;
     renderEserler();
   };
 }

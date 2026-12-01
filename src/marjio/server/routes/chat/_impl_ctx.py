@@ -571,6 +571,30 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
                            "bunlara aykırı davranma:\n" + _rd).strip()
     except Exception:  # noqa: BLE001
         pass
+    # Görüntülenen eser (canvas) bağlamı — kullanıcı Eserler panelinde
+    # açık eser varken 'seçili canvas', 'şu anki sayfa', 'bunu
+    # projeye taşı' gibi göndermeler yapabilir; model eserin ne
+    # olduğunu ve içeriğinin başını görmeli.
+    try:
+        _aid = getattr(body, "artifact_id", None) or ""
+        if _aid:
+            from marjio.core import artifacts as _arts  # noqa: PLC0415
+            _a = _arts.get(_aid)
+            if _a:
+                _prev = str(_a.get("content") or "")[:400]
+                mem_ctx = (mem_ctx + "\n\n[Arayüz bağlamı — kullanıcı "
+                           f"yakın zamanda '{_a.get('title')}' "
+                           f"eserini görüntüledi ({_a.get('kind')}, "
+                           f"v{_a.get('current')}, "
+                           f"{len(str(_a.get('content') or ''))} kr). "
+                           "'seçili/eser/canvas/şu anki/bunu' "
+                           "göndermeleri buna işaret eder. Tam "
+                           "içerik gerekiyorsa artifacts.get(" +
+                           _aid + ") veya dosya yolu kullan."
+                           + ("\nİçerik başı:\n" + _prev if _prev
+                              else "")).strip()
+    except Exception:  # noqa: BLE001
+        pass
     messages = model_messages(body.message, history=history,
                               project_name=proj_name,
                               project_root=proj_root,
