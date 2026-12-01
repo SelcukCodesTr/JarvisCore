@@ -512,9 +512,11 @@ _create_project = _proj_routes._create_project
 from marjio.server.routes import mcp as _mcp_routes  # noqa: E402
 from marjio.server.routes import skills as _skills_routes  # noqa: E402
 from marjio.server.routes import artifacts as _art_routes  # noqa: E402
+from marjio.server.routes import templates as _tpl_routes  # noqa: E402
 app.include_router(_mcp_routes.router)
 app.include_router(_skills_routes.router)
 app.include_router(_art_routes.router)
+app.include_router(_tpl_routes.router)
 
 # ---------- modeller routes/models'de ----------
 from marjio.server.routes import models as _models_routes  # noqa: E402

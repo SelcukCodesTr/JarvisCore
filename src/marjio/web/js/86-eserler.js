@@ -472,6 +472,8 @@ async function renderEserler() {
           <b style="flex:1">Eserler</b>
           <span style="color:var(--text-dim);font-size:11px">${items.length} kayıt</span>
           <button id="art-new" style="font-size:11px">＋ Yeni eser</button>
+          <button id="art-tpl" style="font-size:11px"
+            title="Hazır web şablonu kur">🧩 Şablon</button>
         </div>
         <div id="art-list"></div>
       </div>`;
@@ -494,9 +496,68 @@ async function renderEserler() {
         el.onclick = () => { _artSel = el.dataset.id; _artView = "preview"; _artVer = null; renderEserler(); });
     }
     $("#art-new").onclick = artNewForm;
+    $("#art-tpl").onclick = tplPicker;
   } catch (e) {
     p.innerHTML = `<div class="panel-section">Liste alınamadı: ${escapeHtml(String(e))}</div>`;
   }
+}
+
+// Şablon seçici — data/templates kataloğu; seçilen şablon aktif
+// projenin köküne tek tıkla kurulur (chat'teki '#project-select').
+async function tplPicker() {
+  let items = [];
+  try {
+    const d = await api("/api/templates");
+    items = d.templates || [];
+  } catch (e) {
+    toast("Şablon listesi alınamadı: " + e); return;
+  }
+  const ov = document.createElement("div");
+  ov.style.cssText = "position:fixed;inset:0;z-index:9998;" +
+    "background:rgba(10,12,16,.9);display:flex;align-items:center;" +
+    "justify-content:center;padding:24px;box-sizing:border-box";
+  const close = () => ov.remove();
+  ov.innerHTML = `
+    <div style="background:var(--bg,#14171c);border:1px solid var(--border,#2a2f36);
+      border-radius:12px;max-width:860px;width:100%;max-height:80vh;
+      overflow-y:auto;padding:18px">
+      <div style="display:flex;align-items:center;margin-bottom:12px">
+        <b style="flex:1">🧩 Web şablonları</b>
+        <span style="font-size:11px;color:var(--text-dim)">seç → aktif
+          projeye kurulur</span>
+        <button id="tpl-x" style="margin-left:10px">✕</button>
+      </div>
+      <div id="tpl-grid" style="display:grid;gap:10px;
+        grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
+        ${items.map(t => `
+        <div style="border:1px solid var(--border,#2a2f36);border-radius:10px;
+          padding:12px;display:flex;flex-direction:column;gap:6px">
+          <b style="font-size:13px">${escapeHtml(t.title)}</b>
+          <small style="color:var(--text-dim)">${escapeHtml(t.desc)}<br>
+          ${escapeHtml(t.use)} · ${t.pages} sayfa · ${t.source}</small>
+          <button class="tpl-inst" data-id="${escapeHtml(t.id)}"
+            style="margin-top:auto;font-size:11.5px">Projeye kur</button>
+        </div>`).join("")}
+      </div>
+    </div>`;
+  document.body.appendChild(ov);
+  ov.querySelector("#tpl-x").onclick = close;
+  ov.onclick = e => { if (e.target === ov) close(); };
+  ov.querySelectorAll(".tpl-inst").forEach(b => b.onclick = async () => {
+    const pid = $("#project-select")?.value || "";
+    if (!pid) { toast("Önce üst bardan bir proje seç"); return; }
+    b.disabled = true; b.textContent = "kuruluyor…";
+    try {
+      const r = await api(`/api/templates/${encodeURIComponent(b.dataset.id)}/install`,
+        {method: "POST", headers: {"Content-Type": "application/json"},
+         body: JSON.stringify({project_id: pid})});
+      if (r.error) { toast("Kurulamadı: " + r.error); b.disabled = false; b.textContent = "Projeye kur"; return; }
+      toast(`✓ ${b.dataset.id} kuruldu → ${r.path}`);
+      close();
+    } catch (e) {
+      toast("Hata: " + e); b.disabled = false; b.textContent = "Projeye kur";
+    }
+  });
 }
 
 function artNewForm() {
