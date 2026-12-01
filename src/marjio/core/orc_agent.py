@@ -910,7 +910,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
     segments = 0
     empty_retried = False
     unparsed_retried = False
-    ack_nudged = False
+    ack_nudges = 0
     dod_nudged = False
     dod_items_nudged = False
     judge_rounds = 0
@@ -1140,14 +1140,24 @@ def run_agent(messages: list[dict[str, str]], model_call,
                              or _is_action_request(orig_user))
                             if _zero_tool
                             else _is_promise_only(raw))
-            if not ack_nudged and _hit:
-                ack_nudged = True
-                dod_stats["ack_nudge"] = True
+            # Söz-vaadi dürtmesi en fazla 2 kez — tek şans güçlü
+            # ama inatçı modeller (saha vakası: 'okuyup tespit
+            # edeceğim' deyip 0 araçla bitiren 30B) ikinci, daha
+            # direktif notla yakalanır. 3. seferde final'e izin
+            # verilir — sonsuz döngü yok.
+            if ack_nudges < 2 and _hit:
+                ack_nudges += 1
+                dod_stats["ack_nudge"] = ack_nudges
                 _nudge = (_ACK_NUDGE if _zero_tool else
                           "[SİSTEM: Kalan işi aynı turda tamamla — "
                           "'şimdi yapıyorum' deyip turu bitirme; "
                           "her eksik madde için araç çağrısı üret. "
                           "Hepsi bittiyse kısa sonuç özeti ver.")
+                if ack_nudges >= 2:
+                    _nudge += (" SON UYARI: 'okuyacağım/tespit "
+                               "edeceğim' deme — hemen list_dir veya "
+                               "read_file çağrısını üret; metinle "
+                               "yetinme.")
                 messages.append({"role": "assistant",
                                  "content": raw})
                 messages.append({"role": "user",

@@ -457,9 +457,9 @@ class TestRunAgent:
         assert any("SÖZ DEĞİL İŞ" in c for c in seen[1]
                    if isinstance(c, str))
 
-    def test_ack_nudge_fires_only_once(self):
-        """Model dürtülse bile yine söz verirse tur final olur —
-        sonsuz döngü yok."""
+    def test_ack_nudge_fires_twice_then_final(self):
+        """Model dürtülse bile yine söz verirse 2. kez daha direktif
+        not alır; 3. sefere final olur — sonsuz döngü yok."""
         n = {"i": 0}
 
         def model(msgs):
@@ -469,8 +469,9 @@ class TestRunAgent:
         out = run_agent([{"role": "user", "content": "analiz et"}],
                         model, lambda t: "x")
         assert out["final"] and out["tool_calls"] == 0
-        assert n["i"] == 2          # 1 orijinal + 1 nudge turu
+        assert n["i"] == 3          # 1 orijinal + 2 nudge turu
         assert "başlıyorum" in out["reply"]
+        assert out["dod"]["ack_nudge"] == 2
 
     def test_past_tense_delivery_not_nudged(self):
         """'Kontrol ettim, sonuç şu' gibi geçmiş-zaman teslimat

@@ -282,7 +282,12 @@ def devam_note(message: str, conv_messages: list[dict] | None) -> str:
        model her 'devam et'te dosyaları yeniden okuyup aynı soruyu
        soruyordu — kısır döngü)."""
     low = _fold(message).strip(" .!…")
-    if low not in _DEVAM_SET:
+    # "projeye devam et", "siteyi sürdür" gibi nesneli devam
+    # istekleri de yakala — küme yalnız yalın halleri içeriyor.
+    if (low not in _DEVAM_SET
+            and not (low.endswith(" devam et")
+                     or low.endswith(" devam")
+                     or low.endswith(" sürdür"))):
         return ""
     last_a: dict | None = None
     for m in reversed(conv_messages or []):
