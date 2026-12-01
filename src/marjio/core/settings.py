@@ -440,6 +440,16 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       "jüri o modelle koşar — self-grading bias "
                       "kırılır. external_api_base ile birlikte "
                       "kullanılır."),
+        "work_model": SettingSpec(
+            "work_model", type_="str", default="",
+            label="İş modeli (harici, yalnız eylem turları)",
+            help_text="external_chat_model'den farkı: bu ayar YALNIZCA "
+                      "kod/eylem isteklerini (dosya, test, düzeltme, "
+                      "araştırma-uygulama) harici modele yollar; sohbet "
+                      "yerel modelde kalır. LiteLLM dizgisi "
+                      "(örn. openai/gpt-4o-mini); external_api_base "
+                      "ile birlikte çalışır. İkisi de doluysa "
+                      "external_chat_model her şeyi üstlenir."),
     },
     "swarm": {
         "forced_profile": SettingSpec(

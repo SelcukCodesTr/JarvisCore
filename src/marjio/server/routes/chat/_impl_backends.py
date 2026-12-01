@@ -17,7 +17,8 @@ import re
 import time
 from typing import Any
 
-from marjio.core.orc_agent import _collapse_repeats
+from marjio.core.orc_agent import (_collapse_repeats,
+                                   _is_action_request)
 from marjio.core.toolschemas import openai_tools
 from marjio.server._app_proxy import ImplObjectProxy as _ImplObjectProxy
 
@@ -524,6 +525,24 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                     or "").strip()
     ext_base = str(settings.get("models", "external_api_base", "")
                    or "").strip() or None
+    # v2.4.0 Faz 5 — chat.work_model: yalnız eylem/kod turlarını
+    # harici modele yönlendirir; sohbet yerel modelde kalır.
+    # external_chat_model doluysa o her şeyi üstlenir (öncelik onda).
+    work_model = str(settings.get("chat", "work_model", "")
+                     or "").strip()
+    _use_ext = ext_model
+    if not _use_ext and work_model:
+        _low = (body.message or "").lower()
+        _work_hit = bool(re.search(
+            r"\b(kod|code|python|javascript|typescript|hata|debug|bug|"
+            r"sql|regex|fonksiyon|class|api|script|program|yazilim|"
+            r"yazılım|refactor|mimari|architecture|optimize|"
+            r"performans|test|dosya|klasör|düzelt|olustur|oluştur|"
+            r"geliştir|yap|gorev|görev|proje|incele|araştır|"
+            r"arastir|listele|göster|goster)\b", _low)) \
+            or _is_action_request(body.message or "")
+        if _work_hit:
+            _use_ext = work_model
     agent = None
     reply = ""
     used = ""
@@ -550,7 +569,7 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                     return out
             except Exception:  # noqa: BLE001 — yedek yola düş
                 pass
-        if ext_model:
+        if _use_ext:
             # İşçi harici model → yerel llama farklı bir yargıçtır.
             try:
                 r = llm.chat(msgs)
@@ -563,14 +582,14 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             return ""
 
-    if ext_model:
+    if _use_ext:
         from marjio.core import extllm as _extllm  # noqa: PLC0415
 
         def _ext_call(msgs):
-            _activity("llm", f"Harici model: {ext_model}")
+            _activity("llm", f"Harici model: {_use_ext}")
             try:
                 txt = _extllm.complete(
-                    ext_model, msgs, api_base=ext_base,
+                    _use_ext, msgs, api_base=ext_base,
                     max_tokens=4096, temperature=0.3)
                 return {"text": txt or "(boş yanıt)"}
             except Exception as e:  # noqa: BLE001
@@ -598,11 +617,11 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                               fs_root=_claim_fs_root(body),
                               state_dir=_run_state_dir()))
         agent = _autonomous_rescue(agent, body)
-        reply, used = agent["reply"], f"extllm:{ext_model}"
+        reply, used = agent["reply"], f"extllm:{_use_ext}"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
         _review_call = lambda msgs: _extllm.complete(
-            ext_model, msgs, api_base=ext_base, max_tokens=2048,
+            _use_ext, msgs, api_base=ext_base, max_tokens=2048,
             temperature=0.2) or ""
     # 2) Etkin gguf modeli → llama.cpp (gerekirse ihtiyaç halinde yükle)
     elif active is not None and active.backend == "gguf":
