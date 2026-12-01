@@ -21,6 +21,7 @@ from marjio.core.journal import Journal
 from marjio.policy.engine import PolicyEngine
 from marjio.policy.model import Action, ActionType, Decision
 
+from .coherence import not_found_payload
 from .tools_base import (  # noqa: F401
     MAX_OUTPUT, MAX_READ_BYTES, MAX_WRITE_BYTES,
     ToolResult, _parse_unified, _apply_hunks)
@@ -79,8 +80,13 @@ class ToolsCodeMixin:
                         "error": f"edit #{i}: 'old' boş"})
                 cnt = new_text.count(old)
                 if cnt == 0:
-                    return ToolResult(False, "multi_edit", d.to_dict(), {
-                        "error": f"edit #{i}: metin bulunamadı"})
+                    # Faz 1 — coherence triage (edit_file ile aynı)
+                    pay = not_found_payload(
+                        p, self._coherence.status(p), text, old,
+                        what=f"edit #{i} eski metni")
+                    pay["error"] = (f"edit #{i}: " + pay["error"])
+                    return ToolResult(False, "multi_edit", d.to_dict(),
+                                      pay)
                 if cnt > 1 and not e.get("replace_all"):
                     return ToolResult(False, "multi_edit", d.to_dict(), {
                         "error": f"edit #{i}: {cnt} eşleşme — "
@@ -103,6 +109,7 @@ class ToolsCodeMixin:
                            if e.get("replace_all") else 1)
                         for e in (edits or []) if e.get("old"))
             self._emit_code_delta(add_n, rem_n)
+            self._coherence.note_write(p)
             self.journal.append("file_change",
                                 f"Çoklu düzenleme: {p} ({applied} edit)",
                                 data={"path": str(p), "edits": applied,
@@ -152,8 +159,19 @@ class ToolsCodeMixin:
                 flines.pop()
             new_lines, err = _apply_hunks(flines, f["hunks"])
             if new_lines is None:
+                # Faz 1 — hunk tutmazsa dosyanın modelce bilinip
+                # bilinmediğini ekle: unread/stale ise yeniden okuma
+                # gerektiği nettir.
+                coh = self._coherence.status(p)
+                pay = {"error": f"{p.name}: {err}",
+                       "coherence": coh}
+                if coh in ("unread", "stale"):
+                    pay["hint"] = (
+                        "Dosya bu oturumda okunmamış veya son okumadan "
+                        "sonra değişmiş — apply_patch'ten önce "
+                        "read_file ile güncel içeriği alın.")
                 return ToolResult(False, "apply_patch", last_decision,
-                                  {"error": f"{p.name}: {err}"})
+                                  pay)
             new_text = "\n".join(new_lines) + ("\n" if had_nl else "")
             if len(new_text.encode("utf-8")) > MAX_WRITE_BYTES:
                 return ToolResult(False, "apply_patch", last_decision,
@@ -163,6 +181,7 @@ class ToolsCodeMixin:
         # 2) hepsi uygunsa yaz
         for p, _old, new_text, diff in staged:
             p.write_text(new_text, encoding="utf-8")
+            self._coherence.note_write(p)
             self._emit_code_delta(self._nlines(new_text),
                                   self._nlines(_old))
             self.journal.append("file_change",

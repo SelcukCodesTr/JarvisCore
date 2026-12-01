@@ -31,6 +31,7 @@ from marjio.policy.model import (Action, ActionType, Decision,
 from .tools_base import (  # noqa: F401 — geriye dönük uyumluluk
     MAX_READ_BYTES, MAX_WRITE_BYTES, MAX_OUTPUT,
     ToolResult, _parse_unified, _apply_hunks)
+from .coherence import ReadLedger, not_found_payload
 from .tools_artifacts import ToolsArtifactsMixin
 from .tools_code import ToolsCodeMixin
 from .tools_web import ToolsWebMixin
@@ -77,6 +78,9 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin, ToolsArtifactsMixin):
         self.on_code_delta = None
         # forget_memory aracı için depo erişimi — app.py bağlar
         self.forget_memory_fn = None
+        # Faz 1 — edit coherence ledger: dosya başına son bilinen
+        # (mtime,size); edit hatalarında unread/stale/fresh triage'si.
+        self._coherence = ReadLedger()
 
 
     @staticmethod
@@ -212,6 +216,7 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin, ToolsArtifactsMixin):
             text = p.read_text(encoding="utf-8", errors="replace")
             self.journal.append("tool", f"Dosya okundu: {p}",
                                 data={"path": str(p), "size": size})
+            self._coherence.note_read(p)
             return ToolResult(True, "read_file", d.to_dict(), {
                 "path": str(p), "size": size, "content": text,
             })
@@ -309,6 +314,7 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin, ToolsArtifactsMixin):
             self.journal.append("file_change",
                                 f"{'Klasör' if is_dir else 'Dosya'} silindi: {p}",
                                 data={"path": str(p), "kind": "dir" if is_dir else "file"})
+            self._coherence.forget(p)
             return ToolResult(True, "delete_path", d.to_dict(), {
                 "path": str(p), "kind": "dir" if is_dir else "file",
             })
@@ -356,6 +362,7 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin, ToolsArtifactsMixin):
                                 data={"path": str(p), "existed": existed,
                                       "bytes": len(data),
                                       "diff": diff[:4000]})
+            self._coherence.note_write(p)
             return ToolResult(True, "write_file", d.to_dict(), {
                 "path": str(p), "existed": existed, "bytes": len(data),
                 "diff": diff,
@@ -386,9 +393,11 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin, ToolsArtifactsMixin):
             text = p.read_text(encoding="utf-8", errors="replace")
             count = text.count(old)
             if count == 0:
-                return ToolResult(False, "edit_file", d.to_dict(), {
-                    "error": "Eski metin dosyada bulunamadı.",
-                    "hint": "Önce read_file ile güncel içeriği okuyun."})
+                # Faz 1 — coherence triage: 'bulunamadı' hatası dosyanın
+                # modelce bilinip bilinmediğine göre yönlendirir.
+                pay = not_found_payload(
+                    p, self._coherence.status(p), text, old)
+                return ToolResult(False, "edit_file", d.to_dict(), pay)
             if count > 1 and not replace_all:
                 return ToolResult(False, "edit_file", d.to_dict(), {
                     "error": f"Eski metin {count} kez geçiyor; "
@@ -422,6 +431,7 @@ class ToolLayer(ToolsWebMixin, ToolsCodeMixin, ToolsArtifactsMixin):
                                 data={"path": str(p), "occurrences": count,
                                       "replace_all": replace_all,
                                       "diff": existed_diff[:4000]})
+            self._coherence.note_write(p)
             return ToolResult(True, "edit_file", d.to_dict(), {
                 "path": str(p), "replaced": count if replace_all else 1,
                 "diff": existed_diff,

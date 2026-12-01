@@ -291,6 +291,21 @@ def finish_turn(*, body, active, messages, reply, used, review_call,
                    if agent.get(k)}
     ar_finish(meta={"dod": _dod_meta, "checkpoint": _ckpt,
                     **_meta_extra})
+    # Faz 0 — run otopsisi: biten turun deterministik ard-noblemesi.
+    # Bulgu varsa journal'a düşer (sonraki testlerde kanıt kaynağı);
+    # temiz run'da sessiz kalır. Gerçek attribution LLM'e bırakılmaz —
+    # tüm sinyaller trajektoriden çıkar (AgentErrorTaxonomy).
+    try:
+        from marjio.core import runautopsy as _ra  # noqa: PLC0415
+        _aut = _ra.analyze_agent(agent)
+        if _aut.get("tags"):
+            journal.append(
+                "system", "Run otopsisi",
+                data={"tags": _aut["tags"], "verdict": _aut["verdict"],
+                      "features": _aut.get("features"),
+                      "detail": _aut.get("detail")})
+    except Exception:  # noqa: BLE001
+        pass
     # O1/O2 — gerçek araç adımları (süre + çıktı), ajan kaydından gelir.
     _durations = agent.get("tool_durations") or []
     _steps = [{"label": str(o.get("tool") or "araç"),
