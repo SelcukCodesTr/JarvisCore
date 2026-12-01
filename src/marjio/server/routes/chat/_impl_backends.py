@@ -385,6 +385,10 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
         elif ev["type"] == "continuation":
             _activity("llm", f"Yanıt kesildi — devam turu "
                              f"{ev['n']}/{ev['max']}")
+        elif ev["type"] == "microcompact":
+            _activity("llm", f"Bağlam temizlendi — "
+                             f"{ev.get('cleared')} eski araç sonucu "
+                             "sıkıştırıldı (içerik journal'da)")
         elif ev["type"] == "plan":
             _activity("llm", f"Plan hazır: {len(ev.get('steps') or [])} "
                              "adım — uygulanıyor")
@@ -415,6 +419,19 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
             return retry_fn()
         finally:
             _activity_done("llm")
+
+    def _run_state_dir() -> str:
+        """Bu run'ın STATE.md dizini — data/runstate/<run_id>.
+        run_agent her tur öncesi deterministik durum yazar
+        (compact/resume hafızası)."""
+        try:
+            if _ar and _ar.get("id"):
+                from marjio.core import agentruns as _arm  # noqa
+                return str(_arm.DATA / "runstate"
+                           / str(_ar["id"]))
+        except Exception:  # noqa: BLE001
+            pass
+        return ""
 
     def _dispatch_text(tc: dict) -> str:
         t = tc.get("tool", "araç")
@@ -529,7 +546,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                       judge_call=(_judge_call
                                   if settings.get("chat", "dod_judge",
                                                    True) else None),
-                      fs_root=_claim_fs_root(body)),
+                      fs_root=_claim_fs_root(body),
+                      state_dir=_run_state_dir()),
             lambda: run_agent(messages, _ext_call, _dispatch_text,
                               max_rounds=_rounds, on_event=_agent_event,
                               final_tools={"ask_user"}, should_stop=_should_stop,
@@ -537,7 +555,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                                           if settings.get(
                                               "chat", "dod_judge",
                                               True) else None),
-                              fs_root=_claim_fs_root(body)))
+                              fs_root=_claim_fs_root(body),
+                              state_dir=_run_state_dir()))
         agent = _autonomous_rescue(agent, body)
         reply, used = agent["reply"], f"extllm:{ext_model}"
         if agent.get("tool_calls"):
@@ -634,6 +653,7 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                     buf = ""
                     finish = ""
                     tcs_raw: list = []
+                    usage_raw: dict | None = None
                     _degen = False
                     _next_chk = 3000
                     for ch in llm.chat_stream(msgs, tools=use_tools,
@@ -643,6 +663,12 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                             continue
                         if ch.startswith("\x00FINISH\x00"):
                             finish = ch[9:]
+                            continue
+                        if ch.startswith("\x00USAGE\x00"):
+                            try:
+                                usage_raw = json.loads(ch[8:])
+                            except Exception:
+                                usage_raw = None
                             continue
                         if ch.startswith("\x00TOOLS\x00"):
                             try:
@@ -671,7 +697,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                         finish = finish or "stop"
                     return {"text": text,
                             "finish_reason": finish or None,
-                            "tool_calls": tcs_raw}
+                            "tool_calls": tcs_raw,
+                            "usage": usage_raw or {}}
                 r = llm.chat(msgs, tools=use_tools,
                              extra_payload=_tex)
                 _llm_meta["reasoning"] = r.get("reasoning", "")
@@ -679,7 +706,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                 if r["ok"]:
                     return {"text": r["reply"],
                             "finish_reason": r.get("finish_reason"),
-                            "tool_calls": r.get("tool_calls") or []}
+                            "tool_calls": r.get("tool_calls") or [],
+                            "usage": r.get("usage") or {}}
                 err = str(r.get("error") or "bilinmeyen hata")
                 if use_tools and _native_unsupported(err):
                     _native_flags[_native_key()] = False
@@ -788,7 +816,9 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                                            if settings.get(
                                                "chat", "dod_judge",
                                                True) else None),
-                               fs_root=_claim_fs_root(body))
+                               fs_root=_claim_fs_root(body),
+                               ctx_tokens=int(_la.get("ctx_size") or 0),
+                               state_dir=_run_state_dir())
             ag["load_ms"] = load_ms
             return ag
 
@@ -963,11 +993,13 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
             run_agent(messages, _ollama_call, _dispatch_text,
                       max_rounds=_rounds, on_event=_agent_event,
                       final_tools={"ask_user"}, should_stop=_should_stop,
-                      fs_root=_claim_fs_root(body)),
+                      fs_root=_claim_fs_root(body),
+                      state_dir=_run_state_dir()),
             lambda: run_agent(messages, _ollama_call, _dispatch_text,
                               max_rounds=_rounds, on_event=_agent_event,
                               final_tools={"ask_user"}, should_stop=_should_stop,
-                              fs_root=_claim_fs_root(body)))
+                              fs_root=_claim_fs_root(body),
+                              state_dir=_run_state_dir()))
         agent = _autonomous_rescue(agent, body)
         reply, used = agent["reply"], f"ollama:{model_name}"
         if agent.get("tool_calls"):
@@ -984,7 +1016,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
             if r["ok"]:
                 return {"text": r["reply"],
                         "finish_reason": r.get("finish_reason"),
-                        "tool_calls": r.get("tool_calls") or []}
+                        "tool_calls": r.get("tool_calls") or [],
+                        "usage": r.get("usage") or {}}
             err = str(r.get("error") or "bilinmeyen hata")
             if tools and _native_on2[0] and _native_unsupported(err):
                 _native_on2[0] = False
@@ -1002,13 +1035,19 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                           final_tools={"ask_user"},
                           tool_schemas=openai_tools(),
                           should_stop=_should_stop,
-                          fs_root=_claim_fs_root(body)),
+                          fs_root=_claim_fs_root(body),
+                          ctx_tokens=int(settings.get(
+                              "models", "ctx_size", 8192) or 0),
+                          state_dir=_run_state_dir()),
                 lambda: run_agent(messages, _llm_call, _dispatch_text,
                                   max_rounds=_rounds, on_event=_agent_event,
                                   final_tools={"ask_user"},
                                   tool_schemas=openai_tools(),
                                   should_stop=_should_stop,
-                                  fs_root=_claim_fs_root(body)))
+                                  fs_root=_claim_fs_root(body),
+                                  ctx_tokens=int(settings.get(
+                                      "models", "ctx_size", 8192) or 0),
+                                  state_dir=_run_state_dir()))
         agent = _autonomous_rescue(agent, body)
         reply, used = agent["reply"], "llama.cpp"
         if agent.get("tool_calls"):

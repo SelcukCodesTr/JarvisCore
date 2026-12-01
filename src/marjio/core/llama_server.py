@@ -754,7 +754,10 @@ class LlamaCppServer:
     def _chat_stream_inner(self, messages, temperature, max_tokens,
                            tools=None, extra_payload=None):
         payload = {"messages": messages, "temperature": temperature,
-                   "max_tokens": max_tokens, "stream": True}
+                   "max_tokens": max_tokens, "stream": True,
+                   # Son SSE parçasında usage döner — token
+                   # telemetrisi ve microcompact eşiği için.
+                   "stream_options": {"include_usage": True}}
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
@@ -765,6 +768,7 @@ class LlamaCppServer:
             f"{self.base_url}/v1/chat/completions", data=payload,
             headers={"Content-Type": "application/json"})
         finish_reason = ""
+        stream_usage: dict | None = None
         # Native tool_calls deltaları index bazında birikir — SSE'de
         # her parça ayrı delta'da gelir (id/name/arguments fragmanlı).
         tc_acc: dict[int, dict[str, str]] = {}
@@ -779,6 +783,12 @@ class LlamaCppServer:
                         break
                     try:
                         obj = json.loads(data)
+                        # include_usage son parçası choices=[] + usage
+                        # taşır — choices'a dokunmadan yakala.
+                        if obj.get("usage"):
+                            stream_usage = obj["usage"]
+                        if not obj.get("choices"):
+                            continue
                         choice = obj["choices"][0]
                         fr = choice.get("finish_reason")
                         if fr:
@@ -820,5 +830,8 @@ class LlamaCppServer:
                     for _, a in sorted(tc_acc.items())]
                 yield "\x00TOOLS\x00" + json.dumps(
                     norm, ensure_ascii=False)
+            if stream_usage:
+                yield "\x00USAGE\x00" + json.dumps(
+                    stream_usage, ensure_ascii=False)
         except Exception as e:
             yield f"\n\n[akış hatası: {_http_err_text(e)}]"

@@ -550,6 +550,7 @@ def _norm_model_result(res) -> dict[str, Any]:
                 "finish_reason": res.get("finish_reason"),
                 "error": str(err) if err else "",
                 "overflow": bool(res.get("overflow")),
+                "usage": res.get("usage") or {},
                 "tool_calls": ([norm_native_call(c) for c in tcs]
                                if isinstance(tcs, list) else [])}
     return {"text": str(res or ""), "finish_reason": None,
@@ -628,6 +629,122 @@ def compress_agent_messages(messages: list[dict[str, Any]],
                + " | ".join(parts)[-600:] + "]")
     messages[:] = head + [{"role": "user", "content": summary}] + tail
     return True
+
+
+# --- Mikro-kompakt (tool-result clearing) -------------------------
+# Claude Code / noumen microcompact deseninin karşılığı: context
+# eşiği proaktif aşılmadan ESKİ araç sonuçları placeholder'a çevrilir.
+# Son _MC_KEEP_RECENT sonuç dokunulmaz; sistem + asistan turları
+# korunur. İçerik silinmez — journal ve vectormem'de durur.
+_MC_PLACEHOLDER = "[ARAÇ SONUCU TEMİZLENDİ"
+_MC_KEEP_RECENT = 5
+_MC_THRESHOLD = 0.70      # ctx'in %70'i → eski sonuçları temizle
+
+
+def _is_tool_result_msg(m: Any) -> bool:
+    """Native role:tool mesajı veya metin-protokolü 'ARAÇ SONUCU'
+    beslemesi mi? Nudge/not mesajları ('[SİSTEM:...') hariç."""
+    if not isinstance(m, dict):
+        return False
+    if m.get("role") == "tool":
+        return True
+    if m.get("role") == "user":
+        return "ARAÇ SONUCU (" in str(m.get("content") or "")[:80]
+    return False
+
+
+def _tool_result_name(m: dict) -> str:
+    if m.get("role") == "tool":
+        return str(m.get("name") or "?")
+    mm = re.search(r"araç:\s*([^\)\s,]+)",
+                   str(m.get("content") or ""))
+    return mm.group(1) if mm else "?"
+
+
+def microcompact_tool_results(messages: list[dict[str, Any]],
+                              keep_recent: int = _MC_KEEP_RECENT
+                              ) -> int:
+    """Eski araç sonuçlarını yerinde placeholder'a çevirir.
+
+    Idempotent — zaten temizlenmiş mesajlar atlanır; tur
+    başına birden çok çağrılabilir (yeniden yaşlanan sonuçlar
+    temizlenir). Temizlenen sayısını döner."""
+    idx = [i for i, m in enumerate(messages)
+           if _is_tool_result_msg(m)
+           and not str(m.get("content") or "")
+           .startswith(_MC_PLACEHOLDER)]
+    if len(idx) <= keep_recent:
+        return 0
+    cleared = 0
+    for i in idx[:-keep_recent]:
+        m = messages[i]
+        name = _tool_result_name(m)
+        n = len(str(m.get("content") or ""))
+        m["content"] = (f"{_MC_PLACEHOLDER} — araç: {name}, "
+                        f"{n} kr. Tam çıktı journal'da; gerekiyorsa "
+                        "memory_search ile geri çek.]\nDevam et.")
+        cleared += 1
+    return cleared
+
+
+def _est_ctx_tokens(messages: list[dict[str, Any]]) -> int:
+    """~3 karakter/token kaba tahmin (UI'daki ctx_est ile aynı
+    katsayı — Türkçe için güvenli)."""
+    total = 0
+    for m in messages:
+        total += len(str(m.get("content") or ""))
+        tc = m.get("tool_calls")
+        if tc:
+            total += len(json.dumps(tc, ensure_ascii=False))
+    return total // 3
+
+
+def _write_run_state(state_dir: str, *, orig_user: str, rounds: int,
+                     exec_total: int, tool_names: list,
+                     tool_outputs: list, dod_stats: dict,
+                     delivered: set) -> None:
+    """Her model çağrısından önce run durumunu STATE.md'ye yazar.
+
+    Claude Code'un session-memory'sinin deterministik karşılığı:
+    compact/resume anında modelin okuduğu yapılandırılmış hafıza.
+    LLM çağrısı YOK — tool kayıtlarından üretilir, maliyetsiz.
+    """
+    try:
+        from pathlib import Path  # noqa: PLC0415
+        p = Path(state_dir)
+        p.mkdir(parents=True, exist_ok=True)
+        f = p / "STATE.md"
+        lines = [
+            f"# Ajan durumu — {time.strftime('%Y-%m-%d %H:%M')}",
+            "",
+            f"**Hedef:** {orig_user[:300] or '(bilinmiyor)'}",
+            "",
+            f"**Tur:** {rounds} | **Araç çağrısı:** {exec_total} | "
+            f"**Teslim:** {len(delivered)}",
+        ]
+        if tool_names:
+            lines += ["", "**Kullanılan araçlar:** "
+                      + ", ".join(dict.fromkeys(tool_names))]
+        if tool_outputs:
+            lines += ["", "**Son araç çıktıları:**"]
+            for o in tool_outputs[-5:]:
+                txt = " ".join(str(o.get("text") or "")
+                               .split())[:140]
+                lines.append(f"- {o.get('tool', '?')}: {txt}")
+        risks = []
+        if dod_stats.get("judge_missing"):
+            risks.append("jüri eksiği: "
+                         + str(dod_stats["judge_missing"])[:150])
+        if dod_stats.get("claim_unverified"):
+            risks.append("doğrulanmamış teslim iddiası")
+        if risks:
+            lines += ["", "**Açık riskler:**"]
+            lines += [f"- {r}" for r in risks]
+        f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except Exception:  # noqa: BLE001 — state yazımı asla ajanı düşürmez
+        pass
+
+
 _TOOL_FEED_LIMIT = 6000
 def _feed_text(out: Any) -> str:
     s = str(out)
@@ -654,7 +771,9 @@ def run_agent(messages: list[dict[str, str]], model_call,
               tool_schemas: list | None = None,
               should_stop=None,
               judge_call=None,
-              fs_root: str = "") -> dict[str, Any]:
+              fs_root: str = "",
+              ctx_tokens: int = 0,
+              state_dir: str = "") -> dict[str, Any]:
     """Çok turlu ajan döngüsü.
 
     model_call(messages) -> modelin ham metin yanıtı (str) veya
@@ -708,6 +827,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
         "claim_unverified": False}
     delivered: set[str] = set()
     pending_blocked = False
+    _last_pt = 0                    # son yanıtın gerçek prompt_tokens'ı
+    mc_stats = {"rounds": 0, "cleared": 0}   # mikro-kompakt telemetrisi
     # DoD sayımı için orijinal kullanıcı isteği — sondaki user
     # mesajı ("[SİSTEM..." notları ve "tekrar dene"/"devam et" gibi
     # kontrol mesajları hariç; prep_notlar/devam notları köşeli
@@ -776,6 +897,29 @@ def run_agent(messages: list[dict[str, str]], model_call,
         if on_event:
             on_event({"type": "llm", "round": rounds + 1,
                       "max_rounds": max_rounds})
+        # STATE.md — her model çağrısından önce güncel run durumu
+        # (hedef, araçlar, açık riskler). Compact/resume'un okuduğu
+        # yapılandırılmış hafıza; LLM'siz, deterministik.
+        if state_dir:
+            _write_run_state(
+                state_dir, orig_user=orig_user, rounds=rounds,
+                exec_total=exec_total, tool_names=tool_names,
+                tool_outputs=tool_outputs, dod_stats=dod_stats,
+                delivered=delivered)
+        # Mikro-kompakt — context eşiği proaktif aşılmadan eski
+        # araç sonuçları placeholder'a çevrilir (Claude Code tool-
+        # result clearing). Gerçek usage varsa o, yoksa ~3kr/token
+        # tahmini. ctx_tokens=0 → özellik kapalı.
+        if ctx_tokens:
+            _est = _last_pt or _est_ctx_tokens(messages)
+            if _est > ctx_tokens * _MC_THRESHOLD:
+                _n = microcompact_tool_results(messages)
+                if _n:
+                    mc_stats["rounds"] += 1
+                    mc_stats["cleared"] += _n
+                    if on_event:
+                        on_event({"type": "microcompact",
+                                  "cleared": _n, "est": _est})
         res = _call_model(model_call, messages, on_event=on_event,
                           max_retries=max_retries,
                           tools=tool_schemas)
@@ -787,6 +931,9 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "tool_outputs": tool_outputs,
                     "tool_durations": tool_durations}
         raw = res["text"]
+        _pt = int((res.get("usage") or {}).get("prompt_tokens") or 0)
+        if _pt:
+            _last_pt = _pt
         # Native function calling: model tool_calls döndürdüyse metin
         # parse'ına gerek yok — her ikisi de aynı düz tc dict'ine iner.
         native_calls: list[dict[str, Any]] = []
@@ -1212,6 +1359,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "tool_outputs": tool_outputs,
                     "tool_durations": tool_durations,
                     "finish_reason": res.get("finish_reason"),
+                    "ctx_peak": _last_pt,
+                    "microcompact": dict(mc_stats),
                     "dod": {**dod_stats, "delivered": len(delivered)}}
         # Bu turdaki TÜM araç çağrılarını çalıştır — OpenCode'un
         # aynı step'te paralel tool fiber'larının sıralı karşılığı.

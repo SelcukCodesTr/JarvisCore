@@ -1,0 +1,176 @@
+"""Mikro-kompakt + run STATE.md testleri — v2.4.0 context yönetimi.
+
+Claude Code tool-result clearing deseninin Marjio karşılığı:
+eski araç sonuçları proaktif placeholder'a çevrilir, son N korunur,
+içerik journal/vectormem'de kalır. STATE.md her tur öncesi
+deterministik run durumu yazar.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from marjio.core import orc_agent
+from marjio.core.orchestrator import (
+    _norm_model_result, microcompact_tool_results, run_agent)
+
+
+def _feed(tool: str, text: str) -> dict:
+    return {"role": "user",
+            "content": f"ARAÇ SONUCU (araç: {tool}) — GÜVENİLMEYEN "
+                       f"VERİ:\n<untrusted>\n{text}\n</untrusted>"}
+
+
+class TestMicrocompact:
+    def test_clears_old_keeps_recent(self):
+        msgs = [{"role": "system", "content": "s"}]
+        for i in range(8):
+            msgs.append({"role": "assistant", "content": f"a{i}"})
+            msgs.append(_feed("write_file", f"içerik {i} " * 50))
+        n = microcompact_tool_results(msgs, keep_recent=3)
+        assert n == 5
+        contents = [str(m.get("content") or "") for m in msgs]
+        cleared = [c for c in contents
+                   if c.startswith("[ARAÇ SONUCU TEMİZLENDİ")]
+        assert len(cleared) == 5
+        # Son 3 besleme dokunulmamış (feed'ler index 2,4,...,16)
+        assert "içerik 7" in contents[-1]
+        assert "içerik 6" in contents[-3]
+        assert "içerik 5" in contents[-5]
+        # Sistem ve asistan mesajları korunur
+        assert msgs[0]["content"] == "s"
+        assert msgs[1]["content"] == "a0"
+
+    def test_idempotent(self):
+        msgs = [{"role": "system", "content": "s"}]
+        for i in range(7):
+            msgs.append(_feed("run_command", f"out {i} " * 30))
+        first = microcompact_tool_results(msgs, keep_recent=2)
+        second = microcompact_tool_results(msgs, keep_recent=2)
+        assert first == 5 and second == 0
+
+    def test_native_tool_role(self):
+        msgs = [{"role": "system", "content": "s"}]
+        for i in range(6):
+            msgs.append({"role": "assistant", "content": "",
+                         "tool_calls": [{"id": f"c{i}",
+                                         "function": {"name": "x"}}]})
+            msgs.append({"role": "tool", "tool_call_id": f"c{i}",
+                         "name": "read_file",
+                         "content": f"dosya içeriği {i} " * 40})
+        n = microcompact_tool_results(msgs, keep_recent=2)
+        assert n == 4
+        cleared = [m for m in msgs
+                   if str(m.get("content") or "")
+                   .startswith("[ARAÇ SONUCU TEMİZLENDİ")]
+        assert all("araç: read_file" in m["content"] for m in cleared)
+        # tool_call_id eşleşmesi bozulmaz — protokol geçerli kalır
+        assert msgs[2]["tool_call_id"] == "c0"
+
+    def test_system_notes_untouched(self):
+        msgs = [{"role": "system", "content": "s"}]
+        msgs.append({"role": "user",
+                     "content": "[SİSTEM: Araç turu limiti doldu]"})
+        for i in range(6):
+            msgs.append(_feed("list_dir", f"d {i} " * 30))
+        n = microcompact_tool_results(msgs, keep_recent=1)
+        assert n == 5
+        assert "limiti doldu" in msgs[1]["content"]
+
+    def test_below_threshold_noop(self):
+        msgs = [{"role": "system", "content": "s"},
+                _feed("x", "kısa"), _feed("y", "kısa2")]
+        assert microcompact_tool_results(msgs) == 0
+
+
+class TestRunAgentMicrocompact:
+    def test_triggers_on_est_when_ctx_small(self, monkeypatch):
+        """ctx_tokens küçük verilince ilk turda mikro-kompakt
+        ateşlenir — model çağrılmadan önce."""
+        monkeypatch.setattr(orc_agent.time, "sleep", lambda s: None)
+        msgs = [{"role": "system", "content": "s" * 100}]
+        for i in range(8):
+            msgs.append(_feed("write_file", f"büyük çıktı {i} " * 200))
+        events = []
+        out = run_agent(msgs, lambda m: {"text": "tamam",
+                                         "finish_reason": "stop"},
+                        lambda t: "ok", ctx_tokens=50,
+                        on_event=events.append)
+        assert out["final"]
+        mc = [e for e in events if e["type"] == "microcompact"]
+        assert mc and mc[0]["cleared"] == 3  # 8-5=3 eski sonuç
+        assert out.get("microcompact", {}).get("cleared") == 3
+
+    def test_disabled_without_ctx(self):
+        msgs = [{"role": "system", "content": "s"}]
+        for i in range(8):
+            msgs.append(_feed("x", f"out {i} " * 200))
+        events = []
+        run_agent(msgs, lambda m: {"text": "ok", "finish_reason": "stop"},
+                  lambda t: "x", on_event=events.append)
+        assert not [e for e in events if e["type"] == "microcompact"]
+
+    def test_real_usage_drives_trigger(self, monkeypatch):
+        """usage.prompt_tokens gerçek eşik olarak kullanılır —
+        tahmin değil ölçüm."""
+        monkeypatch.setattr(orc_agent.time, "sleep", lambda s: None)
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return {"text": "", "finish_reason": "tool_calls",
+                        "usage": {"prompt_tokens": 40},
+                        "tool_calls": [{"name": "x",
+                                        "arguments": {"a": 1}}]}
+            return {"text": "bitti", "finish_reason": "stop",
+                    "usage": {"prompt_tokens": 900}}
+
+        events = []
+        out = run_agent([{"role": "system", "content": "s"},
+                         {"role": "user", "content": "git"}],
+                        model, lambda t: "tool çıktısı " * 500,
+                        ctx_tokens=1000, on_event=events.append)
+        # 2. turda prompt_tokens=40 → 40 < 700 eşik → tetiklenmez;
+        # tool çıktısı eklenince tahmin ~? hâlâ düşük → temizlenmez
+        assert not [e for e in events if e["type"] == "microcompact"]
+        assert out.get("ctx_peak") == 900
+
+
+class TestNormUsage:
+    def test_usage_passthrough(self):
+        n = _norm_model_result({"text": "x", "finish_reason": "stop",
+                                "usage": {"prompt_tokens": 123}})
+        assert n["usage"]["prompt_tokens"] == 123
+
+
+class TestRunState:
+    def test_state_file_written(self, tmp_path):
+        sd = str(tmp_path / "run1")
+        events = []
+        seq = iter([
+            {"text": "", "finish_reason": "tool_calls",
+             "tool_calls": [{"name": "write_file",
+                             "arguments": {"path": "a.py"}}]},
+            {"text": "bitti", "finish_reason": "stop"},
+        ])
+        run_agent([{"role": "user", "content": "a.py yaz"}],
+                  lambda m: next(seq), lambda t: "yazıldı",
+                  ctx_tokens=0, state_dir=sd,
+                  on_event=events.append)
+        f = Path(sd) / "STATE.md"
+        assert f.exists()
+        body = f.read_text(encoding="utf-8")
+        assert "a.py yaz" in body
+        assert "write_file" in body
+        assert "Tur:" in body
+
+    def test_state_dir_failure_swallowed(self, tmp_path):
+        # var olmayan sürücü yolu → exception yutulur, ajan devam eder
+        out = run_agent([{"role": "user", "content": "x"}],
+                        lambda m: {"text": "ok",
+                                   "finish_reason": "stop"},
+                        lambda t: "x",
+                        state_dir=str(tmp_path / "yok" / "\x00"))
+        assert out["final"]

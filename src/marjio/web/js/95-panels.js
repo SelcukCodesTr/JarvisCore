@@ -2491,6 +2491,12 @@ async function _islerDetailHtml(rid) {
   const snap = d.nearest_snapshot;
   const snapHtml = snap
     ? `📸 <span title="${esc(new Date((snap.ts || 0) * 1000).toLocaleString("tr-TR"))}">önceki kurtarma noktası: ${esc((snap.name || "?").slice(0, 40))}</span>` : "";
+  const rm = (d.meta || {});
+  const mc = rm.microcompact || {};
+  const ctxBits = [
+    rm.ctx_peak ? `ctx-tepe ~${Math.round(rm.ctx_peak / 1000)}k` : "",
+    mc.cleared ? `mikrokompakt ${mc.cleared} sonuç` : "",
+  ].filter(Boolean).join(" · ");
   const kd2 = d.kind && d.kind !== "chat" ? `[${{team:"ekip",swarm:"sürü",routine:"rutin"}[d.kind] || d.kind}] ` : "";
   const meta = [
     kd2 ? `<span style="color:var(--accent,#6ea8fe)">${kd2.trim()}</span>` : "",
@@ -2499,6 +2505,7 @@ async function _islerDetailHtml(rid) {
     d.resume_count ? `↻${d.resume_count} devam` : "",
     estHtml,
     snapHtml,
+    ctxBits ? `<span title="Bağlam telemetrisi — ctx-tepe: son model çağrısının gerçek prompt token'ı; mikrokompakt: context eşiğinde temizlenen eski araç sonucu sayısı">📊 ${ctxBits}</span>` : "",
     chainHtml,
     steps.length >= 15 ? `<span title="progress son 15 adımı tutar">(son ${steps.length} adım)</span>` : "",
   ].filter(Boolean).join(" · ");
@@ -2508,6 +2515,7 @@ async function _islerDetailHtml(rid) {
       ${meta ? `<br><small>${meta}</small>` : ""}
       ${d.error ? `<br>⚠ ${esc(d.error)}` : ""}</div>
     ${repHtml}
+    ${d.state_md ? `<details style="margin:6px 0"><summary style="font-size:11.5px;color:var(--text-dim);cursor:pointer">🧠 run state (STATE.md)</summary><pre style="font-size:11px;color:var(--text-dim);white-space:pre-wrap;word-break:break-word;max-height:200px;overflow:auto;background:var(--bg-input,#1a1a1a);padding:6px;border-radius:6px">${esc(d.state_md)}</pre></details>` : ""}
     <div style="max-height:45vh;overflow:auto">${rows || "Adım kaydı yok."}</div>
     <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">
       ${isRunning ? `<button class="ir-plan" style="font-size:11.5px">✎ planı düzenle</button>` : ""}

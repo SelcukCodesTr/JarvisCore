@@ -215,10 +215,22 @@ def agentruns_detail(rid: str):
     except Exception:  # noqa: BLE001
         pass
 
+    # Run state dosyası — run_agent her tur öncesi STATE.md yazar
+    # (v2.4.0 context yönetimi); detay görünümünde gösterilebilir.
+    state_md = None
+    try:
+        from marjio.core import agentruns as _agm  # noqa: PLC0415
+        sf = _agm.DATA / "runstate" / rid / "STATE.md"
+        if sf.exists():
+            state_md = sf.read_text(encoding="utf-8")[:8000]
+    except Exception:  # noqa: BLE001
+        pass
+
     return {**run, "timeline": timeline, "report": report,
             "est": {"tokens": est_tokens, "cost_usd": est_cost},
             "chain": {"prev": chain_prev, "next": chain_next},
-            "nearest_snapshot": nearest_snap}
+            "nearest_snapshot": nearest_snap,
+            "state_md": state_md}
 
 
 @router.delete("/api/agentruns/{rid}")
