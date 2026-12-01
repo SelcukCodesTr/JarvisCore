@@ -470,6 +470,36 @@
      "model": "__next__"
     }
    }
+  },
+  {
+   "id": "rem-fp-her-madde",
+   "msg": "ROADMAP: Projeyi incele, sonra docs/ROADMAP.md dosyasına plan yaz. Her madde net kabul kriteri içersin. Kapsamlı olsun: SEO, erişilebilirlik, performans.",
+   "expect": null
+  },
+  {
+   "id": "rem-fp-sonra",
+   "msg": "her maddeyi bitirince tarayıcıda test et, her değişiklikten sonra doğrula ve projeyi ilerlet",
+   "expect": null
+  },
+  {
+   "id": "rem-ok-cuma",
+   "msg": "bana cuma 18:00 de hatirlat",
+   "expect": {
+    "tool": "schedule_reminder",
+    "args": {
+     "type": "weekly"
+    }
+   }
+  },
+  {
+   "id": "rem-ok-saat",
+   "msg": "saat 15:00 te toplantı notu yaz",
+   "expect": {
+    "tool": "schedule_reminder",
+    "args": {
+     "type": "agent"
+    }
+   }
   }
  ]
 }

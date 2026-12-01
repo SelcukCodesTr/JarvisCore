@@ -495,10 +495,28 @@ def rule_intent(message: str) -> dict[str, Any] | None:
                  # "her sabah haberleri özetle" gibi rutinler buradan
                  # _reminder_rule → type=agent yoluna girer.
                  or _TASK_VERB_RE.search(low)) \
-            and re.search(r"(her\s|saat|zaman|hafta|bayram|kandil|arefe|özel|"
+            and re.search(r"(her\s+(?:gun|sabah|aksam|hafta|ay|saat|"
+                          r"dakika|oglen|pazartesi|sali|carsamba|"
+                          r"persembe|cuma|cumartesi|pazar)\b|"
+                          # çıplak saat/gün adları da zaman-işareti —
+                          # "cuma 18:00'de", "9'da" kalıpları gate'i
+                          # geçemiyordu
+                          r"\d{1,2}[:：]\d{2}|"
+                          r"\b\d{1,2}\s*['’]?(?:da|de|ta|te)\b|"
+                          r"\b(?:pazartesi|sali|carsamba|persembe|cuma|"
+                          r"cumartesi|pazar)\b|"
+                          r"saat|zaman|hafta|bayram|kandil|arefe|özel|"
                           r"ozel|bir\s*kez|\bgün\s|\bgun\s|bugun|bugün|"
                           r"yarin|yarın|aksam|akşam|sabah|ogle|öğle|"
-                          r"dakika|sonra|"
+                          r"dakika|"
+                          # "sonra" tek başına zaman-işareti değil —
+                          # "her değişiklikten sonra", "proje sonra"
+                          # gibi düz cümleler sahte hatırlatma üretirdi;
+                          # yalnızca yakınında zaman ifadesi varsa say.
+                          r"(?:\d|biraz|az|kisa|kısa|hemen|gun|gün|"
+                          r"hafta|ay|saat|dakika|yarin|yarın|bugun|"
+                          r"bugün|sabah|aksam|akşam|ogle|öğle)"
+                          r"\s*[^.\n]{0,20}\bsonra\b|"
                           # ay/gün/yıl kelime sınırı + izinli ekle
                           # sınırlı (metin _fold'lu — 'günleri'→'gunleri'):
                           # 'ayarla', 'gunluk', 'gunaydin', 'guncelle',

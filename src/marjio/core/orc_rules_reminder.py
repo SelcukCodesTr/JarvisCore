@@ -35,8 +35,12 @@ _TASK_VERB_RE = re.compile(
 _EXPLICIT_REMIND_RE = re.compile(r"\b(?:hatirlat\w*|bildir\w*)\b")
 # Yinelenme işareti — yoksa saatli istek bir sonraki oluşumda TEK SEFERLIK
 # olur ("saat 15:00'te X yap" → bugün/yarın 15:00, her gün değil).
+# Çıplak "her" sayılmaz — "her madde", "her dosya" gibi yineleme
+# olmayan kullanımlar sahte recurring görev üretirdi.
 _RECURRENT_RE = re.compile(
-    r"\b(?:her|gunluk|hafta\w*|sabah|aksam|ogle)\b")
+    r"\b(?:her\s+(?:gun|sabah|aksam|hafta|ay|oglen|pazartesi|sali|"
+    r"carsamba|persembe|cuma|cumartesi|pazar)\b|"
+    r"gunluk|hafta\w*|sabah|aksam|ogle)\b")
 
 
 def _reminder_rule(msg: str, low: str) -> dict | None:
@@ -187,8 +191,10 @@ def _reminder_rule(msg: str, low: str) -> dict | None:
                 # "yarın/bugün ... hatırlat" → tek seferlik
                 intent.update(type="once", text=_reminder_text(msg, low))
                 intent["date"] = day_date
-            elif re.search(r"(her\b|sabah|aksam|akşam|ogle|öğle|"
-                           r"oglen|öğlen|gunluk|günlük)", low):
+            elif re.search(r"(her\s+(?:gun|sabah|aksam|hafta|ay|"
+                           r"oglen|pazartesi|sali|carsamba|persembe|"
+                           r"cuma|cumartesi|pazar)\b|sabah|aksam|akşam|"
+                           r"ogle|öğle|oglen|öğlen|gunluk|günlük)", low):
                 # Yinelenen rutine işaret yoksa ("günün şarkısı",
                 # "resim çiz") sahte günlük hatırlatma üretme —
                 # istek modele kalsın.
