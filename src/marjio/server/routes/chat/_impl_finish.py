@@ -271,7 +271,10 @@ def finish_turn(*, body, active, messages, reply, used, review_call,
         pass
 
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
-    ctx_used = _est_tokens(messages)
+    # Gerçek usage (son model çağrısının prompt_tokens'ı) varsa tahmin
+    # yerine o kullanılır — ctx göstergesi artık ölçüm bazlı.
+    ctx_used = int((agent or {}).get("ctx_peak") or 0) \
+        or _est_tokens(messages)
     ctx_limit = _eff_ctx_limit(active)
     eff_mode = req_mode.value if req_mode else engine.mode.value
     # Checkpoint: ajan araç turu limitine çarptıysa/erken kapandıysa
