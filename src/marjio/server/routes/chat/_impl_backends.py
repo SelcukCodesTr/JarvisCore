@@ -471,6 +471,41 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
     reply = ""
     used = ""
     _review_call = None
+
+    def _judge_call(msgs):
+        """DoD-jüri çağrısı — akışsız (reflection emsali). İkinci-model
+        tercihi: chat.dod_judge_model ayarlıysa harici modelle yargılar
+        (self-grading bias kırılır); işçi harici modelse yerel llama
+        zaten farklı yargıç olur. Her basamak başarısızsa sonrakine
+        düşer; hiçbiri yoksa '' (nudge üretilmez)."""
+        jm = str(settings.get("chat", "dod_judge_model", "")
+                 or "").strip()
+        if jm:
+            try:
+                from marjio.core import extllm as _x  # noqa: PLC0415
+                out = _x.complete(
+                    jm, msgs,
+                    api_base=str(settings.get(
+                        "models", "external_api_base", "")
+                        or "").strip() or None,
+                    max_tokens=512, temperature=0.1, timeout=90)
+                if out:
+                    return out
+            except Exception:  # noqa: BLE001 — yedek yola düş
+                pass
+        if ext_model:
+            # İşçi harici model → yerel llama farklı bir yargıçtır.
+            try:
+                r = llm.chat(msgs)
+                return r.get("reply", "") if r.get("ok") else ""
+            except Exception:  # noqa: BLE001
+                return ""
+        try:
+            r = llm.chat(msgs)
+            return r.get("reply", "") if r.get("ok") else ""
+        except Exception:  # noqa: BLE001
+            return ""
+
     if ext_model:
         from marjio.core import extllm as _extllm  # noqa: PLC0415
 
@@ -491,10 +526,17 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
             run_agent(messages, _ext_call, _dispatch_text,
                       max_rounds=_rounds, on_event=_agent_event,
                       final_tools={"ask_user"}, should_stop=_should_stop,
+                      judge_call=(_judge_call
+                                  if settings.get("chat", "dod_judge",
+                                                   True) else None),
                       fs_root=_claim_fs_root(body)),
             lambda: run_agent(messages, _ext_call, _dispatch_text,
                               max_rounds=_rounds, on_event=_agent_event,
                               final_tools={"ask_user"}, should_stop=_should_stop,
+                              judge_call=(_judge_call
+                                          if settings.get(
+                                              "chat", "dod_judge",
+                                              True) else None),
                               fs_root=_claim_fs_root(body)))
         agent = _autonomous_rescue(agent, body)
         reply, used = agent["reply"], f"extllm:{ext_model}"
@@ -623,16 +665,6 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                                    (time.perf_counter() - _t_call) * 1000)
                 except Exception:
                     pass
-
-        def _judge_call(msgs):
-            """DoD-jüri için akışsız tek seferlik çağrı — _llm_call
-            stream yolunda metni kullanıcıya sızdırırdı (reflection
-            emsaliyle aynı neden)."""
-            try:
-                r = llm.chat(msgs)
-                return r.get("reply", "") if r.get("ok") else ""
-            except Exception:
-                return ""
 
         _plan_done = [False]
 

@@ -206,6 +206,23 @@ _UI_BOOST = (" animasyon motion easing transition hover efekti "
              "mikro etkileşim popover tooltip tasarım detayı "
              "ui polish polish")
 
+# Büyük iş algılanınca pipeline-discipline tetikleyicileri eklenir —
+# build-fiili + kapsam adı birlikte aranır ("blog sitesi oluştur"),
+# tek başına 'oluştur' dosya işlerini şişirmez.
+_TASK_VERB_RE = re.compile(
+    r"\b(olu[sş]tur\w*|yarat\w*|yap\w*|kur\w*|ekle\w*|d[üu]zenle\w*|"
+    r"geli[sş]tir\w*|ilerlet\w*|geni[sş]let\w*|iyile[sş]tir\w*|"
+    r"refactor\w*|in[sş]a\w*|tamamla\w*|bitir\w*|derinle[sş]tir\w*)\b",
+    re.IGNORECASE)
+_TASK_SCOPE_RE = re.compile(
+    r"\b(proje\w*|uygulama\w*|sistem\w*|platform\w*|bot\w*|site\w*|"
+    r"program\w*|ara[cç]\w*|özellik\w*|ozellik\w*|feature\w*|"
+    r"mod[üu]l\w*|modul\w*|entegrasyon\w*|servis\w*|pipeline\w*|"
+    r"mimari\w*|altyap[ıi]\w*)\b",
+    re.IGNORECASE)
+_TASK_BOOST = (" pipeline aşama çekirdek derinleştir cila doğrula "
+               "rapor geliştir kapsamlı")
+
 
 def instructions_for_task(query: str, limit: int = 2) -> str:
     """Görev bağlamıyla skill enjeksiyonu.
@@ -213,11 +230,26 @@ def instructions_for_task(query: str, limit: int = 2) -> str:
     ``instructions_for`` yalnız kullanıcı mesajındaki tetikleyicilere
     bakar; 'site yap' gibi UI işlerinde craft kuralları kullanıcı
     'animasyon' demeden de devreye girmeli. UI sinyali varsa boost
-    terimleri eklenir; değilse birebir aynı davranış."""
+    terimleri eklenir; büyük iş sinyali varsa pipeline disiplini
+    tetikleyicileri de eklenir; değilse birebir aynı davranış."""
     q = query or ""
-    if _UI_RE.search(q):
+    ui_hit = bool(_UI_RE.search(q))
+    task_hit = bool(_TASK_VERB_RE.search(q) and _TASK_SCOPE_RE.search(q))
+    if ui_hit:
         q = q + _UI_BOOST
-    return instructions_for(q, limit=limit)
+    if task_hit:
+        q = q + _TASK_BOOST
+    out = instructions_for(q, limit=limit + (1 if (ui_hit or task_hit)
+                                              else 0))
+    # Büyük işte pipeline disiplini skor yarışını kaybedebilir
+    # (craft paketleri UI boost'uyla çok daha yüksek puan alır) —
+    # görev sinyali varsa paketi açıkça enjekte et.
+    if task_hit and "pipeline-discipline" not in out:
+        pp = _pack_named("pipeline-discipline")
+        if pp:
+            out = (_pack_block(pp) + "\n\n" + out if out
+                   else _pack_block(pp) + _FOOTER)
+    return out
 
 
 def instructions_for(query: str, limit: int = 2) -> str:
@@ -242,6 +274,21 @@ def instructions_for(query: str, limit: int = 2) -> str:
     return ("\n\n".join(parts)
             + "\n\n_Not: beceriler bilgilendirme amaçlıdır; araç "
               "çağrıları yine onay/politika kurallarına tabidir._")
+
+
+def _pack_block(p: dict) -> str:
+    return f"AKTİF BECERİ [{p['name']}]:\n{p['body'][:1800]}"
+
+
+def _pack_named(name: str) -> dict | None:
+    for p in list_packs():
+        if p.get("name") == name and p.get("enabled", True):
+            return p
+    return None
+
+
+_FOOTER = ("\n\n_Not: beceriler bilgilendirme amaçlıdır; araç "
+           "çağrıları yine onay/politika kurallarına tabidir._")
 
 
 def install(src: Path, name: str | None = None) -> dict[str, Any]:

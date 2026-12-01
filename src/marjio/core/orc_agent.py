@@ -1194,6 +1194,16 @@ def run_agent(messages: list[dict[str, str]], model_call,
                             f"({', '.join(_rd[:2])}) — kanıt "
                             "sayılmadı.")
                     final_reply += "\n\nDoğrulama: " + " | ".join(_warn)
+            # Jüri turları tükendi ama son hüküm hâlâ 'eksik' —
+            # sessizce 'bitti' deme; kalan işi kullanıcıya dürüstçe
+            # göster (devam et ile resume doğal yol).
+            if (judge_rounds >= _DOD_JUDGE_MAX_ROUNDS
+                    and dod_stats.get("judge_missing")):
+                final_reply += (
+                    "\n\n_⚠ Denetim turu sınırına ulaşıldı — jüri "
+                    "hâlâ eksik buluyor: "
+                    + str(dod_stats["judge_missing"])[:200]
+                    + ". Kalan işler için 'devam et' yaz._")
             return {"reply": final_reply,
                     "unparsed_tool": unparsed or None,
                     "unparsed_tool_blocks": dropped,
