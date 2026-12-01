@@ -2430,6 +2430,10 @@ async function renderIsler() {
 // Detay modalının yeniden çizimi — canlı yoklama bitişte çağırır.
 async function _islerDetailHtml(rid) {
   const d = await api(`/api/agentruns/${encodeURIComponent(rid)}`);
+  let ck = null;
+  try {
+    ck = await api(`/api/agentruns/${encodeURIComponent(rid)}/checkpoints`);
+  } catch (_) { /* checkpoint yoksa sessiz */ }
   const tl = d.timeline || {};
   const steps = tl.steps || [];
   const maxMs = Math.max(1, ...steps.map(s => s.duration_ms || 0));
@@ -2497,6 +2501,22 @@ async function _islerDetailHtml(rid) {
     rm.ctx_peak ? `ctx-tepe ~${Math.round(rm.ctx_peak / 1000)}k` : "",
     mc.cleared ? `mikrokompakt ${mc.cleared} sonuç` : "",
   ].filter(Boolean).join(" · ");
+  // Checkpoint bölümü — dosya snapshot'ları + shell dirty kayıtları
+  const ckFiles = (ck && ck.files) || [];
+  const ckShell = ((ck && ck.shell) || [])
+    .filter(s => (s.post_dirty || []).length);
+  const ckHtml = (ckFiles.length || ckShell.length) ? `
+    <div style="margin:8px 0;padding:8px;background:var(--bg-input,#1a1a1a);border-radius:8px;font-size:12px">
+      <b>💾 Checkpoint</b> — ${ckFiles.length} dosya snapshot'ı${ckShell.length ? ` · ${ckShell.length} komut kirletti` : ""}
+      ${ckFiles.length ? `<div style="margin-top:4px;max-height:150px;overflow:auto">
+        ${ckFiles.map((f, i) => `<div style="display:flex;gap:6px;align-items:center;padding:1px 0">
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(f.path || "")}">${esc(String(f.path || "").split(/[\\/]/).pop())} <small style="color:var(--text-dim)">${esc(f.tool || "")}${f.is_new ? " · yeni" : ""}</small></span>
+          <button class="ir-ck-one" data-idx="${i}" style="font-size:10px;padding:0 5px" title="Bu dosyayı run öncesi haline döndür">geri al</button>
+        </div>`).join("")}
+      </div>
+      <button class="ir-ck-all" style="font-size:11px;margin-top:4px">↩ tümünü run öncesine döndür</button>` : ""}
+      ${ckShell.map(s => `<details style="margin-top:3px"><summary style="font-size:10.5px;color:var(--text-dim);cursor:pointer">🐚 <code>${esc(String(s.cmd || "").slice(0, 60))}</code> — ${(s.post_dirty || []).length} kirlenen</summary><div style="font-size:10.5px;color:var(--text-dim);white-space:pre-wrap">${esc((s.post_dirty || []).slice(0, 15).join("\n"))}</div></details>`).join("")}
+    </div>` : "";
   const kd2 = d.kind && d.kind !== "chat" ? `[${{team:"ekip",swarm:"sürü",routine:"rutin"}[d.kind] || d.kind}] ` : "";
   const meta = [
     kd2 ? `<span style="color:var(--accent,#6ea8fe)">${kd2.trim()}</span>` : "",
@@ -2515,6 +2535,7 @@ async function _islerDetailHtml(rid) {
       ${meta ? `<br><small>${meta}</small>` : ""}
       ${d.error ? `<br>⚠ ${esc(d.error)}` : ""}</div>
     ${repHtml}
+    ${ckHtml}
     ${d.state_md ? `<details style="margin:6px 0"><summary style="font-size:11.5px;color:var(--text-dim);cursor:pointer">🧠 run state (STATE.md)</summary><pre style="font-size:11px;color:var(--text-dim);white-space:pre-wrap;word-break:break-word;max-height:200px;overflow:auto;background:var(--bg-input,#1a1a1a);padding:6px;border-radius:6px">${esc(d.state_md)}</pre></details>` : ""}
     <div style="max-height:45vh;overflow:auto">${rows || "Adım kaydı yok."}</div>
     <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">
@@ -2577,6 +2598,29 @@ async function islerDetail(rid) {
             fr.ok ? "Teşekkürler — geri bildirim kaydedildi" : "Kaydedilemedi";
         } catch (_) { toast("Geri bildirim kaydedilemedi"); }
       });
+    const _ckPost = body => api(
+      `/api/agentruns/${encodeURIComponent(rid)}/checkpoints/restore`,
+      {method: "POST", headers: {"Content-Type": "application/json"},
+       body: JSON.stringify(body)});
+    root.querySelectorAll(".ir-ck-one").forEach(b =>
+      b.onclick = async () => {
+        if (!await uiConfirm("Bu dosya run öncesi haline döndürülsün mü?", {danger: true})) return;
+        try {
+          const res = await _ckPost({index: +b.dataset.idx});
+          toast(res.ok ? "✅ Geri yüklendi" : "Hata");
+          ov.remove(); await islerDetail(rid);
+        } catch (_) { toast("Geri yükleme başarısız"); }
+      });
+    const ca = root.querySelector(".ir-ck-all");
+    if (ca) ca.onclick = async () => {
+      if (!await uiConfirm("Run'ın değiştirdiği TÜM dosyalar run öncesi haline döndürülsün mü? (yeni dosyalar silinir)", {danger: true})) return;
+      try {
+        const res = await _ckPost({});
+        const n = (res.restored || []).length + (res.deleted || []).length;
+        toast(res.ok ? `✅ ${n} dosya geri alındı` : "Hata");
+        ov.remove(); await islerDetail(rid);
+      } catch (_) { toast("Geri yükleme başarısız"); }
+    };
     const dl = root.querySelector(".ir-del");
     if (dl) dl.onclick = async () => {
       if (!await uiConfirm("Bu çalışma kaydı silinsin mi?", {danger: true})) return;

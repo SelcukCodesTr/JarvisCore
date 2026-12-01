@@ -263,6 +263,33 @@ class CleanupIn(BaseModel):
     older_than_days: float | None = None
 
 
+@router.get("/api/agentruns/{rid}/checkpoints")
+def agentruns_checkpoints(rid: str):
+    """Run'ın dosya checkpoint manifest'i — write/edit öncesi
+    snapshot'lar + run_command git-dirty kayıtları (v2.4.0 Faz 2).
+    rid aynı zamanda konuşma-id anahtarı olarak da kullanılabilir
+    (checkpoint'ler agentrun id'siyle, fallback konuşma id'siyle
+    saklanır)."""
+    from marjio.core import checkpoints as _ck  # noqa: PLC0415
+    return _ck.list_run(rid)
+
+
+class CheckpointRestoreIn(BaseModel):
+    index: int | None = None   # None → tüm snapshot'ları geri yükle
+
+
+@router.post("/api/agentruns/{rid}/checkpoints/restore")
+def agentruns_checkpoint_restore(rid: str, body: CheckpointRestoreIn):
+    """Checkpoint'leri geri yükler — index verilmezse run öncesi
+    hale toplu dönüş; yeni oluşturulan dosyalar silinir."""
+    from marjio.core import checkpoints as _ck  # noqa: PLC0415
+    out = _ck.restore(rid, index=body.index)
+    if not out["restored"] and not out["deleted"] \
+            and not out["errors"]:
+        raise HTTPException(404, "Checkpoint kaydı yok")
+    return {"ok": True, **out}
+
+
 @router.post("/api/agentruns/cleanup")
 def agentruns_cleanup(body: CleanupIn):
     """Filtreye uyan kayıtları toplu siler.

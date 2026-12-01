@@ -453,6 +453,28 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                 and tc.get("path"):
             touched_files.add(str(tc["path"]))
         _activity("tool", f"Araç çalışıyor: {t}")
+        # Checkpoint (v2.4.0 Faz 2): dosya-değiştiren araç çalışmadan
+        # önce orijinal içerik snapshot'lanır; run_command'da git-dirty
+        # kaydı tutulur. run_key = agentrun id → yoksa konuşma id.
+        _ck_key = str((_ar or {}).get("id")
+                      or getattr(body, "conversation_id", "") or "")
+        _ck_root = _claim_fs_root(body)
+        _ck_pre = t == "run_command"
+        try:
+            if _ck_key and _ck_root:
+                if t in ("write_file", "edit_file", "multi_edit",
+                         "apply_patch", "create_file") \
+                        and tc.get("path"):
+                    from marjio.core import checkpoints as _ck  # noqa
+                    _ck.snapshot(_ck_key, tc["path"], t, _ck_root)
+                elif _ck_pre:
+                    from marjio.core import checkpoints as _ck  # noqa
+                    _ck.shell_pre(_ck_key,
+                                  str(tc.get("command")
+                                      or tc.get("cmd") or ""),
+                                  _ck_root)
+        except Exception:  # noqa: BLE001 — checkpoint asla düşürmez
+            pass
         try:
             res = _dispatch_intent(tc, body.project_id,
                                    user_text=body.message,
@@ -483,6 +505,12 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                                 "utf-8", "ignore")).hexdigest()[:12])
             except Exception:  # noqa: BLE001
                 pass
+            if _ck_pre and _ck_key and _ck_root:
+                try:
+                    from marjio.core import checkpoints as _ck  # noqa
+                    _ck.shell_post(_ck_key, _ck_root)
+                except Exception:  # noqa: BLE001
+                    pass
             return out
         finally:
             _activity_done("tool")
