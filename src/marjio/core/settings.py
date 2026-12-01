@@ -410,6 +410,25 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       "'yazdığım ne ise yapılsın' garantisi. Tüm "
                       "backend yollarında geçerli. Ek model çağrıları "
                       "sürer; kapalıysa eski davranış kalır."),
+        "deep_analysis": SettingSpec(
+            "deep_analysis", type_="bool", default=False,
+            label="Derin analiz modu",
+            help_text="Sohbet/analiz cevaplarında modele adım adım "
+                      "düşünme talimatı eklenir (soruyu parçala, "
+                      "alternatifleri değerlendir, varsayımları yaz). "
+                      "Think-destekli modellerde (Qwen3 instruct, "
+                      "gpt-oss) native thinking flag'i de gönderilir "
+                      "— akıl yürütme 'Düşünce' kutusunda görünür. "
+                      "Eylem isteklerinde devreye girmez."),
+        "dod_judge_model": SettingSpec(
+            "dod_judge_model", type_="str", default="",
+            label="DoD jüri modeli (harici)",
+            help_text="Boşsa jüri aynı modelle (veya işçi harici "
+                      "modelse yerel modelle) denetler. LiteLLM "
+                      "dizgisi yazılırsa (örn. openai/gpt-4o-mini) "
+                      "jüri o modelle koşar — self-grading bias "
+                      "kırılır. external_api_base ile birlikte "
+                      "kullanılır."),
     },
     "swarm": {
         "forced_profile": SettingSpec(

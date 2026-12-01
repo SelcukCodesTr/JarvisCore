@@ -593,6 +593,16 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
             _activity("llm", f"Model düşünüyor: {active.name}")
             _t_call = time.perf_counter()
             _call_ok = False
+            # Derin analiz modu — think-destekli modelde native
+            # reasoning flag'i gönder (prompt taklidi değil; modelin
+            # gerçekten anladığı kwarg). Desteklemeyen modelde {}.
+            _tex = None
+            try:
+                if settings.get("chat", "deep_analysis", False):
+                    from marjio.core import thinking as _th  # noqa
+                    _tex = _th.payload_extras(active) or None
+            except Exception:  # noqa: BLE001
+                _tex = None
             try:
                 use_tools = (tools if _native_flags.get(
                     _native_key(), _native_default) else None)
@@ -603,7 +613,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                     tcs_raw: list = []
                     _degen = False
                     _next_chk = 3000
-                    for ch in llm.chat_stream(msgs, tools=use_tools):
+                    for ch in llm.chat_stream(msgs, tools=use_tools,
+                                              extra_payload=_tex):
                         if ch.startswith("\x00THINK\x00"):
                             _llm_meta["reasoning"] += ch[8:]
                             continue
@@ -638,7 +649,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                     return {"text": text,
                             "finish_reason": finish or None,
                             "tool_calls": tcs_raw}
-                r = llm.chat(msgs, tools=use_tools)
+                r = llm.chat(msgs, tools=use_tools,
+                             extra_payload=_tex)
                 _llm_meta["reasoning"] = r.get("reasoning", "")
                 _call_ok = bool(r["ok"])
                 if r["ok"]:

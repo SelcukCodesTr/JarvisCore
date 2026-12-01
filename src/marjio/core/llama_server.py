@@ -695,22 +695,26 @@ class LlamaCppServer:
 
     def chat(self, messages: list[dict[str, str]], *,
              temperature: float = 0.7, max_tokens: int = 4096,
-             tools: list[dict] | None = None) -> dict[str, Any]:
+             tools: list[dict] | None = None,
+             extra_payload: dict[str, Any] | None = None) -> dict[str, Any]:
         self._last_used = time.time()
         self._busy += 1
         try:
             return self._chat_inner(messages, temperature, max_tokens,
-                                    tools=tools)
+                                    tools=tools,
+                                    extra_payload=extra_payload)
         finally:
             self._busy -= 1
 
     def _chat_inner(self, messages, temperature, max_tokens,
-                    tools=None):
+                    tools=None, extra_payload=None):
         payload = {"messages": messages, "temperature": temperature,
                    "max_tokens": max_tokens, "stream": False}
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
+        if extra_payload:
+            payload.update(extra_payload)
         payload = json.dumps(payload).encode()
         req = urllib.request.Request(
             f"{self.base_url}/v1/chat/completions", data=payload,
@@ -735,23 +739,27 @@ class LlamaCppServer:
     def chat_stream(self, messages: list[dict[str, str]], *,
                     temperature: float = 0.7,
                     max_tokens: int = 4096,
-                    tools: list[dict] | None = None):
+                    tools: list[dict] | None = None,
+                    extra_payload: dict[str, Any] | None = None):
         """SSE akışı: içerik deltalarını yield eder (server /v1/chat/completions)."""
         self._last_used = time.time()
         self._busy += 1
         try:
             yield from self._chat_stream_inner(
-                messages, temperature, max_tokens, tools=tools)
+                messages, temperature, max_tokens, tools=tools,
+                extra_payload=extra_payload)
         finally:
             self._busy -= 1
 
     def _chat_stream_inner(self, messages, temperature, max_tokens,
-                           tools=None):
+                           tools=None, extra_payload=None):
         payload = {"messages": messages, "temperature": temperature,
                    "max_tokens": max_tokens, "stream": True}
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
+        if extra_payload:
+            payload.update(extra_payload)
         payload = json.dumps(payload).encode()
         req = urllib.request.Request(
             f"{self.base_url}/v1/chat/completions", data=payload,

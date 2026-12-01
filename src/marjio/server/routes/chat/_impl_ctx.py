@@ -540,6 +540,21 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
     except Exception:
         _skill_txt = ""
     _extra = "\n\n".join(x for x in (mcp_tools_txt, _skill_txt) if x)
+    # Derin analiz modu — yalnız sohbet/analiz sorularında; eylem
+    # isteklerinde araç akışını bozmasın. Native think flag'i ayrıca
+    # _llm_call tarafında modele göre eklenir.
+    try:
+        if settings.get("chat", "deep_analysis", False):
+            from marjio.core import stall_detect as _sd2  # noqa
+            from marjio.core import thinking as _th2  # noqa
+            from marjio.core.orc_agent import (  # noqa: PLC0415
+                _is_action_request as _ar2)
+            if not (_ar2(body.message)
+                    or _sd2.is_action_request(body.message)):
+                _extra = ((_extra + "\n\n") if _extra else "") \
+                    + _th2.DEEP_ANALYSIS_NOTE
+    except Exception:  # noqa: BLE001
+        pass
     # Güncel sohbet özeti — history penceresi (son ~10 mesaj) ve
     # compaction eski turları düşürünce model komutları/eylemleri
     # unutuyordu. Rolling digest ham mesajlardan her tur yeniden
