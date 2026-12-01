@@ -192,6 +192,10 @@ def _format_tool_result_raw(result) -> str:
     if not result.ok:
         return f"İşlem başarısız: {d.get('error', 'bilinmeyen hata')}"
     if result.tool == "read_file":
+        if d.get("unchanged"):
+            # Faz 2 read-cache stub'ı — içerik yok, not var
+            return (f"📄 {d.get('path')} ({d.get('size', 0)} bayt) — "
+                    "içerik değişmedi.\n" + str(d.get("note", "")))
         return f"📄 {d['path']} ({d['size']} bayt):\n\n{d['content'][:6000]}"
     if result.tool == "list_dir":
         lines = [f"{'📁' if e['type']=='dir' else '📄'} {e['name']}"
@@ -213,6 +217,10 @@ def _format_tool_result_raw(result) -> str:
                 f"{'güncelleme' if d['existed'] else 'yeni dosya'})\n"
                 + (f"```diff\n{diff[:3000]}\n```" if diff else ""))
     if result.tool == "run_command":
+        if d.get("cached"):
+            # Faz 2 komut dedup stub'ı — komut yeniden koşmadı
+            return (f"$ {d.get('command')}\n[önbellek]\n"
+                    + str(d.get("note", "")))
         return (f"$ {d['command']}\n[çıkış kodu: {d['returncode']}]\n"
                 f"```\n{d['output'][:4000]}\n```")
     if result.tool == "search_files":

@@ -16,7 +16,8 @@ from .prompts import TOOL_CONTRACT  # noqa: F401
 _TOOL_JSON_RE = re.compile(r"```tool\s*(\{.*?\})\s*```", re.DOTALL)
 
 
-_TOOL_OPEN_RE = re.compile(r"```tool\s*(\{.*)", re.DOTALL)
+_TOOL_OPEN_RE = re.compile(
+    r"```tool\s*(\{.*?)(?=\s*```|\s*$)", re.DOTALL)
 
 
 def _loads_tool_json(raw: str,
@@ -68,7 +69,13 @@ def parse_model_tool_call(text: str) -> dict[str, Any] | None:
     return tcs[0] if tcs else None
 
 
-_TOOL_BLOCK_RE = re.compile(r"```tool\s*(\{.*?\})\s*(?:```|$)", re.DOTALL)
+# Kapanıştan önce stray </tool>/</tool_call> etiketleri tolere edilir —
+# saha: model ```tool {json} </tool> </tool_call> ``` üretir; JSON
+# sonrası çöp yüzünden blok parse edilemez olup ham metin kullanıcıya
+# sızıyordu (run 209ad020394d).
+_TOOL_BLOCK_RE = re.compile(
+    r"```tool\s*(\{.*?\})\s*(?:(?:</(?:tool|tool_call)>)\s*)*(?:```|$)",
+    re.DOTALL)
 
 
 # Bazı modeller (örn. Qwen3-Coder) sözleşmedeki tek-JSON yerine
@@ -110,10 +117,10 @@ def parse_model_tool_calls(text: str) -> list[dict[str, Any]]:
         seen.add(key)
         out.append(tc)
     if not out:
-        # JSON'un kendisi de kesikse (son } bile yok) — son çite kadar
-        # olan gövdeyi onarım denemesiyle al.
-        m = _TOOL_OPEN_RE.search(text)
-        if m:
+        # JSON'un kendisi de kesikse (son } bile yok) — her bloğu
+        # ayrı onarım denemesiyle al (eski .search ilkini yiyip
+        # sonrakileri zehirliyordu — saha: 2 bozuk blok = 0 parse).
+        for m in _TOOL_OPEN_RE.finditer(text):
             tc = _loads_tool_json(m.group(1))
             if tc is not None:
                 out.append(tc)
