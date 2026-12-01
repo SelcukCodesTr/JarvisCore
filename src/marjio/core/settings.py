@@ -420,6 +420,15 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       "gpt-oss) native thinking flag'i de gönderilir "
                       "— akıl yürütme 'Düşünce' kutusunda görünür. "
                       "Eylem isteklerinde devreye girmez."),
+        "thinking_effort": SettingSpec(
+            "thinking_effort", type_="str", default="",
+            label="Thinking eforu",
+            options=["", "xhigh", "medium", "low"],
+            help_text="Derin analiz modunda native thinking "
+                      "destekleyen modellerde akıl yürütme eforu. "
+                      "Boş = model varsayılanı (Qwen3.8'de xhigh — "
+                      "çok yavaş olabilir); 'medium' dengeli, "
+                      "'low' en hızlı. gpt-oss'ta high/medium/low."),
         "dod_judge_model": SettingSpec(
             "dod_judge_model", type_="str", default="",
             label="DoD jüri modeli (harici)",

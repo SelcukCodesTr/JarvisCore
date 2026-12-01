@@ -600,7 +600,11 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
             try:
                 if settings.get("chat", "deep_analysis", False):
                     from marjio.core import thinking as _th  # noqa
-                    _tex = _th.payload_extras(active) or None
+                    _tex = _th.payload_extras(
+                        active,
+                        effort=str(settings.get(
+                            "chat", "thinking_effort", "")
+                            or "") or None) or None
             except Exception:  # noqa: BLE001
                 _tex = None
             try:
