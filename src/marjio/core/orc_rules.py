@@ -25,7 +25,7 @@ from .orc_rules_reminder import (  # noqa: F401
     _reminder_rule, _reminder_text)
 from .orc_rules_install import (  # noqa: F401
     _MODELISH_TOKENS, _SYS_INSTALL_ALIASES, _SYS_INSTALL_ALIAS_RE,
-    _model_name_ok, _system_install_rule)
+    _model_name_ok, _switch_cand_ok, _system_install_rule)
 
 
 def _verb_hit(low: str, verb: str, lemmas: set | None = None,
@@ -203,13 +203,18 @@ def rule_intent(message: str) -> dict[str, Any] | None:
             if re.search(r"\b(baska|farkli|obur|diger|another|other)\b",
                          cand):
                 return {"tool": "switch_model", "model": "__next__"}
-            if _model_name_ok(cand):
+            if _switch_cand_ok(cand):
                 return {"tool": "switch_model", "model": cand}
         if re.search(r"aktif|degistir|sec\b|kullan|yukle|olsun|gec\b|switch|etkin|yap\b", low):
-            seps = ("model\\w*|olarak|yap\\w*|secenek\\w*|sec\\w*|degistir\\w*|"
-                    "kullan\\w*|yukle\\w*|aktif\\w*|etkin\\w*|gec\\w*|"
-                    "switch\\w*|enable\\w*|bir|simdi|lutfen|bana|icin|ile|ve|mi|mı|"
-                    "olsun|et\\b")
+            # Kısa dolgu kelimeleri ("ve", "et", "mi") kelime sınırı
+            # olmadan split edilince "veri"→"ri", "paket"→"pak" gibi
+            # sahte model adları üretiyordu — hepsi \b ile sarılı.
+            seps = (r"\bmodel\w*|\bolarak\b|\byap\w*|\bsecenek\w*|"
+                    r"\bsec\w*|\bdegistir\w*|\bkullan\w*|\byukle\w*|"
+                    r"\baktif\w*|\betkin\w*|\bgec\w*|\bswitch\w*|"
+                    r"\benable\w*|\bbir\b|\bsimdi\b|\blutfen\b|\bbana\b|"
+                    r"\bicin\b|\bile\b|\bve\b|\bmi\b|\bmı\b|\bolsun\b|"
+                    r"\bet\b")
             parts = [p.strip() for p in re.split(seps, low) if p.strip()]
             name = parts[-1] if parts else ""
             name = re.sub(r"[^\w.\- ]", "", name).strip()[:60]
@@ -223,7 +228,7 @@ def rule_intent(message: str) -> dict[str, Any] | None:
             toks = {t for t in name.split() if t}
             if not toks or toks <= _SW_STOP:
                 return {"tool": "switch_model", "model": "__next__"}
-            if _model_name_ok(name):
+            if _switch_cand_ok(name):
                 return {"tool": "switch_model", "model": name}
 
     # "model" kelimesi geçmeden: "qwen 3 14b yi aktif et" kalıbı
@@ -231,7 +236,7 @@ def rule_intent(message: str) -> dict[str, Any] | None:
         cand = re.split(r"\baktif\b", low)[0]
         cand = re.sub(r"\b(yi|i|u|ü|si|ı)\s*$", "", cand).strip()
         cand = re.sub(r"[^\w.\- ]", "", cand).strip()[:60]
-        if _model_name_ok(cand):
+        if _switch_cand_ok(cand):
             return {"tool": "switch_model", "model": cand}
 
     # "<model> bağla/seç/yükle" — "model" kelimesi olmadan da yakala
@@ -252,11 +257,7 @@ def rule_intent(message: str) -> dict[str, Any] | None:
         # Model-imzalı token şart — "canvas projeyi geliştir" gibi
         # sıradan cümleler switch_model'e düşmesin. Tek kelimelik
         # adaylar (kullanıcı alias'ı olabilir) _find_model'e bırakılır.
-        _toks = [t for t in cand.split() if t]
-        _has_modelish = any(
-            any(ch.isdigit() for ch in t) or t in _MODELISH_TOKENS
-            for t in _toks)
-        if _model_name_ok(cand) and (_has_modelish or len(_toks) == 1):
+        if _switch_cand_ok(cand):
             return {"tool": "switch_model", "model": cand}
 
     # çıplak model adı — "qwen coder 30b", "glm 4.6" gibi kısa ve

@@ -19,6 +19,53 @@ def _model_name_ok(cand: str) -> bool:
     return True
 
 
+# "X modeli" kalıbında X olarak gelen yaygın Türkçe başlar — "veri
+# modeli", "iş modeli", "proje planı" gibi sıradan bileşik isimler
+# switch_model'i tetiklemesin. _fold'lu (ASCII) biçimler.
+_NONMODEL_HEADS = frozenset("""
+veri dil is isci proje plan sistem yapi kavram mantik fizik cizim
+grafik karakter oyun rol gelir gider maliyet butce tasarim surec
+akis durum evren dunya hikaye senaryo ekosistem mental isleyis
+cozum yol harita marka urun musteri ekip kisisel resmi akademik
+saglik egitim finans hukuk muhendislik isletme yonetisim
+kendi bu su o her yeni ana ilk son diger baska boyle suki odunc
+paket modul sablon tema stil duzen bilesen widget eklenti uygulama
+servis api veri tabani erisim yetki guvenlik kalite
+olcek performans kapasite verimlilik maliyet fayda zarar risk
+strateji politika prosedur standart protokol sozlesme rapor
+sunum teklif butce kaynak insan makine dogal yapay zeka
+""".split())
+
+
+def _switch_cand_ok(cand: str) -> bool:
+    """switch_model adayının gerçekçi bir model adı olup olmadığını
+    denetler. `_model_name_ok` yalnız uzunluk/kelime-sayısı bakar —
+    "veri modeli oluştur" gibi istekler "veri"yi model adı sanıp
+    FP üretiyordu.
+
+    Kurallar:
+    - Tüm token'lar _NONMODEL_HEADS'teyse ret ("veri", "iş planı").
+    - Tek token serbest — kullanıcı alias'ı ("hızlı" gibi) model-
+      imzasız olabilir; ama baş-listesindeyse yine elenir.
+    - Çok tokenlı aday en az bir model-imzalı token taşımalı
+      (rakam veya _MODELISH_TOKENS) — "qwen 3 coder" geçer,
+      "gunluk tutma uygulamasi veri" elenir.
+    """
+    c = (cand or "").strip()
+    if not _model_name_ok(c):
+        return False
+    toks = [t for t in c.split() if t]
+    if not toks:
+        return False
+    lt = [t.lower() for t in toks]
+    if all(t in _NONMODEL_HEADS for t in lt):
+        return False
+    if len(lt) == 1:
+        return True
+    return any(any(ch.isdigit() for ch in t) or t in _MODELISH_TOKENS
+               for t in lt)
+
+
 # Çıplak model-adı kuralında kabul edilen token'lar — rakam içerenler
 # (30b, 4.6) ayrıca geçer; geri kalanı bu kümede olmalı.
 _MODELISH_TOKENS = frozenset("""
