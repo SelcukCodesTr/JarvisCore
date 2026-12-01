@@ -113,6 +113,18 @@ def split_steps(text: str) -> list[str]:
     if len(lines) >= 2 and all(_BULLET.match(l) for l in lines):
         return [_clean(_BULLET.sub("", l)) for l in lines if _clean(_BULLET.sub("", l))]
 
+    # 2-3) Sıralı bağlaç / ";" bölme — YALNIZCA kısa metinlerde.
+    # Uzun veryajlı talimatlarda "önce/sonra" bağlaçları plan değil
+    # anlatımın parçasıdır ("sonra ROADMAP.md'ye yaz", "her
+    # değişiklikten sonra doğrula") — bölmek her parçayı bağlamsız
+    # ayrı bir run'a çevirip çalışmayı dağıtıyordu (2026-12 vaka:
+    # 1.5k char'lık iki-aşamalı prompt 8 adıma parçalandı).
+    # Açık plan biçimi (madde listesi) yukarıda zaten ele alındı;
+    # uzun metinler tek parçık olarak ajana gider — ajan çok
+    # adımlı işi kendi plan-first notuyla zaten yönetir.
+    if len(text) > 700:
+        return [_clean(text)]
+
     # 2) Sıralı bağlaçlarla böl — yalnızca tırnak/parantez DIŞINDAKİ
     # bağlaçlar sayılır (maskelenmiş metinde eşleşme aranır)
     masked = _mask_nested(text)
