@@ -2,95 +2,424 @@
   "version": 1,
   "description": "rule_intent regresyon seti — Türkçe doğal dil -> deterministik araç niyeti. expect:null => modele düşmeli; expect.args => beklenen çağrıda alt küme eşleşmesi. Dinamik alanlar (date/time) args'a yazılmaz.",
   "cases": [
-    {"id": "wf-simple", "msg": "not.txt dosyasına merhaba yaz",
-     "expect": {"tool": "write_file", "args": {"path": "not.txt", "content": "merhaba"}}},
-    {"id": "wf-quoted", "msg": "not.txt dosyasına 'merhaba dünya' yaz",
-     "expect": {"tool": "write_file", "args": {"path": "not.txt", "content": "merhaba dünya"}}},
-    {"id": "wf-create-write", "msg": "a.txt oluştur ve içine 'test' yaz",
-     "expect": {"tool": "write_file", "args": {"path": "a.txt", "content": "test"}}},
-
-    {"id": "rf-sys", "msg": "C:\\Windows\\System32\\hosts dosyasını oku",
-     "expect": {"tool": "read_file", "args": {"path": "C:\\Windows\\System32\\hosts"}}},
-    {"id": "ls-py", "msg": "src klasöründeki tüm py dosyalarını listele",
-     "expect": {"tool": "list_dir", "args": {"path": "."}}},
-    {"id": "ls-latest", "msg": "son dosyaları listele",
-     "expect": {"tool": "list_dir", "args": {"path": "."}}},
-    {"id": "df-md", "msg": "rapor.md dosyasını sil",
-     "expect": {"tool": "delete_path", "args": {"path": "rapor.md"}}},
-
-    {"id": "cd-abs", "msg": "C:\\tmp\\deneme klasörünü oluştur",
-     "expect": {"tool": "create_dir", "args": {"paths": ["C:\\tmp\\deneme"]}}},
-    {"id": "cd-rel", "msg": "belgeler\\raporlar klasörünü oluştur",
-     "expect": {"tool": "create_dir", "args": {"paths": ["belgeler\\raporlar"]}}},
-
-    {"id": "fu-read", "msg": "https://example.com sayfasını oku",
-     "expect": {"tool": "fetch_url", "args": {"url": "https://example.com"}}},
-    {"id": "ws-ara", "msg": "internette qwen3 ara",
-     "expect": {"tool": "web_search", "args": {"query": "qwen3"}}},
-    {"id": "ws-arastir", "msg": "internette qwen3'ü araştır",
-     "expect": {"tool": "web_search", "args": {"query": "qwen3'ü"}}},
-    {"id": "ws-degenerate", "msg": "google'da ara", "expect": null},
-
-    {"id": "si-node", "msg": "node.js kur",
-     "expect": {"tool": "system_install", "args": {"name": "node.js"}}},
-    {"id": "mi-aktif", "msg": "hangi model aktif",
-     "expect": {"tool": "model_status"}},
-    {"id": "mi-liste", "msg": "modelleri listele",
-     "expect": {"tool": "list_models"}},
-
-    {"id": "dt-saat", "msg": "saat kaç", "expect": {"tool": "datetime_info"}},
-    {"id": "dt-gun", "msg": "bugün hangi gün", "expect": {"tool": "datetime_info"}},
-    {"id": "dt-negun", "msg": "bugün ne gün", "expect": {"tool": "datetime_info"}},
-    {"id": "dt-tarih", "msg": "şu anki tarih nedir", "expect": {"tool": "datetime_info"}},
-    {"id": "ss-durum", "msg": "sistem durumu", "expect": {"tool": "system_status"}},
-    {"id": "ss-naber", "msg": "naber", "expect": {"tool": "system_status"}},
-    {"id": "ss-isler", "msg": "indirme durumu", "expect": {"tool": "jobs_status"}},
-    {"id": "vi-surum", "msg": "sürüm ne", "expect": {"tool": "version_info"}},
-    {"id": "ps-proje", "msg": "proje durumu", "expect": {"tool": "project_status"}},
-
-    {"id": "rm-daily", "msg": "her gün saat 09:00'da su içmeyi hatırlat",
-     "expect": {"tool": "schedule_reminder",
-                "args": {"time": "09:00", "type": "daily", "text": "su içmeyi"}}},
-    {"id": "rm-daily-boş", "msg": "her gün 09:00 de hatırlat bana",
-     "expect": {"tool": "schedule_reminder",
-                "args": {"time": "09:00", "type": "daily", "text": "Hatırlatma"}}},
-    {"id": "rm-weekly", "msg": "her pazartesi 08:30'da market listesi hatırlat",
-     "expect": {"tool": "schedule_reminder",
-                "args": {"time": "08:30", "type": "weekly", "days": [0],
-                         "text": "market listesi"}}},
-    {"id": "rm-once", "msg": "yarın 14:00'te toplantı hatırlat",
-     "expect": {"tool": "schedule_reminder",
-                "args": {"time": "14:00", "type": "once", "text": "toplantı"}}},
-    {"id": "rm-rel", "msg": "15 dakika sonra bana hatırlat su iç",
-     "expect": {"tool": "schedule_reminder",
-                "args": {"type": "once", "text": "su iç"}}},
-    {"id": "rt-daily", "msg": "her sabah 08:00'de TR haberlerini özetle",
-     "expect": {"tool": "schedule_reminder",
-                "args": {"type": "agent", "time": "08:00",
-                         "text": "TR haberlerini özetle"}}},
-    {"id": "rt-weekly", "msg": "her cuma 18:00'de maç sonucunu araştır",
-     "expect": {"tool": "schedule_reminder",
-                "args": {"type": "agent", "time": "18:00", "days": [4],
-                         "text": "maç sonucunu araştır"}}},
-    {"id": "rt-rel", "msg": "15 dakika sonra indirme durumunu kontrol et",
-     "expect": {"tool": "schedule_reminder",
-                "args": {"type": "agent",
-                         "text": "indirme durumunu kontrol et"}}},
-    {"id": "rt-remind-guard", "msg": "her gün 'yaz kampı' hatırlat",
-     "expect": {"tool": "schedule_reminder",
-                "args": {"type": "daily", "text": "yaz kampı"}}},
-
-    {"id": "n-merhaba", "msg": "merhaba", "expect": null},
-    {"id": "n-hikaye", "msg": "bana bir hikaye anlat", "expect": null},
-    {"id": "n-soru-sil", "msg": "not.txt siler misin", "expect": null},
-    {"id": "n-soru-klasor", "msg": "klasör oluşturabilir misin", "expect": null},
-    {"id": "n-cok-adim", "msg": "1) dosyayı oku 2) özetle 3) kaydet", "expect": null},
-    {"id": "n-hava", "msg": "hava nasıl", "expect": null},
-    {"id": "n-ftp", "msg": "ftp://ornek.com/dosya indir", "expect": null},
-    {"id": "n-git", "msg": "git status çalıştır", "expect": null},
-    {"id": "n-nedir", "msg": "qwen3 nedir", "expect": null},
-    {"id": "n-surec", "msg": "çalışan süreçleri listele", "expect": null},
-    {"id": "n-klasor-ac", "msg": "masaüstünde yeni klasör aç", "expect": null},
-    {"id": "n-tarihsiz", "msg": "yarın 14:00'te toplantı", "expect": null}
+    {
+      "id": "wf-simple",
+      "msg": "not.txt dosyasına merhaba yaz",
+      "expect": {
+        "tool": "write_file",
+        "args": {
+          "path": "not.txt",
+          "content": "merhaba"
+        }
+      }
+    },
+    {
+      "id": "wf-quoted",
+      "msg": "not.txt dosyasına 'merhaba dünya' yaz",
+      "expect": {
+        "tool": "write_file",
+        "args": {
+          "path": "not.txt",
+          "content": "merhaba dünya"
+        }
+      }
+    },
+    {
+      "id": "wf-create-write",
+      "msg": "a.txt oluştur ve içine 'test' yaz",
+      "expect": {
+        "tool": "write_file",
+        "args": {
+          "path": "a.txt",
+          "content": "test"
+        }
+      }
+    },
+    {
+      "id": "rf-sys",
+      "msg": "C:\\Windows\\System32\\hosts dosyasını oku",
+      "expect": {
+        "tool": "read_file",
+        "args": {
+          "path": "C:\\Windows\\System32\\hosts"
+        }
+      }
+    },
+    {
+      "id": "ls-py",
+      "msg": "src klasöründeki tüm py dosyalarını listele",
+      "expect": {
+        "tool": "list_dir",
+        "args": {
+          "path": "."
+        }
+      }
+    },
+    {
+      "id": "ls-latest",
+      "msg": "son dosyaları listele",
+      "expect": {
+        "tool": "list_dir",
+        "args": {
+          "path": "."
+        }
+      }
+    },
+    {
+      "id": "df-md",
+      "msg": "rapor.md dosyasını sil",
+      "expect": {
+        "tool": "delete_path",
+        "args": {
+          "path": "rapor.md"
+        }
+      }
+    },
+    {
+      "id": "cd-abs",
+      "msg": "C:\\tmp\\deneme klasörünü oluştur",
+      "expect": {
+        "tool": "create_dir",
+        "args": {
+          "paths": [
+            "C:\\tmp\\deneme"
+          ]
+        }
+      }
+    },
+    {
+      "id": "cd-rel",
+      "msg": "belgeler\\raporlar klasörünü oluştur",
+      "expect": {
+        "tool": "create_dir",
+        "args": {
+          "paths": [
+            "belgeler\\raporlar"
+          ]
+        }
+      }
+    },
+    {
+      "id": "fu-read",
+      "msg": "https://example.com sayfasını oku",
+      "expect": {
+        "tool": "fetch_url",
+        "args": {
+          "url": "https://example.com"
+        }
+      }
+    },
+    {
+      "id": "ws-ara",
+      "msg": "internette qwen3 ara",
+      "expect": {
+        "tool": "web_search",
+        "args": {
+          "query": "qwen3"
+        }
+      }
+    },
+    {
+      "id": "ws-arastir",
+      "msg": "internette qwen3'ü araştır",
+      "expect": {
+        "tool": "web_search",
+        "args": {
+          "query": "qwen3'ü"
+        }
+      }
+    },
+    {
+      "id": "ws-degenerate",
+      "msg": "google'da ara",
+      "expect": null
+    },
+    {
+      "id": "si-node",
+      "msg": "node.js kur",
+      "expect": {
+        "tool": "system_install",
+        "args": {
+          "name": "node.js"
+        }
+      }
+    },
+    {
+      "id": "mi-aktif",
+      "msg": "hangi model aktif",
+      "expect": {
+        "tool": "model_status"
+      }
+    },
+    {
+      "id": "mi-liste",
+      "msg": "modelleri listele",
+      "expect": {
+        "tool": "list_models"
+      }
+    },
+    {
+      "id": "dt-saat",
+      "msg": "saat kaç",
+      "expect": {
+        "tool": "datetime_info"
+      }
+    },
+    {
+      "id": "dt-gun",
+      "msg": "bugün hangi gün",
+      "expect": {
+        "tool": "datetime_info"
+      }
+    },
+    {
+      "id": "dt-negun",
+      "msg": "bugün ne gün",
+      "expect": {
+        "tool": "datetime_info"
+      }
+    },
+    {
+      "id": "dt-tarih",
+      "msg": "şu anki tarih nedir",
+      "expect": {
+        "tool": "datetime_info"
+      }
+    },
+    {
+      "id": "ss-durum",
+      "msg": "sistem durumu",
+      "expect": {
+        "tool": "system_status"
+      }
+    },
+    {
+      "id": "ss-naber",
+      "msg": "naber",
+      "expect": {
+        "tool": "system_status"
+      }
+    },
+    {
+      "id": "ss-isler",
+      "msg": "indirme durumu",
+      "expect": {
+        "tool": "jobs_status"
+      }
+    },
+    {
+      "id": "vi-surum",
+      "msg": "sürüm ne",
+      "expect": {
+        "tool": "version_info"
+      }
+    },
+    {
+      "id": "ps-proje",
+      "msg": "proje durumu",
+      "expect": {
+        "tool": "project_status"
+      }
+    },
+    {
+      "id": "rm-daily",
+      "msg": "her gün saat 09:00'da su içmeyi hatırlat",
+      "expect": {
+        "tool": "schedule_reminder",
+        "args": {
+          "time": "09:00",
+          "type": "daily",
+          "text": "su içmeyi"
+        }
+      }
+    },
+    {
+      "id": "rm-daily-boş",
+      "msg": "her gün 09:00 de hatırlat bana",
+      "expect": {
+        "tool": "schedule_reminder",
+        "args": {
+          "time": "09:00",
+          "type": "daily",
+          "text": "Hatırlatma"
+        }
+      }
+    },
+    {
+      "id": "rm-weekly",
+      "msg": "her pazartesi 08:30'da market listesi hatırlat",
+      "expect": {
+        "tool": "schedule_reminder",
+        "args": {
+          "time": "08:30",
+          "type": "weekly",
+          "days": [
+            0
+          ],
+          "text": "market listesi"
+        }
+      }
+    },
+    {
+      "id": "rm-once",
+      "msg": "yarın 14:00'te toplantı hatırlat",
+      "expect": {
+        "tool": "schedule_reminder",
+        "args": {
+          "time": "14:00",
+          "type": "once",
+          "text": "toplantı"
+        }
+      }
+    },
+    {
+      "id": "rm-rel",
+      "msg": "15 dakika sonra bana hatırlat su iç",
+      "expect": {
+        "tool": "schedule_reminder",
+        "args": {
+          "type": "once",
+          "text": "su iç"
+        }
+      }
+    },
+    {
+      "id": "rt-daily",
+      "msg": "her sabah 08:00'de TR haberlerini özetle",
+      "expect": {
+        "tool": "schedule_reminder",
+        "args": {
+          "type": "agent",
+          "time": "08:00",
+          "text": "TR haberlerini özetle"
+        }
+      }
+    },
+    {
+      "id": "rt-weekly",
+      "msg": "her cuma 18:00'de maç sonucunu araştır",
+      "expect": {
+        "tool": "schedule_reminder",
+        "args": {
+          "type": "agent",
+          "time": "18:00",
+          "days": [
+            4
+          ],
+          "text": "maç sonucunu araştır"
+        }
+      }
+    },
+    {
+      "id": "rt-rel",
+      "msg": "15 dakika sonra indirme durumunu kontrol et",
+      "expect": {
+        "tool": "schedule_reminder",
+        "args": {
+          "type": "agent",
+          "text": "indirme durumunu kontrol et"
+        }
+      }
+    },
+    {
+      "id": "rt-remind-guard",
+      "msg": "her gün 'yaz kampı' hatırlat",
+      "expect": {
+        "tool": "schedule_reminder",
+        "args": {
+          "type": "daily",
+          "text": "yaz kampı"
+        }
+      }
+    },
+    {
+      "id": "n-merhaba",
+      "msg": "merhaba",
+      "expect": null
+    },
+    {
+      "id": "n-hikaye",
+      "msg": "bana bir hikaye anlat",
+      "expect": null
+    },
+    {
+      "id": "n-soru-sil",
+      "msg": "not.txt siler misin",
+      "expect": null
+    },
+    {
+      "id": "n-soru-klasor",
+      "msg": "klasör oluşturabilir misin",
+      "expect": null
+    },
+    {
+      "id": "n-cok-adim",
+      "msg": "1) dosyayı oku 2) özetle 3) kaydet",
+      "expect": null
+    },
+    {
+      "id": "n-hava",
+      "msg": "hava nasıl",
+      "expect": null
+    },
+    {
+      "id": "n-ftp",
+      "msg": "ftp://ornek.com/dosya indir",
+      "expect": null
+    },
+    {
+      "id": "n-git",
+      "msg": "git status çalıştır",
+      "expect": null
+    },
+    {
+      "id": "n-nedir",
+      "msg": "qwen3 nedir",
+      "expect": null
+    },
+    {
+      "id": "n-surec",
+      "msg": "çalışan süreçleri listele",
+      "expect": null
+    },
+    {
+      "id": "n-klasor-ac",
+      "msg": "masaüstünde yeni klasör aç",
+      "expect": null
+    },
+    {
+      "id": "n-tarihsiz",
+      "msg": "yarın 14:00'te toplantı",
+      "expect": null
+    },
+    {
+      "id": "rem-ayarla-fp",
+      "msg": "tamam bu görseli profil olarak ayarlayabilirsin ama boyutlandırmayı normal seviyede yap. blog arama ekle ayrıca içerikleri arasına şuan bu projeyide eklemeni istiyorum nasıl bir süreç yaşandığını yaz.",
+      "expect": null
+    },
+    {
+      "id": "rem-gunluk-fp",
+      "msg": "gunaydin mesajı yaz",
+      "expect": null
+    },
+    {
+      "id": "rem-yildiz-fp",
+      "msg": "yildizlar hakkında makale yaz",
+      "expect": null
+    },
+    {
+      "id": "rem-sabah-ok",
+      "msg": "her sabah 8'de özet gönder",
+      "expect": {
+        "tool": "schedule_reminder"
+      }
+    },
+    {
+      "id": "rem-yilbasi-ok",
+      "msg": "yılbaşı'nda bana bildir",
+      "expect": {
+        "tool": "schedule_reminder"
+      }
+    }
   ]
 }

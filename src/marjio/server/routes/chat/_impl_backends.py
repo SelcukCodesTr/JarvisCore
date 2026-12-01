@@ -123,6 +123,67 @@ def _continuation_task(body) -> str:
     return msg
 
 
+# Kısa düzeltme/yanıltma mesajları — bunlar yeni görev değil, önceki
+# isteğin bağlam düzeltmesi. Kurtarmaya bunları görev diye vermek
+# smolagents'i 'ne istediğinizi belirtin' meta-metnine sürüklüyor
+# (saha: 'otomasyon görevi değil bu. mevcut projeyle ilgili.')
+_CORRECTION_RE = re.compile(
+    r"\b(değil|yanlış|kastım|demek istedim|ile ilgili|değil bu|"
+    r"hayır|öyle değil|yanlış anladın|düzeltme)\b", re.I)
+
+# smolagents çıktısı 'başarı' sayılmamalı desenler — ajan anlamadıysa
+# açıklayıcı soru/netleştirme döküyor; tool_calls>0 olsa bile teslim
+# değildir (meta-reasoning sızıntısı saha vakası).
+_ANSWER_CLARIFY_RE = re.compile(
+    r"(belirtin|netleştirin|açıkça belirt|ne istediğinizi|"
+    r"yardımcı olmaya hazırım|hedefinizi netleştir)", re.I)
+
+
+def _recent_user_requests(body, n: int = 3) -> list[str]:
+    """Konuşmadaki son gerçek kullanıcı istekleri — devam/kontrol/
+    köşeli-parantezli alıntılar elenir."""
+    reqs: list[str] = []
+    try:
+        from marjio.server import app as _srv  # noqa: PLC0415
+        cid = getattr(body, "conversation_id", "") or ""
+        if not cid:
+            return reqs
+        hist = _srv.conversations.history(cid, limit=40) or []
+        for h in reversed(hist):
+            if h.get("role") != "user":
+                continue
+            u = str(h.get("content") or "").strip()
+            if not u or _is_continuation(u) \
+                    or u.lstrip().startswith("["):
+                continue
+            reqs.append(u[:400])
+            if len(reqs) >= n:
+                break
+    except Exception:  # noqa: BLE001
+        pass
+    reqs.reverse()
+    return reqs
+
+
+def _rescue_task(body) -> str:
+    """Kurtarma görevi için en doğru metin:
+
+    - 'devam et' tipi → _continuation_task (son istekler birleşik)
+    - kısa düzeltme/yanıltma ('değil bu', 'kastım'...) → son gerçek
+      istek + düzeltme notu (aksi halde smolagents'e anlamsız görev
+      gider — saha: meta-cevap üretip 'başarı' sayıldı)
+    - diğer → mesajın kendisi"""
+    msg = str(getattr(body, "message", "") or "")
+    if _is_continuation(msg):
+        return _continuation_task(body)
+    if _CORRECTION_RE.search(msg) and len(msg) < 300:
+        reqs = _recent_user_requests(body)
+        if reqs:
+            return ("\n---\n".join(reqs)[:1800]
+                    + f"\n\n[Kullanıcı düzeltmesi/bağlam: {msg[:300]}]")
+    return msg
+
+
 def _autonomous_rescue(agent: dict, body) -> dict:
     """Birincil ajan döngüsü eylem isteğini teslim edemediğinde
     isteği smolagents motoruna devreder — 'yazdığım ne ise
@@ -170,7 +231,7 @@ def _autonomous_rescue(agent: dict, body) -> dict:
     try:
         from marjio.core import autonomous as _aut
         _root = _claim_fs_root(body)
-        _task = _continuation_task(body) if _cont else _msg
+        _task = _rescue_task(body)
         journal.append("system", "Otonom kurtarma devreye girdi",
                        data={"task": _task[:200], "root": _root,
                              "reason": "zero_tool" if not
@@ -178,7 +239,12 @@ def _autonomous_rescue(agent: dict, body) -> dict:
                              "continuation": _cont})
         _ans = _aut.run(_task, root=_root, max_steps=15)
         _tcs = int((_aut.last_stats or {}).get("tool_calls") or 0)
-        if (_ans and not str(_ans).startswith("Model hatası")
+        _ans = str(_ans or "")
+        _meta_dump = (_tcs > 0
+                      and _ans.count("?") >= 2
+                      and bool(_ANSWER_CLARIFY_RE.search(_ans)))
+        if (_ans and not _meta_dump
+                and not _ans.startswith("Model hatası")
                 and _tcs > 0):
             agent["reply"] = ("_🤖 Otonom ajan (smolagents) görevi "
                               "tamamladı:_\n\n" + str(_ans))
@@ -190,6 +256,15 @@ def _autonomous_rescue(agent: dict, body) -> dict:
             journal.append("system", "Otonom kurtarma başarılı",
                            data={"answer": str(_ans)[:300],
                                  "tool_calls": _tcs})
+        elif _meta_dump:
+            # smolagents araç çağırdı ama çıktı netleştirme sorusu
+            # dökümü — 'başarı' sayılmaz, orijinal yanıt korunur.
+            journal.append("system",
+                           "Otonom kurtarma meta-cevap üretti — "
+                           "sonuç güvenilmez, orijinal yanıt "
+                           "korunuyor",
+                           data={"task": _task[:200],
+                                 "answer": _ans[:200]})
         elif _ans and _tcs == 0:
             # smolagents de araç çağıramadı — 'başarı' gösterme,
             # akıl-yürütme metnini teslim sayma (saha vakası:

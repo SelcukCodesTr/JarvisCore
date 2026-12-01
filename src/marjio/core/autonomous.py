@@ -60,6 +60,29 @@ def _abs(path: str, root: str) -> str:
     return str(p)
 
 
+def _jail(path: str, root: str) -> str | None:
+    """Kök dışı erişim koruması — çözümlenmiş yol proje kökü
+    dışına çıkıyorsa (mutlak yol, ``..`` kaçışı) ajanı durdurur.
+
+    Saha vakası: WebPage projesinin root_path'i Desktop'tı —
+    smolagents ajanı kökte listeleyip JarvisCore-ADR gibi alakasız
+    dizinlere saptı, sonra 'neyi istediğinizi belirtin' meta-cevabı
+    üretip başarı sayıldı. Kök verilmişse tüm fs_* araçları
+    yalnız kök altına inebilir."""
+    if not root:
+        return None
+    try:
+        rp = Path(root).resolve()
+        p = Path(_abs(path, root)).resolve()
+        if p != rp and rp not in p.parents:
+            return ("KÖK DIŞI ERİŞİM REDDEDİLDİ — proje kökü "
+                    f"{rp} altındaki yolları kullan "
+                    "(göreli yol ver).")
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def build_agent(task_root: str = "", max_steps: int = 25):
     """smolagents agent + ToolLayer köprülü araç seti döner.
 
@@ -99,6 +122,9 @@ def build_agent(task_root: str = "", max_steps: int = 25):
         Args:
             path: Liste'lenecek dizin; göreli yol proje köküne bağlanır.
         """
+        _bad = _jail(path, root)
+        if _bad:
+            return _bad
         _tl = _tool_layer()
         return _result_text(_tl.list_dir(_abs(path, root)))
 
@@ -110,6 +136,9 @@ def build_agent(task_root: str = "", max_steps: int = 25):
             path: Okunacak dosya; göreli yol proje köküne bağlanır.
             max_chars: Döndürülecek en fazla karakter sayısı.
         """
+        _bad = _jail(path, root)
+        if _bad:
+            return _bad
         _tl = _tool_layer()
         return _result_text(_tl.read_file(_abs(path, root)))[:max_chars]
 
@@ -121,6 +150,9 @@ def build_agent(task_root: str = "", max_steps: int = 25):
             path: Hedef dosya; göreli yol proje köküne bağlanır.
             content: Dosyaya yazılacak tam içerik.
         """
+        _bad = _jail(path, root)
+        if _bad:
+            return _bad
         _tl = _tool_layer()
         return _result_text(_tl.write_file(_abs(path, root), content))
 
@@ -131,6 +163,9 @@ def build_agent(task_root: str = "", max_steps: int = 25):
         Args:
             path: Oluşturulacak dizin; göreli yol proje köküne bağlanır.
         """
+        _bad = _jail(path, root)
+        if _bad:
+            return _bad
         _tl = _tool_layer()
         return _result_text(_tl.create_dir(_abs(path, root)))
 
@@ -143,6 +178,9 @@ def build_agent(task_root: str = "", max_steps: int = 25):
             old: Değiştirilecek tam eşleşen metin.
             new: yerine yazılacak metin.
         """
+        _bad = _jail(path, root)
+        if _bad:
+            return _bad
         _tl = _tool_layer()
         return _result_text(_tl.edit_file(_abs(path, root), old, new))
 
@@ -154,6 +192,9 @@ def build_agent(task_root: str = "", max_steps: int = 25):
             command: Çalıştırılacak komut satırı.
             cwd: Çalışma dizini; boşsa proje kökü kullanılır.
         """
+        _bad = _jail(cwd or ".", root)
+        if _bad:
+            return _bad
         _tl = _tool_layer()
         wd = _abs(cwd, root) if cwd else (_abs(".", root) or None)
         return _result_text(_tl.run_command(command, cwd=wd))

@@ -494,11 +494,19 @@ def rule_intent(message: str) -> dict[str, Any] | None:
                  # "her sabah haberleri özetle" gibi rutinler buradan
                  # _reminder_rule → type=agent yoluna girer.
                  or _TASK_VERB_RE.search(low)) \
-            and re.search(r"(her\s|saat|zaman|(?<![a-z])gun|(?<![a-z])ay|"
-                          r"(?<![a-z])yil|hafta|bayram|kandil|arefe|özel|"
+            and re.search(r"(her\s|saat|zaman|hafta|bayram|kandil|arefe|özel|"
                           r"ozel|bir\s*kez|\bgün\s|\bgun\s|bugun|bugün|"
                           r"yarin|yarın|aksam|akşam|sabah|ogle|öğle|"
-                          r"dakika|sonra)", low):
+                          r"dakika|sonra|"
+                          # ay/gün/yıl kelime sınırı + izinli ekle
+                          # sınırlı (metin _fold'lu — 'günleri'→'gunleri'):
+                          # 'ayarla', 'gunluk', 'gunaydin', 'guncelle',
+                          # 'yildiz', 'yillik' ön-ek eşleşmeleri sahte
+                          # hatırlatma üretmesin (saha: 'profil olarak
+                          # ayarlayabilirsin... yaz' → schedule_reminder)
+                          r"\bay(?:in)?\b|\byil(?:basi|inda|sonu)?\b|"
+                          r"\bgun(?:leri|lerde|lerinde|ler|lar|unde|"
+                          r"de|da|u|i)?\b)", low):
         intent = _reminder_rule(msg, low)
         if intent:
             return intent
