@@ -249,6 +249,15 @@ def instructions_for_task(query: str, limit: int = 2) -> str:
         if pp:
             out = (_pack_block(pp) + "\n\n" + out if out
                    else _pack_block(pp) + _FOOTER)
+    # Web arayüzü işinde şablon kütüphanesi craft paketlerine
+    # skor-yarışını kaybedebilir — tetikleyici eşleşiyorsa açıkça
+    # enjekte et (kullanıcı 'sıfırdan yazma, şablon kullan' demek).
+    wt = _pack_named("web-templates")
+    if wt and "web-templates" not in out:
+        fq = _fold(q)
+        if any(_fold(t) and _fold(t) in fq for t in wt["triggers"]):
+            out = (_pack_block(wt) + "\n\n" + out if out
+                   else _pack_block(wt) + _FOOTER)
     return out
 
 
