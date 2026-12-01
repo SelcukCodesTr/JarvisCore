@@ -236,9 +236,12 @@ def rule_intent(message: str) -> dict[str, Any] | None:
 
     # "<model> bağla/seç/yükle" — "model" kelimesi olmadan da yakala
     # ("qwen3 30b bağla", "glm yi sec")
-    # Dikkat: 'sec' yalnızca kısa çekimler (sec/seç/seçin/seçim),
-    # 'gec' yalnızca 'geç/geçiş' — "geçici", "seçenek" tetiklemesin.
-    m_sw = re.search(r"\b(bagla\w*|sec\w{0,3}|yukle\w*|gec(is)?\b|"
+    # Dikkat: fiiller YALNIZCA emir kipinde — "seçili" (sec+ili),
+    # "bağlantı" (bagla+nti), "yükledi" (yukle+di) gibi çekimler
+    # tüm cümleyi model-aramaya saptırıyordu ("seçili canvas ile
+    # projeyi geliştir" vakası).
+    m_sw = re.search(r"\b(bagla(yin|yin|mak)?|sec(in|iniz|mek)?|"
+                     r"yukle(yin|yin|mek)?|gec(is)?\b|"
                      r"etkinlestir\w*)\b", low)
     if m_sw and not re.search(r"(dosya|klasor|sayfa|site|video|ses)\w*",
                               low):
@@ -246,7 +249,14 @@ def rule_intent(message: str) -> dict[str, Any] | None:
         cand = re.sub(r"(?i)\b(lutfen|bana|simdi|bir|ve|ile|icin)\b", " ", cand)
         cand = re.sub(r"(?i)\s+(yi|i|u|ü|si|ı)\s*$", "", cand)
         cand = re.sub(r"[^\w.\- ]", "", cand).strip()[:60]
-        if _model_name_ok(cand):
+        # Model-imzalı token şart — "canvas projeyi geliştir" gibi
+        # sıradan cümleler switch_model'e düşmesin. Tek kelimelik
+        # adaylar (kullanıcı alias'ı olabilir) _find_model'e bırakılır.
+        _toks = [t for t in cand.split() if t]
+        _has_modelish = any(
+            any(ch.isdigit() for ch in t) or t in _MODELISH_TOKENS
+            for t in _toks)
+        if _model_name_ok(cand) and (_has_modelish or len(_toks) == 1):
             return {"tool": "switch_model", "model": cand}
 
     # çıplak model adı — "qwen coder 30b", "glm 4.6" gibi kısa ve
