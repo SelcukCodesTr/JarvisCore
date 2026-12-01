@@ -115,6 +115,63 @@ def _load() -> list[dict]:
     return d if isinstance(d, list) else []
 
 
+def _pick(runs: list[dict], spec: str) -> dict | None:
+    """'son', 'son2', run-id veya index → run kaydı."""
+    if spec == "son":
+        return runs[0] if runs else None
+    if spec == "son2":
+        return runs[1] if len(runs) > 1 else None
+    if spec.isdigit():
+        i = int(spec)
+        return runs[i] if 0 <= i < len(runs) else None
+    for r in runs:
+        if str(r.get("id")) == spec:
+            return r
+    return None
+
+
+def _diff(ra: dict, rb: dict, journal: list[dict]) -> str:
+    """İki run'ın otopsi karşılaştırması — regresyon kanıtı."""
+    fa = runautopsy.analyze_run(ra, journal_steps=_journal_steps(ra, journal))
+    fb = runautopsy.analyze_run(rb, journal_steps=_journal_steps(rb, journal))
+    A, B = fa["features"], fb["features"]
+    da, db = fa["detail"], fb["detail"]
+    keys = [("adım", "steps"), ("oku", "reads"), ("yaz", "writes"),
+            ("komut", "commands"), ("max_oku_serisi", "max_read_streak")]
+    lines = [f"A {fa.get('run_id','?')}: {_fmt_one(fa)}",
+             f"B {fb.get('run_id','?')}: {_fmt_one(fb)}", ""]
+    for label, k in keys:
+        va, vb = A.get(k, da.get(label) or 0), B.get(k, da.get(label) or 0)
+        mark = ("<" if isinstance(vb, (int, float))
+                and isinstance(va, (int, float)) and vb < va else
+                (">" if isinstance(vb, (int, float))
+                 and isinstance(va, (int, float)) and vb > va else "="))
+        lines.append(f"  {label:>14}: A={va}  B={vb}  {mark}")
+    for k in ("ctx_peak",):
+        va, vb = da.get(k) or A.get("ctx_peak"), db.get(k) or B.get("ctx_peak")
+        if va or vb:
+            lines.append(f"  {k:>14}: A={va}  B={vb}")
+    ta, tb = set(fa.get("tags") or []), set(fb.get("tags") or [])
+    lines.append(f"  tags: A={sorted(ta) or 'temiz'}  B={sorted(tb) or 'temiz'}"
+                 + (f"  (kalkan: {sorted(ta - tb)})" if ta - tb else "")
+                 + (f"  (yeni: {sorted(tb - ta)})" if tb - ta else ""))
+    # basit karar: adım azaldı + tag azaldıysa iyileşme
+    better = (B.get("steps", 0) < A.get("steps", 0)
+              and len(tb) <= len(ta))
+    worse = (B.get("steps", 0) > A.get("steps", 0) * 1.5
+             or len(tb) > len(ta))
+    verdict = "İYİLEŞME" if better and not worse else \
+              ("KÖTÜLEŞME" if worse else "NÖTR")
+    lines.append(f"  karar: {verdict}")
+    return "\n".join(lines)
+
+
+def _fmt_one(rep: dict) -> str:
+    f = rep["features"]
+    return (f"adım={f['steps']} oku={f['reads']} yaz={f['writes']} "
+            f"komut={f['commands']} tags={rep['tags'] or ['temiz']}")
+
+
 def _fmt(rep: dict) -> str:
     f, d = rep["features"], rep["detail"]
     lines = [
@@ -167,6 +224,18 @@ def main() -> int:
     else:
         sel = runs[:5]
     journal = _journal()
+    if "--diff" in args:
+        i = args.index("--diff")
+        rest = [a for a in args[i + 1:] if not a.startswith("--")]
+        if len(rest) < 2:
+            print("kullanım: run_autopsy.py --diff <runA|son> <runB|son2>")
+            return 1
+        ra, rb = _pick(runs, rest[0]), _pick(runs, rest[1])
+        if not ra or not rb:
+            print("run bulunamadı")
+            return 1
+        print(_diff(ra, rb, journal))
+        return 0
     for r in sel:
         steps = _journal_steps(r, journal)
         print(_fmt(runautopsy.analyze_run(r, journal_steps=steps)))

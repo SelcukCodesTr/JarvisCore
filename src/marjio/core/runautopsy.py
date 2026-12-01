@@ -107,16 +107,30 @@ def _features(recs: list[dict]) -> dict[str, Any]:
     }
 
 
+# Analiz-tipi istekler: çok okuma + 0 yazma NORMAL sonuçtur
+# (teslimat raporun kendisi). verification.spiral yalnızca yazma
+# beklentisi olan işlerde anlamlı — aksi halde false-positive.
+_ANALYSIS_REQ_RE = re.compile(
+    r"analiz|incele|inceleme|rapor|özet|değerlendir|gözden geçir|"
+    r"anlat|açıkla|listele|göster|öner", re.I)
+_WRITE_REQ_RE = re.compile(
+    r"oluştur|yaz|düzenle|ekle|sil|güncelle|değiştir|geliştir|"
+    r"tamamla|ilerlet|implement|fix|düzelt|yap\b", re.I)
+
+
 def _classify(f: dict[str, Any], *, judge_missing: Any = None,
               segments: int = 0, ctx_peak: int = 0,
               ctx_limit: int = 0, unparsed: int = 0,
               tool_calls: int | None = None,
-              final: bool = True) -> list[str]:
+              final: bool = True,
+              request: str = "") -> list[str]:
     """Deterministik taxonomy etiketleri — şiddet sırasına dizili."""
     tags: list[str] = []
     if tool_calls == 0 and final:
         tags.append("action.zero_tool")
-    if (f["reads"] >= 8 and f["writes"] == 0
+    _analysis_only = bool(_ANALYSIS_REQ_RE.search(request)
+                          and not _WRITE_REQ_RE.search(request))
+    if (f["reads"] >= 8 and f["writes"] == 0 and not _analysis_only
             and (judge_missing or f["max_read_streak"] >= 6)):
         tags.append("verification.spiral")
     churn = {p: n for p, n in f["path_reads"].items() if n >= 3}
@@ -231,7 +245,8 @@ def analyze_run(run: dict | None,
         unparsed=0,
         tool_calls=(int(run["tool_calls"])
                     if run.get("tool_calls") is not None else None),
-        final=run.get("status") == "done")
+        final=run.get("status") == "done",
+        request=str(run.get("message") or ""))
     return {
         "run_id": run.get("id"),
         "status": run.get("status"),

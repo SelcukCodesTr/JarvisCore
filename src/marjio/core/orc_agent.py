@@ -365,6 +365,29 @@ _DOD_JUDGE_SYS = (
 # tekrar yargılanması boşa gider.
 _DOD_JUDGE_MAX_ROUNDS = 3
 
+# Adaptif sağlık — yakınsama takibi için araç sınıflandırması.
+# Salt-okuma araçlar 'ilerleme' sayılmaz: jüri 'eksik' derken model
+# yalnız yeniden okuma yapıyorsa (read-only spiral) nudge yakmak
+# yerine dürüst final'e geçilir.
+_AGENT_READONLY_TOOLS = frozenset({
+    "read_file", "list_dir", "search_files", "grep_code",
+    "fetch_url", "browser_observe", "web_search", "memory_search",
+    "knowledge_search", "job_status", "jobs_status", "artifact_list",
+    "artifact_get", "datetime_info", "system_status", "project_status",
+    "ask_user"})
+
+
+def _agent_tool_mutating(name: str, args: dict | None) -> bool:
+    """Araç çağrısı durumu değiştirebilir mi? (yakınsama sinyali)"""
+    n = str(name or "")
+    if n in _AGENT_READONLY_TOOLS:
+        return False
+    if n == "run_command":
+        from marjio.core.coherence import is_probably_readonly
+        return not is_probably_readonly(
+            str((args or {}).get("command") or ""))
+    return True
+
 
 def _dod_judge(judge_call, user_text: str, reply: str,
                tool_outputs: list,
@@ -918,6 +941,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
     judge_rounds = 0
     _judge_tool_mark = 0
     _judge_deliv_mark: frozenset = frozenset()
+    _judge_exec_mark = 0            # son jüri ateşlemesindeki exec_total
+    mutating_marks: list[int] = []  # exec_total'lar — mutating araçlar
     # DoD telemetrisi — tur sonu result'a eklenir; agentruns
     # event'leri (retry: dod-*) ile birlikte oran analizi sağlar.
     dod_stats: dict[str, Any] = {
@@ -1341,6 +1366,8 @@ def run_agent(messages: list[dict[str, str]], model_call,
             # (100x judge-until-green: düzeltmenin doğrulanması).
             if (judge_call is not None and not pending_blocked
                     and judge_rounds < _DOD_JUDGE_MAX_ROUNDS
+                    and not (ctx_tokens
+                             and _last_pt > ctx_tokens * 0.92)
                     and (_is_action_request(orig_user)
                          or stall_detect.is_action_request(orig_user))):
                 _jprog = (judge_rounds == 0
@@ -1349,14 +1376,28 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 if not _jprog:
                     _missing = ""
                 else:
+                    # Adaptif sağlık — yakınsamama kesici: önceki jüri
+                    # 'eksik' dedi ve o turdan beri YALNIZ salt-okuma
+                    # araçlar çalıştıysa (yeni teslimat da yok) model
+                    # yakınsamıyor demektir; kalan jüri turlarını ve
+                    # nudge'ları yakmak yerine dürüst final'e geç.
+                    _mut_prog = any(m > _judge_exec_mark
+                                    for m in mutating_marks)
+                    _nonconv = (judge_rounds >= 1 and not _mut_prog
+                                and frozenset(delivered)
+                                == _judge_deliv_mark)
                     judge_rounds += 1
                     _judge_tool_mark = len(tool_outputs)
                     _judge_deliv_mark = frozenset(delivered)
+                    _judge_exec_mark = exec_total
+                    _missing = "" if _nonconv else _dod_judge(
+                        judge_call, orig_user, reply_text or raw,
+                        tool_outputs, delivered)
+                    if _nonconv:
+                        judge_rounds = _DOD_JUDGE_MAX_ROUNDS
+                        dod_stats["nonconverged"] = True
                 dod_stats["judge_fired"] = True
                 dod_stats["judge_rounds"] = judge_rounds
-                _missing = "" if not _jprog else _dod_judge(
-                    judge_call, orig_user, reply_text or raw,
-                    tool_outputs, delivered)
                 if on_event:
                     on_event({"type": "review", "judge": "dod",
                               "verdict": "missing" if _missing else "ok",
@@ -1553,6 +1594,22 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 o = f"Araç hatası ({name or 'bilinmeyen'}): {e}"
             _ms = int((_perf() - _t0) * 1000)
             exec_total += 1
+            # Faz 4 — tool-args grounding guardrail: argüman gövdelerinde
+            # (write/exec içeriği) bu oturumun bağlamında HİÇ geçmeyen
+            # credential/URL değeri varsa sonuca advisory uyarı eklenir.
+            # Engel değil — model görüp doğrular veya kullanıcıya sorar.
+            try:
+                from marjio.core import argguard as _ag  # noqa: PLC0415
+                _ctx_blob = "\n".join(
+                    [orig_user or ""]
+                    + [str(m.get("content") or "") for m in messages]
+                    + [str(x.get("text") or "") for x in tool_outputs]
+                )[:200_000]
+                _gw = _ag.args_warning(name, tc, _ctx_blob)
+                if _gw:
+                    o = f"{o}\n\n{_gw}" if o else _gw
+            except Exception:
+                pass
             _os = str(o or "")
             if _DOD_PENDING_RE.search(_os):
                 pending_blocked = True
@@ -1565,6 +1622,12 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 _ea = {k: (str(v)[:300] if not isinstance(v, (int, float,
                         bool, type(None))) else v)
                        for k, v in tc.items() if k != "tool"}
+            # Adaptif sağlık — mutating araç çalıştırma anı kaydedilir;
+            # jüri 'eksik' derken yalnız salt-okuma ilerliyorsa yakın-
+            # sama kesicisi devreye girer.
+            if _agent_tool_mutating(name, _ea if isinstance(_ea, dict)
+                                    else None):
+                mutating_marks.append(exec_total)
             tool_outputs.append({"tool": name or "araç",
                                  "text": str(o)[:800],
                                  # komut/satır argümanı — claimverify

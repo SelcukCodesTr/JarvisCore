@@ -954,6 +954,75 @@ class TestDodJudge:
         assert _dod_judge(lambda m: (_ for _ in ()).throw(IOError()),
                           "x", "y", []) == ""
 
+    def test_judge_nonconverged_readonly_spiral(self):
+        """Adaptif sağlık: jüri 'eksik' dedikten sonra model YALNIZ
+        salt-okuma yapıyorsa (yeni teslimat/mutating araç yok)
+        kalan jüri turları yakılmaz — dürüst final'e geçilir."""
+        judged = {"n": 0}
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            n = calls["n"]
+            # hep salt-okuma + final metni — yakınsamayan sarmal
+            if n % 2 == 1:
+                return ('```tool\n{"tool":"read_file","path":"a.txt"}'
+                        '\n```')
+            return "İnceleme tamamlandı."
+
+        out = run_agent(
+            [{"role": "user",
+              "content": "projeyi analiz et ve a.txt oluştur"}],
+            model, lambda t: "📄 a.txt içeriği", 
+            judge_call=lambda msgs: judged.__setitem__(
+                "n", judged["n"] + 1) or self._judge_false(msgs))
+        # 1. jüri 'eksik' dedi → nudge; 2. denemede model yine yalnız
+        # okudu → yakınsama kesicisi: jüri çağrısı YAPILMADI, final.
+        assert judged["n"] == 1
+        assert out["final"]
+        assert out["dod"].get("nonconverged") is True
+        assert "sınırına ulaşıldı" in out["reply"]
+
+    def test_judge_mutating_progress_keeps_judge(self):
+        """Jüri sonrası mutating araç çalıştıysa yakınsama sürüyor —
+        kesici tetiklenmez, jüri tekrar değerlendirme yapar."""
+        judged = {"n": 0}
+        calls = {"n": 0}
+
+        def model(m):
+            calls["n"] += 1
+            n = calls["n"]
+            if n == 1:
+                # iki teslimatı tek turda üret — sayım/items-nudge'lar
+                # karşılanmış olur, jüri doğrudan değerlendirme yapar
+                return ('```tool\n{"tool":"write_file","path":"a.txt",'
+                        '"content":"A"}\n```\n'
+                        '```tool\n{"tool":"write_file","path":"b.txt",'
+                        '"content":"B"}\n```')
+            if n == 2:
+                return "İki dosya hazır."
+            if n == 3:
+                # jüri 'eksik' nudge'undan sonra GERÇEK ilerleme:
+                # yeni mutating araç → yakınsama kesicisi tetiklenmez
+                return ('```tool\n{"tool":"write_file","path":"c.txt",'
+                        '"content":"C"}\n```')
+            if n == 4:
+                return "c.txt de eklendi."
+            return "Tamamlandı."
+
+        out = run_agent(
+            [{"role": "user",
+              "content": "şu iki dosyayı oluştur: a.txt ve b.txt"}],
+            model, lambda t: "✅ Yazıldı",
+            judge_call=lambda msgs: judged.__setitem__(
+                "n", judged["n"] + 1) or self._judge_false(msgs))
+        # create/items-nudge'lar önce gelir; jüri 1. kez 'eksik' der,
+        # model write_file ile ilerler → 2. jüri değerlendirmesi
+        # YAPILIR (kesici tetiklenmedi).
+        assert judged["n"] >= 2
+        assert out["final"]
+        assert not out["dod"].get("nonconverged")
+
 
 class TestDodItems:
     """İsim-bazlı DoD — 'a.txt, b.txt oluştur' listelerinde her adın

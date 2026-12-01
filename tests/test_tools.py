@@ -416,3 +416,81 @@ class TestForge:
         tl, _, _ = tools
         r = tl.forge_tool("!", "print(1)")
         assert not r.ok
+
+
+class TestReadCacheServedFlag:
+    """Faz 2 — read cache: served bayrağı + write-invalidation."""
+
+    def test_second_read_returns_stub(self, tools):
+        from marjio.core.tools import READ_CACHE
+        tl, tmp, _ = tools
+        f = tmp / "a.txt"
+        f.write_text("icerik", encoding="utf-8")
+        tok = READ_CACHE.set(True)
+        try:
+            r1 = tl.read_file(str(f))
+            r2 = tl.read_file(str(f))
+            assert r1.ok and "content" in r1.data
+            assert r2.ok and r2.data.get("unchanged") is True
+            assert "content" not in r2.data
+        finally:
+            READ_CACHE.reset(tok)
+
+    def test_cache_off_full_reads(self, tools):
+        tl, tmp, _ = tools
+        f = tmp / "b.txt"
+        f.write_text("x" * 10, encoding="utf-8")
+        r1 = tl.read_file(str(f))
+        r2 = tl.read_file(str(f))
+        assert "content" in r1.data and "content" in r2.data
+
+    def test_write_invalidates_served(self, tools):
+        """Yazma sonrası ilk okuma TAM içerik verir (served=False)."""
+        from marjio.core.tools import READ_CACHE
+        tl, tmp, _ = tools
+        f = tmp / "c.txt"
+        f.write_text("v1", encoding="utf-8")
+        tok = READ_CACHE.set(True)
+        try:
+            tl.read_file(str(f))
+            tl.read_file(str(f))          # stub'a düştü
+            tl.write_file(str(f), "v2")   # not_write → served=False
+            r = tl.read_file(str(f))
+            assert "content" in r.data and r.data["content"] == "v2"
+            r2 = tl.read_file(str(f))     # şimdi stub
+            assert r2.data.get("unchanged") is True
+        finally:
+            READ_CACHE.reset(tok)
+
+    def test_external_change_full_read(self, tools):
+        """Harici değişiklik (mtime) stub'ı deler."""
+        import time
+        from marjio.core.tools import READ_CACHE
+        tl, tmp, _ = tools
+        f = tmp / "d.txt"
+        f.write_text("once", encoding="utf-8")
+        tok = READ_CACHE.set(True)
+        try:
+            tl.read_file(str(f))
+            tl.read_file(str(f))          # stub
+            time.sleep(0.01)
+            f.write_text("sonra-degisik", encoding="utf-8")
+            r = tl.read_file(str(f))
+            assert "content" in r.data
+            assert r.data["content"] == "sonra-degisik"
+        finally:
+            READ_CACHE.reset(tok)
+
+    def test_refresh_forces_full_read(self, tools):
+        from marjio.core.tools import READ_CACHE
+        tl, tmp, _ = tools
+        f = tmp / "e.txt"
+        f.write_text("y", encoding="utf-8")
+        tok = READ_CACHE.set(True)
+        try:
+            tl.read_file(str(f))
+            tl.read_file(str(f))
+            r = tl.read_file(str(f), refresh=True)
+            assert "content" in r.data
+        finally:
+            READ_CACHE.reset(tok)
