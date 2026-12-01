@@ -100,3 +100,100 @@ def verb_stem(verb: str) -> str:
     'göster'→'goster')."""
     from marjio.core.orc_claims import _fold  # noqa: PLC0415
     return _LEMMA_SUFFIX_RE.sub("", _fold(verb).strip().lower())
+
+
+# --- Semantik niyet yedeği -----------------------------------------
+# Regex kuralları bilinen kalıpları yakalar; görülmemiş Türkçe
+# kalıplar için bge-m3 embedding benzerliği (stall_detect deseni).
+# Her araç için 3-4 prototip cümle — max-pool cosine, eşik+margin.
+
+_TOOL_PROTOS: dict[str, list[str]] = {
+    "list_dir": [
+        "klasörün içeriğini listele", "dizindeki dosyaları göster",
+        "bu klasörde neler var", "içerikleri listele", "dosyaları say",
+    ],
+    "read_file": [
+        "dosyayı oku", "içeriğini göster", "bir bak", "içeriği oku",
+        "dosyanın metnini ver", "bir göz at", "içeriğine bak",
+        "metnine bak", "içeriğini bir oku",
+    ],
+    "write_file": [
+        "dosya oluştur ve içine yaz", "yeni dosya yaz", "içeriği kaydet",
+        "dosyaya metin ekle", "oluştur ve yaz",
+    ],
+    "create_dir": [
+        "klasör oluştur", "dizin aç", "yeni klasör yap", "klasör kur",
+    ],
+    "delete_path": [
+        "dosyayı sil", "klasörü sil", "sil gitsin", "kalıcı olarak sil",
+        "çöp kutusuna at",
+    ],
+    "run_command": [
+        "komut çalıştır", "terminalde çalıştır", "scripti koştur",
+        "testleri çalıştır", "build al",
+    ],
+    "search_files": [
+        "içinde X geçen dosyaları bul", "içerik ara", "hangi dosyada",
+        "dosyalarda ara",
+    ],
+}
+
+_proto_vecs: dict[str, list[list[float]]] | None = None
+_MIN_SCORE = 0.40
+_MIN_MARGIN = 0.02
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    dot = na = nb = 0.0
+    for x, y in zip(a, b):
+        dot += x * y
+        na += x * x
+        nb += y * y
+    return dot / (na ** 0.5 * nb ** 0.5) if na and nb else 0.0
+
+
+def _embed_batch(texts: list[str]) -> list[list[float]] | None:
+    try:
+        from marjio.core import embeddings  # noqa: PLC0415
+        return embeddings.embedder.embed(list(texts))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def semantic_tool(text: str) -> str | None:
+    """Metne en yakın araç adını döner (yoksa/belirsizse None).
+
+    bge-m3 embedder hazır değilse None — çağıran None'ı 'kural
+    eşleşmedi' sayar. Skor ≥0.40 ve margin ≥0.03 şart."""
+    global _proto_vecs
+    t = (text or "").strip()
+    if not t:
+        return None
+    try:
+        from marjio.core.stall_detect import _embedder_ready  # noqa: PLC0415
+        if not _embedder_ready():
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    if _proto_vecs is None:
+        flat = [p for ps in _TOOL_PROTOS.values() for p in ps]
+        vecs = _embed_batch(flat)
+        if not vecs or len(vecs) != len(flat):
+            return None
+        _proto_vecs = {}
+        i = 0
+        for tool, ps in _TOOL_PROTOS.items():
+            _proto_vecs[tool] = vecs[i:i + len(ps)]
+            i += len(ps)
+    v = _embed_batch([t[:2000]])
+    if not v:
+        return None
+    q = v[0]
+    ranked = sorted(
+        ((max(_cosine(q, p) for p in ps), tool)
+         for tool, ps in _proto_vecs.items()),
+        reverse=True)
+    (s1, t1), (s2, _t2) = ranked[0], ranked[1]
+    if s1 >= _MIN_SCORE and (s1 - s2) >= _MIN_MARGIN:
+        return t1
+    return None

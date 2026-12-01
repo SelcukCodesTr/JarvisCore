@@ -75,6 +75,17 @@ _READ_VERB_RULES = [
     ("dosyasini ac", {"ac"}, r"(?<!\w)dosya\w*"),
 ]
 
+_BARE_TARGET_RE = re.compile(
+    r"([\wçğıöşüÇĞİÖŞÜ]{2,})\s+"
+    r"(?:klas[öo]r\w*|dizin\w*|dosya\w*|folder\w*)")
+_BARE_TARGET_STOP = {
+    "proje", "uygulama", "oyun", "site", "bot", "program", "script",
+    "yeni", "bir", "bu", "su", "o", "benim", "senin", "bizim",
+    "klasor", "dizin", "dosya", "icerik", "icindekiler", "hepsi",
+    "tum", "butun", "eski", "son", "ilk", "secili", "aktif",
+}
+
+
 def rule_intent(message: str) -> dict[str, Any] | None:
     """Belirgin komut kalıplarını araç çağrısına çevirir.
 
@@ -314,6 +325,19 @@ def rule_intent(message: str) -> dict[str, Any] | None:
                           r"bu\s+dizin\w*|proje\s+klasor\w*|"
                           r"secili\s+proje)\b")
 
+    # Semantik katmanın yalın-ad yedeği: "data klasörünü sil" gibi
+    # _find_path'in göremediği (ayraç/uzantısız) hedefler. Yalnız
+    # semantik eşleşme varken çağrılır — regex kuralları etkilenmez.
+    _bare_m = _BARE_TARGET_RE.search(msg)
+    if _bare_m:
+        _bare_w = _fold(_bare_m.group(1))
+        if _bare_w not in _BARE_TARGET_STOP:
+            _bare_target_name = _bare_m.group(1)
+        else:
+            _bare_target_name = None
+    else:
+        _bare_target_name = None
+
     for v, lem, ctx in _LIST_VERB_RULES:
         if _verb_hit(low, v, lem, ctx):
             _lp = _find_path(msg)
@@ -327,6 +351,13 @@ def rule_intent(message: str) -> dict[str, Any] | None:
         if _verb_hit(low, v, lem, ctx):
             path = _find_path(msg) or ("" if _HERE_RE.search(low) else None)
             if path is not None:
+                # Açık yol bir dizinse read_file yerine list_dir —
+                # "src dosyalarını göster" dizin içeriği ister.
+                try:
+                    if path and Path(path).expanduser().is_dir():
+                        return {"tool": "list_dir", "path": path}
+                except OSError:
+                    pass
                 return {"tool": "read_file", "path": path}
 
     # klasör/dizin oluştur — "X klasörü oluştur", "2 klasör: proje ve Game".
@@ -597,5 +628,44 @@ def rule_intent(message: str) -> dict[str, Any] | None:
             r"\b(durum\w*|liste\w*|goster\w*|neler|hangi|bagli|"
             r"calisiyor|kurulu|sunucu\w*)\b", low):
         return {"tool": "mcp_status"}
+
+    # --- semantik son çare -------------------------------------------
+    # Tüm regex/lemma kuralları tutmadıysa bge-m3 embedding benzerliği
+    # ile araç sınıflandırması (intentmatch.semantic_tool). Yalnız
+    # argümanı güvenle çıkarılabilen yol-araçlarına eşler: içerik/
+    # komut/sorgu çıkarımı gerektirenler (write_file, run_command,
+    # search_files, web_search) modele bırakılır — yanlış argümanlı
+    # deterministik çağrı, hiç çağrıdan kötüdür. Soru ekleri de
+    # mutating niyet üretmez (is_q kapısı yukarıda).
+    if not is_q and not _SCHED_TIME_RE.search(low) \
+            and not _AGENT_MARK_RE.search(low):
+        sem = _im.semantic_tool(msg)
+        # "süreçleri listele" sistem sorgusudur, dosya listeleme değil —
+        # regex katmanındaki korumanın aynısı (açık yol yoksa modele bırak).
+        if sem == "list_dir" and not _find_path(msg) and re.search(
+                r"\b(surec\w*|process\w*)\b", low):
+            sem = None
+        if sem in ("list_dir", "read_file", "create_dir",
+                   "delete_path"):
+            path = _find_path(msg) or _bare_target_name
+            here = bool(_HERE_RE.search(low))
+            if sem == "list_dir":
+                p = path or ("" if here else ".")
+                return {"tool": "list_dir", "path": p}
+            if sem == "read_file":
+                p = path or ("" if here else None)
+                if p is not None:
+                    try:
+                        if p and Path(p).expanduser().is_dir():
+                            return {"tool": "list_dir", "path": p}
+                    except OSError:
+                        pass
+                    return {"tool": "read_file", "path": p}
+            if sem == "create_dir":
+                targets = _dir_targets(msg, low) if path is None else [path]
+                if targets:
+                    return {"tool": "create_dir", "paths": targets}
+            if sem == "delete_path" and path:
+                return {"tool": "delete_path", "path": path}
 
     return None
