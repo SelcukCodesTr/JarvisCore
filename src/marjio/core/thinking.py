@@ -135,6 +135,23 @@ def supports_thinking(model: Any) -> bool:
     return bool(payload_extras(model))
 
 
+def disable_extras(model: Any) -> dict[str, Any]:
+    """Normal turlarda thinking'i KAPATAN payload — Qwen3.8 gibi
+    template'i thinking'i varsayılan-açık modellerde her 'merhaba'ya
+    xhigh akıl yürütme harcanmasın diye. Yalnız template'in
+    enable_thinking'i gerçekten okuduğu modellerde döner; gpt-oss'ta
+    reasoning_effort=low en yakınıdır."""
+    n = _name(model)
+    path = str(getattr(model, "path", "") or "")
+    has_en, _has_eff = (_template_flags(path) if path
+                        else (False, False))
+    if has_en or ("qwen3" in n and "coder" not in n):
+        return {"chat_template_kwargs": {"enable_thinking": False}}
+    if "gpt-oss" in n:
+        return {"reasoning_effort": "low"}
+    return {}
+
+
 # --- Sunucu yetenek probu ------------------------------------------
 # chat_template_kwargs desteği sunucu sürümüne bağlı (llama.cpp
 # ~b5000+). Eski sunucu alanı sessizce yok sayar — model 'düşünüyor'

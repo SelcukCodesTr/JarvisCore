@@ -598,29 +598,32 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
             # gerçekten anladığı kwarg). Desteklemeyen modelde {}.
             _tex = None
             try:
-                if settings.get("chat", "deep_analysis", False):
-                    from marjio.core import thinking as _th  # noqa
-                    _cand = _th.payload_extras(
-                        active,
-                        effort=str(settings.get(
-                            "chat", "thinking_effort", "")
-                            or "") or None) or None
-                    if _cand:
-                        # Sunucu probe'u — eski llama.cpp
-                        # chat_template_kwargs'ı yok sayar; False
-                        # dönerse flag gönderme + bir kez journal.
-                        _sup = _th.supported(llm.base_url, active)
-                        if _sup is False:
-                            journal.append(
-                                "system", "Thinking probu",
-                                data={"model": _native_key(),
-                                      "supported": False,
-                                      "note": "llama.cpp "
-                                      "chat_template_kwargs "
-                                      "desteklemiyor — derin "
-                                      "analiz prompt'la çalışır"})
-                        else:
-                            _tex = _cand
+                from marjio.core import thinking as _th  # noqa
+                # Sunucu probe'u — eski llama.cpp alanı yok sayar.
+                _sup = _th.supported(llm.base_url, active)
+                _deep = bool(settings.get(
+                    "chat", "deep_analysis", False))
+                if _sup is not False:
+                    if _deep:
+                        _tex = _th.payload_extras(
+                            active,
+                            effort=str(settings.get(
+                                "chat", "thinking_effort", "")
+                                or "") or None) or None
+                    else:
+                        # Template thinking'i varsayılan-açık
+                        # modellerde (Qwen3.8) normal turlarda xhigh
+                        # düşünme ~4dk sürer — kapat.
+                        _tex = _th.disable_extras(active) or None
+                if _sup is False and _deep:
+                    journal.append(
+                        "system", "Thinking probu",
+                        data={"model": _native_key(),
+                              "supported": False,
+                              "note": "llama.cpp "
+                              "chat_template_kwargs "
+                              "desteklemiyor — derin "
+                              "analiz prompt'la çalışır"})
             except Exception:  # noqa: BLE001
                 _tex = None
             try:
