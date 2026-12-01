@@ -119,7 +119,7 @@ _PROMISE_TAIL_RE = re.compile(
     r"devam ediyorum|ediyorum|oluşturacağım|hazırlayacağım|yapacağım|"
     r"inceleyeceğim|araştıracağım|göndereceğim|yazacağım|"
     r"paylaşacağım|tamamlayacağım|halledeceğim|başlayacağım)"
-    r"[\s*_`'\"”’]*[:：]?\s*$",
+    r"[\s*_`'\"”’.,;:!]*[:：]?\s*$",
     re.IGNORECASE)
 _PLAN_MARK_RE = re.compile(
     r"(?:ad[ıi]m\s*\d|ad[ıi]m\s+ad[ıi]m|✅\s*ad[ıi]m|"
@@ -1134,7 +1134,14 @@ def run_agent(messages: list[dict[str, str]], model_call,
                 if _sem == "nudge":
                     _hit = True
                 elif _sem == "ok":
-                    _hit = False
+                    # Semantik 'ok' regex-tabanlı kalıp isabetlerini
+                    # bastırır ama deterministik kuralı EZEMEZ:
+                    # eylem isteği + sıfır araç her zaman nudge
+                    # hak eder (saha: 'projeyi analiz etmeni
+                    # istiyorum' → semantik sınıflandırıcı isteği
+                    # action sayamadı, model söz verip çıktı).
+                    _hit = bool(_zero_tool
+                                and _is_action_request(orig_user))
                 else:
                     _hit = ((_is_ack_only(raw) or _is_promise_only(raw)
                              or _is_action_request(orig_user))
@@ -1460,6 +1467,16 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "hâlâ eksik buluyor: "
                     + str(dod_stats["judge_missing"])[:200]
                     + ". Kalan işler için 'devam et' yaz._")
+            elif (dod_stats.get("judge_missing")
+                    and exec_total == 0):
+                # Jüri eksik dedi ama tur araçsız kapandı — çıplak
+                # 'söz' cevabı kullanıcıya eksiklik gizlenmiş görünmesin
+                # (saha: 'analiz edeceğim' deyip tek cümleyle biten tur).
+                final_reply += (
+                    "\n\n_⚠ Doğrulama notu: bağımsız denetim bu "
+                    "isteğin henüz karşılanmadığını değerlendirdi "
+                    f"({str(dod_stats['judge_missing'])[:120]}). "
+                    "İşleme devam etmemi istiyorsan 'devam et' yaz._")
             return {"reply": final_reply,
                     "unparsed_tool": unparsed or None,
                     "unparsed_tool_blocks": dropped,
