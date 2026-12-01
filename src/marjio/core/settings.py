@@ -24,7 +24,8 @@ class SettingSpec:
                  label: str, help_text: str = "",
                  minimum: float | None = None, maximum: float | None = None,
                  options: list[str] | None = None,
-                 readonly: bool = False, restart: bool = False) -> None:
+                 readonly: bool = False, restart: bool = False,
+                 hidden: bool = False) -> None:
         self.key = key
         self.type = type_                    # bool | int | float | str | list
         self.default = default
@@ -35,6 +36,7 @@ class SettingSpec:
         self.options = options
         self.readonly = readonly
         self.restart = restart              # değişiklik restart ister
+        self.hidden = hidden                # Ayarlar formunda gizle (özel UI'da yönetilir)
 
 
 # Grup -> {anahtar: SettingSpec}. UI bu şemayı kullanarak formu çizer.
@@ -45,7 +47,7 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
             label="Boşta kalma süresi",
             help_text="Model bu süre kullanılmayınca bellekten atılır. "
                       "0 = asla atma (model hep yüklü kalır).",
-            options=[0, 300, 600, 1800, 3600]),
+            options=[0, 300, 600, 1800, 3600], hidden=True),
         "auto_load_on_start": SettingSpec(
             "auto_load_on_start", type_="bool", default=False,
             label="Açılışta modeli yükle",
@@ -874,7 +876,7 @@ class SettingsStore:
                  "min": s.minimum, "max": s.maximum,
                  "options": deepcopy(s.options), "readonly": s.readonly,
                  "restart": s.restart}
-                for s in specs.values()
+                for s in specs.values() if not s.hidden
             ]
         return out
 
