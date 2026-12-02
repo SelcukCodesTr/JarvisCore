@@ -11,6 +11,7 @@ orchestrator.py bu modülü facade olarak yeniden dışa aktarır.
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from typing import Any
@@ -728,6 +729,20 @@ def compress_agent_messages(messages: list[dict[str, Any]],
 _MC_PLACEHOLDER = "[ARAÇ SONUCU TEMİZLENDİ"
 _MC_KEEP_RECENT = 5
 _MC_THRESHOLD = 0.70      # ctx'in %70'i → eski sonuçları temizle
+_MC_KEEP_PATHS = 6        # mikrokompaktta korunan dosya-içeriği sayısı
+
+_READ_RESULT_TOOLS = {"read_file", "read_local", "read", "open_file"}
+_MC_PATH_RE = re.compile(
+    r"(?:📄\s*)?([A-Za-z]:[\\/][^\s\"'<>\n]+?\.[A-Za-z0-9]{1,8})")
+
+
+def _read_result_path(m: dict) -> str:
+    """read_file sonucundan dosya yolunu çıkarır — yol-farkında
+    mikrokompaktta 'her dosyanın son okuması' korunur."""
+    if _tool_result_name(m) not in _READ_RESULT_TOOLS:
+        return ""
+    mm = _MC_PATH_RE.search(str(m.get("content") or ""))
+    return mm.group(1) if mm else ""
 
 
 def _is_tool_result_msg(m: Any) -> bool:
@@ -764,8 +779,24 @@ def microcompact_tool_results(messages: list[dict[str, Any]],
            .startswith(_MC_PLACEHOLDER)]
     if len(idx) <= keep_recent:
         return 0
+    # Yol-farkında koruma: her dosyanın EN SON okuma sonucu asla
+    # temizlenmez (en fazla _MC_KEEP_PATHS dosya). Aksi halde model
+    # dosya içeriğini unutur → aynı dosyayı tekrar okur → ctx dolar
+    # → tekrar temizlenir → read-loop (2026-12 vaka: script.js ~40
+    # kez okundu, tur ~2.5 saat sürdü).
+    last_read: dict[str, int] = {}
+    for i in idx:
+        p = _read_result_path(messages[i])
+        if p:
+            last_read[os.path.normcase(p)] = i
+    protected: set[int] = set()
+    if last_read:
+        newest = sorted(last_read.values(), reverse=True)
+        protected = set(newest[:_MC_KEEP_PATHS])
     cleared = 0
     for i in idx[:-keep_recent]:
+        if i in protected:
+            continue
         m = messages[i]
         name = _tool_result_name(m)
         n = len(str(m.get("content") or ""))

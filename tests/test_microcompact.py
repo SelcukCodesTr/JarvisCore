@@ -83,6 +83,45 @@ class TestMicrocompact:
                 _feed("x", "kısa"), _feed("y", "kısa2")]
         assert microcompact_tool_results(msgs) == 0
 
+    def test_latest_read_per_path_protected(self):
+        """Aynı dosyanın EN SON okuma sonucu tail dışında olsa bile
+        korunur — read-loop regresyonu (script.js ~40 kez okundu)."""
+        msgs = [{"role": "system", "content": "s"}]
+        # Eski okuma — aynı path'in yenisi var → temizlenebilir
+        msgs.append(_feed("read_file",
+                          "📄 C:\\proj\\script.js (500 bayt):\nESKİ"))
+        msgs.append(_feed("read_file",
+                          "📄 C:\\proj\\style.css (300 bayt):\nCSS"))
+        # Son script.js okuması — keep_recent dışında ama path'in
+        # en yenisi → korunmalı
+        msgs.append(_feed("read_file",
+                          "📄 C:\\proj\\script.js (510 bayt):\nGÜNCEL"))
+        for i in range(4):
+            msgs.append(_feed("run_command", f"çıktı {i} " * 40))
+        n = microcompact_tool_results(msgs, keep_recent=2)
+        contents = [str(m.get("content") or "") for m in msgs]
+        # Temizlenen: eski script okuması + ilk 2 run_command = 3
+        assert n == 3
+        assert not any("ESKİ" in c and "TEMİZLENDİ" not in c
+                       for c in contents)
+        # Korunanlar: GÜNCEL script okuması + CSS okuması
+        assert any("GÜNCEL" in c for c in contents)
+        assert any("CSS" in c for c in contents)
+
+    def test_read_results_other_tools_unprotected(self):
+        """Koruma yalnız okuma sonuçlarına — grep/list_dir gibi
+        dosya-içermeyen sonuçlar normal temizlenir."""
+        msgs = [{"role": "system", "content": "s"}]
+        for i in range(3):
+            msgs.append(_feed("grep_code",
+                              f"C:\\proj\\script.js:{i}: eşleşme " * 30))
+        for i in range(4):
+            msgs.append(_feed("run_command", f"çıktı {i} " * 40))
+        n = microcompact_tool_results(msgs, keep_recent=2)
+        # 7 sonuç - 2 tail = 5 temizlenir; grep'ler path içerse de
+        # read_file değil → koruma yok
+        assert n == 5
+
 
 class TestRunAgentMicrocompact:
     def test_triggers_on_est_when_ctx_small(self, monkeypatch):
