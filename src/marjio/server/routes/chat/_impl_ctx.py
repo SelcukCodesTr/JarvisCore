@@ -48,6 +48,12 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
     proj_root = None
     history: list[dict[str, str]] = []
     mem_ctx = ""
+    # İzole alt-ajan turları (swarm/team) sohbet geçmişi GÖRMEZ —
+    # alt görev prompt'u kendi kendine yeterlidir; geçmişi yüklemek
+    # hem alakasız bağlam hem de her alt görevde compress-probe
+    # maliyeti demekti. Proje kuralları/hafıza notları korunur.
+    _isolated = str(getattr(body, "run_kind", "") or "") in (
+        "swarm", "team")
     if body.project_id:
         p = workspaces.get(body.project_id)
         if p:
@@ -60,7 +66,8 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
             mem_ctx = ("[Proje kuralları]\n" + rules
                        + ("\n" + mem_ctx if mem_ctx else ""))
         # Proje hafızasından son konuşma notlarını geçmişe çevir
-        for e in reversed(memory.recall(body.project_id, limit=8)):
+        for e in ([] if _isolated else reversed(
+                memory.recall(body.project_id, limit=8))):
             c = e.get("content", "")
             if c.startswith("Kullanıcı:") and "\nMarjio:" in c:
                 u, a = c.split("\nMarjio:", 1)
@@ -117,7 +124,7 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
         # ayrı konuşma açar ve model bağlamı kopar).
         conv_id = _resolve_conv_id(body)
         _prev_sum = ""
-        if conv_id:
+        if conv_id and not _isolated:
             history = conversations.history(conv_id)
             _prev_sum = conversations.get_summary(conv_id)
             # Checkpoint resume: önceki tur araç limitinde yarım
@@ -126,7 +133,7 @@ def build_context(body, active, prep_note: str = "") -> dict[str, Any]:
                 prep_note = devam_note(
                     body.message,
                     (conversations.get(conv_id) or {}).get("messages"))
-        else:
+        elif not conv_id and not _isolated:
             history = _load_session_history()
         if _prev_sum:
             mem_ctx = (_prev_sum + "\n" + mem_ctx).strip()

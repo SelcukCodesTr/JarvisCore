@@ -431,6 +431,33 @@ SCHEMA: dict[str, dict[str, SettingSpec]] = {
                       "Boş = model varsayılanı (Qwen3.8'de xhigh — "
                       "çok yavaş olabilir); 'medium' dengeli, "
                       "'low' en hızlı. gpt-oss'ta high/medium/low."),
+        "agent_max_calls": SettingSpec(
+            "agent_max_calls", type_="int", default=100,
+            label="Ajan model-çağrı bütçesi",
+            help_text="Tek bir run_agent çalışmasında izin verilen "
+                      "toplam model çağrısı (üretim turları + retry "
+                      "+ DoD jüri; segment tavanından bağımsız sert "
+                      "sınır). Bütçe dolunca run dürüst 'devam et' "
+                      "notuyla durur — 6 tok/s sınıfı modellerde "
+                      "100+ turluk run'ların saatlerce sürmesini "
+                      "keser. 0 = sınırsız (eski davranış)."),
+        "agent_max_seconds": SettingSpec(
+            "agent_max_seconds", type_="int", default=1800,
+            label="Ajan süre bütçesi (sn)",
+            help_text="Tek run_agent çalışmasının duvar-saati üst "
+                      "sınırı. Dolunca run bütçe notuyla durur; "
+                      "'devam et' ile kaldığı yerden sürer. "
+                      "0 = sınırsız."),
+        "dod_judge": SettingSpec(
+            "dod_judge", type_="bool", default=True,
+            label="DoD jüri denetimi",
+            help_text="Eylem isteklerinde turun final yanıtından önce "
+                      "bağımsız bir jüri çağrısı çalışır; istek "
+                      "karşılanmadıysa eksik açıklaması modele "
+                      "geri beslenir (tur başına en fazla 3 kez, "
+                      "yalnız ilerleme varken). Her ateşleme bir ek "
+                      "model çağrısıdır — yavaş modellerde kapatmak "
+                      "tur başına belirgin süre kazandırır."),
         "dod_judge_model": SettingSpec(
             "dod_judge_model", type_="str", default="",
             label="DoD jüri modeli (harici)",

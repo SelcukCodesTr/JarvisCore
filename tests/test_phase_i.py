@@ -415,6 +415,9 @@ class TestI6ApprovalPileup:
         srv._pending_tools.append({"kind": "reminder", "spec": {}})
         # 1 bekleyen işlem guard'ı tetiklemez — model yoluna girildiği
         # için sentinel exception yükselir (gerçek model çağrılmaz).
+        # Not: "merhaba" artık greeting_info kuralına düşer (model
+        # çağrılmaz); model yolunu test için kural-dışı mesaj gerekir.
         with pytest.raises(_ReachedModelPath):
-            srv._chat_impl(ChatIn(message="merhaba", conversation_id=None))
+            srv._chat_impl(ChatIn(message="bana bir hikaye anlat",
+                                  conversation_id=None))
         assert called

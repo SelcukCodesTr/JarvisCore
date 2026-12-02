@@ -527,3 +527,33 @@ def model_messages(user_text: str, history: list[dict[str, str]] | None = None,
     msgs.append({"role": "user", "content": user_text})
     return msgs
 
+
+
+def use_native_contract(messages: list[dict]) -> bool:
+    """Native tools aktifken sistem promptundaki TOOL_CONTRACT'ı
+    kısa native varyantla değiştirir (messages[0] system).
+    Sözleşme yoksa/değişim gerekmezse False döner."""
+    from .prompts import TOOL_CONTRACT, TOOL_CONTRACT_NATIVE
+    if not messages or messages[0].get("role") != "system":
+        return False
+    c = messages[0].get("content") or ""
+    if TOOL_CONTRACT not in c:
+        return False
+    messages[0]["content"] = c.replace(
+        TOOL_CONTRACT, TOOL_CONTRACT_NATIVE, 1)
+    return True
+
+
+def restore_full_contract(messages: list[dict]) -> bool:
+    """Metin-protokolü fallback'inde tam sözleşmeyi geri yükler —
+    native reddedilip tools='suz çağrıldığında model ```tool```
+    formatını bilmeye devam etsin."""
+    from .prompts import TOOL_CONTRACT, TOOL_CONTRACT_NATIVE
+    if not messages or messages[0].get("role") != "system":
+        return False
+    c = messages[0].get("content") or ""
+    if TOOL_CONTRACT_NATIVE not in c:
+        return False
+    messages[0]["content"] = c.replace(
+        TOOL_CONTRACT_NATIVE, TOOL_CONTRACT, 1)
+    return True

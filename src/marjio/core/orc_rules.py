@@ -85,6 +85,19 @@ _BARE_TARGET_STOP = {
     "tum", "butun", "eski", "son", "ilk", "secili", "aktif",
 }
 
+# Yalnız selam + opsiyonel asistan hitabı — "merhaba, dosyayı sil"
+# gibi ek içerikli mesajlar eşleşmez, modele kalır. Journal'da
+# "merhaba" tek başına en sık ikinci istekti (64+ kayıt); her biri
+# tam model turu yakıyordu.
+_GREET_RE = re.compile(
+    r"^(?:merhaba\w*|selam\w*|selamun\w*|slm+|mrb+|mrhb+|hey+|"
+    r"gunaydin|i\u0307?yi\s+(?:gunler|aksam|geceler|hafta)|"
+    r"hos\w*\s*geldin\w*|hosgeldin\w*|welcome|hi+|hello|hey\s+there)"
+    r"(?:[\s,]+(?:marjio\w*|qwen\w*|jarvis\w*|bot|asistan|"
+    r"modele?|yapay\s+zek\w*|marjo|mario|efendim|abi|abla|kanka|"
+    r"kardes\w*|muhabbet\w*|arkadas\w*))*"
+    r"[\s!.,?…]*(?:lutfen)?[\s!.,?]*$")
+
 
 def rule_intent(message: str) -> dict[str, Any] | None:
     """Belirgin komut kalıplarını araç çağrısına çevirir.
@@ -621,6 +634,11 @@ def rule_intent(message: str) -> dict[str, Any] | None:
     # tutuldu — yanlış pozitif riski en aza indirildi. Not: `low`
     # _fold'dan geçer (Türkçe→ASCII, ekler korunur) — kelime kökleri
     # bu yüzden \w* ile yazılır ("durumu", "kalmistik" de yakalanır).
+
+    # selamlaşma — yalnızca selam (+opsiyonel asistan adı); ek
+    # içerik varsa eşleşmez. Tam model turu yerine anlık karşılama.
+    if _GREET_RE.match(low):
+        return {"tool": "greeting_info"}
 
     # saat / tarih / gün
     if re.search(r"\b(saat\s+kac|tarih\s+ne|ayin\s+kac|hangi\s+gun|"

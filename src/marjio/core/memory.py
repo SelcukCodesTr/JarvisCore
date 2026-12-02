@@ -26,10 +26,24 @@ class MemoryStore:
             self.path.write_text("{}", encoding="utf-8")
 
     def _load(self) -> dict[str, Any]:
+        # mtime+size anahtarlı cache — recall tur başına ~6 kez
+        # çağrılıyordu ve her seferinde tüm JSON'u parse ediyordu.
+        # _save tmp.replace ile atomik yazdığı için anahtar
+        # değişimi otomatik geçersiz kılar; açık invalidasyon yok.
         try:
-            return json.loads(self.path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+            st = self.path.stat()
+            key = (st.st_mtime_ns, st.st_size)
+        except OSError:
             return {}
+        cached = getattr(self, "_cache", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            data = {}
+        self._cache = (key, data)
+        return data
 
     def _save(self, data: dict[str, Any]) -> None:
         tmp = self.path.with_suffix(".tmp")

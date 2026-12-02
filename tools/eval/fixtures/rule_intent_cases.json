@@ -335,7 +335,39 @@
   {
    "id": "n-merhaba",
    "msg": "merhaba",
+   "expect": {
+    "tool": "greeting_info"
+   }
+  },
+  {
+   "id": "n-merhaba-istek",
+   "msg": "merhaba, not.txt dosyasına merhaba yaz",
+   "expect": {
+    "tool": "write_file",
+    "args": {
+     "path": "not.txt",
+     "content": "merhaba"
+    }
+   }
+  },
+  {
+   "id": "n-selam-sohbet",
+   "msg": "selam, bana hayatın anlamını anlat",
    "expect": null
+  },
+  {
+   "id": "selam",
+   "msg": "selam",
+   "expect": {
+    "tool": "greeting_info"
+   }
+  },
+  {
+   "id": "merhaba-model",
+   "msg": "merhaba qwen",
+   "expect": {
+    "tool": "greeting_info"
+   }
   },
   {
    "id": "n-hikaye",

@@ -16,7 +16,7 @@ import re
 import time
 from typing import Any
 
-from .orc_parse import _TOOL_FENCE_RE, parse_model_tool_calls,     strip_tool_blocks
+from .orc_parse import _TOOL_FENCE_RE, parse_model_tool_calls,     strip_tool_blocks,     use_native_contract
 from .toolschemas import native_to_tc, norm_native_call
 from . import stall_detect
 from .orc_claims import _fold
@@ -924,7 +924,9 @@ def run_agent(messages: list[dict[str, str]], model_call,
               judge_call=None,
               fs_root: str = "",
               ctx_tokens: int = 0,
-              state_dir: str = "") -> dict[str, Any]:
+              state_dir: str = "",
+              max_model_calls: int = 0,
+              max_seconds: float = 0.0) -> dict[str, Any]:
     """Çok turlu ajan döngüsü.
 
     model_call(messages) -> modelin ham metin yanıtı (str) veya
@@ -957,8 +959,20 @@ def run_agent(messages: list[dict[str, str]], model_call,
       tool_calls + role:tool mesajlarıyla geri beslenir; metin
       protokolü her zaman fallback olarak çalışır.
     """
+    # Native tools açıkken sistem promptundaki TOOL_CONTRACT kısa
+    # native varyantla değiştirilir — parametreler zaten JSON
+    # şeması olarak gittiği için ~14k token'lık metin kontratının
+    # şema-taşıyan kısmı tekrarlanmaz (prefill tasarrufu). Sunucu
+    # tools= isteğini reddederse çağıran taraf tam sözleşmeyi geri
+    # yükler (orc_parse.restore_full_contract).
+    if tool_schemas:
+        use_native_contract(messages)
     rounds = 0
     exec_total = 0
+    _mcalls = 0                     # model çağrısı bütçesi sayacı
+    _churn_hit = ""                 # read-churn devre kesici yolu
+    read_counts: dict[str, int] = {}
+    churn_warned: set[str] = set()
     raw = ""
     fake_retry = False
     continuations = 0
@@ -996,6 +1010,17 @@ def run_agent(messages: list[dict[str, str]], model_call,
          and not str(m.get("content") or "").lstrip().startswith("[")
          and not _is_control_msg(str(m.get("content") or ""))),
         "")
+    # Kod keşif ipucu — projeli işlerde modelin ilk turlarda doğru
+    # dosyaları bulmasına deterministik yardım (read-churn önlemi;
+    # codegraph'in ajan-içi karşılığı, salt-okuma ve sınırlı).
+    if fs_root:
+        try:
+            from marjio.core import codehint as _ch  # noqa: PLC0415
+            _hn = _ch.note(orig_user, fs_root)
+            if _hn:
+                messages.append({"role": "user", "content": _hn})
+        except Exception:  # noqa: BLE001 — ipucu opsiyonel
+            pass
     tool_names: list[str] = []
     tool_outputs: list[dict[str, str]] = []
     tool_durations: list[int] = []
@@ -1046,7 +1071,39 @@ def run_agent(messages: list[dict[str, str]], model_call,
         except Exception:
             return 0.0
 
+    _t0 = _perf()
+
+    def _budget_hit() -> bool:
+        """Global run bütçesi — max_model_calls (model üretimi sayısı,
+        retry/jüri dahil) veya max_seconds (duvar saati). 0 = kapalı.
+        Segment tavanından bağımsız sert üst sınır: 6 tok/s sınıfı
+        modellerde 150 turluk run'ların saatlerce sürmesini keser."""
+        if max_model_calls and _mcalls >= max_model_calls:
+            return True
+        if max_seconds and (_perf() - _t0) >= max_seconds:
+            return True
+        return False
+
     while True:
+        if _budget_hit():
+            # Ek model çağrısı YOK — dürüst deterministik duruş.
+            # 'devam et' resume doğal yol; runstate/checkpoint durur.
+            return {"reply":
+                    "⏱ Çalışma bütçesi doldu "
+                    f"({_mcalls} model çağrısı / "
+                    f"{int(_perf() - _t0)}sn). Şu ana kadar: "
+                    f"{exec_total} araç çağrısı"
+                    + (f", {len(delivered)} teslimat"
+                       if delivered else "")
+                    + ". Kaldığım yerden devam etmemi istiyorsan "
+                    "'devam et' yaz.",
+                    "final": False, "budget_reached": True,
+                    "stopped": False,
+                    "tool_calls": exec_total, "tools": tool_names,
+                    "segments": segments,
+                    "tool_outputs": tool_outputs,
+                    "tool_durations": tool_durations,
+                    "dod": {**dod_stats, "delivered": len(delivered)}}
         if should_stop and should_stop():
             return {"reply": "İş durduruldu.", "final": False,
                     "stopped": True, "tool_calls": exec_total,
@@ -1077,9 +1134,11 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     if on_event:
                         on_event({"type": "microcompact",
                                   "cleared": _n, "est": _est})
+        _mcalls += 1
         res = _call_model(model_call, messages, on_event=on_event,
                           max_retries=max_retries,
                           tools=tool_schemas)
+        _mcalls += max(0, int(res.get("attempts") or 1) - 1)
         if res.get("overflow"):
             return {"reply": res["text"] or "Bağlam sınırı aşıldı.",
                     "tool_calls": exec_total, "final": False,
@@ -1418,6 +1477,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
                                 and frozenset(delivered)
                                 == _judge_deliv_mark)
                     judge_rounds += 1
+                    _mcalls += 1   # jüri de bir model çağrısıdır
                     _judge_tool_mark = len(tool_outputs)
                     _judge_deliv_mark = frozenset(delivered)
                     _judge_exec_mark = exec_total
@@ -1667,6 +1727,27 @@ def run_agent(messages: list[dict[str, str]], model_call,
             exec_records.append({"tool": name or "araç",
                                  "arguments": _ea,
                                  "output": str(o)[:800]})
+            # Read-churn devre kesici — aynı dosya 3. okumada tek
+            # seferlik uyarı, 6.'da run'ı limit yoluna zorlar.
+            # (Run otopsisi 2026-12: style.css 7x, index.html 5x
+            # okunup run 130+ tura taştı — model temizlenen içeriği
+            # unutup aynı dosyayı tekrar okuyor.)
+            if name in _READ_RESULT_TOOLS:
+                _rp = str((_ea or {}).get("path")
+                          or (_ea or {}).get("file") or "").strip()
+                if _rp:
+                    _rk = os.path.normcase(os.path.normpath(_rp))
+                    read_counts[_rk] = read_counts.get(_rk, 0) + 1
+                    _rc_n = read_counts[_rk]
+                    if _rc_n == 3 and _rk not in churn_warned:
+                        churn_warned.add(_rk)
+                        messages.append({"role": "user", "content":
+                            f"[SİSTEM: '{_rp}' dosyasını bu çalışmada "
+                            f"zaten {_rc_n} kez okudun — içeriği "
+                            "hatırla; tekrar okumak yerine düzenleme "
+                            "veya doğrulamaya geç.]"})
+                    elif _rc_n >= 6 and not _churn_hit:
+                        _churn_hit = _rp
             tool_durations.append(_ms)
             results.append((name or "araç", o))
             if on_event:
@@ -1683,13 +1764,16 @@ def run_agent(messages: list[dict[str, str]], model_call,
                         "tool_outputs": tool_outputs,
                     "tool_durations": tool_durations}
         rounds += 1
-        if rounds > max_rounds:
+        if rounds > max_rounds or _churn_hit:
             # Segment devamı — görev bitmediyse tur bütçesi yenilenir ve
             # ajan kaldığı yerden sürer. Durma yalnız iki durumda:
             # onay bekleyen iş varken (pending_blocked — finansal/dış-etki
             # işlemler kullanıcı onayı olmadan ilerleyemez) veya segment
-            # tavanı dolunca (aşağıdaki özet yolu).
-            if segments < max_segments and not pending_blocked:
+            # tavanı dolunca (aşağıdaki özet yolu). Read-churn'da
+            # segment devamı YOK — aynı dosya döngüsü bütçe yenilemeyle
+            # çözülmez, dürüst limit yoluna düşer.
+            if (not _churn_hit and segments < max_segments
+                    and not pending_blocked):
                 segments += 1
                 rounds = 0
                 _append_tool_results(results, raw, native_calls)
@@ -1745,8 +1829,14 @@ def run_agent(messages: list[dict[str, str]], model_call,
             if _rep2 and on_event:
                 on_event({"type": "degenerate",
                           "detail": "tekrarlayan blok kırpıldı"})
+            if _churn_hit:
+                reply += (
+                    "\n\n_⚠ Aynı dosya bu çalışmada çok kez okundu "
+                    f"({_churn_hit}) — olası okuma döngüsü kesildi. "
+                    "'devam et' ile sürdürebilirsin._")
             return {"reply": reply, "tool_calls": exec_total,
                     "final": False, "limit_reached": True,
+                    "read_churn": _churn_hit or None,
                     "segments": segments,
                     "tools": tool_names,
                     "tool_outputs": tool_outputs,

@@ -19,6 +19,7 @@ from typing import Any
 
 from marjio.core.orc_agent import (_collapse_repeats,
                                    _is_action_request)
+from marjio.core.orc_parse import restore_full_contract
 from marjio.core.toolschemas import openai_tools
 from marjio.server._app_proxy import ImplObjectProxy as _ImplObjectProxy
 
@@ -227,6 +228,17 @@ def _autonomous_rescue(agent: dict, body) -> dict:
               or str(agent.get("reply") or "").startswith(
                   "Model hatası"))
     if not _needs:
+        return agent
+    # İlerleme koruması — ana ajan 20+ araç çalıştırmışsa smolagents
+    # (15 adım, transkriptsiz) aynı işi baştan yapamaz; ya meta-cevap
+    # üretir ya da yazma işlerini tekrarlar. Bu eşikte kurtarma yerine
+    # orijinal sonuç korunur (devam 'devam et' ile resume edilir).
+    if int(agent.get("tool_calls") or 0) >= 20:
+        journal.append(
+            "system",
+            "Otonom kurtarma atlandı — ana ajan çok ilerledi",
+            data={"tool_calls": agent.get("tool_calls"),
+                  "reason": "advanced_progress"})
         return agent
     try:
         from marjio.core import autonomous as _aut
@@ -487,6 +499,33 @@ def _inject_vision_text(messages: list, caption: str,
         return
 
 
+# Native şema diyeti — 37 aracın şeması ~5-7k token; istekle ilgisiz
+# 'ağır' kategoriler elenince her turun prefill'i düşer. Metin
+# protokolü fallback'i (TOOL_CONTRACT) tüm araçları bildiği için
+# eleme yalnız native keşfi kısar — dispatch yine her aracı çalıştırır.
+_AGENT_SCHEMA_GATE = {
+    "gmail": r"mail|e-?posta|eposta|gmail|inbox|posta",
+    "browser_observe": r"taray[ıi]c[ıi]|browser|chrome",
+    "browser_act": r"taray[ıi]c[ıi]|browser|chrome",
+    "forge_tool": r"forge|karantina|quarantine",
+    "quarantine_file": r"forge|karantina|quarantine",
+    "schedule_reminder": r"hat[ıi]rlat|remind|alarm|takvim|randevu",
+}
+
+
+def _agent_tool_schemas(message: str) -> list:
+    """İstekle ilgisiz ağır araçların native şemalarını eler."""
+    try:
+        schemas = openai_tools()
+    except Exception:  # noqa: BLE001
+        return []
+    low = (message or "").lower()
+    return [s for s in schemas
+            if not (rx := _AGENT_SCHEMA_GATE.get(
+                str((s.get("function") or {}).get("name") or "")))
+            or re.search(rx, low)]
+
+
 def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
     """Backend seçimi + ajan döngüsü.
 
@@ -710,6 +749,15 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
     reply = ""
     used = ""
     _review_call = None
+    # Global run bütçesi — settings.chat.agent_max_calls /
+    # agent_max_seconds (0 = kapalı). Tüm backend dalları aynı
+    # tavanı paylaşır.
+    _agent_budget = {
+        "max_model_calls": int(settings.get(
+            "chat", "agent_max_calls", 100) or 0),
+        "max_seconds": float(settings.get(
+            "chat", "agent_max_seconds", 1800) or 0),
+    }
 
     def _judge_call(msgs):
         """DoD-jüri çağrısı — akışsız (reflection emsali). İkinci-model
@@ -735,12 +783,12 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
         if _use_ext:
             # İşçi harici model → yerel llama farklı bir yargıçtır.
             try:
-                r = llm.chat(msgs)
+                r = llm.chat(msgs, max_tokens=384)
                 return r.get("reply", "") if r.get("ok") else ""
             except Exception:  # noqa: BLE001
                 return ""
         try:
-            r = llm.chat(msgs)
+            r = llm.chat(msgs, max_tokens=384)
             return r.get("reply", "") if r.get("ok") else ""
         except Exception:  # noqa: BLE001
             return ""
@@ -769,7 +817,7 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                                   if settings.get("chat", "dod_judge",
                                                    True) else None),
                       fs_root=_claim_fs_root(body),
-                      state_dir=_run_state_dir()),
+                      state_dir=_run_state_dir(), **_agent_budget),
             lambda: run_agent(messages, _ext_call, _dispatch_text,
                               max_rounds=_rounds, on_event=_agent_event,
                               final_tools={"ask_user"}, should_stop=_should_stop,
@@ -778,13 +826,14 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                                               "chat", "dod_judge",
                                               True) else None),
                               fs_root=_claim_fs_root(body),
-                              state_dir=_run_state_dir()))
+                              state_dir=_run_state_dir(),
+                              **_agent_budget))
         agent = _autonomous_rescue(agent, body)
         reply, used = agent["reply"], f"extllm:{_use_ext}"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
         _review_call = lambda msgs: _extllm.complete(
-            _use_ext, msgs, api_base=ext_base, max_tokens=2048,
+            _use_ext, msgs, api_base=ext_base, max_tokens=1024,
             temperature=0.2) or ""
     # 2) Etkin gguf modeli → llama.cpp (gerekirse ihtiyaç halinde yükle)
     elif active is not None and active.backend == "gguf":
@@ -843,7 +892,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
         def _native_key() -> str:
             return str(getattr(active, "id", None) or active.name)
 
-        def _llm_call(msgs, tools=None):
+        def _llm_call(msgs, tools=None, max_tokens: int | None = None):
+            _mt = max_tokens or 4096
             _activity("llm", f"Model düşünüyor: {active.name}")
             _t_call = time.perf_counter()
             _call_ok = False
@@ -892,6 +942,7 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                     _degen = False
                     _next_chk = 3000
                     for ch in llm.chat_stream(msgs, tools=use_tools,
+                                              max_tokens=_mt,
                                               extra_payload=_tex):
                         if ch.startswith("\x00THINK\x00"):
                             _llm_meta["reasoning"] += ch[8:]
@@ -935,7 +986,7 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                             "tool_calls": tcs_raw,
                             "usage": usage_raw or {}}
                 r = llm.chat(msgs, tools=use_tools,
-                             extra_payload=_tex)
+                             max_tokens=_mt, extra_payload=_tex)
                 _llm_meta["reasoning"] = r.get("reasoning", "")
                 _call_ok = bool(r["ok"])
                 if r["ok"]:
@@ -946,6 +997,10 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                 err = str(r.get("error") or "bilinmeyen hata")
                 if use_tools and _native_unsupported(err):
                     _native_flags[_native_key()] = False
+                    # run_agent sistem promptunu kısa native
+                    # sözleşmeye çevirmişti — metin protokolüne
+                    # düşüldüğünde tam sözleşmeyi geri yükle.
+                    restore_full_contract(msgs)
                     journal.append(
                         "model",
                         "Native tools desteklenmiyor — metin "
@@ -1021,7 +1076,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                          "3-6 somut, sıralı adıma böl. Her satıra '1) ...' "
                          "formatında yaz; numaralı liste dışında hiçbir "
                          "şey yazma. Araç kullanma, sadece planı ver."},
-                        {"role": "user", "content": body.message}])
+                        {"role": "user", "content": body.message}],
+                        max_tokens=768)
                     ptext = (pres.get("text") or "").strip()
                     steps = [l.strip() for l in ptext.splitlines()
                              if re.match(r"^\s*\d+\s*[.)]", l)]
@@ -1045,7 +1101,11 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                 ag = run_agent(messages, _llm_call, _dispatch_text,
                                max_rounds=_rounds, on_event=_agent_event,
                                final_tools={"ask_user"},
-                               tool_schemas=openai_tools(),
+                               tool_schemas=(
+                                   _agent_tool_schemas(body.message)
+                                   if _native_flags.get(
+                                       _pkey, _native_default)
+                                   else None),
                                should_stop=_should_stop,
                                judge_call=(_judge_call
                                            if settings.get(
@@ -1053,7 +1113,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                                                True) else None),
                                fs_root=_claim_fs_root(body),
                                ctx_tokens=int(_la.get("ctx_size") or 0),
-                               state_dir=_run_state_dir())
+                               state_dir=_run_state_dir(),
+                               **_agent_budget)
             ag["load_ms"] = load_ms
             return ag
 
@@ -1079,13 +1140,29 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
 
         # Otomatik eskalasyon: hızlı model tur limitini doldurduysa,
         # hata verdiyse veya boş kaldıysa derin profile bir kez düş.
-        if (settings.get("models", "auto_escalate", True)
-                and not agent.get("load_failed")
-                and not agent.get("context_overflow")
-                and (not agent.get("final", True)
-                     or str(agent.get("reply", "")).startswith(
-                         "Model hatası")
-                     or len(str(agent.get("reply", "")).strip()) < 3)):
+        _esc_warranted = (
+            settings.get("models", "auto_escalate", True)
+            and not agent.get("load_failed")
+            and not agent.get("context_overflow")
+            and not agent.get("stopped")
+            and (not agent.get("final", True)
+                 or str(agent.get("reply", "")).startswith(
+                     "Model hatası")
+                 or len(str(agent.get("reply", "")).strip()) < 3))
+        # İlerleme çok ilerlediyse ikinci tam run maliyeti ikiye
+        # katlar — 25+ araçlık işte dürüst kısmi sonuç daha ucuz
+        # ('devam et' resume doğal yol). stopped'da eskalasyon
+        # kullanıcı iptalini ezerdi — artık hariç.
+        _esc_heavy = int(agent.get("tool_calls") or 0) >= 25
+        if _esc_warranted and _esc_heavy:
+            journal.append(
+                "model",
+                "Oto-eskalasyon atlandı — ana ajan çok ilerledi",
+                data={"tool_calls": agent.get("tool_calls"),
+                      "segments": agent.get("segments"),
+                      "limit_reached": bool(
+                          agent.get("limit_reached"))})
+        if _esc_warranted and not _esc_heavy:
             esc_to = _escalation_target(active)
             if esc_to is not None:
                 journal.append(
@@ -1151,7 +1228,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                      f"Kullanılan araçlar: "
                      f"{', '.join(agent.get('tools') or [])}\n"
                      f"Sonuç özeti: "
-                     f"{(agent.get('reply') or '')[:800]}"}])
+                     f"{(agent.get('reply') or '')[:800]}"}],
+                    max_tokens=768)
                 refl = (rr.get("reply") or "").strip() if rr.get("ok") \
                     else ""
                 if refl and not refl.startswith("Model hatası"):
@@ -1205,7 +1283,8 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
         # ikinci göz için akışsız çağrı (stream'u tekrar tetikleme)
         _review_call = lambda msgs: (
             lambda r: r["reply"] if r.get("ok")
-            else f"Model hatası: {r.get('error')}")(llm.chat(msgs))
+            else f"Model hatası: {r.get('error')}")(
+                llm.chat(msgs, max_tokens=1024))
     # 3) Etkin ollama modeli (eski backend — geriye dönük uyumluluk)
     elif active is not None and active.backend == "ollama":
         if not ost["reachable"]:
@@ -1230,12 +1309,13 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                       max_rounds=_rounds, on_event=_agent_event,
                       final_tools={"ask_user"}, should_stop=_should_stop,
                       fs_root=_claim_fs_root(body),
-                      state_dir=_run_state_dir()),
+                      state_dir=_run_state_dir(), **_agent_budget),
             lambda: run_agent(messages, _ollama_call, _dispatch_text,
                               max_rounds=_rounds, on_event=_agent_event,
                               final_tools={"ask_user"}, should_stop=_should_stop,
                               fs_root=_claim_fs_root(body),
-                              state_dir=_run_state_dir()))
+                              state_dir=_run_state_dir(),
+                              **_agent_budget))
         agent = _autonomous_rescue(agent, body)
         reply, used = agent["reply"], f"ollama:{model_name}"
         if agent.get("tool_calls"):
@@ -1257,6 +1337,7 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
             err = str(r.get("error") or "bilinmeyen hata")
             if tools and _native_on2[0] and _native_unsupported(err):
                 _native_on2[0] = False
+                restore_full_contract(msgs)
                 journal.append(
                     "model",
                     "Native tools desteklenmiyor — metin "
@@ -1269,28 +1350,34 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                 run_agent(messages, _llm_call, _dispatch_text,
                           max_rounds=_rounds, on_event=_agent_event,
                           final_tools={"ask_user"},
-                          tool_schemas=openai_tools(),
+                          tool_schemas=(
+                              _agent_tool_schemas(body.message)
+                              if _native_on2[0] else None),
                           should_stop=_should_stop,
                           fs_root=_claim_fs_root(body),
                           ctx_tokens=int(settings.get(
                               "models", "ctx_size", 8192) or 0),
-                          state_dir=_run_state_dir()),
+                          state_dir=_run_state_dir(), **_agent_budget),
                 lambda: run_agent(messages, _llm_call, _dispatch_text,
                                   max_rounds=_rounds, on_event=_agent_event,
                                   final_tools={"ask_user"},
-                                  tool_schemas=openai_tools(),
+                                  tool_schemas=(
+                                      _agent_tool_schemas(body.message)
+                                      if _native_on2[0] else None),
                                   should_stop=_should_stop,
                                   fs_root=_claim_fs_root(body),
                                   ctx_tokens=int(settings.get(
                                       "models", "ctx_size", 8192) or 0),
-                                  state_dir=_run_state_dir()))
+                                  state_dir=_run_state_dir(),
+                                  **_agent_budget))
         agent = _autonomous_rescue(agent, body)
         reply, used = agent["reply"], "llama.cpp"
         if agent.get("tool_calls"):
             used += f"+{agent['tool_calls']}arac"
         _review_call = lambda msgs: (
             lambda r: r["reply"] if r.get("ok")
-            else f"Model hatası: {r.get('error')}")(llm.chat(msgs))
+            else f"Model hatası: {r.get('error')}")(
+                llm.chat(msgs, max_tokens=1024))
     else:
         reply = _rule_reply(body.message, project_ctx)
         used = "kural"

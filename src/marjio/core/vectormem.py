@@ -308,14 +308,29 @@ def _http_embed(text: str) -> list[float] | None:
         return None
 
 
+_EMBED_CACHE: dict[str, list[float]] = {}
+_EMBED_CACHE_MAX = 512
+
+
 def _embed(text: str) -> list[float] | None:
     """Metni vektöre çevirir — 8086 embed sunucusu varsa gerçek
     embedding, yoksa hashing yedeği. Boyut uyuşmazlığında None
-    dönebilir (çağıran index/search'ü boş bırakır)."""
+    dönebilir (çağıran index/search'ü boş bırakır).
+
+    Aynı metin tur içinde ~3 kez embed ediliyordu (_impl_ctx
+    memory+decision+cross-project aramaları) — deterministik
+    sonuç küçük bir cache ile tekrar HTTP'ye gitmez."""
+    key = text[:4000]
+    hit = _EMBED_CACHE.get(key)
+    if hit is not None:
+        return hit
     dim = _detect_dim()
     if dim != _FALLBACK_DIM:
         v = _http_embed(text)
         if v is not None and len(v) == dim:
+            if len(_EMBED_CACHE) >= _EMBED_CACHE_MAX:
+                _EMBED_CACHE.pop(next(iter(_EMBED_CACHE)))
+            _EMBED_CACHE[key] = v
             return v
         return None
     return _hash_vector(text)

@@ -275,6 +275,35 @@ def _h_det_status(intent: dict):
     """_dispatch_intent dal grubu — eşleşme yoksa None."""
     tool = intent.get("tool")
 
+    if tool == "greeting_info":
+        now = datetime.now()
+        hour = now.hour
+        if hour < 6:
+            greet = "İyi geceler"
+        elif hour < 12:
+            greet = "Günaydın"
+        elif hour < 18:
+            greet = "İyi günler"
+        else:
+            greet = "İyi akşam"
+        extras: list[str] = []
+        try:
+            pend = len(_pending_tools)
+            if pend:
+                extras.append(f"**{pend}** onay bekliyor")
+            from marjio.core import jobs as _jobs
+            run_jobs = [j for j in _jobs.list_jobs(20)
+                        if j.get("status") == "running"]
+            if run_jobs:
+                extras.append(f"**{len(run_jobs)}** arka plan işi "
+                              "sürüyor")
+        except Exception:
+            pass
+        tail = (" — " + ", ".join(extras) + ".") if extras else ""
+        return {"reply": (f"{greet}! Ben Marjio{tail}\n\n"
+                          "Size nasıl yardımcı olabilirim?"),
+                "backend": "orchestrator"}
+
     if tool == "datetime_info":
         now = datetime.now()
         gunler = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma",
