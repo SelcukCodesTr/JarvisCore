@@ -163,12 +163,12 @@ class TestBackupModes:
                                                tmp_path):
         from marjio.server.routes import admin as adm
         self._fake_srv(monkeypatch, tmp_path, mode="artimli")
-        (tmp_path / "a.txt").write_text("içerik-1")
-        (tmp_path / "b.txt").write_text("sabit")
+        (tmp_path / "a.txt").write_text("içerik-1", encoding="utf-8")
+        (tmp_path / "b.txt").write_text("sabit", encoding="utf-8")
         r1 = adm._backup_zip(tmp_path / "backups" / "b1.zip")
         assert r1["files"] == 2
         # İkinci yedek: yalnızca a.txt değişti
-        (tmp_path / "a.txt").write_text("içerik-2-değişti")
+        (tmp_path / "a.txt").write_text("içerik-2-değişti", encoding="utf-8")
         r2 = adm._backup_zip(tmp_path / "backups" / "b2.zip")
         assert r2["files"] == 1
         assert r2["incremental"] is True
