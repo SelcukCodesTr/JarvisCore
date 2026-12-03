@@ -140,10 +140,19 @@ def _route_model(message: str, has_image: bool = False):
         return None
 
     # Kategori belirle — önce kural tablosuna bak
+    # Türkçe ekler \b sınırını deler ("hatasını", "dosyasını") — iş
+    # sinyali kökleri sınırsız kuyrukla eşleşir; saf sohbet fiilleri
+    # ("anlat", "öner") bu listeye girmez.
     code_hit = bool(re.search(
-        r"\b(kod|code|python|javascript|typescript|hata|debug|bug|sql|"
-        r"regex|fonksiyon|class|api|script|program|yazilim|yazılım|"
-        r"refactor|mimari|architecture|optimize|performans)\b", low))
+        r"\b(?:kod\w*|code\w*|python\w*|javascript\w*|typescript\w*|"
+        r"hata\w*|debug\w*|bug\w*|sql\w*|regex\w*|fonksiyon\w*|"
+        r"class\w*|api\b|script\w*|program\w*|yazilim\w*|yazılım\w*|"
+        r"refactor\w*|mimari\w*|architecture\w*|optimize\w*|"
+        r"performans\w*|düzelt\w*|duzelt\w*|dosya\w*|klasor\w*|"
+        r"klasör\w*|proje\w*|görev\w*|gorev\w*|oluştur\w*|olustur\w*|"
+        r"geliştir\w*|gelistir\w*|değiştir\w*|degistir\w*|"
+        r"güncelle\w*|guncelle\w*|ekle\w*|yükle\w*|yukle\w*|"
+        r"test\w*|bağla\w*|bagla\w*|taşı\w*|tasi\w*)", low))
     deep_hit = bool(re.search(
         r"(ara[sş]t[ıi]r|analiz|karsilastir|karşılaştır|derin|rapor|"
         r"neden|detayl[ıi]|karsilastirma|özetle|incele|karma[sş][ıi]k|"
