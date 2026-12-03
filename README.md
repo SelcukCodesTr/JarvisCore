@@ -167,27 +167,17 @@ kapanır, ana akış etkilenmez. Durum: Ayarlar → Entegrasyonlar.
 - **Subagent profilleri** — 8 rol (Araştırmacı, Kodcu, Testçi,
   İncelemeci, Güvenlik, Veri, Çevirmen, Planlayıcı).
 
-Kalan işler için bkz. [ROADMAP.md](ROADMAP.md); mimari ve geliştirme
-notları [AGENTS.md](AGENTS.md)'de.
+Geliştirme notları ve iç yol haritası ürün sahibinin yerel
+belgelerindedir; bu depoda yayınlanmaz.
 
 ## Belgeler
 
-- [Vizyon ve mimari](docs/01-vizyon-ve-mimari.md)
-- [Güvenlik, internet ve öğrenme politikası](docs/02-guvenlik-ve-internet-politikasi.md)
-- [Sürüm yol haritası](docs/03-surum-yol-haritasi.md)
-- [Başlangıç takvimi](docs/04-baslangic-takvimi.md)
-- [Ana ürün planı](docs/05-ana-urun-plani.md)
-- [Donanım ve yerel model stratejisi](docs/06-donanim-ve-yerel-model-stratejisi.md)
-- [Ajanlar ve uzmanlık paketleri](docs/07-ajanlar-ve-uzmanlik-paketleri.md)
-- [Web araştırması ve kendini geliştirme](docs/08-web-arastirma-ve-kendini-gelistirme.md)
-- [Güvenlik ve yetki mimarisi](docs/09-guvenlik-ve-yetki-mimarisi.md)
-- [Teslim aşamaları ve kabul kriterleri](docs/10-teslim-asamalari-ve-kabul-kriterleri.md)
-- [Çalışma takvimi ve karar noktaları](docs/11-calisma-takvimi-ve-karar-noktalari.md)
-- [Arayüz ve deneyim vizyonu](docs/12-arayuz-ve-deneyim-vizyonu.md)
-- [Ürün kimliği, ses ve logo briefi](docs/13-urun-kimligi-ses-ve-logo-briefi.md)
-- [Yetki modları ve dış dünya politikası](docs/14-yetki-modlari-ve-dis-dunya-politikasi.md)
-- [İlk uçtan uca SaaS kabul senaryosu](docs/15-ilk-ucdan-uca-kabul-senaryosu.md)
-- [Çalışma konumları ve kritik alan koruması](docs/16-calisma-konumlari-ve-kritik-alan-koruması.md)
-- [Teknoloji yığını kararı](docs/17-teknoloji-yigini-karari.md)
-- [Ölçüm, test ve ilerleme takibi](tracking/01-metrikler-ve-testler.md)
-- [Canlı sürüm durumu](tracking/02-surum-durumu.md)
+Tasarım belgeleri, yol haritaları ve karar kayıtları bu depoda
+yer almaz — ürün sahibinin yerel notlarıdır. Teknik bağlam için
+kaynak kodundaki modül docstring'leri ve `tests/` süiti
+başvurulabilir.
+
+## Telif
+
+Marjio © Kullanici — tüm hakları saklıdır. Kaynak kodu inceleme ve
+kişisel kullanım içindir; ticari kullanım için yazılı izin gerekir.
