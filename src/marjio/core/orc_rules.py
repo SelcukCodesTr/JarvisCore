@@ -65,7 +65,8 @@ _ICERIK_CTX = r"(?<!\w)icerik\w*"
 # Dosya-sözcüğü (dosya/klasör/içerik) taşıyan istekler etkilenmez.
 _LIST_OBJ_STOP_RE = re.compile(
     r"(?<!\w)(?:tablo\w*|table\w*|isim\w*|musteri\w*|siparis\w*|urun\w*|"
-    r"fiyat\w*|stok\w*|kayit\w*|kisi\w*|secenek\w*|madde\w*|sonuc\w*|"
+    r"yazi\w*|fiyat\w*|stok\w*|kayit\w*|kisi\w*|secenek\w*|madde\w*|"
+    r"sonuc\w*|"
     r"ozellik\w*|marka\w*|model\w*|site\w*|uygulama\w*)(?!\w)",
     re.IGNORECASE)
 
@@ -562,8 +563,13 @@ def rule_intent(message: str) -> dict[str, Any] | None:
             return intent
 
     # yaz/düzenle: "<yol> dosyasına <içerik> yaz" veya "yaz <yol> <içerik>"
-    write_markers = (" yaz", "yaz ", "olustur", "kaydet", "duzenle", "degistir")
-    if not is_q and any(m in low for m in write_markers):
+    # "yaz" substring'i "yazı/yazılım/yazıcı"ya da yakalanıyordu —
+    # blog projesinde "yazıları listele" write_file'a dönüşüp
+    # tırnak içi metni içerik sanıyordu (archive.html'i silen bug).
+    # (?!i): fold sonrası "yazi*" bloklanır; "yazdi/yazdir" geçer.
+    write_markers = ("olustur", "kaydet", "duzenle", "degistir")
+    if not is_q and (re.search(r"(?<!\w)yaz(?!i)", low)
+                     or any(m in low for m in write_markers)):
         path = _find_path(msg)
         if path:
             # içerik: tırnak içi veya yol'dan sonraki metin
@@ -637,12 +643,41 @@ def rule_intent(message: str) -> dict[str, Any] | None:
         # Komut çıkarılamadıysa "dir <path>" tahminine düşme — alakasız
         # mesajlar ("X dosyasını çalıştır" gibi) modele/ajana kalsın.}
 
-    # ara
-    if "ara" in low or "bul" in low:
+    # ara — "ara"/"bul" substring'i "karar/yarar/kabul" gibi kelimelere
+    # de yakalanıyordu; blog görev prompt'u "sen karar ver" yüzünden
+    # search_files'a düşüyordu. Fiil yalnız kelime başında + kısa
+    # çekimle kabul edilir ("araba"/"karar" elenir).
+    if re.search(r"(?<!\w)(?:ara|bul)(?:r|ir|ur|un|in)?"
+                 r"(?=\s|$|[,.!;])", low):
+        # pattern önceliği: "içinde X ara" yapısı > tırnak > dosya adı.
+        # Eskiden ilk dosya-adı token'ı pattern oluyordu — "script.js
+        # içinde header ara" → pattern=script.js, path=script.js
+        # (dosyanın içinde dosya adı araması → 0 eşleşme çöp sonucu).
         pat = None
-        m = re.search(r"([\w.*\-]+\.[a-z]{1,5})\b", low)
-        if m:
-            pat = m.group(1)
+        _ic = re.search(
+            r"(?:icinde|içinde|dosyasinda|dosyada|dosyasında|"
+            r"klasorunde|klasöründe)\s+(.+?)\s*"
+            r"(?<!\w)(?:ara|bul)(?:r|ir|ur|un|in)?(?=\s|$|[,.!;])",
+            low)
+        if _ic:
+            pat = _ic.group(1).strip() or None
+            # "*.py dosyalarını ara" → yakalanan "*.py dosyalarını";
+            # sondaki dosya-nesnesi ekleri atılır.
+            if pat:
+                pat = re.sub(
+                    r"(?:\s+(?:dosya\w*|icerik\w*|not\w*|sayfa\w*|"
+                    r"icerisinde\w*|içerisinde\w*))+\s*$", "",
+                    pat, flags=re.I).strip() or None
+        if not pat:
+            qm = re.search(r'"([^"]+)"|\'([^\']+)\'', msg)
+            if qm:
+                pat = qm.group(1) or qm.group(2)
+        if not pat:
+            m = re.search(r"([\w.*\-]+\.[a-z]{1,5})\b", low)
+            if m:
+                pat = m.group(1)
+        if pat:
+            pat = pat.strip().strip('"\'“”‘’').strip() or None
         if pat:
             path = _find_path(msg) or "."
             return {"tool": "search_files", "pattern": pat, "path": path}
