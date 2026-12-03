@@ -148,13 +148,13 @@ class TestGhCliShortcut:
         monkeypatch.setattr(oauth, "_gh_cli_account", lambda: {
             "access_token": "gho_cli", "scope": "repo read:user",
             "expires_in": 0,
-            "_info": {"login": "KullaniciCodesTr", "id": 7}})
+            "_info": {"login": "DenizCodesTr", "id": 7}})
         r = oauth.begin_device("github")
         assert r["status"] == "connected"
-        assert r["account"] == "KullaniciCodesTr"
+        assert r["account"] == "DenizCodesTr"
         gh = fake_stores["connections"].saved.get("github") or {}
         assert gh.get("token") == "gho_cli"
-        assert gh.get("username") == "KullaniciCodesTr"
+        assert gh.get("username") == "DenizCodesTr"
 
     def test_begin_device_falls_back_to_device_flow(self, oauth_files,
                                                     monkeypatch):
@@ -268,14 +268,14 @@ class TestDeviceFlow:
                             lambda url, fields: {"access_token": "gho_1",
                                                  "scope": "repo read:user"})
         monkeypatch.setattr(oauth, "_userinfo",
-                            lambda url, tok: {"login": "kullanici",
+                            lambda url, tok: {"login": "deniz",
                                               "id": 42})
         r = oauth.poll_device_flow(state)
         assert r["status"] == "connected"
-        assert r["account"] == "kullanici"
+        assert r["account"] == "deniz"
         gh = fake_stores["connections"].saved.get("github") or {}
         assert gh.get("token") == "gho_1"
-        assert gh.get("username") == "kullanici"
+        assert gh.get("username") == "deniz"
 
 
 class TestCompleteCodeFlow:

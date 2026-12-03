@@ -10,10 +10,10 @@ from marjio.core.connections import ConnectionStore, SERVICES
 class TestConnectionStore:
     def test_roundtrip(self, tmp_path):
         cs = ConnectionStore(tmp_path)
-        cs.save("github", token="ghp_x", username="kullanici")
+        cs.save("github", token="ghp_x", username="deniz")
         acc = cs.get("github")
         assert acc["token"] == "ghp_x"
-        assert acc["username"] == "kullanici"
+        assert acc["username"] == "deniz"
         assert cs.configured("github")
 
     def test_public_view_hides_secrets(self, tmp_path):

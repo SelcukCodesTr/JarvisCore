@@ -287,9 +287,9 @@ class TestInstagramAdapter:
         assert not ok and "bad" in detail
         monkeypatch.setattr(ad, "_json",
                             lambda url, **kw: {"id": "1",
-                                               "username": "kullanici"})
+                                               "username": "deniz"})
         ok, detail = ad.verify()
-        assert ok and "kullanici" in detail
+        assert ok and "deniz" in detail
 
 
 # ---------- TikTok adaptörü (refresh akışı) -----------------------------------

@@ -49,3 +49,9 @@ src/marjio/core/oauth_apps.default.json
 
 # vendored research repos (not shipped)
 .vendor/
+
+# Kisisel belgeler — yerelde kalir, repoya girmez (2026-12 gizlilik)
+/AGENTS.md
+/ROADMAP.md
+/docs/
+/tracking/

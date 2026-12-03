@@ -247,10 +247,10 @@ class TestTaskQueue:
 
 class TestPersona:
     def test_learn_user_fact(self, persona):
-        assert persona.learn("user", "fact", "adım Kullanici",
+        assert persona.learn("user", "fact", "adım Deniz",
                              source="test")
         entries = persona.entries(scope="user")
-        assert any("Kullanici" in e["text"] for e in entries)
+        assert any("Deniz" in e["text"] for e in entries)
 
     def test_learn_dedup(self, persona):
         persona.learn("user", "fact", "aynı bilgi")
@@ -267,9 +267,9 @@ class TestPersona:
             "Adım tamamlandı", "tamamlandı gibi oldu.") == 0
 
     def test_ad_valid_name_learned(self, persona):
-        n = persona.learn_from_exchange("Adım Kullanici", "Kullanici.")
+        n = persona.learn_from_exchange("Adım Deniz", "Deniz.")
         assert n == 1
-        assert any(e.get("kind") == "ad" and "selçuk" in e["text"].lower()
+        assert any(e.get("kind") == "ad" and "deniz" in e["text"].lower()
                    for e in persona.entries(scope="user"))
 
     def test_cleanup_junk_removes_ad_garbage(self, persona):

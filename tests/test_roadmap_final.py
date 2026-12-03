@@ -144,11 +144,11 @@ def test_onboarding_profile(tmp_path, monkeypatch):
     monkeypatch.setattr(srv.persona, "path", tmp_path / "persona.json")
     client = TestClient(app)
     r = client.post("/api/onboarding/profile", json={
-        "name": "Kullanici", "role": "yazılımcı", "tone": "kisa"})
+        "name": "Deniz", "role": "yazılımcı", "tone": "kisa"})
     assert r.status_code == 200
     assert set(r.json()["learned"]) == {"ad", "rol", "üs lup"}
     texts = {(e["kind"], e["text"]) for e in srv.persona.entries("user")}
-    assert ("ad", "Kullanici") in texts
+    assert ("ad", "Deniz") in texts
     assert ("rol", "yazılımcı") in texts
     assert any(k == "tercih" and "kısa ve net" in t.lower()
                for k, t in texts)

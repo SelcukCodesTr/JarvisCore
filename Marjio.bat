@@ -3,6 +3,8 @@ rem ============================================================================
 rem  MARJIO - HUD LAUNCHER & COCKPIT (v2.0)
 rem ============================================================================
 cd /d "%~dp0"
+title MarjioCore
+prompt MarjioCore$G
 set PYTHONPATH=%~dp0src
 set PYTHONIOENCODING=utf-8
 

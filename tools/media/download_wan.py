@@ -6,16 +6,32 @@ kısıtlamasını aşmak için parçalı indirme kullanır.
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 import urllib.request
 from pathlib import Path
 
 REPO = "Wan-AI/Wan2.2-TI2V-5B-Diffusers"
-DEST = Path(r"E:\JarvisCoreModels\video\Wan2.2-TI2V-5B-Diffusers")
-ARIA2 = (r"C:\Users\kullanici\AppData\Local\Microsoft\WinGet\Packages"
-         r"\aria2.aria2_Microsoft.Winget.Source_8wekyb3d8bbwe"
-         r"\aria2-1.37.0-win-64bit-build1\aria2c.exe")
+DEST = Path(os.environ.get(
+    "MARJIO_WAN_DEST", r"E:\JarvisCoreModels\video\Wan2.2-TI2V-5B-Diffusers"))
+def _find_aria2() -> str | None:
+    if os.environ.get("ARIA2C"):
+        return os.environ["ARIA2C"]
+    hit = shutil.which("aria2c")
+    if hit:
+        return hit
+    # WinGet kullanıcı-özel kurulum: %LOCALAPPDATA% altında ara
+    winget = Path(os.environ.get("LOCALAPPDATA", "")) / \
+        "Microsoft" / "WinGet" / "Packages"
+    if winget.is_dir():
+        for p in winget.glob("aria2*/**/aria2c.exe"):
+            return str(p)
+    return None
+
+
+ARIA2 = _find_aria2() or "aria2c"  # PATH'te yoksa subprocess hata verir
 SKIP_PREFIXES = ("assets/", "examples/")
 MIN_SIZE = 1_000_000  # küçük dosyalar curl ile de olur ama aria2 da halleder
 

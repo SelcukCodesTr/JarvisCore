@@ -69,7 +69,7 @@ async function initWizard(close, always) {
     body.innerHTML = `<div class="land-logo" style="font-size:30px">👤</div>
       <div style="font-size:14px">Seni tanıyalım — adın ve rolün</div>
       <input id="wiz-name" class="wizard-opt" style="width:90%;text-align:center"
-        placeholder="Adın (örn. Kullanici)" maxlength="80">
+        placeholder="Adın (örn. Deniz)" maxlength="80">
       <input id="wiz-role" class="wizard-opt" style="width:90%;text-align:center"
         placeholder="Rolün (örn. yazılımcı, öğretmen)" maxlength="120">
       <div style="font-size:12px;color:var(--text-dim)">Üslubum:</div>
