@@ -94,9 +94,20 @@ class TestProviderRegistry:
 
 
 class TestBundledDefaults:
-    """oauth_apps.default.json — fixture dışında gerçek dosya."""
+    """oauth_apps.default.json — fixture dışında gerçek dosya.
+
+    Dosya gitignore'lu (gerçek OAuth secret'ları içerebilir); ürüne
+    gomulmeden once repo'da bulunmaz — o durumda test atlanır.
+    """
 
     def test_google_bundled_ready(self, monkeypatch, tmp_path):
+        import pytest
+        from pathlib import Path
+        defaults = (Path(oauth.__file__).with_name(
+            "oauth_apps.default.json"))
+        if not defaults.exists():
+            pytest.skip("oauth_apps.default.json repoda yok "
+                        "(gitignore'lu, secret icerir)")
         monkeypatch.setattr(oauth, "APPS_FILE",
                             tmp_path / "oauth_apps.json")
         creds = oauth.app_creds("google")

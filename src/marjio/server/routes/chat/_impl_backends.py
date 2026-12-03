@@ -19,6 +19,7 @@ from typing import Any
 
 from marjio.core.orc_agent import (_collapse_repeats,
                                    _is_action_request)
+from marjio.core.tools import REQUEST_MODE as _REQ_MODE_CTX
 from marjio.core.orc_parse import restore_full_contract
 from marjio.core.toolschemas import openai_tools
 from marjio.server._app_proxy import ImplObjectProxy as _ImplObjectProxy
@@ -869,12 +870,12 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
                                  "vision destekli başka model yok. "
                                  "Qwen3-VL veya Gemma-3 indirin/seçin.",
                         "backend": "llama.cpp",
-                        "llm": False, "mode": engine.mode.value}}
+                        "llm": False, "mode": (_REQ_MODE_CTX.get() or engine.mode).value}}
         fit_warn = _model_fit_warning(active)
         if fit_warn:
             _ar_finish(False)
             return {"early": {"reply": f"Model yüklenemedi: {fit_warn}",
-                    "llm": False, "mode": engine.mode.value,
+                    "llm": False, "mode": (_REQ_MODE_CTX.get() or engine.mode).value,
                     "backend": "llama.cpp-hata"}}
         _llm_label["name"] = active.name
 
@@ -1292,7 +1293,7 @@ def run_backends(ctx: dict[str, Any]) -> dict[str, Any]:
             if not started.get("ok"):
                 _ar_finish(False)
                 return {"early": {"reply": f"Ollama başlatılamadı: {started.get('error')}",
-                        "llm": False, "mode": engine.mode.value}}
+                        "llm": False, "mode": (_REQ_MODE_CTX.get() or engine.mode).value}}
         model_name = body.model or _ollama_model_name(active)
         _llm_label["name"] = model_name
 

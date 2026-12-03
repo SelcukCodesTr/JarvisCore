@@ -18,8 +18,14 @@ _PKG_DATA = (Path(__file__).resolve().parents[1]
 _REPO_DATA = (Path(__file__).resolve().parents[3]
               / "data" / "tr_50k.txt")
 _DICT_FILE = _PKG_DATA if _PKG_DATA.exists() else _REPO_DATA
-_STARTER_FILE = (Path(__file__).resolve().parents[3]
+# Önce repo data/ (kullanıcının genişletebildiği canlı sözlük),
+# yoksa paketle gelen starter — temiz checkout'ta da çalışır.
+_STARTER_REPO = (Path(__file__).resolve().parents[3]
                  / "data" / "turkish_dict.json")
+_STARTER_PKG = (Path(__file__).resolve().parents[1]
+                / "data" / "turkish_dict.json")
+_STARTER_FILE = (_STARTER_REPO if _STARTER_REPO.exists()
+                 else _STARTER_PKG)
 _WORD_RE = re.compile(r"[A-Za-zÇĞÖŞİÜçğıöşüâîûÂÎÛ']+")
 _SKIP = {"api", "url", "id", "cpu", "gpu", "ai", "hdd", "ssd", "usb",
          "pdf", "json", "html", "css", "sql", "ios", "ok", "vs"}

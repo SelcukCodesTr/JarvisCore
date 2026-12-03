@@ -52,6 +52,9 @@ def run_guards(body) -> dict[str, Any]:
             req_mode = _mode_enum(body.mode)
         except ValueError:
             raise HTTPException(400, f"Geçersiz mod: {body.mode}")
+    # Erken-dönüş yanıtları da istek modunu yansıtmalı — aksi halde
+    # "selam"+mode=yasak gibi kural yolu global modu raporluyordu.
+    _eff_mode = req_mode.value if req_mode else engine.mode.value
 
     project_ctx = ""
     if body.project_id:
@@ -68,7 +71,7 @@ def run_guards(body) -> dict[str, Any]:
         if deep is None:
             return {"early": {"reply": "Envanterde 'derin' profilli GGUF model yok "
                              "(örn. Ornith-122B).",
-                    "llm": False, "mode": engine.mode.value,
+                    "llm": False, "mode": _eff_mode,
                     "backend": "orchestrator"},
                     "body": body, "req_mode": req_mode,
                     "prep_note": "", "intent": None,
@@ -91,7 +94,7 @@ def run_guards(body) -> dict[str, Any]:
             return {"early": {"reply": "Kullanım: `/ajan <rol> <görev>`\n"
                     f"Roller: {_role_names}",
                     "backend": "arac", "llm": False,
-                    "mode": engine.mode.value},
+                    "mode": _eff_mode},
                     "body": body, "req_mode": req_mode,
                     "prep_note": "", "intent": None,
                     "project_ctx": project_ctx}
@@ -104,7 +107,7 @@ def run_guards(body) -> dict[str, Any]:
             return {"early": {"reply": f"Bilinmeyen rol: `{_ap[1]}`\n"
                     f"Roller: {_role_names}",
                     "backend": "arac", "llm": False,
-                    "mode": engine.mode.value},
+                    "mode": _eff_mode},
                     "body": body, "req_mode": req_mode,
                     "prep_note": "", "intent": None,
                     "project_ctx": project_ctx}
@@ -123,7 +126,7 @@ def run_guards(body) -> dict[str, Any]:
         journal.append("chat", body.message[:200],
                        data={"project_id": body.project_id, "backend": "arac"})
         return {"early": {**tool_out, "llm": False,
-                          "mode": engine.mode.value},
+                          "mode": _eff_mode},
                 "body": body, "req_mode": req_mode,
                 "prep_note": "", "intent": None,
                 "project_ctx": project_ctx}
@@ -144,7 +147,7 @@ def run_guards(body) -> dict[str, Any]:
         return {"early": {"reply": "Not aldım — kalıcı tercih olarak "
                          f"kaydettim: {_ptxt[:140]}",
                 "backend": "arac", "llm": False,
-                "mode": engine.mode.value},
+                "mode": _eff_mode},
                 "body": body, "req_mode": req_mode,
                 "prep_note": "", "intent": None,
                 "project_ctx": project_ctx}
@@ -158,7 +161,7 @@ def run_guards(body) -> dict[str, Any]:
                        data={"project_id": body.project_id,
                              "backend": "orkestra-plani"})
         return {"early": {**plan_out, "llm": False,
-                          "mode": engine.mode.value},
+                          "mode": _eff_mode},
                 "body": body, "req_mode": req_mode,
                 "prep_note": "", "intent": None,
                 "project_ctx": project_ctx}
@@ -188,7 +191,7 @@ def run_guards(body) -> dict[str, Any]:
                                      "backend": "orkestrator-hazirla"})
             except HTTPException as e:
                 return {"early": {"reply": f"Proje oluşturulamadı: {e.detail}",
-                        "llm": False, "mode": engine.mode.value,
+                        "llm": False, "mode": _eff_mode,
                         "backend": "orchestrator"},
                         "body": body, "req_mode": req_mode,
                         "prep_note": "", "intent": intent,
@@ -202,7 +205,7 @@ def run_guards(body) -> dict[str, Any]:
                              "intent": intent.get("tool"),
                              "via": intent.get("_via") or "regex"})
         return {"early": {**out, "llm": False,
-                          "mode": engine.mode.value},
+                          "mode": _eff_mode},
                 "body": body, "req_mode": req_mode,
                 "prep_note": prep_note, "intent": intent,
                 "project_ctx": project_ctx}
@@ -215,7 +218,7 @@ def run_guards(body) -> dict[str, Any]:
                        data={"project_id": body.project_id,
                              "backend": "orkestrator-hatirla"})
         return {"early": {**recall, "llm": False,
-                          "mode": engine.mode.value},
+                          "mode": _eff_mode},
                 "body": body, "req_mode": req_mode,
                 "prep_note": prep_note, "intent": intent,
                 "project_ctx": project_ctx}
@@ -236,7 +239,7 @@ def run_guards(body) -> dict[str, Any]:
                           "Önce `/onay` yazın (veya **Onayla**ya basın); "
                           "devamını onay sonrası konuşuruz. Vazgeçmek için "
                           "`/reddet`."),
-                "llm": False, "mode": engine.mode.value,
+                "llm": False, "mode": _eff_mode,
                 "backend": "approval-pileup-guard",
                 "pending_count": _n_pending},
                 "body": body, "req_mode": req_mode,
