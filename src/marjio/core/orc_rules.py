@@ -59,6 +59,16 @@ _KLASOR_CTX = (r"(?<!\w)(?:klasor|klasör|klasorun|klasörün|dizin|"
 _DOSYA_CTX = (r"(?<!\w)(?:dosya|file|not|icerik|içerik|sayfa)\w*")
 _ICERIK_CTX = r"(?<!\w)icerik\w*"
 
+# "listele" nesnesi dosya olmayan veri varlıkları — CWD listeleme
+# varsayılanını engeller (eval'de "PostgreSQL vs SQLite karşılaştır"
+# / "müşterileri listele" vakaları C:\JarvisCore döküyordu).
+# Dosya-sözcüğü (dosya/klasör/içerik) taşıyan istekler etkilenmez.
+_LIST_OBJ_STOP_RE = re.compile(
+    r"(?<!\w)(?:tablo\w*|table\w*|isim\w*|musteri\w*|siparis\w*|urun\w*|"
+    r"fiyat\w*|stok\w*|kayit\w*|kisi\w*|secenek\w*|madde\w*|sonuc\w*|"
+    r"ozellik\w*|marka\w*|model\w*|site\w*|uygulama\w*)(?!\w)",
+    re.IGNORECASE)
+
 _LIST_VERB_RULES = [
     ("listele", {"listele"}, None),
     ("icerigini listele", {"listele"}, _ICERIK_CTX),
@@ -369,6 +379,14 @@ def rule_intent(message: str) -> dict[str, Any] | None:
             # açık yol yoksa modele bırak (sistem sorgusu).
             if not _lp and re.search(r"\b(surec\w*|process\w*)\b", low):
                 break
+            # Bağlamsız "listele"'nin nesnesi dosya olmayabilir —
+            # "5 müşteriyi bul ve isimlerini listele" CWD dökmesin.
+            # Dosya-sözcüğü varsa "." varsayılanı her zaman kalır.
+            if not _lp and not ctx and _LIST_OBJ_STOP_RE.search(low) \
+                    and not (re.search(_KLASOR_CTX, low)
+                             or re.search(_DOSYA_CTX, low)
+                             or re.search(_ICERIK_CTX, low)):
+                continue
             path = _lp or ("." if not _HERE_RE.search(low) else "")
             return {"tool": "list_dir", "path": path}
     for v, lem, ctx in _READ_VERB_RULES:
@@ -705,9 +723,17 @@ def rule_intent(message: str) -> dict[str, Any] | None:
             path = _find_path(msg) or _bare_target_name
             here = bool(_HERE_RE.search(low))
             if sem == "list_dir":
-                p = path or ("" if here else ".")
-                return {"tool": "list_dir", "path": p,
-                        "_via": "semantic"}
+                # Yolu kanıtsız semantik eşleşme CWD'yi dökmesin —
+                # dosya-sözcüğü/bağlam yoksa modele bırak.
+                if not path and not here \
+                        and not (re.search(_KLASOR_CTX, low)
+                                 or re.search(_DOSYA_CTX, low)
+                                 or re.search(_ICERIK_CTX, low)):
+                    sem = None
+                else:
+                    p = path or ("" if here else ".")
+                    return {"tool": "list_dir", "path": p,
+                            "_via": "semantic"}
             if sem == "read_file":
                 p = path or ("" if here else None)
                 if p is not None:
