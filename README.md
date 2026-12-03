@@ -179,5 +179,11 @@ başvurulabilir.
 
 ## Telif
 
-Marjio © Kullanici — tüm hakları saklıdır. Kaynak kodu inceleme ve
-kişisel kullanım içindir; ticari kullanım için yazılı izin gerekir.
+Marjio © Kullanici — [MIT License](LICENSE). Kaynak kodu özgürce
+kullanılabilir, değiştirilebilir ve dağıtılabilir.
+
+## İletişim
+
+- E-posta: ornek.kullanici@example.com
+- Telefon: +90 546 473 86 28
+- GitHub: [KullaniciCodesTr](https://github.com/KullaniciCodesTr)
