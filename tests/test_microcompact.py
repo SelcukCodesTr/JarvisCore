@@ -263,3 +263,87 @@ class TestCompactV2:
                  "arguments": {"path": "src/b.py"}, "output": "ok"}]
         files = orc_agent._state_files(recs)
         assert files == ["src/a.py", "src/b.py"]
+
+
+class TestCallArgCompaction:
+    """microcompact_tool_calls — assistant çağrı argüman gövdeleri."""
+
+    _BIG = "X" * 1000
+
+    def _call_msg(self, tool, args):
+        return {"role": "assistant",
+                "content": "```tool\n" + json.dumps(
+                    {"tool": tool, **args}) + "\n```"}
+
+    def _many_msgs(self, n):
+        msgs = [{"role": "system", "content": "s"}]
+        for i in range(n):
+            msgs.append(self._call_msg(
+                "write_file", {"path": f"f{i}.py",
+                               "content": self._BIG}))
+            msgs.append(_feed("write_file", "ok"))
+        return msgs
+
+    def test_stubs_old_keeps_recent(self):
+        from marjio.core.orchestrator import microcompact_tool_calls
+        msgs = self._many_msgs(6)
+        n = microcompact_tool_calls(msgs, keep_recent=2)
+        assert n == 4  # ilk 4 çağrının content'i stub'landı
+        assistants = [m for m in msgs if m["role"] == "assistant"]
+        assert "sıkıştırıldı" in assistants[0]["content"]
+        assert self._BIG in assistants[-2]["content"]
+        assert self._BIG in assistants[-1]["content"]
+        # path korunur — model hangi dosyayı yazdığını bilir
+        assert '"path": "f0.py"' in assistants[0]["content"]
+
+    def test_idempotent(self):
+        from marjio.core.orchestrator import microcompact_tool_calls
+        msgs = self._many_msgs(5)
+        first = microcompact_tool_calls(msgs, keep_recent=1)
+        second = microcompact_tool_calls(msgs, keep_recent=1)
+        assert first == 4 and second == 0
+
+    def test_small_args_untouched(self):
+        from marjio.core.orchestrator import microcompact_tool_calls
+        msgs = [{"role": "system", "content": "s"},
+                self._call_msg("read_file", {"path": "a.py"}),
+                self._call_msg("write_file",
+                               {"path": "b.py", "content": "kısa"}),
+                self._call_msg("write_file",
+                               {"path": "c.py", "content": "kısa"}),
+                self._call_msg("write_file",
+                               {"path": "d.py", "content": "kısa"}),
+                self._call_msg("write_file",
+                               {"path": "e.py", "content": "kısa"})]
+        n = microcompact_tool_calls(msgs, keep_recent=1)
+        assert n == 0
+
+    def test_native_tool_calls_stubbed(self):
+        import json as _j
+        from marjio.core.orchestrator import microcompact_tool_calls
+        args = _j.dumps({"tool": "write_file", "path": "x.py",
+                         "content": self._BIG})
+        msgs = [{"role": "system", "content": "s"}] + [
+            {"role": "assistant", "content": "",
+             "tool_calls": [{"id": f"c{i}", "type": "function",
+                             "function": {"name": "write_file",
+                                          "arguments": args}}]}
+            for i in range(5)]
+        n = microcompact_tool_calls(msgs, keep_recent=1)
+        assert n == 4
+        fn = msgs[1]["tool_calls"][0]["function"]
+        assert "sıkıştırıldı" in fn["arguments"]
+        assert '"path": "x.py"' in fn["arguments"]
+        # son çağrı dokunulmamış
+        fn_last = msgs[-1]["tool_calls"][0]["function"]
+        assert self._BIG in fn_last["arguments"]
+
+    def test_edit_file_old_new_stubbed(self):
+        from marjio.core.orchestrator import microcompact_tool_calls
+        msgs = [{"role": "system", "content": "s"}] + [
+            self._call_msg("edit_file", {"path": "e.py",
+                                         "old": self._BIG,
+                                         "new": self._BIG})
+            for _ in range(4)]
+        n = microcompact_tool_calls(msgs, keep_recent=1)
+        assert n == 6  # 3 eski çağrı × (old+new)

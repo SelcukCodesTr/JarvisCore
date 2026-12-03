@@ -39,4 +39,4 @@ from .orc_agent import (  # noqa: F401
     _UNTRUSTED_OPEN, _call_model, _feed_text, _is_overflow_error,
     _is_transient_error, _looks_like_fake_tool_output,
     _norm_model_result, _tool_feed, compress_agent_messages,
-    microcompact_tool_results, run_agent)
+    microcompact_tool_calls, microcompact_tool_results, run_agent)

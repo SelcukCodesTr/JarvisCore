@@ -16,7 +16,7 @@ import re
 import time
 from typing import Any
 
-from .orc_parse import _TOOL_FENCE_RE, parse_model_tool_calls,     strip_tool_blocks,     use_native_contract
+from .orc_parse import _TOOL_FENCE_RE, _scan_tool_regions,     parse_model_tool_calls, strip_tool_blocks,     use_native_contract
 from .toolschemas import native_to_tc, norm_native_call
 from . import stall_detect
 from .orc_claims import _fold
@@ -809,6 +809,112 @@ def microcompact_tool_results(messages: list[dict[str, Any]],
     return cleared
 
 
+# --- Çağrı-argüman mikrokompakti ----------------------------------
+# write_file/edit_file/apply_patch/python_exec argüman gövdeleri
+# assistant mesajında kalır ve her turda yeniden gönderilir — sonuç
+# mesajları gibi ölü ağırlık. Çağrı kaydı (araç + path) korunur,
+# yalnız büyük gövdeler yer tutucuya çevrilir.
+_MC_ARG_FIELDS = {"content", "new", "old", "patch", "code", "body"}
+_MC_ARG_MIN = 200
+_MC_ARG_STUB = ("[{n} kr. argüman — çağrı gövdesi sıkıştırıldı; "
+                "sonuç araç çıktısında]")
+
+
+def _stub_tool_args(obj) -> int:
+    """dict/list içinde büyük argüman gövdelerini yer tutucuya çevirir.
+    Düzenlenen alan sayısını döndürür (idempotent — stub'lar kısadır)."""
+    n = 0
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in _MC_ARG_FIELDS and isinstance(v, str) \
+                    and len(v) > _MC_ARG_MIN:
+                obj[k] = _MC_ARG_STUB.format(n=len(v))
+                n += 1
+            elif isinstance(v, (dict, list)):
+                n += _stub_tool_args(v)
+    elif isinstance(obj, list):
+        for it in obj:
+            n += _stub_tool_args(it)
+    return n
+
+
+def _compact_native_calls(m: dict) -> int:
+    """Native tool_calls wire formatındaki argüman gövdelerini stub'lar."""
+    tcs = m.get("tool_calls")
+    if not isinstance(tcs, list):
+        return 0
+    n = 0
+    for tc in tcs:
+        fn = tc.get("function") if isinstance(tc, dict) else None
+        if not isinstance(fn, dict):
+            continue
+        args = fn.get("arguments")
+        try:
+            a = json.loads(args) if isinstance(args, str) else args
+        except Exception:
+            continue
+        if not isinstance(a, dict):
+            continue
+        c = _stub_tool_args(a)
+        if c:
+            fn["arguments"] = json.dumps(a, ensure_ascii=False)
+            n += c
+    return n
+
+
+def _compact_text_calls(m: dict) -> int:
+    """Metin-protokolü assistant içeriğindeki ```tool bloklarının
+    argüman gövdelerini stub'lar — JSON-aware tarayıcı dosya
+    içeriğindeki örnek çağrıları atlar, yalnız gerçek çağrı
+    bölgeleri düzenlenir."""
+    content = str(m.get("content") or "")
+    if "```tool" not in content and "<tool_call" not in content:
+        return 0
+    regions = _scan_tool_regions(content)
+    if not regions:
+        return 0
+    total = 0
+    for _kind, _name, raw, rs, _re in reversed(regions):
+        if not raw:
+            continue
+        try:
+            a = json.loads(raw)
+        except Exception:
+            continue
+        c = _stub_tool_args(a)
+        if not c:
+            continue
+        new_raw = json.dumps(a, ensure_ascii=False)
+        js = content.find(raw, rs)
+        if js < 0:
+            continue
+        content = content[:js] + new_raw + content[js + len(raw):]
+        total += c
+    if total:
+        m["content"] = content
+    return total
+
+
+def microcompact_tool_calls(messages: list, keep_recent: int = 3
+                            ) -> int:
+    """Eski assistant mesajlarındaki büyük araç-argüman gövdelerini
+    yer tutucuya çevirir. Son keep_recent çağrı-mesajı dokunulmaz.
+    İdempotent; stub'lanan alan sayısını döndürür."""
+    idx = [i for i, m in enumerate(messages)
+           if isinstance(m, dict) and m.get("role") == "assistant"
+           and (m.get("tool_calls")
+                or "```tool" in str(m.get("content") or "")
+                or "<tool_call" in str(m.get("content") or ""))]
+    if len(idx) <= keep_recent:
+        return 0
+    total = 0
+    for i in idx[:-keep_recent]:
+        m = messages[i]
+        total += _compact_native_calls(m)
+        total += _compact_text_calls(m)
+    return total
+
+
 def _is_read_stub(m: dict) -> bool:
     """read_file cache stub'ı mı? ('içerik değişmedi' notu — tam
     içerik TAŞIMAZ; path'i olsa bile 'canlı okuma' sayılmaz.)"""
@@ -1168,7 +1274,12 @@ def run_agent(messages: list[dict[str, str]], model_call,
             _est = _last_pt or _est_ctx_tokens(messages)
             if _est > ctx_tokens * _MC_THRESHOLD:
                 _n = microcompact_tool_results(messages)
-                if _n:
+                _nc = microcompact_tool_calls(messages)
+                if _n or _nc:
+                    # Çağrı-gövdesi kompaksiyonu da burada — write/
+                    # edit argümanları assistant mesajında ölü ağırlık;
+                    # sonuç temizliğiyle aynı eşikte çalışır.
+                    _n = _n + _nc
                     # Silinen okuma sonuçları live_reads'ten düşer —
                     # ledger 'served' dese bile içerik artık
                     # bağlamda yok; sonraki read_file'a refresh
