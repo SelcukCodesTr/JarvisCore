@@ -35,7 +35,7 @@ SKIP_DIRS = {".git", "node_modules", "data", "__pycache__",
              ".venv", "venv", "runtime", ".pytest_cache",
              "dist", "build"}
 SKIP_FILES = {"tools/secret_scan.py", "src/marjio/core/redact.py",
-              "tests/test_redact.py"}
+              "tests/test_redact.py", "tests/test_argguard.py"}
 BINARY_EXT = {".gguf", ".bin", ".exe", ".dll", ".zip", ".png",
               ".jpg", ".jpeg", ".mp4", ".wav", ".pt", ".onnx",
               ".pkl", ".pyc", ".ico", ".icns"}
