@@ -786,6 +786,8 @@ def microcompact_tool_results(messages: list[dict[str, Any]],
     # kez okundu, tur ~2.5 saat sürdü).
     last_read: dict[str, int] = {}
     for i in idx:
+        if _is_read_stub(messages[i]):
+            continue   # stub içerik taşımaz — korunan asıl okuma olsun
         p = _read_result_path(messages[i])
         if p:
             last_read[os.path.normcase(p)] = i
@@ -805,6 +807,34 @@ def microcompact_tool_results(messages: list[dict[str, Any]],
                         "memory_search ile geri çek.]\nDevam et.")
         cleared += 1
     return cleared
+
+
+def _is_read_stub(m: dict) -> bool:
+    """read_file cache stub'ı mı? ('içerik değişmedi' notu — tam
+    içerik TAŞIMAZ; path'i olsa bile 'canlı okuma' sayılmaz.)"""
+    return "içerik değişmedi" in str(m.get("content") or "")
+
+
+def _track_live_reads(messages: list, live_reads: dict,
+                      ever_reads: set, start: int) -> None:
+    """messages[start:] içindeki read_file sonuçlarını işler.
+
+    ever_reads: hiç okunan path'ler (stub dahil — stub bile önceki
+    tam okumanın varlığını kanıtlar). live_reads: tam içeriği hâlâ
+    bağlamda olan path'ler (path→index). Stub 'içerik önceki
+    çıktıda' der — içerik mikrokompaktta silindiyse path
+    ever_reads'te kalır ama live_reads'ten düşer ve sonraki okuma
+    refresh=true ile gerçek içeriği alır."""
+    for i in range(start, len(messages)):
+        m = messages[i]
+        if _is_tool_result_msg(m) \
+                and _tool_result_name(m) in _READ_RESULT_TOOLS:
+            p = _read_result_path(m)
+            if p:
+                _k = os.path.normcase(p)
+                ever_reads.add(_k)
+                if not _is_read_stub(m):
+                    live_reads[_k] = i
 
 
 def _est_ctx_tokens(messages: list[dict[str, Any]]) -> int:
@@ -997,6 +1027,13 @@ def run_agent(messages: list[dict[str, str]], model_call,
         "judge_missing": None, "requested": 0, "delivered": 0,
         "claim_unverified": False}
     delivered: set[str] = set()
+    # Read-cache doğruluk haritası — path → messages'taki son tam
+    # okuma sonucunun indeksi. microcompact/compact eski sonuçları
+    # sildiğinde ledger'daki 'served' bayrağı yalan söyler; bu harita
+    # stub'ın güvenli olup olmadığını run içinde bilir.
+    live_reads: dict[str, int] = {}
+    ever_reads: set = set()
+    _track_live_reads(messages, live_reads, ever_reads, 0)
     pending_blocked = False
     _last_pt = 0                    # son yanıtın gerçek prompt_tokens'ı
     mc_stats = {"rounds": 0, "cleared": 0}   # mikro-kompakt telemetrisi
@@ -1035,6 +1072,7 @@ def run_agent(messages: list[dict[str, str]], model_call,
         tool_calls taşır, her sonuç role:tool + tool_call_id ile
         gider (içerik yine _tool_feed ile güvenilmeyen-veri
         işaretli). Boşsa klasik 'ARAÇ SONUCU' user mesajı."""
+        _ti = len(messages)
         if natives:
             ids = [nc["id"] or f"call_{i}"
                    for i, nc in enumerate(natives)]
@@ -1057,12 +1095,14 @@ def run_agent(messages: list[dict[str, str]], model_call,
                     "content": _tool_feed(n or nc["name"], o)
                                + "\nDevam et veya sonucu kullanıcıya "
                                  "özetle."})
+            _track_live_reads(messages, live_reads, ever_reads, _ti)
             return
         feed = "\n\n".join(_tool_feed(n, o) for n, o in results)
         messages.append({"role": "assistant", "content": raw_text})
         messages.append({"role": "user",
                          "content": feed + "\n\n"
                                     "Devam et veya sonucu kullanıcıya özetle."})
+        _track_live_reads(messages, live_reads, ever_reads, _ti)
 
     def _perf() -> float:
         """Testler `time` modülünü taklit edebilir — güvenli süre okuma."""
@@ -1129,6 +1169,14 @@ def run_agent(messages: list[dict[str, str]], model_call,
             if _est > ctx_tokens * _MC_THRESHOLD:
                 _n = microcompact_tool_results(messages)
                 if _n:
+                    # Silinen okuma sonuçları live_reads'ten düşer —
+                    # ledger 'served' dese bile içerik artık
+                    # bağlamda yok; sonraki read_file'a refresh
+                    # zorlanır (stub halüsinasyon üretmesin).
+                    for _p, _i in list(live_reads.items()):
+                        if str(messages[_i].get("content") or "") \
+                                .startswith(_MC_PLACEHOLDER):
+                            live_reads.pop(_p, None)
                     mc_stats["rounds"] += 1
                     mc_stats["cleared"] += _n
                     if on_event:
@@ -1647,6 +1695,19 @@ def run_agent(messages: list[dict[str, str]], model_call,
             name = str(tc.get("tool") or "")
             if name and name not in tool_names:
                 tool_names.append(name)
+            # Read-cache tazelik zorlaması — dosyanın son okuma
+            # sonucu mikrokompaktta silindiyse ledger 'served' dese
+            # bile içerik bağlamda yok; stub "önceki çıktıda mevcut"
+            # der ama çıktı placeholder'a dönmüştür. refresh=true ile
+            # gerçek içerik alınır; yeni sonuç live_reads'e geri
+            # işlenir, tek seferlik ek maliyet.
+            if name in _READ_RESULT_TOOLS:
+                _fpath = str(tc.get("path") or tc.get("file")
+                             or "").strip()
+                _fk = os.path.normcase(os.path.normpath(_fpath)) \
+                    if _fpath else ""
+                if _fk and _fk in ever_reads and _fk not in live_reads:
+                    tc["refresh"] = True
             if on_event:
                 _ea = tc.get("arguments")
                 if isinstance(_ea, str):
